@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import vm from 'node:vm';
-import { playbackPath } from '../../../../packages/core/client/server.ts';
+import { legacyServer, playbackPath } from '../../../../packages/core/client/server.ts';
 import { parseVtt } from '../../../../packages/core/client/subtitles.ts';
 import { createAutoSkip } from '../../../../packages/core/client/auto-skip.js';
 import * as watchProgress from '../../../../packages/core/client/watch-progress.js';
@@ -20,7 +20,7 @@ const flush = async () => { for (let i = 0; i < 8; i++) await new Promise(resolv
 
 // Exercise the real hook with asynchronous native replacements and events. The
 // platform boundary is fake; playback URLs, subtitles and hook logic are real.
-function harness(t: any, directPlay = false, savedAtOpen = false, markers: { type: string; start: number; end: number; source?: string }[] = [], preferences: Record<string, unknown> = {}, bitrate?: number) {
+function harness(t: any, directPlay = false, savedAtOpen = false, markers: { type: string; start: number; end: number; source?: string }[] = [], preferences: Record<string, unknown> = {}, api: number | null = 2, bitrate?: number) {
   const effects: (() => (() => void) | void)[] = [], states: any[] = [], listeners = new Map<string, Function>();
   const pending: { source: any; resolve: () => void; reject: (error: Error) => void }[] = [], downloads: { ready: (uri: string) => void; cancelled: boolean }[] = [];
   const saved: any[] = [], activity: { session: string; playing: boolean }[] = [], boosts: number[] = [];
@@ -32,14 +32,14 @@ function harness(t: any, directPlay = false, savedAtOpen = false, markers: { typ
     addListener(name: string, callback: Function) { listeners.set(name, callback); return { remove() {} }; },
   };
   const info = { duration: 200, bitrate, directPlay, video: { codec: 'h264', height: 1080, width: 1920 }, audio: [{ index: 1 }], embedded: [], uploaded: [{ id: 1, name: 'English', language: 'en' }] };
-  const data = { user: {}, preferences: { tracks: {}, ...preferences }, progress: {}, markers: { movie: markers } };
+  const data = { api, user: {}, preferences: { tracks: {}, ...preferences }, progress: {}, markers: { movie: markers } };
   const localCopy = { uri: 'file:///saved.mp4', info, text: {} };
   let available = savedAtOpen, inspections = 0, serves = true;
   const modules: Record<string, any> = {
     react: { useCallback: (fn: Function) => fn, useEffect: (fn: any) => effects.push(fn), useMemo: (fn: Function) => fn(), useRef: (current: any) => ({ current }), useState: (initial: any) => { const value = typeof initial === 'function' ? initial() : initial; const i = states.push(value) - 1; return [value, (next: any) => { states[i] = next; }]; } },
     'react-native': { AppState: app, Platform: { OS: 'android' } },
     'expo-video': { useVideoPlayer: (_: unknown, setup: (target: unknown) => void) => { setup(player); return player; } },
-    '../lib/server': { inspect: async () => { inspections++; return info; }, mediaHeaders: async () => ({}), playbackPath, request: async () => ({ markers: data.markers }), saveProgress: async (_: any, __: any, entry: any) => saved.push(entry),
+    '../lib/server': { inspect: async () => { inspections++; return info; }, mediaHeaders: async () => ({}), legacyServer, playbackPath, request: async () => ({ markers: data.markers }), saveProgress: async (_: any, __: any, entry: any) => saved.push(entry),
       playbackState: async (_: string, session: string, playing: boolean) => activity.push({ session, playing }), stopPlayback: async () => {}, updateWatchOptions: async () => {} },
     '../../../../packages/core/client/library': { trackKey: () => 'movie', subtitleTracks: () => [], savedServes: () => serves, initialTracks: (details: any) => ({ audio: details.audio[0]?.index ?? null, subtitle: null }) },
     '../../../../packages/core/client/watch-progress.js': watchProgress,
@@ -95,7 +95,7 @@ test('changing quality replaces the source at the current position while paused'
 });
 
 test('Auto caps a high-bitrate server stream and Original can still direct play it', async t => {
-  const h = harness(t, true, false, [], {}, 40_000_000); await flush();
+  const h = harness(t, true, false, [], {}, 2, 40_000_000); await flush();
   const start = new URL(h.pending[0].source.uri);
   assert.match(start.pathname, /\/transcode$/);
   assert.equal(start.searchParams.get('quality'), '1080p');
@@ -107,6 +107,16 @@ test('Auto caps a high-bitrate server stream and Original can still direct play 
   assert.match(h.pending[2].source.uri, /\/direct\?/);
   h.pending[2].resolve(); await flush();
   assert.equal(h.player.currentTime, 40);
+});
+
+test('a 0.7.12 server gets no audio delay, so a saved delay does not force a transcode it would ignore', async t => {
+  const tracks = { movie: { audioDelay: 0.5 } };
+  const current = harness(t, true, false, [], { tracks }); await flush();
+  assert.match(current.pending[0].source.uri, /\/transcode\?.*adelay=0.5/);
+  const legacy = harness(t, true, false, [], { tracks }, null); await flush();
+  assert.match(legacy.pending[0].source.uri, /\/direct/);
+  assert.equal(typeof current.hook.setAudioDelay, 'function');
+  assert.equal(legacy.hook.setAudioDelay, undefined);
 });
 
 test('outro completion does not make a truncated stream eligible for autoplay', async t => {

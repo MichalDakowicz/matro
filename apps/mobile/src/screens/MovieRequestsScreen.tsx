@@ -7,9 +7,10 @@ import { Field, ErrorLine } from '../ui';
 import { Icon, IconButton, Pill, styles as t } from '../components/Matro';
 import type { MovieRequestAlerts } from '../lib/movie-request-alerts';
 
-type Props = { base: string; admin: boolean; alerts: MovieRequestAlerts; onSearch: (request: MovieRequest) => void };
+// `legacy`: a server up to 0.7.12 takes movie titles only and has no decline.
+type Props = { base: string; admin: boolean; legacy?: boolean; alerts: MovieRequestAlerts; onSearch: (request: MovieRequest) => void };
 
-export default function MovieRequestsScreen({ base, admin, alerts, onSearch }: Props) {
+export default function MovieRequestsScreen({ base, admin, legacy = false, alerts, onSearch }: Props) {
   const insets = useSafeAreaInsets();
   const [title, setTitle] = useState(''), [year, setYear] = useState(''), [kind, setKind] = useState<RequestKind>('movie'), [season, setSeason] = useState('');
   const [chosen, setChosen] = useState<number | null>(null), [matches, setMatches] = useState<TitleChoice[]>([]);
@@ -83,10 +84,10 @@ export default function MovieRequestsScreen({ base, admin, alerts, onSearch }: P
     </View>
     <Text style={t.muted}>{admin ? 'Review requests and search for releases to add to your library.' : 'Send a title to the person who manages your library.'}</Text>
     {!admin && <View style={s.form}>
-      <View style={[t.row, s.actions]}>
+      {!legacy && <View style={[t.row, s.actions]}>
         {([['movie', 'Movie'], ['series', 'Series'], ['season', 'Season']] as const).map(([id, label]) =>
           <Pill key={id} label={label} compact selected={kind === id} onPress={() => { setKind(id); setChosen(null); }} />)}
-      </View>
+      </View>}
       <Text style={t.text}>{kind === 'movie' ? 'Movie title' : 'Series title'}</Text>
       <Field accessibilityLabel={kind === 'movie' ? 'Movie title' : 'Series title'} value={title} onChangeText={value => { setTitle(value); setChosen(null); }} maxLength={200} />
       {matches.map(match => <Pressable key={match.id} accessibilityRole="button" accessibilityLabel={`Use ${match.title}${match.year ? ` (${match.year})` : ''}`}
@@ -155,7 +156,7 @@ export default function MovieRequestsScreen({ base, admin, alerts, onSearch }: P
         {admin && item.status === 'pending' && <>
           <Pill label="Search releases" icon="search" primary compact disabled={busy} onPress={() => onSearch(item)} />
           <Pill label="Mark handled" compact disabled={busy} onPress={() => handle(item.id)} />
-          <Pill label="Decline" compact disabled={busy} onPress={() => handle(item.id, true)} />
+          {!legacy && <Pill label="Decline" compact disabled={busy} onPress={() => handle(item.id, true)} />}
         </>}
         {data?.canRemove && <View style={{ marginLeft: 'auto' }}><IconButton name="trash" label={`Remove ${item.title}`} disabled={busy} onPress={() => remove(item)} /></View>}
       </View>}
