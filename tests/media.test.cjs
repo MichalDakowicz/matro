@@ -192,6 +192,34 @@ test('season directories signal shows and keep pre-upgrade folder group IDs', as
   }
 });
 
+test('non-season folders of a show become their own season groups with stable item IDs', async t => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'matro-season-groups-'));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const files = [
+    'Shows/Harbor/Season 1/Harbor.S01E01.mkv', 'Shows/Harbor/Season 1/Harbor.S01E02.mkv',
+    "Shows/Harbor/Director's Cut/Harbor.S01E01.mkv", 'Shows/Harbor/DC/Night Shift.mkv', 'Shows/Harbor/DC/Arrival.mkv',
+    'Shows/Harbor/Harbor.S02.1080p.WEB-DL/Harbor.S02E01.mkv', 'Shows/Harbor/Specials/Harbor.S00E01.mkv',
+    'Shows/Harbor/2/Harbor.S03E01.mkv'
+  ];
+  for (const file of files) {
+    await fs.mkdir(path.dirname(path.join(root, file)), { recursive: true });
+    await fs.writeFile(path.join(root, file), '');
+  }
+  const server = await scanServer(root), desktop = await scan(root);
+  const shape = rows => rows.map(row => [row.id, row.kind, row.season, row.episode, row.seasonGroup]);
+  assert.deepEqual(shape(desktop), shape(server));
+  const by = file => server.find(row => row.path === path.join(root, file));
+  assert.equal(new Set(server.map(row => row.groupId)).size, 1);
+  assert.equal(by('Shows/Harbor/Season 1/Harbor.S01E01.mkv').seasonGroup, null);
+  assert.equal(by('Shows/Harbor/Harbor.S02.1080p.WEB-DL/Harbor.S02E01.mkv').seasonGroup, null);
+  assert.deepEqual([by('Shows/Harbor/Specials/Harbor.S00E01.mkv').season, by('Shows/Harbor/Specials/Harbor.S00E01.mkv').seasonGroup], [0, null]);
+  assert.equal(by('Shows/Harbor/2/Harbor.S03E01.mkv').seasonGroup, null);
+  // A cut keeps its own SxxEyy; unnumbered files are ordered by name inside their group.
+  assert.deepEqual([by("Shows/Harbor/Director's Cut/Harbor.S01E01.mkv").seasonGroup, by("Shows/Harbor/Director's Cut/Harbor.S01E01.mkv").episode], ["Director's Cut", 1]);
+  assert.deepEqual(['Arrival', 'Night Shift'].map(name => [by(`Shows/Harbor/DC/${name}.mkv`).seasonGroup, by(`Shows/Harbor/DC/${name}.mkv`).episode]), [['DC', 1], ['DC', 2]]);
+  assert.equal(by('Shows/Harbor/DC/Arrival.mkv').id, createHash('sha256').update(path.join(root, 'Shows/Harbor/DC/Arrival.mkv')).digest('hex').slice(0, 24));
+});
+
 test('filename parsing identifies seasons and cleans release tags', () => {
   const item = describe('D:\\Media\\Northbound.S02E04.Signal.Fire.1080p.HEVC.mkv');
   assert.equal(item.group, 'Northbound'); assert.equal(item.season, 2); assert.equal(item.episode, 4); assert.equal(item.format, 'MKV');

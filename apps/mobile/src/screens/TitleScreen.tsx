@@ -5,8 +5,8 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
 import { File } from 'expo-file-system';
 import { request, type Item, type Library, type ListChange, type Metadata, type ScheduledEpisode } from '../lib/server';
-import { seasonLabel, seasonNumbers, seasonOf } from '../../../../packages/core/client/watch-progress.js';
-import { episodeName, formatTime, metadataFor, nameFor, resumeItem, titleKey } from '../../../../packages/core/client/library';
+import { compareEpisodes, sameRun, seasonKey, seasonKeys, seasonLabel, seasonOf } from '../../../../packages/core/client/watch-progress.js';
+import { episodeMeta, episodeName, formatTime, metadataFor, nameFor, resumeItem, titleKey } from '../../../../packages/core/client/library';
 import { listChoices } from '../../../../packages/core/client/title-shelves.js';
 import { cleanEpisodeName, plural, runtimeText } from '../lib/text';
 import { Chip, Icon, IconButton, MediaArt, Pill, ProgressBar, Row, Sheet, styles as t } from '../components/Matro';
@@ -35,8 +35,8 @@ type Menu = null | 'save' | 'watched' | 'metadata' | 'lists' | 'schedule' | { ep
 
 export default function TitleScreen({ data, items, onBack, onPlay, onEnqueue, onMark, onDevices, online, onEditLists, onFollow, onSearchEpisode, onSave, onSaveMany, onRemoveSaved, savedIds, savingIds, smart, ...art }: Props) {
   const item = items[0], m = metadataFor(data, item), target = resumeItem(data, items), p = data.progress[target.id], name = nameFor(data, item);
-  const insets = useSafeAreaInsets(), seasons = seasonNumbers(items);
-  const [season, setSeason] = useState(seasonOf(target)), [menu, setMenu] = useState<Menu>(null), [scrolled, setScrolled] = useState(false), [picked, setPicked] = useState<{ item: Item; file: File } | null>(null);
+  const insets = useSafeAreaInsets(), seasons = seasonKeys(items);
+  const [season, setSeason] = useState(seasonKey(target)), [menu, setMenu] = useState<Menu>(null), [scrolled, setScrolled] = useState(false), [picked, setPicked] = useState<{ item: Item; file: File } | null>(null);
   const editions = item.editionGroup && items.length > 1;
   const [listName, setListName] = useState(''), [editingList, setEditingList] = useState(false), [listError, setListError] = useState('');
   const titleId = titleKey(item);
@@ -68,10 +68,10 @@ export default function TitleScreen({ data, items, onBack, onPlay, onEnqueue, on
   };
   const resume = p?.position > 0 && !p.completed, show = item.kind === 'show';
   const done = (list: Item[]) => list.length > 0 && list.every(i => data.progress[i.id]?.completed);
-  const inSeason = items.filter(i => seasonOf(i) === season);
+  const inSeason = items.filter(i => seasonKey(i) === season);
   // From the episode Play would start now to the end of its season.
-  const rest = items.filter(i => seasonOf(i) === seasonOf(target) && (i.episode || 0) >= (target.episode || 0));
-  const facts = [m.year, m.genres?.slice(0, 3).join(' · '), show ? `${plural(seasons.length, 'season')} · ${plural(items.length, 'episode')}` : m.runtime ? runtimeText(m.runtime) : '', item.format].filter(Boolean).join(' · ');
+  const rest = items.filter(i => seasonKey(i) === seasonKey(target) && compareEpisodes(i, target) >= 0);
+  const facts = [m.year, m.genres?.slice(0, 3).join(' · '), show ? `${plural(new Set(items.map(seasonOf)).size, 'season')} · ${plural(items.length, 'episode')}` : m.runtime ? runtimeText(m.runtime) : '', item.format].filter(Boolean).join(' · ');
   const state = (id: string) => savedIds?.has(id) ? 'saved' : savingIds?.has(id) ? 'saving' : 'idle';
   const saveLabel = (id: string) => ({ saved: 'Saved offline', saving: 'Saving…', idle: 'Save offline' })[state(id)];
   const close = (run: () => void) => { setMenu(null); run(); };
@@ -130,12 +130,12 @@ export default function TitleScreen({ data, items, onBack, onPlay, onEnqueue, on
   </View>;
   const episode = menu && typeof menu === 'object' ? menu.episode : null;
   // Episodes before the chosen one that are not watched yet (items are in play order).
-  const earlier = episode ? items.slice(0, items.indexOf(episode)).filter(i => !data.progress[i.id]?.completed) : [];
+  const earlier = episode ? items.slice(0, items.indexOf(episode)).filter(i => sameRun(i, episode) && !data.progress[i.id]?.completed) : [];
   return <GlassScope><View style={s.fill}>
     <Backdrop style={s.fill}><FlatList removeClippedSubviews={isAndroidTv ? false : undefined} data={show ? inSeason : []} keyExtractor={i => i.id} contentContainerStyle={{ paddingHorizontal: 18, paddingBottom: insets.bottom + 40 }} ListHeaderComponent={header} ListFooterComponent={footer} showsVerticalScrollIndicator={false}
       scrollEventThrottle={64} onScroll={e => { const far = e.nativeEvent.contentOffset.y > 160; if (far !== scrolled) setScrolled(far); }}
       renderItem={({ item: ep }) => {
-        const e = metadataFor(data, ep).episodes?.[String(ep.season)]?.[String(ep.episode)], progress = data.progress[ep.id], watched = progress?.completed, label = episodeTitle(ep);
+        const e = episodeMeta(data, ep), progress = data.progress[ep.id], watched = progress?.completed, label = episodeTitle(ep);
         return <View style={s.episodeEntry}>
           <Pressable onPress={() => onPlay(ep)} onLongPress={() => setMenu({ episode: ep })} accessibilityLabel={`Play ${label}`} accessibilityHint="Long press for more actions" style={s.episodeRow}>
             <MediaArt {...art} quiet path={e?.still} title={name} style={s.episodeStill}><LinearGradient colors={[colors.clear, overArt.shade]} style={StyleSheet.absoluteFill} /><Text style={s.episodeCode}>S{ep.season} E{ep.episode}</Text>{progress?.duration > 0 && !watched && <View style={s.episodeProgress}><ProgressBar onArt value={progress.position / progress.duration} /></View>}</MediaArt>
@@ -182,7 +182,7 @@ export default function TitleScreen({ data, items, onBack, onPlay, onEnqueue, on
     <Sheet visible={menu === 'save'} onClose={() => setMenu(null)} title="Save offline">
       {smart && <SmartKeep rule={smart.rule} onChange={smart.onChange} />}
       <Row icon="download" label={seasonLabel(season)} detail={`${plural(inSeason.length, 'episode')} · saved two at a time`} last={rest.length <= 1} onPress={() => close(() => onSaveMany?.(inSeason))} />
-      {rest.length > 1 && <Row icon="download" label={`From S${seasonOf(target)} E${target.episode} to season end`} detail={plural(rest.length, 'episode')} last onPress={() => close(() => onSaveMany?.(rest))} />}
+      {rest.length > 1 && <Row icon="download" label={`From S${seasonOf(target)} E${target.episode} to ${target.seasonGroup ? `the end of ${target.seasonGroup}` : 'season end'}`} detail={plural(rest.length, 'episode')} last onPress={() => close(() => onSaveMany?.(rest))} />}
     </Sheet>
     {online && <SubtitleSheet base={art.base} picked={picked} onClose={() => setPicked(null)} onDone={online.notify} />}
     {online?.admin && online.tmdb && <MetadataSheet {...art} visible={menu === 'metadata'} items={items} name={name} onClose={() => setMenu(null)} onChanged={(metadata, message) => { online.onMetadata(metadata); online.notify(message); }} />}
