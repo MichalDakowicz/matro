@@ -1,7 +1,7 @@
 import { savedPlayback as savedDiagnostics } from '../core/client/playback-info.js';
 import { scanMessage } from '../core/client/scan-status.js';
 import { browseTitles } from '../core/client/library-browse.js';
-import { listChoices, titleShelves } from '../core/client/title-shelves.js';
+import { collectionShelves, listChoices, packCollections, titleShelves } from '../core/client/title-shelves.js';
 import icons from './icons.json' with { type: 'json' };
 import { createDownloadBrowser } from './downloads.js';
 import { bufferPlayback, releaseBuffer } from './playback-buffer.js';
@@ -56,7 +56,7 @@ $('#ssh-form').addEventListener('submit', async event => {
   finally { button.disabled = false; }
 });
 const browseOptions = new Map();
-let tab = 'home', query = '', view = 'library', selected = null, folderFilter = null, statusFilter = 'all';
+let tab = 'home', query = '', view = 'library', selected = null, folderFilter = null, collectionFilter = null, statusFilter = 'all';
 let current = null, info = null, video = null, offset = 0, audio = null, subtitle = null, subtitleText = null, subtitleUrl = null, delay = 0, audioDelay = 0;
 let queueOpen = false, sidePanel = null, generation = 0, lastSave = 0, idleTimer, toastTimer, subtitleGeneration = 0;
 let loading = false, playbackError = '', trackCues = [];
@@ -340,7 +340,7 @@ async function loadFrames() {
 function dock() {
   const items = [['movie', 'Movies', 'movies'], ['show', 'Shows', 'shows'], ...(library.items.some(i => i.kind === 'audio') ? [['audio', 'Music', 'music']] : []), ['search', 'Search', 'search'], ['folders', 'Folders', 'folder'], ['downloads', 'Downloads', 'download']];
   if (api.movieRequests || api.openMovieRequests) items.push(['movie-requests', api.movieRequests?.label || 'Movie requests', 'requests']);
-  return `<div class="dock-wrap"><button class="dock-back" data-action="close-detail" aria-label="Close details" title="Back (Esc)">${icon('back')}</button><nav class="dock" aria-label="Library">${items.filter(([id]) => !api.hiddenTabs?.includes(id)).map(([id, label, glyph]) => `<button class="dock-item" data-tab="${id}" ${['downloads', 'movie-requests'].includes(id) ? `aria-label="${esc(label)}"` : ''} ${tab === id && !folderFilter ? `aria-current="page" title="Back to the landing page"` : ''}>${icon(glyph)}<span class="dock-label">${esc(label)}</span>${['movie', 'show', 'audio'].includes(id) ? `<span class="sr-only"> ${groups(id).length}</span>` : ''}</button>`).join('')}</nav></div>`;
+  return `<div class="dock-wrap"><button class="dock-back" data-action="close-detail" aria-label="Close details" title="Back (Esc)">${icon('back')}</button><nav class="dock" aria-label="Library">${items.filter(([id]) => !api.hiddenTabs?.includes(id)).map(([id, label, glyph]) => `<button class="dock-item" data-tab="${id}" ${['downloads', 'movie-requests'].includes(id) ? `aria-label="${esc(label)}"` : ''} ${tab === id && !folderFilter && !collectionFilter ? `aria-current="page" title="Back to the landing page"` : ''}>${icon(glyph)}<span class="dock-label">${esc(label)}</span>${['movie', 'show', 'audio'].includes(id) ? `<span class="sr-only"> ${groups(id).length}</span>` : ''}</button>`).join('')}</nav></div>`;
 }
 let footerOpen = false, savingUpdateChecks = false;
 const SUBTITLE_MODE_LABELS = { off: 'Off', forced: 'Forced only', always: 'Always' };
@@ -370,27 +370,36 @@ function landingPage() {
   return `${folderFilter ? `<div class="page-head"><div><h1 class="page-title">${esc(base(folderFilter))}</h1><p class="page-sub">${esc(folderFilter)}</p></div><button class="text-button" data-action="all-folders">Show all folders</button></div>` : ''}
     ${continues.length ? `<section class="section"><div class="section-heading"><h2>Continue watching</h2><span>${continues.length} in progress</span></div><div class="cw-row">${continues.map(continueCard).join('')}</div></section>` : ''}
     ${featured.length ? reelMarkup(featured) : ''}
-    ${!folderFilter ? titleShelves(groupTitles(library.items), library.lists, metaKey, meta).map(shelf => sectionGrid(shelf.name, shelf.groups, shelf.groups.length + ' titles')).join('') : ''}
+    ${!folderFilter ? titleShelves(groupTitles(library.items), library.lists, metaKey).map(shelf => sectionGrid(shelf.name, shelf.groups, shelf.groups.length + ' titles')).join('') : ''}
     ${!folderFilter && metadataEnabled ? sectionGrid('Following', groups('show').filter(([item]) => library.followed?.includes(titleKey(item))), '') : ''}
     ${kinds.map(([kind, title, noun]) => { const items = groups(kind); return sectionGrid(title, items, count(items.length, noun), folderFilter ? '' : kind); }).join('')}`;
 }
+const collectionCard = shelf => `<button class="card collection-card" data-collection="${esc(shelf.id)}" aria-label="Open ${esc(shelf.name)}, ${shelf.groups.length} films">${cover(shelf.groups[0][0])}<span class="card-name">${esc(shelf.name)}</span><span class="card-meta">${shelf.groups.length} films</span></button>`;
 function browsePage(kind) {
-  const [, title, noun] = kinds.find(([k]) => k === kind), all = groups(kind);
+  const [, kindTitle, noun] = kinds.find(([k]) => k === kind), collection = kind === 'movie' && collectionFilter ? collectionShelves(groups(kind), meta).find(shelf => shelf.id === collectionFilter) : null;
+  if (!collection) collectionFilter = null;
+  const all = collection ? collection.groups : groups(kind), title = collection ? esc(collection.name) : kindTitle;
   const options = { sort: 'title', genre: '', short: false, ...browseOptions.get(kind) };
   const genres = [...new Set(all.flatMap(([item]) => meta(item)?.genres || []))].sort((a, b) => a.localeCompare(b));
   const items = browseTitles(all.filter(group => statusFilter === 'all' || groupStatus(group) === statusFilter), options, meta, displayName, library.progress);
+  const entries = kind === 'movie' && !collection ? packCollections(items, meta) : items;
   const sorts = [['title', 'Title'], ['added', 'Date added'], ['year', 'Year'], ['rating', 'Rating']];
   const option = (value, label, current) => `<option value="${esc(value)}"${value === current ? ' selected' : ''}>${esc(label)}</option>`;
-  const filters = `<div class="library-filters">
-    <label>Sort by <select data-browse-option="sort">${sorts.map(([value, label]) => option(value, label, options.sort)).join('')}</select></label>
-    ${genres.length ? `<label>Genre <select data-browse-option="genre">${option('', 'All genres', options.genre)}${genres.map(name => option(name, name, options.genre)).join('')}</select></label>` : ''}
-    ${kind === 'movie' ? `<label class="short-filter"><input type="checkbox" data-browse-option="short"${options.short ? ' checked' : ''}> Under 40 minutes</label>` : ''}
-  </div>`;
+  const select = (key, label, name, choices) => `<label class="select-pill"><span class="select-label">${label}</span><select data-browse-option="${key}" aria-label="${name}">${choices}</select>${icon('chevron')}</label>`;
   const chips = [['all', 'All'], ['new', kind === 'audio' ? 'Not played' : 'Unwatched'], ['progress', 'In progress'], ['done', kind === 'audio' ? 'Played' : 'Watched']];
-  return `<div class="page-head"><div><h1 class="page-title">${title}</h1><p class="page-sub">${count(all.length, noun)}${items.length !== all.length ? ` · ${items.length} shown` : ''}</p></div><div class="chip-row" role="group" aria-label="Filter by status">${chips.map(([id, label]) => `<button class="chip" data-status-filter="${id}" aria-pressed="${statusFilter === id}">${label}</button>`).join('')}</div></div>
-    ${filters}
+  const toolbar = `<div class="browse-bar">
+    <div class="segmented" role="group" aria-label="Filter by status">${chips.map(([id, label]) => `<button class="segment" data-status-filter="${id}" aria-pressed="${statusFilter === id}">${label}</button>`).join('')}</div>
+    ${kind === 'movie' ? `<label class="toggle-pill"><input type="checkbox" data-browse-option="short"${options.short ? ' checked' : ''}>${icon('check')}Under 40 minutes</label>` : ''}
+    <div class="browse-selects">
+      ${genres.length ? select('genre', 'Genre', 'Genre', option('', 'All', options.genre) + genres.map(name => option(name, name, options.genre)).join('')) : ''}
+      ${select('sort', 'Sort', 'Sort by', sorts.map(([value, label]) => option(value, label, options.sort)).join(''))}
+    </div>
+  </div>`;
+  const sub = collection ? `${count(all.length, 'films')} · TMDB collection` : count(all.length, noun);
+  return `<div class="page-head"><div><h1 class="page-title"${collection ? ' tabindex="-1"' : ''}>${title}</h1><p class="page-sub">${sub}${items.length !== all.length ? ` · ${items.length} shown` : ''}</p></div>${collection ? '<button class="text-button" data-action="all-movies">All movies</button>' : ''}</div>
+    ${toolbar}
     ${kind === 'show' ? '<section class="shows-scan" id="shows-scan" aria-labelledby="shows-scan-title"><div class="scan-heading"><h2 id="shows-scan-title">Intro &amp; outro scanning</h2><span class="scan-count"></span></div><progress aria-label="Episodes checked for intros and outros" hidden></progress><p class="scan-activity"></p></section>' : ''}
-    ${items.length ? `<div class="grid">${items.map(poster).join('')}</div>` : `<div class="empty-results"><h2>Nothing here yet.</h2><p>${all.length ? 'No titles match this filter.' : 'Add a folder or open files to fill this shelf.'}</p></div>`}`;
+    ${items.length ? `<div class="grid">${entries.map(entry => Array.isArray(entry) ? poster(entry) : collectionCard(entry)).join('')}</div>` : `<div class="empty-results"><h2>Nothing here yet.</h2><p>${all.length ? 'No titles match this filter.' : 'Add a folder or open files to fill this shelf.'}</p></div>`}`;
 }
 function searchPage() {
   const words = query.trim().toLowerCase();
@@ -444,13 +453,14 @@ function rerender() {
   if (view !== 'library' || tab === 'downloads' || tab === 'movie-requests') return;
   const active = document.activeElement;
   const caret = active?.id === 'search' ? active.selectionStart : null;
-  const title = active?.matches('.card[data-detail]') ? active.dataset.detail : null;
+  const title = active?.matches('.card[data-detail]') ? active.dataset.detail : null, pack = active?.matches('[data-collection]') ? active.dataset.collection : null;
   const focusVisible = active?.matches(':focus-visible');
   const scroll = $('.shell')?.scrollTop || 0, open = selected?.id;
   renderLibrary(); if ($('.shell')) $('.shell').scrollTop = scroll;
   if (caret !== null && $('#search')) { $('#search').focus(); $('#search').setSelectionRange(caret, caret); }
   if (open) detail(open, false);
   else if (title) root.querySelector('.card[data-detail="' + CSS.escape(title) + '"]')?.focus({ preventScroll: true, focusVisible });
+  else if (pack) root.querySelector('[data-collection="' + CSS.escape(pack) + '"]')?.focus({ preventScroll: true, focusVisible });
 }
 // Landing poster reel: an endless strip moved by sideways scroll, drag or arrow keys.
 const LINES = [
@@ -1841,7 +1851,7 @@ function goTab(next) {
   if (next === 'movie-requests' && api.openMovieRequests) return api.openMovieRequests();
   if (api.hiddenTabs?.includes(next)) return;
   // Clicking the selected dock item again deselects it, which is the landing page.
-  if (next === tab && next !== 'home' && !folderFilter && !selected) next = 'home';
+  if (next === tab && next !== 'home' && !folderFilter && !collectionFilter && !selected) next = 'home';
   // Back to the landing page slides vertically; moving between tabs slides in the dock's direction.
   const from = TAB_ORDER.indexOf(folderFilter ? 'home' : tab), to = TAB_ORDER.indexOf(next);
   if (from === to && !selected) return goTabNow(next);
@@ -1851,14 +1861,14 @@ function goTab(next) {
 }
 function goTabNow(next) {
   if (api.hiddenTabs?.includes(next)) return;
-  if (selected) { $('#detail-overlay')?.remove(); selected = null; } if (next !== tab) statusFilter = 'all'; tab = next; folderFilter = null; renderLibrary(); $('.shell')?.scrollTo(0, 0); }
+  if (selected) { $('#detail-overlay')?.remove(); selected = null; } if (next !== tab) statusFilter = 'all'; tab = next; folderFilter = null; collectionFilter = null; renderLibrary(); $('.shell')?.scrollTo(0, 0); }
 const actions = {
   ssh: openSSH,
   'close-ssh': () => $('#ssh-dialog').close(),
   folder: async () => { toast('Choose a folder. Large collections may take a moment to scan.'); library = await api.addFolder(); renderLibrary(); },
   files: async () => { const before = new Set(library.items.map(i => i.id)); library = await api.openFiles(); const added = library.items.find(i => !before.has(i.id)); if (added) await play(added.id); else if (view === 'library') renderLibrary(); },
   rescan: async () => { toast('Refreshing your folders…'); library = await api.rescan(); renderLibrary(); toast(library.warnings?.join('\n') || 'Library is up to date.'); },
-  'all-folders': () => { folderFilter = null; renderLibrary(); }, 'close-detail': closeDetail,
+  'all-folders': () => { folderFilter = null; renderLibrary(); }, 'all-movies': () => { const id = collectionFilter; collectionFilter = null; renderLibrary(); root.querySelector(`[data-collection="${CSS.escape(id)}"]`)?.focus(); }, 'close-detail': closeDetail,
   about: () => { footerOpen = !footerOpen; $('#library-footer')?.classList.toggle('open', footerOpen); $('.help-button')?.setAttribute('aria-expanded', String(footerOpen)); },
   'fix-match': () => openMatch(selected), 'open-tmdb': () => openTitlePage('tmdb'), 'open-imdb': () => openTitlePage('imdb'), 'pick-prelude': () => setPrelude(false), 'clear-prelude': () => setPrelude(true), 'close-match': () => { $('#match-dialog')?.close(); matchItem = null; },
   'spoiler-safe': async () => {
@@ -2010,6 +2020,7 @@ document.addEventListener('click', event => {
       reel.hover = null; updateReel(); return;
     }
     if (btn.dataset.statusFilter) { statusFilter = btn.dataset.statusFilter; renderLibrary(); return; }
+    if (btn.dataset.collection) { collectionFilter = btn.dataset.collection; renderLibrary(); $('.shell')?.scrollTo(0, 0); $('.page-title')?.focus(); return; }
     if (btn.dataset.folder !== undefined) { folderFilter = library.folders[Number(btn.dataset.folder)]; tab = 'home'; renderLibrary(); $('.shell')?.scrollTo(0, 0); return; }
     if (btn.dataset.removeFolder !== undefined) { library = await api.removeFolder(library.folders[Number(btn.dataset.removeFolder)]); renderLibrary(); return; }
     if (btn.dataset.removeQueue) { const previous = library.queue; library.queue = previous.filter(id => id !== btn.dataset.removeQueue); await saveQueue(previous); renderQueue(); return; }
@@ -2040,7 +2051,7 @@ document.addEventListener('keydown', event => {
   const typing = /INPUT|TEXTAREA|SELECT/.test(event.target.tagName) && (event.target.type !== 'range' || event.target.dataset.subPositionAxis);
   if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'o') { event.preventDefault(); void attempt(actions.files); return; }
   if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k' && view === 'library') { event.preventDefault(); if (tab !== 'search') goTab('search'); $('#search')?.focus(); return; }
-  if (event.key === 'Escape') { if ($('dialog[open]')) return; if (footerOpen && view === 'library') { actions.about(); return; } if (fullscreenActive) { void api.window('fullscreen'); return; } if (selected) closeDetail(); else if (sidePanel) { sidePanel = null; renderTracks(); } else if (view === 'player') void attempt(backToLibrary); return; }
+  if (event.key === 'Escape') { if ($('dialog[open]')) return; if (footerOpen && view === 'library') { actions.about(); return; } if (fullscreenActive) { void api.window('fullscreen'); return; } if (selected) closeDetail(); else if (collectionFilter && view === 'library') actions['all-movies'](); else if (sidePanel) { sidePanel = null; renderTracks(); } else if (view === 'player') void attempt(backToLibrary); return; }
   if (typing || $('dialog[open]') || view !== 'player') return;
   // Enter takes a visible skip (intro, recap, outro) unless a control has focus and Enter belongs to it.
   if (event.key === 'Enter' && !$('#skip-segment')?.hidden && !event.target.closest('button, a, input, select, textarea')) { event.preventDefault(); void attempt(actions['skip-segment']); return; }
