@@ -528,6 +528,17 @@ test('offline media preparation is authenticated and serves versioned, seekable 
   const second = await fetch(base + episode + '/file?audio=' + audio + '&version=' + ready.version, { headers });
   assert.equal(second.status, 206);
   assert.match(Buffer.from(await second.arrayBuffer()).toString('latin1'), /ftyp/);
+  // A prepared offline copy is a plain MP4 with its seek index ahead of the media, not fragments.
+  const whole = Buffer.from(await (await fetch(base + episode + '/file?audio=' + audio + '&version=' + ready.version, { headers: { cookie: jar.sam } })).arrayBuffer());
+  const boxes = [];
+  for (let at = 0; at + 8 <= whole.length;) {
+    const size = whole.readUInt32BE(at), type = whole.toString('latin1', at + 4, at + 8);
+    boxes.push(type);
+    at += size === 1 ? Number(whole.readBigUInt64BE(at + 8)) : size || whole.length;
+  }
+  assert.ok(boxes.indexOf('moov') >= 0 && boxes.indexOf('moov') < boxes.indexOf('mdat'), boxes.join(','));
+  assert.ok(!boxes.includes('moof'), boxes.join(','));
+  assert.equal(ready.size, whole.length);
   assert.equal((await call('sam', 'GET', episode + '?burn=' + info.embedded[0].index)).status, 400);
   assert.equal((await call('sam', 'GET', episode + '?quality=bogus')).status, 400);
   let small;
