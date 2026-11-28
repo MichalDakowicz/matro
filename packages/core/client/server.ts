@@ -5,7 +5,10 @@ import { fetchWithDeadline } from './offline-rules.js';
 export { fetchWithDeadline } from './offline-rules.js';
 
 export type MatroUser = { id: number; accountKey?: string; legacyScope?: true; username: string; role: string };
-export type Status = { setup: boolean; user: MatroUser | null };
+export type Status = { setup: boolean; user: MatroUser | null; api?: number };
+/** Servers up to 0.7.12 send no `api` level: no batch progress, queue changes, preference patches, stream or offline quality,
+ * audio delay, remote devices or request decisions. Clients keep the old request shapes and hide those features for them. */
+export const legacyServer = (value: { api?: number } | null | undefined) => !((value?.api ?? 0) >= 2);
 
 const PRIVATE_HOST = /^(localhost|127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|[^.]+$|.*\.(local|lan|home)$)/i;
 
@@ -141,17 +144,25 @@ export type ListChange =
   | { action: 'set'; listId: string; titleId: string; present: boolean };
 export type ScheduledEpisode = { season: number; episode: number; title: string; airDate: string; status: 'missing' | 'upcoming' };
 export type LibraryScanStatus = { scanning: boolean; lastScanAt: number | null; errors: { folder: string; error: string }[] };
-export type Library = { lists?: TitleList[]; followed?: string[]; scanStatus?: LibraryScanStatus; markers?: Record<string, Segment[]>; scanner?: ScannerStatus; user: MatroUser; items: Item[]; folders?: string[]; progress: Record<string, Progress>; queue: string[]; preferences: Preferences; metadata: Record<string, Metadata>; catalogRevision?: string; movieRequestsEnabled?: boolean; movieRequestPushEnabled?: boolean; metadataEnabled?: boolean; requestUpdates?: { id: number; title: string; outcome: 'ready' | 'declined' }[] };
+export type Library = { api?: number; lists?: TitleList[]; followed?: string[]; scanStatus?: LibraryScanStatus; markers?: Record<string, Segment[]>; scanner?: ScannerStatus; user: MatroUser; items: Item[]; folders?: string[]; progress: Record<string, Progress>; queue: string[]; preferences: Preferences; metadata: Record<string, Metadata>; catalogRevision?: string; movieRequestsEnabled?: boolean; movieRequestPushEnabled?: boolean; metadataEnabled?: boolean; requestUpdates?: { id: number; title: string; outcome: 'ready' | 'declined' }[] };
 export type Track = { index: number; language: string; title: string; bitmap?: boolean; text?: boolean; codec?: string; channels?: number; default?: boolean };
 export type Info = { duration: number; directPlay: boolean; hdrToneMap?: boolean; video?: { codec: string; height: number; width: number } | null; chapters?: { start: number; title: string }[]; audio: Track[]; embedded: Track[]; uploaded: { id: number; language: string; name: string; kind?: string }[]; files?: { id: number; language: string; title: string; codec: string; forced: boolean; sdh: boolean }[] };
 export const library = async (base: string, accountId?: number): Promise<Library> => { await ensureNativeSession(base); return request(base, '/api/library', { accountId }); };
 export const inspect = (base: string, id: string, signal?: AbortSignal, ms?: number): Promise<Info> => request(base, `/api/items/${encodeURIComponent(id)}/info`, { signal }, ms);
-export const writeWatchState = (base: string, accountId: number, body: { progress?: Record<string, Progress>; queueChange?: { add: string[]; remove: string[] }; preferences?: Preferences }): Promise<{ progress?: Record<string, Progress> }> =>
+export const writeWatchState = (base: string, accountId: number, body: { progress?: Record<string, Progress>; queueChange?: { add: string[]; remove: string[] }; queue?: string[]; preferences?: Preferences }): Promise<{ progress?: Record<string, Progress> }> =>
   request(base, '/api/state', { method: 'PUT', body, accountId });
 export const changeProgress = (base: string, accountId: number, id: string, body: { dismiss: true; dismissedAt?: number } | { completed: boolean; checkpoint?: Progress }): Promise<{ progress: Record<string, Progress> }> =>
   request(base, `/api/items/${encodeURIComponent(id)}/progress`, { method: 'PATCH', body, accountId });
-export const changeProgressMany = (base: string, accountId: number, ids: string[], completed: boolean): Promise<{ progress: Record<string, Progress> }> =>
-  request(base, '/api/progress', { method: 'PATCH', body: { ids, completed }, accountId });
+export async function changeProgressMany(base: string, accountId: number, ids: string[], completed: boolean, legacy = false): Promise<{ progress: Record<string, Progress> }> {
+  if (!legacy) return request(base, '/api/progress', { method: 'PATCH', body: { ids, completed }, accountId });
+  // An older server has no batch route: mark each title in turn, skipping ones it no longer has, as the batch route does.
+  const progress: Record<string, Progress> = {};
+  for (const id of ids) {
+    try { Object.assign(progress, (await changeProgress(base, accountId, id, { completed })).progress); }
+    catch (error) { if (!(error instanceof ServerError && error.status === 404)) throw error; }
+  }
+  return { progress };
+}
 type PlaybackOptions = {
   position: number;
   audio?: number | null;

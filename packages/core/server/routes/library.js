@@ -1,6 +1,7 @@
 const path = require('node:path');
-const { HttpError, readJson, sendFile } = require('../http');
+const { API_LEVEL, HttpError, readJson, sendFile } = require('../http');
 const { isContinueDismissed, markedProgress } = require('../../client/watch-progress.js');
+const { mergePreferences } = require('../../client/track-preferences.js');
 
 const DEFAULT_STATE = () => ({ progress: {}, queue: [], preferences: { autoplay: true, volume: 0.72 }, markers: {}, markerDismissals: {} });
 const isObject = value => value && typeof value === 'object' && !Array.isArray(value);
@@ -50,7 +51,7 @@ function register(app) {
     const items = q.items.all().map(r => ({ id: r.id, path: admin ? r.path : path.relative(r.folder, r.path), root: label(r.folder), title: r.title, group: r.group_title,
       groupId: r.group_id, titlePath: r.group_id, kind: r.kind, season: r.season, episode: r.episode, format: path.extname(r.path).slice(1).toUpperCase(), added: r.added, duration: r.duration, ...(r.edition_group ? { editionGroup: r.edition_group, editionLabel: r.edition_label, size: r.size } : {}) }));
     const { progressTimes, queueEdited, ...state } = stateOf(ctx.user.id); scanner.refresh();
-    return { user: ctx.user, folders: [...new Set(q.folders.all().map(f => label(f.path)))], items, ...state, markers: scanner.markers(state.markers, state.markerDismissals),
+    return { api: API_LEVEL, user: ctx.user, folders: [...new Set(q.folders.all().map(f => label(f.path)))], items, ...state, markers: scanner.markers(state.markers, state.markerDismissals),
       lists: app.titleLists.read(ctx.user.id), followed: tmdb.enabled ? app.followedShows(ctx.user.id) : [], scanStatus: library.scanStatus(admin), scanner: scanner.snapshot(), metadata: tmdb.snapshot(), metadataEnabled: tmdb.enabled, catalogRevision: library.state.revision, movieRequestsEnabled: true,
       movieRequestPushEnabled: app.movieRequests.push.enabled, requestUpdates: app.movieRequests.updates(ctx.user) };
   });
@@ -234,15 +235,4 @@ function register(app) {
   });
 }
 const validQueue = queue => Array.isArray(queue) && queue.length <= 1000 && queue.every(id => typeof id === 'string');
-function mergePreferences(previous, patch) {
-  const { tracks, subtitles, ...fields } = patch;
-  const preferences = { ...previous, ...fields };
-  if (tracks === null) delete preferences.tracks;
-  else if (isObject(tracks)) {
-    preferences.tracks = { ...previous.tracks, ...Object.fromEntries(Object.entries(tracks).filter(([, choice]) => isObject(choice))
-      .map(([key, choice]) => [key, { ...previous.tracks?.[key], ...choice }])) };
-  }
-  if (isObject(subtitles)) preferences.subtitles = { ...previous.subtitles, ...subtitles };
-  return preferences;
-}
 module.exports = { register };

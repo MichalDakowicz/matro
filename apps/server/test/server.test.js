@@ -108,6 +108,8 @@ test('a fresh server has no web setup; the head account comes from the command l
   const made = await call('admin', 'POST', '/api/login', { username: 'head', password: 'correct horse' });
   assert.equal(made.data.user.role, 'admin');
   assert.equal((await call('admin', 'GET', '/api/status')).data.user.username, 'head');
+  // Clients read the API level to tell this server from 0.7.12, which sends none.
+  assert.equal((await call(null, 'GET', '/api/status')).data.api, 2);
 });
 
 test('the session cookie is Secure only for HTTPS requests', async () => {
@@ -163,8 +165,9 @@ test('only the head account manages users, folders and uploads', async () => {
 });
 
 test('viewers see the catalog with no server paths', async () => {
-  const { groups, folders, user } = await catalog('sam');
+  const { groups, folders, user, api } = await catalog('sam');
   assert.equal(user.role, 'viewer');
+  assert.equal(api, 2);
   assert.deepEqual(groups.map(g => [g[0].group, g[0].kind, g.length]), [['Heat', 'movie', 1], ['Show', 'show', 2]]);
   assert.deepEqual(groups[1].map(i => [i.season, i.episode]), [[1, 1], [1, 2]]);
   assert.deepEqual(folders, ['media']);
