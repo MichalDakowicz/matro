@@ -69,3 +69,17 @@ export function initialTracks({ audio, subtitles }, choice, preferences) {
       : pickSubtitle(subtitles, audio.find(t => t.index === chosen), defaults);
   return { audio: chosen, subtitle };
 }
+// A preferences patch over the saved preferences: per-title track choices merge key by key, `tracks: null` clears them.
+// The server applies patches with this; a client talking to an older server, which replaces preferences whole, sends the merged result.
+export function mergePreferences(previous, patch) {
+  const isObject = value => value && typeof value === 'object' && !Array.isArray(value);
+  const { tracks, subtitles, ...fields } = patch;
+  const preferences = { ...previous, ...fields };
+  if (tracks === null) delete preferences.tracks;
+  else if (isObject(tracks)) {
+    preferences.tracks = { ...previous.tracks, ...Object.fromEntries(Object.entries(tracks).filter(([, choice]) => isObject(choice))
+      .map(([key, choice]) => [key, { ...previous.tracks?.[key], ...choice }])) };
+  }
+  if (isObject(subtitles)) preferences.subtitles = { ...previous.subtitles, ...subtitles };
+  return preferences;
+}

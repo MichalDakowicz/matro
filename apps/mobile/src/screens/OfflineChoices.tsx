@@ -11,8 +11,9 @@ import { qualityOptions } from '../../../../packages/core/client/quality.js';
 
 const name = (track: { language: string; title?: string }) => [languageName(track.language), track.title].filter(Boolean).join(' · ');
 
-export default function OfflineChoices({ base, items, preferences, close, save, onTracks }: {
-  base: string; items: Item[]; preferences: Preferences; close: () => void; save: (choices: Map<string, OfflineChoice>) => Promise<void>;
+// `legacy`: a server up to 0.7.12 ignores burned subtitles and size presets, so only the audio track is offered.
+export default function OfflineChoices({ base, items, preferences, legacy = false, close, save, onTracks }: {
+  base: string; items: Item[]; preferences: Preferences; legacy?: boolean; close: () => void; save: (choices: Map<string, OfflineChoice>) => Promise<void>;
   onTracks: (key: string, patch: TrackPreference) => void;
 }) {
   const insets = useSafeAreaInsets();
@@ -27,13 +28,15 @@ export default function OfflineChoices({ base, items, preferences, close, save, 
     setFirst(null); setError('');
     void inspect(base, firstId, run.signal).then(info => {
       if (run.signal.aborted) return;
-      const initial = offlineStart(info, startPreferences.current.tracks?.[key], startPreferences.current);
+      const preferred = offlineStart(info, startPreferences.current.tracks?.[key], startPreferences.current);
+      // Without burning, the start has no burned track either, so saving does not record "subtitles off" for the title.
+      const initial = legacy ? { ...preferred, burn: null } : preferred;
       setStart(initial); setChoice({ ...initial, quality: 'original' });
       setFirst(info);
     }).catch(reason => { if (!run.signal.aborted) setError(reason.message); });
     return () => run.abort();
-  }, [base, firstId, key]);
-  const bitmaps = first?.embedded.filter(track => track.bitmap) ?? [];
+  }, [base, firstId, key, legacy]);
+  const bitmaps = legacy ? [] : first?.embedded.filter(track => track.bitmap) ?? [];
   const text = first ? [...first.embedded.filter(track => track.text && !track.bitmap).map(name), ...first.uploaded.map(track => name({ ...track, title: track.name }))] : [];
   async function confirm() {
     if (!first || saving) return;
@@ -68,7 +71,7 @@ export default function OfflineChoices({ base, items, preferences, close, save, 
           <Pill label="None" accessibilityLabel="Do not burn subtitles into the video" selected={choice.burn === null} primary={choice.burn === null} disabled={saving} onPress={() => setChoice({ ...choice, burn: null })} />
           {bitmaps.map(track => <Pill key={track.index} label={name(track)} accessibilityLabel={`Burn subtitles: ${name(track)}`} selected={choice.burn === track.index} primary={choice.burn === track.index} disabled={saving} onPress={() => setChoice({ ...choice, burn: track.index })} />)}
         </View></>}
-        {first.video && <><Text style={t.muted}>Size preset</Text><View style={[t.row, { flexWrap: 'wrap' }]}>
+        {first.video && !legacy && <><Text style={t.muted}>Size preset</Text><View style={[t.row, { flexWrap: 'wrap' }]}>
           {qualityOptions(first.video).map(tier => <Pill key={tier.id} label={tier.label} accessibilityLabel={`Size preset: ${tier.label}`} selected={choice.quality === tier.id} primary={choice.quality === tier.id} disabled={saving} onPress={() => setChoice({ ...choice, quality: tier.id })} />)}
         </View></>}
         <Text style={t.muted}>{text.length ? `Selectable text subtitles · ${text.join(', ')}` : 'No text subtitles'}</Text>

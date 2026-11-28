@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, AppState, BackHandler, Platform, StyleSheet, Text, View } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { accountChanged, changeProgress, changeProgressMany, inspect, library, mediaHeaders, request, ServerError, syncDismissal, updateWatchOptions, type Item, type Library, type ListChange, type TitleList, type ScheduledEpisode, type TrackDefaults, type TrackPreference } from '../lib/server';
+import { accountChanged, changeProgress, changeProgressMany, inspect, legacyServer, library, mediaHeaders, request, ServerError, syncDismissal, updateWatchOptions, type Item, type Library, type ListChange, type TitleList, type ScheduledEpisode, type TrackDefaults, type TrackPreference } from '../lib/server';
 import { progressRecovery, recoveryScope, rememberProgress } from '../lib/storage';
 import { continueItems, groupLibrary, metadataFor, nameFor, savedServes, titleKey, trackKey } from '../../../../packages/core/client/library';
 import { markedProgress, normalizeProgress, queueChange, sameRun } from '../../../../packages/core/client/watch-progress.js';
@@ -208,14 +208,14 @@ export default function ViewerScreen({ base, onSignedOut, onChangeServer }: Prop
   const changeTrackDefaults = async (trackDefaults: TrackDefaults) => {
     if (!data || offline) return;
     setData(latest => latest?.user.id === data.user.id ? { ...latest, preferences: { ...latest.preferences, trackDefaults } } : latest);
-    try { await updateWatchOptions(base, data.user, { preferences: { trackDefaults } }); }
+    try { await updateWatchOptions(base, data, { preferences: { trackDefaults } }); }
     catch (error) { if (accountChanged(error)) onSignedOut(); else setError('Could not save this setting. Check the connection.'); }
   };
   // Tracks picked for a save become the title's choice, so streaming it later plays the same audio and subtitles.
   const rememberSavedTracks = (key: string, patch: TrackPreference) => {
     if (!data || offline) return;
     setData(latest => latest?.user.id === data.user.id ? { ...latest, preferences: { ...latest.preferences, tracks: { ...latest.preferences.tracks, [key]: { ...latest.preferences.tracks?.[key], ...patch } } } } : latest);
-    void updateWatchOptions(base, data.user, { preferences: { tracks: { [key]: patch } } }).catch(error => { if (accountChanged(error)) onSignedOut(); });
+    void updateWatchOptions(base, data, { preferences: { tracks: { [key]: patch } } }).catch(error => { if (accountChanged(error)) onSignedOut(); });
   };
   const updateProgress = async (item: Item, dismiss: boolean) => {
     if (!data) return;
@@ -258,7 +258,8 @@ export default function ViewerScreen({ base, onSignedOut, onChangeServer }: Prop
     if (!data) return;
     setData(latest => latest?.user.id === data.user.id ? { ...latest, queue } : latest);
     if (offline || !change.add.length && !change.remove.length) return;
-    void updateWatchOptions(base, data.user, { queueChange: change }).catch(e => { if (accountChanged(e)) onSignedOut(); else setError(e.message); });
+    // `queue` is for older servers, which ignore `queueChange`; newer ones apply the change and ignore the list.
+    void updateWatchOptions(base, data, { queueChange: change, queue }).catch(e => { if (accountChanged(e)) onSignedOut(); else setError(e.message); });
   };
   const enqueue = (items: Item[]) => {
     if (!data) return;
@@ -351,7 +352,7 @@ export default function ViewerScreen({ base, onSignedOut, onChangeServer }: Prop
     if (!current || !todo.length) return;
     try {
       const episodesOf = (item: Item) => allGroups.find(items => titleKey(items[0]) === titleKey(item)) || [item];
-      const resolved = offline ? markedProgress(todo, current.progress, done, { episodesOf }) : normalizeProgress((await changeProgressMany(base, current.user.id, todo.map(item => item.id), done)).progress);
+      const resolved = offline ? markedProgress(todo, current.progress, done, { episodesOf }) : normalizeProgress((await changeProgressMany(base, current.user.id, todo.map(item => item.id), done, legacyServer(current))).progress);
       setData(latest => {
         if (latest?.user.id !== current.user.id) return latest;
         const patch = Object.fromEntries(Object.entries(resolved).filter(([id, entry]) => entry.updated >= (latest.progress[id]?.updated || 0)));
@@ -385,7 +386,7 @@ export default function ViewerScreen({ base, onSignedOut, onChangeServer }: Prop
   }, [alerts.opened, alerts.supported, playing]);
   useEffect(() => () => setSceneOverride(null), []);
   setSceneOverride(playing && data ? 'dark' : null); // the player draws over video, dark in both themes
-  const openDevices = remote && !offline && data ? (item?: Item) => { setRemoteState(remote.state()); setRemoteSheet({ item }); } : undefined;
+  const openDevices = remote && !offline && data && !legacyServer(data) ? (item?: Item) => { setRemoteState(remote.state()); setRemoteSheet({ item }); } : undefined;
   const remoteSheetItem = remoteSheet?.item;
   const remoteDialog = remote && data && !offline ? <RemoteDevices visible={!!remoteSheet} onClose={() => setRemoteSheet(null)} remote={remote} state={remoteState}
     continueHere={continueHere} title={id => { const item = data.items.find(item => item.id === id); return item && nameFor(data, item); }}
@@ -437,7 +438,7 @@ export default function ViewerScreen({ base, onSignedOut, onChangeServer }: Prop
     if (!data) return;
     const preferences = { ...data.preferences, autoplay };
     setData({ ...data, preferences });
-    if (!offline) void updateWatchOptions(base, data.user, { preferences: { autoplay } }).catch(error => { if (accountChanged(error)) onSignedOut(); else notify('Couldn’t save the autoplay setting.'); });
+    if (!offline) void updateWatchOptions(base, data, { preferences: { autoplay } }).catch(error => { if (accountChanged(error)) onSignedOut(); else notify('Couldn’t save the autoplay setting.'); });
   };
   const top = (node: React.ReactNode) => <View style={{ flex: 1, paddingTop: layout.top + 76 }}>{node}</View>;
   const common = { ...art, layout, refreshing, onRefresh: () => void load(), onOpen: open };
@@ -446,7 +447,7 @@ export default function ViewerScreen({ base, onSignedOut, onChangeServer }: Prop
       onOpenTitle={items => { setSavedOnly(true); setSelected(titleKey(items[0])); }}
       onResume={id => { const item = data.items.find(item => item.id === id); if (item) resumeSave(item); }}
       onRemoved={() => { if (offline) void load(); }} /></View>
-    : tab === 'movie-requests' && !offline && data.movieRequestsEnabled ? top(<MovieRequestsScreen key={alerts.opened} base={base} admin={data.user.role === 'admin'} alerts={alerts} onSearch={request => { push('downloads'); setRequestSearch(request); }} />)
+    : tab === 'movie-requests' && !offline && data.movieRequestsEnabled ? top(<MovieRequestsScreen key={alerts.opened} base={base} admin={data.user.role === 'admin'} legacy={legacyServer(data)} alerts={alerts} onSearch={request => { push('downloads'); setRequestSearch(request); }} />)
     : tab === 'history' ? <HistoryScreen {...art} data={data} layout={layout} onOpen={item => open(allGroups.find(items => items.some(i => i.id === item.id)) || [item])} />
     : tab === 'account' && !offline ? <AccountScreen onPasswordChanged={async () => setHeaders(await mediaHeaders(base))} base={base} data={data} layout={layout} admin={admin} notify={notify} />
     : tab === 'downloads' && admin ? top(<DownloadsScreen {...art} initialRequest={requestSearch} />)
@@ -470,7 +471,7 @@ export default function ViewerScreen({ base, onSignedOut, onChangeServer }: Prop
     </View>
     {/* The title page is an overlay, so the list underneath stays mounted and keeps its scroll position. */}
     {detail && data && <View style={s.overlay}><TitleScreen key={selected} {...art} data={data} items={detail} onBack={() => setSelected(null)} onPlay={play} onDevices={offline || savedOnly ? undefined : openDevices} smart={offline || savedOnly || !smartReady ? undefined : { rule: smart.rules[titleKey(detail[0])], onChange: rule => keepRule(detail, rule) }} onFollow={!offline && !savedOnly && data.metadataEnabled && data.followed && metadataFor(data, detail[0]).tmdbId ? followShow : undefined} onSearchEpisode={admin ? searchEpisode : undefined} onEditLists={!offline && !savedOnly && data.lists ? editLists : undefined} onEnqueue={enqueue} onMark={(list, done) => void markMany(list, done)} online={offline || savedOnly ? undefined : { admin, tmdb: data.metadataEnabled === true, notify, onMetadata: metadata => setData(latest => latest && { ...latest, metadata }) }} onSave={offline || savedOnly ? undefined : item => openOfflineChoices([item])} onSaveMany={offline || savedOnly ? undefined : openOfflineChoices} onRemoveSaved={savedOnly ? removeSaved : undefined} savedIds={savedIds} savingIds={savingIds} /></View>}
-    {!offline && data && offlineChoices && <OfflineChoices base={base} items={offlineChoices} preferences={data.preferences} close={() => setOfflineChoices(null)} onTracks={rememberSavedTracks}
+    {!offline && data && offlineChoices && <OfflineChoices base={base} items={offlineChoices} preferences={data.preferences} legacy={legacyServer(data)} close={() => setOfflineChoices(null)} onTracks={rememberSavedTracks}
       save={async choices => {
         await saveOfflineBatch(base, data.user, offlineChoices, saveName, { choices });
         setOfflineChoices(null);
