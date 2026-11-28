@@ -4,6 +4,7 @@ import { StatusBar } from 'expo-status-bar';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { accountChanged, changeProgress, changeProgressMany, inspect, legacyServer, library, mediaHeaders, request, ServerError, syncDismissal, updateWatchOptions, type Item, type Library, type ListChange, type TitleList, type ScheduledEpisode, type TrackDefaults, type TrackPreference } from '../lib/server';
 import { progressRecovery, recoveryScope, rememberProgress } from '../lib/storage';
+import { savesNeedingAttention } from '../lib/offline-storage';
 import { continueItems, groupLibrary, metadataFor, nameFor, savedServes, titleKey, trackKey } from '../../../../packages/core/client/library';
 import { markedProgress, normalizeProgress, queueChange, sameRun } from '../../../../packages/core/client/watch-progress.js';
 import { applyDismissals } from '../../../../packages/core/client/recovery';
@@ -143,10 +144,11 @@ export default function ViewerScreen({ base, onSignedOut, onChangeServer }: Prop
   }) : [], [allGroups, data?.progress]);
   const continues = useMemo(() => data ? continueItems(data, allGroups) : [], [data, allGroups]);
   // Titles opened from the Saved tab show only the episodes that are on this device.
-  const [savedIds, setSavedIds] = useState<Set<string>>(new Set()), [savingIds, setSavingIds] = useState<Set<string>>(new Set()), [savedOnly, setSavedOnly] = useState(false);
+  const [savedIds, setSavedIds] = useState<Set<string>>(new Set()), [savingIds, setSavingIds] = useState<Set<string>>(new Set()), [savedOnly, setSavedOnly] = useState(false), [saving, setSaving] = useState(0);
   const offlineUser = data?.user;
   useEffect(() => {
     setSavedIds(new Set());
+    setSaving(0);
     setOfflineChoices(null);
     if (!offlineUser) return;
     let run = 0;
@@ -156,7 +158,9 @@ export default function ViewerScreen({ base, onSignedOut, onChangeServer }: Prop
         if (current !== run) return;
         setSavedIds(new Set(list.filter(isSaved).map(record => record.id)));
         // Downloads that are running, waiting or paused: their pills read "Saving…".
-        setSavingIds(new Set([...list.filter(record => !record.complete).map(record => record.id), ...activeDownloads(base, data.user).map(job => job.id)]));
+        const jobs = activeDownloads(base, data.user);
+        setSavingIds(new Set([...list.filter(record => !record.complete).map(record => record.id), ...jobs.map(job => job.id)]));
+        setSaving(savesNeedingAttention(list, jobs));
       }).catch(() => {});
     };
     refresh();
@@ -266,7 +270,7 @@ export default function ViewerScreen({ base, onSignedOut, onChangeServer }: Prop
     const add = items.map(i => i.id), queue = [...new Set([...data.queue, ...add])];
     updateQueue(queue, { add, remove: [] });
     const added = queue.length - data.queue.length;
-    notify(!added ? 'Already in your queue.' : added === 1 ? `Added “${items.length === 1 ? nameFor(data, items[0]) : 'one item'}” to the queue.` : `Added ${plural(added, 'item')} to the queue.`, { label: 'View queue', run: () => jump('queue') });
+    notify(!added ? 'Already in your queue.' : added === 1 ? `Added “${items.length === 1 ? nameFor(data, items[0]) : 'one item'}” to the queue.` : `Added ${plural(added, 'item')} to the queue.`, { label: 'View queue', run: () => push('queue') });
   };
   // Changes made inside the player: the queue (and what is saved as Up next) and account switches such as autoplay.
   const changeQueue = (queue: Item[]) => {
@@ -425,7 +429,8 @@ export default function ViewerScreen({ base, onSignedOut, onChangeServer }: Prop
   };
   const libraryTab = ['home', 'movie', 'show', 'folders'].includes(tab);
   const requestsLabel = !offline && data?.movieRequestsEnabled ? (data.user.role === 'admin' ? 'Movie requests' : 'Request a movie') : undefined;
-  const dockTab: DockTab = tab === 'search' ? 'search' : tab === 'queue' ? 'queue' : ['server', 'offline', 'downloads', 'movie-requests', 'history', 'account'].includes(tab) ? 'server' : 'home';
+  // The queue opens from the profile sheet and the "View queue" toast; it sits under Library.
+  const dockTab: DockTab = tab === 'search' ? 'search' : tab === 'offline' ? 'offline' : ['server', 'downloads', 'movie-requests', 'history', 'account'].includes(tab) ? 'server' : 'home';
   const chips = data && libraryTab && !folder ? <LibraryChips tab={tab} admin={admin} onPick={jump} /> : null;
   const open = (items: Item[]) => setSelected(titleKey(items[0]));
   // From the Queue screen the player gets the queue itself, not the show's episode list.
@@ -467,7 +472,7 @@ export default function ViewerScreen({ base, onSignedOut, onChangeServer }: Prop
       <Backdrop style={s.fill}>{screen}<TopFade />{!keyboard && <BottomFade />}</Backdrop>
       {offline && data && <OfflinePill onReconnect={() => void load()} />}
       <Corner username={data?.user.username} canBack={trail.length > 0} onBack={back} onHome={() => jump('home')} onProfile={() => setAccount(true)} />
-      <Dock active={dockTab} onChange={jump} queued={data?.queue.length || 0} hidden={keyboard} />
+      <Dock active={dockTab} onChange={jump} saving={saving} hidden={keyboard} />
     </View>
     {/* The title page is an overlay, so the list underneath stays mounted and keeps its scroll position. */}
     {detail && data && <View style={s.overlay}><TitleScreen key={selected} {...art} data={data} items={detail} onBack={() => setSelected(null)} onPlay={play} onDevices={offline || savedOnly ? undefined : openDevices} smart={offline || savedOnly || !smartReady ? undefined : { rule: smart.rules[titleKey(detail[0])], onChange: rule => keepRule(detail, rule) }} onFollow={!offline && !savedOnly && data.metadataEnabled && data.followed && metadataFor(data, detail[0]).tmdbId ? followShow : undefined} onSearchEpisode={admin ? searchEpisode : undefined} onEditLists={!offline && !savedOnly && data.lists ? editLists : undefined} onEnqueue={enqueue} onMark={(list, done) => void markMany(list, done)} online={offline || savedOnly ? undefined : { admin, tmdb: data.metadataEnabled === true, notify, onMetadata: metadata => setData(latest => latest && { ...latest, metadata }) }} onSave={offline || savedOnly ? undefined : item => openOfflineChoices([item])} onSaveMany={offline || savedOnly ? undefined : openOfflineChoices} onRemoveSaved={savedOnly ? removeSaved : undefined} savedIds={savedIds} savingIds={savingIds} /></View>}
