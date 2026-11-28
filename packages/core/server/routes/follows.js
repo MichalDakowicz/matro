@@ -3,7 +3,7 @@ const { episodeGaps } = require('../../episode-schedule.cjs');
 
 function register(app) {
   const { db, tmdb, router } = app;
-  const find = db.prepare("SELECT season, episode, path FROM active_items WHERE kind = 'show' AND group_id = ?");
+  const find = db.prepare("SELECT season, episode, path, season_group AS seasonGroup FROM active_items WHERE kind = 'show' AND group_id = ?");
   const followed = db.prepare('SELECT group_id FROM followed_shows WHERE user_id = ? ORDER BY created DESC');
   const check = db.prepare('SELECT 1 FROM followed_shows WHERE user_id = ? AND group_id = ?');
   const add = db.prepare('INSERT OR IGNORE INTO followed_shows (user_id, group_id, created) VALUES (?, ?, ?)');

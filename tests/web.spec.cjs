@@ -753,6 +753,45 @@ test('web marks a season watched with one server request and keeps it after a re
   }
 });
 
+test('web shows a show folder such as Director\'s Cut as its own season tab with its own marks and queue', async () => {
+  const f = await fixtures(), root = await fs.mkdtemp(path.join(f.dir, 'web-folder-group-'));
+  const show = path.join(root, 'media', 'Groupweb');
+  await fs.mkdir(path.join(show, 'Season 1'), { recursive: true }); await fs.mkdir(path.join(show, "Director's Cut"));
+  for (const name of ['Groupweb.S01E01.One.mkv', 'Groupweb.S01E02.Two.mkv']) await fs.copyFile(f.mkv, path.join(show, 'Season 1', name));
+  await fs.copyFile(f.mkv, path.join(show, "Director's Cut", 'Groupweb.S01E01.One.mkv'));
+  const { app, server, db, library } = createApp({ dataDir: path.join(root, 'data'), tmdb: { env: {} } });
+  let browser;
+  try {
+    await app.createUser('head', 'folder-group-test', 'admin');
+    await library.addFolder(path.join(root, 'media'));
+    const cut = db.prepare('SELECT id FROM active_items WHERE season_group IS NOT NULL').get();
+    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+    const env = { ...process.env, MATRO_USER_DATA: path.join(root, 'profile'), MATRO_WEB_URL: `http://127.0.0.1:${server.address().port}`, MATRO_METADATA: 'off' }; delete env.ELECTRON_RUN_AS_NODE;
+    browser = await electron.launch({ args: [path.resolve(__dirname, 'web-host.cjs')], env });
+    const page = await browser.firstWindow();
+    await page.getByRole('textbox', { name: 'Username', exact: true }).fill('head');
+    await page.getByLabel('Password', { exact: true }).fill('folder-group-test');
+    await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+    await page.getByRole('button', { name: 'Open Groupweb', exact: true }).click();
+    const tabs = page.getByRole('tablist', { name: 'Seasons' }).getByRole('tab');
+    await expect(tabs).toHaveText(['Season 10/2', "Director's Cut0/1"]);
+    await tabs.nth(1).focus();
+    await page.keyboard.press('Enter');
+    await expect(tabs.nth(1)).toHaveAttribute('aria-selected', 'true');
+    const panel = page.locator(`[data-season-panel="Director's Cut"]`);
+    await expect(panel.locator('.season-heading')).toHaveText("Director's Cut · 1 episode · 0 watched");
+    await panel.getByRole('button', { name: 'Mark season watched', exact: true }).click();
+    await expect(page.getByText('Marked as watched.')).toBeVisible();
+    await expect(page.locator('[data-mark-season="1"]')).toHaveText('Mark season watched');
+    await panel.locator(`[data-play="${cut.id}"]`).click();
+    await expect.poll(async () => page.evaluate(async () => (await (await fetch('/api/library')).json()).queue)).toEqual([cut.id]);
+  } finally {
+    await browser?.close(); app.downloads.close(); app.closePlayback();
+    server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); db.close();
+    await fs.rm(root, { recursive: true, force: true });
+  }
+});
+
 test('the profile page opens the watch history of the signed-in account', async () => {
   const f = await fixtures(), root = await fs.mkdtemp(path.join(f.dir, 'web-history-'));
   const media = path.join(root, 'media'); await fs.mkdir(media);

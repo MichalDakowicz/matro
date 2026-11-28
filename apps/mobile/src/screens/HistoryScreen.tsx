@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import type { Item, Library } from '../lib/server';
-import { episodeName, formatTime, metadataFor, nameFor } from '../../../../packages/core/client/library';
+import { episodeMeta, episodeName, formatTime, metadataFor, nameFor } from '../../../../packages/core/client/library';
 import { dayLabel, watchHistory } from '../../../../packages/core/client/watch-progress.js';
 import { cleanEpisodeName, plural } from '../lib/text';
 import { colors, fonts, radius, themed } from '../theme';
@@ -15,7 +15,7 @@ const PERIODS = [[7, 'Last 7 days'], [30, 'Last 30 days'], [0, 'All time']] as c
 export default function HistoryScreen({ data, layout, onOpen, ...art }: Props) {
   const [days, setDays] = useState<number>(7);
   const rows = useMemo(() => watchHistory(data.items, data.progress, { since: days ? Date.now() - days * 864e5 : 0 }), [data.items, data.progress, days]);
-  const artFor = (item: Item) => { const m = metadataFor(data, item); return m.episodes?.[String(item.season)]?.[String(item.episode)]?.still || m.backdrop || m.poster; };
+  const artFor = (item: Item) => { const m = metadataFor(data, item); return episodeMeta(data, item)?.still || m.backdrop || m.poster; };
   let last = '';
   return <ScrollView contentContainerStyle={{ paddingTop: layout.top + 76, paddingBottom: layout.bottom + 120, paddingHorizontal: 18 }} showsVerticalScrollIndicator={false}>
     <Text accessibilityRole="header" style={t.heading}>Watch history</Text>

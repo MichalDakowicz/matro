@@ -7,7 +7,7 @@ import { createDownloadBrowser } from './downloads.js';
 import { bufferPlayback, releaseBuffer, supportsFullBuffer } from './playback-buffer.js';
 import { createRecovery } from './recovery.js';
 import { randomReelStart } from '../core/client/reel-start.js';
-import { compareEditions, compareEpisodes, continueWatching, dayLabel, dismissedProgress, groupTitles, isCompleted, isContinueDismissed, markedProgress, normalizeProgress, queueChange, reachedCompletion, reachedOutro, reachedPlaybackEnd, resumeTarget, seasonLabel, watchHistory } from '../core/client/watch-progress.js';
+import { compareEditions, compareEpisodes, continueWatching, dayLabel, dismissedProgress, groupTitles, isCompleted, isContinueDismissed, markedProgress, normalizeProgress, queueChange, reachedCompletion, reachedOutro, reachedPlaybackEnd, resumeTarget, sameRun, seasonKey, seasonKeys, seasonLabel, watchHistory } from '../core/client/watch-progress.js';
 import { initialTracks, LANGUAGES, savedServes, SUBTITLE_MODES, trackDefaults } from '../core/client/track-preferences.js';
 import { createAutoSkip } from '../core/client/auto-skip.js';
 const api = window.matro;
@@ -179,7 +179,9 @@ const plainEpisodeName = item => {
   const rest = item.title.replace(item.group ?? '', '').replace(/\bS\d{1,2}\s?E\d{1,3}\b/i, '').replace(/[._]+/g, ' ').replace(/^[\s\-–·:]+|[\s\-–·:]+$/g, '');
   return rest || item.title;
 };
-const episodeName = item => meta(item)?.episodes?.[item.season]?.[item.episode]?.name || plainEpisodeName(item);
+// Folder groups ("Director's Cut", files numbered by name) do not match the show's listed episodes.
+const listedEpisode = item => item.seasonGroup ? null : meta(item)?.episodes?.[item.season]?.[item.episode] || null;
+const episodeName = item => listedEpisode(item)?.name || plainEpisodeName(item);
 const hash = text => { let h = 7; for (const c of String(text)) h = (h * 31 + c.codePointAt(0)) >>> 0; return h; };
 const artFor = item => `art v${hash(metaKey(item)) % 4}" data-hue="${hash(metaKey(item)) % 360}`;
 const searchText = items => `${items[0].group} ${meta(items[0])?.title || ''} ${(meta(items[0])?.people || []).join(' ')} ${items.map(i => i.title).join(' ')}`.toLowerCase();
@@ -221,10 +223,10 @@ async function markMany(list, done) {
 // The buttons beside a season, the whole show, or an episode: what they mark follows what the page shows.
 function markTargets(button) {
   const items = selected ? orderedEpisodes(selected) : [];
-  if (button.dataset.markSeason) return items.filter(i => i.season === Number(button.dataset.markSeason));
+  if (button.dataset.markSeason) return items.filter(i => String(seasonKey(i)) === button.dataset.markSeason);
   if (button.dataset.markShow !== undefined) return items;
   const at = items.findIndex(i => i.id === button.dataset.markBefore);
-  return items.slice(0, Math.max(0, at));
+  return items.slice(0, Math.max(0, at)).filter(i => sameRun(i, items[at]));
 }
 function applyProgress(patch, local = false) {
   Object.assign(library.progress, patch);
@@ -301,7 +303,7 @@ function groups(kind) {
 const groupStatus = items => (items[0].editionGroup ? items.some(i => completed(i.id)) : items.every(i => completed(i.id))) ? 'done' : items.some(i => completed(i.id) || library.progress[i.id]?.position > 0) ? 'progress' : 'new';
 // A prelude is stored as episode 0 of the first season but is always labelled as the prelude.
 const code = item => item.prelude ? 'Prelude' : `S${item.season} E${item.episode}`;
-const itemMeta = item => item.kind === 'show' ? (item.prelude ? `${seasonLabel(item.season)} · Prelude` : `${seasonLabel(item.season)} · Episode ${item.episode}`) : item.kind === 'audio' ? `${item.format} · Audio` : `${item.format} · Movie`;
+const itemMeta = item => item.kind === 'show' ? (item.prelude ? `${seasonLabel(item.season)} · Prelude` : `${seasonLabel(seasonKey(item))} · Episode ${item.episode}`) : item.kind === 'audio' ? `${item.format} · Audio` : `${item.format} · Movie`;
 // Counts read "1 show", not "1 shows". Every list noun here ends in "s".
 const count = (n, noun) => `${n} ${n === 1 ? noun.slice(0, -1) : noun}`;
 // A movie's card says its year (the format is on the title page); a card for a movie with no year falls back to the format.
@@ -760,9 +762,10 @@ function offlineActions(items, target) {
 }
 // One button for the current season and one for "from the current episode to the season's end" (current = what Play starts).
 function offlineSeasonButtons(items, target) {
-  const season = items.filter(i => i.season === target.season), rest = season.filter(i => i.episode >= target.episode);
-  const button = (label, list) => `<button class="pill" data-offline-many="${list.map(i => i.id).join(',')}">${icon('download')}${label}</button>`;
-  return button(`Save ${target.season === 0 ? 'specials' : `season ${target.season}`} offline`, season) + (rest.length > 1 ? button(`Save from ${code(target)} to season end`, rest) : '');
+  const season = items.filter(i => seasonKey(i) === seasonKey(target)), rest = season.filter(i => compareEpisodes(i, target) >= 0);
+  const button = (label, list) => `<button class="pill" data-offline-many="${list.map(i => i.id).join(',')}">${icon('download')}${esc(label)}</button>`;
+  const name = target.seasonGroup || (target.season === 0 ? 'specials' : `season ${target.season}`);
+  return button(`Save ${name} offline`, season) + (rest.length > 1 ? button(`Save from ${code(target)} to ${target.seasonGroup ? `the end of ${target.seasonGroup}` : 'season end'}`, rest) : '');
 }
 // Cast and production come from TMDB; a missing portrait gets the generated cover, like missing posters do.
 const castPanel = m => m?.cast?.length ? `<section class="panel flat cast-panel" aria-labelledby="cast-h"><div class="panel-head"><h3 id="cast-h">Cast</h3></div><div class="cast-grid">${m.cast.map(c => `<div class="cast-member"><span class="cast-photo art" data-hue="${hash(c.name) % 360}">${c.photo ? `<img src="${esc(c.photo)}" alt="" loading="lazy" draggable="false">` : icon('person')}</span><strong>${esc(c.name)}</strong>${c.role ? `<small>${esc(c.role)}</small>` : ''}</div>`).join('')}</div></section>` : '';
@@ -865,18 +868,18 @@ async function renderEpisodeSchedule(node, key) {
 }
 // Episodes: one season at a time behind season tabs, each episode a card with its TMDB still, summary and progress.
 let detailSeason = null;
-const episodeInfo = item => hideEpisodeSpoilers(item) ? null : meta(item)?.episodes?.[item.season]?.[item.episode] || null;
+const episodeInfo = item => hideEpisodeSpoilers(item) ? null : listedEpisode(item);
 function episodeCard(i, resume, firstUnwatched) {
   const e = episodeInfo(i), p = library.progress[i.id], done = completed(i.id), now = resume?.id === i.id, pct = p?.duration ? Math.min(100, p.position / p.duration * 100) : 0;
   const facts = [e?.runtime ? `${e.runtime}m` : null, i.format, now && p?.position ? `${fmt(p.position)} watched` : done ? 'Watched' : p?.position > 0 ? 'In progress' : null].filter(Boolean);
   return `<div class="episode-entry ${now ? 'current' : ''}"><button class="episode-row" data-play="${i.id}"><span class="episode-still ${artFor(i)}">${e?.still ? `<img src="${esc(e.still)}" alt="" loading="lazy" draggable="false">` : ''}<span class="episode-code">${code(i)}</span>${done ? `<span class="status-badge" aria-label="Watched">${icon('check')}</span>` : ''}${pct && !done ? `<span class="progress-track"><span class="progress-fill" data-progress="${pct}"></span></span>` : ''}<span class="episode-play">${icon('play')}</span></span><span class="episode-text min"><strong>${i.prelude ? '' : `${i.episode}. `}${esc(episodeName(i))}</strong><small>${facts.map(esc).join(' · ')}</small>${e?.overview ? `<span class="episode-overview">${esc(e.overview)}</span>` : ''}</span></button>${menu(menuToggle('icon-button', `More for ${episodeName(i)}`, icon('more')), `${api.offlineSave ? `<button class="text-button" data-offline-save="${i.id}" aria-label="Save ${esc(episodeName(i))} offline">Save offline</button>` : ''}<button class="text-button" data-complete="${i.id}" aria-label="${done ? 'Mark incomplete' : 'Mark complete'} ${esc(i.title)}">${done ? 'Completed' : 'Mark complete'}</button>`, 'episode-menu')}${firstUnwatched && compareEpisodes(firstUnwatched, i) < 0 ? `<button class="mark-before" data-mark-before="${i.id}" aria-label="Mark episodes before ${esc(code(i))} watched">Mark earlier watched</button>` : ''}</div>`;
 }
 function episodesPanel(selected, items, resume, target) {
-  const seasons = [...new Set(items.map(i => i.season))], key = titleKey(selected);
-  const open = detailSeason?.key === key && seasons.includes(detailSeason.season) ? detailSeason.season : (resume || target).season;
-  const firstUnwatched = items.find(i => !completed(i.id));
-  const stats = s => { const eps = items.filter(i => i.season === s); return { eps, watched: eps.filter(i => completed(i.id)).length }; };
-  return `<section class="panel wide episodes" aria-labelledby="episodes-h"><div class="panel-head"><h3 id="episodes-h">Episodes</h3>${seasons.length > 1 ? `<div class="chip-row season-tabs" role="tablist" aria-label="Seasons">${seasons.map(s => { const { eps, watched } = stats(s); return `<button class="chip" role="tab" data-season-tab="${s}" aria-selected="${s === open}" aria-pressed="${s === open}">${seasonLabel(s)}<span class="season-count">${watched}/${eps.length}</span></button>`; }).join('')}</div>` : ''}<span class="panel-actions">${preludeActions(items)}<button class="text-button" data-mark-show>${items.every(i => completed(i.id)) ? 'Mark show unwatched' : 'Mark show watched'}</button><button class="text-button" data-enqueue-show="${selected.id}">Queue all</button></span></div>${seasons.map(s => { const { eps, watched } = stats(s); return `<section class="season" data-season-panel="${s}" ${s === open ? '' : 'hidden'}><div class="season-bar"><h3 class="season-heading">${seasonLabel(s)} · ${eps.length} ${eps.length === 1 ? 'episode' : 'episodes'} · ${watched} watched</h3><button class="text-button" data-mark-season="${s}">${watched === eps.length ? 'Mark season unwatched' : 'Mark season watched'}</button></div><div class="episode-grid">${eps.map(i => episodeCard(i, resume, firstUnwatched)).join('')}</div></section>`; }).join('')}</section>`;
+  const seasons = seasonKeys(items), key = titleKey(selected);
+  const open = seasons.find(s => detailSeason?.key === key && String(s) === detailSeason.season) ?? seasonKey(resume || target);
+  const firstUnwatched = s => items.find(i => !completed(i.id) && sameRun(i, { seasonGroup: typeof s === 'string' ? s : '' }));
+  const stats = s => { const eps = items.filter(i => seasonKey(i) === s); return { eps, watched: eps.filter(i => completed(i.id)).length }; };
+  return `<section class="panel wide episodes" aria-labelledby="episodes-h"><div class="panel-head"><h3 id="episodes-h">Episodes</h3>${seasons.length > 1 ? `<div class="chip-row season-tabs" role="tablist" aria-label="Seasons">${seasons.map(s => { const { eps, watched } = stats(s); return `<button class="chip" role="tab" data-season-tab="${esc(s)}" aria-selected="${s === open}" aria-pressed="${s === open}">${esc(seasonLabel(s))}<span class="season-count">${watched}/${eps.length}</span></button>`; }).join('')}</div>` : ''}<span class="panel-actions">${preludeActions(items)}<button class="text-button" data-mark-show>${items.every(i => completed(i.id)) ? 'Mark show unwatched' : 'Mark show watched'}</button><button class="text-button" data-enqueue-show="${selected.id}">Queue all</button></span></div>${seasons.map(s => { const { eps, watched } = stats(s); return `<section class="season" data-season-panel="${esc(s)}" ${s === open ? '' : 'hidden'}><div class="season-bar"><h3 class="season-heading">${esc(seasonLabel(s))} · ${eps.length} ${eps.length === 1 ? 'episode' : 'episodes'} · ${watched} watched</h3><button class="text-button" data-mark-season="${esc(s)}">${watched === eps.length ? 'Mark season unwatched' : 'Mark season watched'}</button></div><div class="episode-grid">${eps.map(i => episodeCard(i, resume, firstUnwatched(s))).join('')}</div></section>`; }).join('')}</section>`;
 }
 // Any file can be the prelude, whatever it is called: the picker opens in the show's folder.
 const preludeActions = items => items.some(i => i.prelude) ? `<button class="text-button" data-action="pick-prelude">Change prelude…</button><button class="text-button" data-action="clear-prelude">Remove prelude</button>` : '<button class="text-button" data-action="pick-prelude">Add prelude…</button>';
@@ -890,8 +893,8 @@ async function setPrelude(clear) {
 function showSeason(season) {
   if (!selected) return;
   detailSeason = { key: titleKey(selected), season };
-  document.querySelectorAll('[data-season-panel]').forEach(panel => { panel.hidden = Number(panel.dataset.seasonPanel) !== season; });
-  document.querySelectorAll('[data-season-tab]').forEach(tab => { const on = Number(tab.dataset.seasonTab) === season; tab.setAttribute('aria-selected', String(on)); tab.setAttribute('aria-pressed', String(on)); });
+  document.querySelectorAll('[data-season-panel]').forEach(panel => { panel.hidden = panel.dataset.seasonPanel !== season; });
+  document.querySelectorAll('[data-season-tab]').forEach(tab => { const on = tab.dataset.seasonTab === season; tab.setAttribute('aria-selected', String(on)); tab.setAttribute('aria-pressed', String(on)); });
 }
 // Watch history: what was played and when, newest first, from the same per-person progress that powers Continue watching.
 let historyDays = 7;
@@ -1000,7 +1003,7 @@ function closeDetail() {
 }
 function enqueue(id, all = false) {
   const item = library.items.find(i => i.id === id); if (!item) return;
-  const ids = all ? library.items.filter(i => sameTitle(i, item) && i.kind === 'show').sort((a, b) => a.season - b.season || a.episode - b.episode).map(i => i.id) : [id];
+  const ids = all ? library.items.filter(i => sameTitle(i, item) && i.kind === 'show').sort(compareEpisodes).map(i => i.id) : [id];
   const previous = library.queue;
   library.queue = [...new Set([...previous, ...ids])];
   void attempt(() => api.changeQueue ? api.changeQueue({ add: ids, remove: [] }) : save());
@@ -1051,9 +1054,9 @@ async function play(id, keepQueue = false, compareEdition = false, remotePositio
     dismissedShow = isContinueDismissed(orderedEpisodes(item), library.progress);
   }
   if (item.kind === 'show' && (!keepQueue || library.queue.some(queued => { const entry = library.items.find(i => i.id === queued); return !entry || entry.kind !== 'show' || !sameTitle(entry, item); }))) {
-    library.queue = orderedEpisodes(item).map(i => i.id);
+    library.queue = orderedEpisodes(item).filter(i => sameRun(i, item)).map(i => i.id);
   } else if (!library.queue.includes(id)) {
-    const siblings = item.kind === 'show' ? library.items.filter(i => sameTitle(i, item) && i.kind === 'show').sort((a, b) => a.season - b.season || a.episode - b.episode).map(i => i.id) : [id];
+    const siblings = item.kind === 'show' ? orderedEpisodes(item).filter(i => sameRun(i, item)).map(i => i.id) : [id];
     library.queue = [...new Set([...library.queue, ...siblings])];
   }
   if (api.changeQueue) void attempt(() => saveQueue(previousQueue));
@@ -1388,7 +1391,7 @@ function startMediaSession() {
     session.metadata = new MediaMetadata({
       title: show ? episodeName(current) : displayName(current),
       artist: show ? displayName(current) : 'Matro',
-      album: show ? `Season ${current.season}` : '',
+      album: show ? seasonLabel(seasonKey(current)) : '',
       artwork: artwork ? [{ src: new URL(artwork, document.baseURI).href }] : []
     });
   }
@@ -1427,7 +1430,7 @@ function renderQueue() {
   const row = (item, index) => {
     const id = item.id, previous = items[index - 1], now = id === current.id, done = completed(id), p = library.progress[id], pct = p?.duration && !done ? Math.min(100, p.position / p.duration * 100) : 0;
     const still = episodeInfo(item)?.still || (item.kind !== 'show' ? meta(item)?.backdrop : null), runtime = episodeInfo(item)?.runtime;
-    const heading = item.kind === 'show' && (!previous || !sameTitle(previous, item) || previous.season !== item.season) ? `<h3 class="season-heading">${esc(displayName(item))} · ${seasonLabel(item.season)}</h3>` : '';
+    const heading = item.kind === 'show' && (!previous || !sameTitle(previous, item) || seasonKey(previous) !== seasonKey(item)) ? `<h3 class="season-heading">${esc(displayName(item))} · ${esc(seasonLabel(seasonKey(item)))}</h3>` : '';
     return `${heading}<div class="queue-row ${now ? 'current' : ''} ${done ? 'done' : ''}"><button class="qplay" data-play="${id}" aria-label="Play ${esc(item.title)}"><span class="queue-thumb ${artFor(item)}">${still ? `<img src="${esc(still)}" alt="" draggable="false">` : ''}<span class="queue-code ${item.kind === 'show' ? '' : 'queue-format'}">${item.kind === 'show' ? (item.prelude ? 'Pre' : `E${item.episode}`) : esc(item.format)}</span>${pct ? `<span class="progress-track"><span class="progress-fill" data-progress="${pct}"></span></span>` : ''}</span><span class="queue-info"><small class="kicker">${now ? '<span class="eq" aria-hidden="true"><i></i><i></i><i></i></span>Now playing' : done ? 'Watched' : item.kind === 'show' ? (item.prelude ? 'Prelude' : `S${item.season} · E${item.episode}`) : 'Movie'}</small><strong>${esc(item.kind === 'show' ? episodeName(item) : displayName(item))}</strong><small>${esc([runtime ? `${runtime}m` : null, item.format].filter(Boolean).join(' · '))}</small></span></button><span class="queue-actions"><button class="icon-button" data-complete="${id}" aria-label="${done ? 'Mark incomplete' : 'Mark complete'} ${esc(item.title)}" title="${done ? 'Mark incomplete' : 'Mark complete'}">${icon('check')}</button><button class="icon-button" data-remove-queue="${id}" aria-label="Remove ${esc(item.title)} from queue" title="Remove from queue">${icon('close')}</button></span></div>`;
   };
   panel.innerHTML = `<div class="queue-header"><div><h2>Up next</h2><p>${left} to go · ${items.length} in queue</p></div><button class="text-button" data-action="clear-watched">Clear watched</button></div><div class="queue-items">${items.map(row).join('') || '<p class="queue-empty">Nothing queued. Add titles from a title page.</p>'}</div><div class="autoplay"><div><strong>Autoplay next</strong><small>Plays the next ${current?.kind === 'show' ? 'episode' : 'item'} when one ends</small></div><button class="switch ${library.preferences.autoplay ? 'on' : ''}" data-action="autoplay" aria-label="Autoplay next" aria-pressed="${library.preferences.autoplay}"></button></div>`;
@@ -1906,7 +1909,7 @@ const actions = {
   },
   'markers-season': async () => {
     const item = current, duration = info.duration, manual = (library.markers[item.id] || []).filter(s => s.source === 'manual');
-    const episodes = orderedEpisodes(item).filter(i => i.id !== item.id && i.season === item.season);
+    const episodes = orderedEpisodes(item).filter(i => i.id !== item.id && seasonKey(i) === seasonKey(item));
     const copies = [];
     for (const episode of episodes) {
       const details = await api.prepare(episode.id);
@@ -1970,7 +1973,7 @@ document.addEventListener('click', event => {
     if (btn.dataset.markerRemove !== undefined) { const id = current.id, marker = library.markers[id][Number(btn.dataset.markerRemove)]; library.markers[id] = await api.removeMarker({ id, marker }); renderSegments(); renderTracks(); return; }
     if (btn.dataset.window) { btn.blur(); return api.window(btn.dataset.window); }
     if (btn.dataset.slot !== undefined) return reelPick(Number(btn.dataset.slot));
-    if (btn.dataset.seasonTab) return showSeason(Number(btn.dataset.seasonTab));
+    if (btn.dataset.seasonTab) return showSeason(btn.dataset.seasonTab);
     if (btn.dataset.matchPick) return assignMatch(Number(btn.dataset.matchPick));
     if (btn.dataset.matchNone !== undefined) return assignMatch(null);
     if (btn.dataset.remoteTitle) return openDevices(btn.dataset.remoteTitle);

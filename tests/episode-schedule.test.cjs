@@ -23,3 +23,9 @@ test('compound episode names cover the listed episodes and every episode in a ra
   ];
   assert.deepEqual(episodeGaps(episodes, owned, '2020-01-20').map(row => row.episode), [3, 7]);
 });
+
+test('episodes in folder season groups never fill gaps in the numbered seasons', () => {
+  const episodes = [{ season: 1, episode: 1, airDate: '2020-01-01' }, { season: 1, episode: 2, airDate: '2020-01-08' }];
+  const owned = [{ season: 1, episode: 1 }, { season: 1, episode: 2, seasonGroup: "Director's Cut" }];
+  assert.deepEqual(episodeGaps(episodes, owned, '2020-01-20').map(row => row.episode), [2]);
+});

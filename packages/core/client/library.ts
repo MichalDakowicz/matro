@@ -5,7 +5,9 @@ export const trackKey = (item: Item) => item.groupId || item.group;
 export const titleKey = (item: Item) => item.kind === 'show' ? item.groupId || item.group : item.editionGroup || item.id;
 export const metadataFor = (data: Library, item: Item): Metadata => data.metadata[titleKey(item)] || (!item.editionGroup && data.metadata[item.id]) || {};
 export const nameFor = (data: Library, item: Item) => metadataFor(data, item).title || item.group;
-export const episodeName = (data: Library, item: Item) => metadataFor(data, item).episodes?.[String(item.season)]?.[String(item.episode)]?.name || item.title;
+// Folder groups ("Director's Cut", files numbered by name) do not match the show's listed episodes.
+export const episodeMeta = (data: Library, item: Item) => item.seasonGroup ? undefined : metadataFor(data, item).episodes?.[String(item.season)]?.[String(item.episode)];
+export const episodeName = (data: Library, item: Item) => episodeMeta(data, item)?.name || item.title;
 export const formatTime = (value: number) => {
   const n = Math.max(0, Math.floor(value || 0));
   return `${n >= 3600 ? Math.floor(n / 3600) + ':' : ''}${String(Math.floor(n / 60) % 60).padStart(n >= 3600 ? 2 : 1, '0')}:${String(n % 60).padStart(2, '0')}`;
