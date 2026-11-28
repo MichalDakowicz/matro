@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { activeOfflineAccountKey, migrateOfflineAccount, offlineAccount, offlineLibraryKey, offlineMediaPrefix } from './offline-storage.ts';
+import { activeOfflineAccountKey, migrateOfflineAccount, offlineAccount, offlineLibraryKey, offlineMediaPrefix, savesNeedingAttention } from './offline-storage.ts';
 
 const base = 'https://matro.example:8484';
 const identity = { id: 7, username: 'viewer', role: 'viewer' };
@@ -87,4 +87,13 @@ test('native migrates legacy offline metadata and recovery only after the server
   assert.equal(disk.get(offlineMediaPrefix(from) + 'newer'), 'old record', 'a conflicting record is never dropped');
   assert.equal(disk.get(`matro:recovery:v1:${to}:clip`), progress);
   assert.deepEqual([...disk.keys()].filter(key => key.includes(from) || key.includes(testBuild)), [offlineMediaPrefix(from) + 'newer']);
+});
+
+test('the Saved badge counts running, waiting and failed saves once, and leaves out finished and paused ones', () => {
+  const records = [
+    { id: 'done', complete: true }, { id: 'waiting', complete: false }, { id: 'running', complete: false },
+    { id: 'paused', complete: false, paused: true }, { id: 'failed', complete: false, paused: true, error: 'Not enough storage' },
+  ];
+  assert.equal(savesNeedingAttention(records, [{ id: 'running' }, { id: 'fresh' }]), 4);
+  assert.equal(savesNeedingAttention([{ id: 'done', complete: true }], []), 0);
 });
