@@ -45,3 +45,11 @@ export const sleepModes: { mode: SleepMode; label: string }[] = [
   { mode: 'off', label: 'Off' }, { mode: 'episode', label: 'End of episode' }, { mode: '15', label: '15 min' }, { mode: '30', label: '30 min' }, { mode: '60', label: '60 min' },
 ];
 export const sleepMinutes = (mode: SleepMode) => Number(mode) > 0 ? Number(mode) : 0;
+// Native decoders report time zero while applying a seek, so a sample only counts once it
+// lands near the target. A file without a seek index (fragmented MP4 with no sidx) ignores
+// the seek and keeps playing from where it was: after 3 s of playback follow its real clock.
+export function seekSettled(pending: { time: number; since: number }, currentTime: number, playing: boolean, rate = 1, now = Date.now()) {
+  const waited = Math.max(0, now - pending.since), elapsed = waited / 1000 * rate;
+  if (playing && waited > 3000) return true;
+  return currentTime >= pending.time - .25 && currentTime <= pending.time + .5 + elapsed;
+}

@@ -9,6 +9,7 @@ import { createAutoSkip } from '../../../../packages/core/client/auto-skip.js';
 import * as watchProgress from '../../../../packages/core/client/watch-progress.js';
 import { createPictureInPictureLifecycle } from '../player/pictureInPicture.ts';
 import * as volume from '../player/volume.ts';
+import * as playerTools from '../player/playerTools.ts';
 
 const require = createRequire(import.meta.url);
 const ts = require('typescript');
@@ -49,6 +50,7 @@ function harness(t: any, directPlay = false, savedAtOpen = false, markers: { typ
     './diskBuffer': { downloadPlayback: (_: any, __: any, ready: any) => { const job = { ready, cancelled: false }; downloads.push(job); return () => { job.cancelled = true; }; } },
     './pictureInPicture': { createPictureInPictureLifecycle },
     './volume': volume,
+    './playerTools': playerTools,
     './volumeBoost': { maxVolume: 1.5, setBoost: (_: any, percent: number) => boosts.push(percent), releaseBoost: () => boosts.push(0) },
     '../lib/storage': { recoveryScope: () => 'test', progressRecovery: { write: async () => {} }, loadQuality: async () => 'original', saveQuality: async () => {} },
     '../lib/offline': { savedTitle: async () => available ? localCopy : undefined },

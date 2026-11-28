@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createAutoSkip } from '../../../../packages/core/client/auto-skip.js';
-import { chapterIndex, framePath, seasonCopies, showCreditsNext, sleepMinutes, tapZone } from '../player/playerTools.ts';
+import { chapterIndex, framePath, seasonCopies, seekSettled, showCreditsNext, sleepMinutes, tapZone } from '../player/playerTools.ts';
 import { defaultSubtitleStyle, parseSubtitleStyle, subtitleTextStyle } from '../player/subtitleStyle.ts';
 
 const intro = { type: 'intro' as const, start: 10, end: 40, source: 'manual' as const };
@@ -67,4 +67,12 @@ test('subtitle style reads the shared preference, falls back to the web defaults
   assert.equal(subtitleTextStyle({ ...defaultSubtitleStyle, background: 'none' }).backgroundColor, 'transparent');
   assert.equal(subtitleTextStyle(defaultSubtitleStyle).textShadowRadius, 0);
   assert.equal(subtitleTextStyle({ ...defaultSubtitleStyle, edge: 'outline' }).textShadowOffset?.width, 0);
+});
+
+test('a pending seek waits for its target, then follows the real clock when the file ignores it', () => {
+  const pending = { time: 600, since: 0 };
+  assert.equal(seekSettled(pending, 0, true, 1, 500), false, 'decoders report zero while seeking');
+  assert.equal(seekSettled(pending, 600.2, true, 1, 500), true);
+  assert.equal(seekSettled(pending, 4, false, 1, 10000), false, 'a paused player keeps the target');
+  assert.equal(seekSettled(pending, 4, true, 1, 3500), true, 'a file without a seek index keeps playing from where it was');
 });

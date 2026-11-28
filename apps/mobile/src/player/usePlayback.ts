@@ -13,6 +13,7 @@ import { qualityOptions } from '../../../../packages/core/client/quality.js';
 import { savedTitle, type SavedMedia } from '../lib/offline';
 import { describePlayback, savedPlayback } from '../../../../packages/core/client/playback-info.js';
 import { clampVolume } from './volume';
+import { seekSettled } from './playerTools';
 import { maxVolume, releaseBoost, setBoost } from './volumeBoost';
 
 export function usePlayback({ base, data, item, initialPosition, saved, offline = false, background = false, supportsPiP, onEnd }: { base: string; data: Library; item: Item; initialPosition?: number; saved?: SavedMedia; offline?: boolean; background?: boolean; supportsPiP?: boolean; onEnd: () => void }) {
@@ -231,14 +232,9 @@ export function usePlayback({ base, data, item, initialPosition, saved, offline 
   useEffect(() => {
     const sample = (currentTime: number) => {
       if (replacing.current) return;
-      // Native decoders emit time zero while applying the initial seek. Keep
-      // the requested resume position until that seek has actually landed.
+      // Keep the requested position until that seek has actually landed.
       if (pendingStart.current !== null) {
-        const pending = pendingStart.current, elapsed = Math.max(0, Date.now() - pending.since) / 1000 * rateRef.current;
-        // A file without a seek index (fragmented MP4 with no sidx) ignores the seek and
-        // keeps playing from where it was. Follow its real clock instead of freezing.
-        const ignored = player.playing && Date.now() - pending.since > 3000;
-        if (!ignored && (currentTime < pending.time - .25 || currentTime > pending.time + .5 + elapsed)) return;
+        if (!seekSettled(pendingStart.current, currentTime, player.playing, rateRef.current)) return;
         pendingStart.current = null;
       }
       const next = Math.min(infoRef.current?.duration || Infinity, offset.current + currentTime);
