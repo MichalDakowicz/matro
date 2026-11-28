@@ -4,6 +4,9 @@ const path = require('node:path');
 const { BlockList, isIP } = require('node:net');
 const { pipeline } = require('node:stream');
 
+// What this server's API can do, sent as `api` by /api/status and /api/library. Servers up to 0.7.12 send none: their
+// clients fall back to per-title progress writes, whole-preference saves and hide the features those servers lack.
+const API_LEVEL = 2;
 class HttpError extends Error { constructor(status, message, code) { super(message); this.status = status; this.code = code; } }
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml',
   '.woff2': 'font/woff2', '.txt': 'text/plain; charset=utf-8', '.png': 'image/png', '.ico': 'image/x-icon', '.json': 'application/json', '.webmanifest': 'application/manifest+json',
@@ -185,4 +188,4 @@ function createServer({ router, publicDir, authenticate, config }) {
     }
   });
 }
-module.exports = { HttpError, createRouter, createServer, readJson, readBody, sendJson, sendFile, sendOpenFile, sendBytes, sessionCookie, MIME };
+module.exports = { API_LEVEL, HttpError, createRouter, createServer, readJson, readBody, sendJson, sendFile, sendOpenFile, sendBytes, sessionCookie, MIME };
