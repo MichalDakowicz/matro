@@ -2,20 +2,31 @@
 /** @typedef {import('./server.ts').Progress} Progress */
 /** @typedef {Record<string, Progress>} ProgressMap */
 
+/** @param {string} a @param {string} b */
+const byName = (a, b) => a.localeCompare(b, undefined, { numeric: true });
+
 /** @param {Item} a @param {Item} b */
 export function compareEpisodes(a, b) {
-  return (a.season ?? 0) - (b.season ?? 0) || (a.episode ?? 0) - (b.episode ?? 0)
+  return Number(!!a.seasonGroup) - Number(!!b.seasonGroup) || byName(a.seasonGroup ?? '', b.seasonGroup ?? '')
+    || (a.season ?? 0) - (b.season ?? 0) || (a.episode ?? 0) - (b.episode ?? 0)
     || a.title.localeCompare(b.title, undefined, { numeric: true }) || a.id.localeCompare(b.id);
 }
 
 /** Season 0 is Specials; an item with no season counts as season 1. @param {Item} item */
 export const seasonOf = item => item.season ?? 1;
 
-/** @param {number} season */
-export const seasonLabel = season => season === 0 ? 'Specials' : `Season ${season}`;
+/** A season tab: a season number, or the name of a show's non-season folder ("Director's Cut"). @param {Item} item */
+export const seasonKey = item => item.seasonGroup || seasonOf(item);
 
-/** @param {Item[]} items */
-export const seasonNumbers = items => [...new Set(items.map(seasonOf))].sort((a, b) => a - b);
+/** @param {number | string} season */
+export const seasonLabel = season => typeof season === 'string' ? season : season === 0 ? 'Specials' : `Season ${season}`;
+
+/** Numbered seasons first, then folder groups by name. @param {Item[]} items */
+export const seasonKeys = items => [...new Set(items.map(seasonKey))]
+  .sort((a, b) => Number(typeof a === 'string') - Number(typeof b === 'string') || (typeof a === 'string' ? byName(a, String(b)) : a - Number(b)));
+
+/** Next episode and autoplay stay inside the numbered seasons or inside one folder group. @param {Item} a @param {Item} b */
+export const sameRun = (a, b) => (a.seasonGroup || '') === (b.seasonGroup || '');
 
 /** @param {Item} item */
 function hasEditionLabel(item) {
@@ -166,7 +177,7 @@ function continuationForTitle(items, progress) {
   if (!isCompleted(progress[anchor.id])) return { item: anchor, updated };
   if (anchor.kind !== 'show') return undefined;
 
-  const unfinished = items.filter(item => !isCompleted(progress[item.id])).sort(compareEpisodes);
+  const unfinished = items.filter(item => !isCompleted(progress[item.id]) && sameRun(item, anchor)).sort(compareEpisodes);
   const item = unfinished.find(item => compareEpisodes(item, anchor) > 0) || unfinished[0];
   return item ? { item, updated } : undefined;
 }

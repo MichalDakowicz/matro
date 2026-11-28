@@ -1,6 +1,6 @@
 import { Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import type { Item, Library } from '../lib/server';
-import { episodeName, formatTime, metadataFor, nameFor } from '../../../../packages/core/client/library';
+import { episodeMeta, episodeName, formatTime, metadataFor, nameFor } from '../../../../packages/core/client/library';
 import { cleanEpisodeName, plural, runtimeText } from '../lib/text';
 import { colors, fonts, radius, themed } from '../theme';
 import { IconButton, MediaArt, Pill, ProgressBar, styles as t } from '../components/Matro';
@@ -11,11 +11,11 @@ type Props = ArtProps & { data: Library; layout: { top: number; bottom: number }
 /** MobileQueue artboard: what plays next, in order, with autoplay. The player itself stays a full-screen takeover. */
 export default function QueueScreen({ data, layout, onPlay, onQueue, onAutoplay, onBrowse, ...art }: Props) {
   const items = data.queue.flatMap(id => data.items.find(item => item.id === id) || []).filter(item => !data.progress[item.id]?.completed), [next, ...rest] = items, autoplay = data.preferences.autoplay !== false;
-  const artFor = (item: Item) => { const m = metadataFor(data, item); return m.episodes?.[String(item.season)]?.[String(item.episode)]?.still || m.backdrop || m.poster; };
+  const artFor = (item: Item) => { const m = metadataFor(data, item); return episodeMeta(data, item)?.still || m.backdrop || m.poster; };
   const kicker = (item: Item) => item.kind === 'show' ? `${nameFor(data, item)} · S${item.season} E${item.episode}` : `Movie${metadataFor(data, item).year ? ' · ' + metadataFor(data, item).year : ''}`;
   const title = (item: Item) => item.kind === 'show' ? cleanEpisodeName(episodeName(data, item), nameFor(data, item), item.episode) : nameFor(data, item);
   const length = (item: Item) => {
-    const progress = data.progress[item.id], m = metadataFor(data, item), minutes = item.kind === 'show' ? m.episodes?.[String(item.season)]?.[String(item.episode)]?.runtime : m.runtime;
+    const progress = data.progress[item.id], m = metadataFor(data, item), minutes = item.kind === 'show' ? episodeMeta(data, item)?.runtime : m.runtime;
     return progress?.duration > 0 && progress.position > 0 && !progress.completed ? `${formatTime(progress.duration - progress.position)} left` : minutes ? runtimeText(minutes) : item.format;
   };
   const clear = () => Alert.alert('Clear the queue?', 'Everything waiting in Up next is removed. Your library and watch progress are not touched.', [{ text: 'Cancel', style: 'cancel' }, { text: 'Clear', style: 'destructive', onPress: () => onQueue([]) }], { cancelable: true });
