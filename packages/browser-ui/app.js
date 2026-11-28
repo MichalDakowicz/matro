@@ -4,7 +4,7 @@ import { browseTitles } from '../core/client/library-browse.js';
 import { listChoices, titleShelves } from '../core/client/title-shelves.js';
 import icons from './icons.json' with { type: 'json' };
 import { createDownloadBrowser } from './downloads.js';
-import { bufferPlayback, releaseBuffer, supportsFullBuffer } from './playback-buffer.js';
+import { bufferPlayback, releaseBuffer } from './playback-buffer.js';
 import { createRecovery } from './recovery.js';
 import { randomReelStart } from '../core/client/reel-start.js';
 import { compareEditions, compareEpisodes, continueWatching, dayLabel, dismissedProgress, groupTitles, isCompleted, isContinueDismissed, markedProgress, normalizeProgress, queueChange, reachedCompletion, reachedOutro, reachedPlaybackEnd, resumeTarget, sameRun, seasonKey, seasonKeys, seasonLabel, watchHistory } from '../core/client/watch-progress.js';
@@ -1235,7 +1235,7 @@ function playbackOptions(details, track, force = false) {
       if (audioContext.destination.maxChannelCount >= 6) channels = 6;
     } catch { /* Default to stereo without a reported audio output. */ }
   }
-  return { hdr, channels, forceTranscode: force || (!hdr && supportsFullBuffer(!!details.video)) };
+  return { hdr, channels, forceTranscode: force };
 }
 function applyVolume(value) {
   if (!video) return;
