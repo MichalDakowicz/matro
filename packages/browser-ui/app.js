@@ -8,7 +8,7 @@ import { bufferPlayback, releaseBuffer, supportsFullBuffer } from './playback-bu
 import { createRecovery } from './recovery.js';
 import { randomReelStart } from '../core/client/reel-start.js';
 import { compareEditions, compareEpisodes, continueWatching, dayLabel, dismissedProgress, groupTitles, isCompleted, isContinueDismissed, markedProgress, normalizeProgress, queueChange, reachedCompletion, reachedOutro, reachedPlaybackEnd, resumeTarget, seasonLabel, watchHistory } from '../core/client/watch-progress.js';
-import { initialTracks, LANGUAGES, SUBTITLE_MODES, trackDefaults } from '../core/client/track-preferences.js';
+import { initialTracks, LANGUAGES, savedServes, SUBTITLE_MODES, trackDefaults } from '../core/client/track-preferences.js';
 import { createAutoSkip } from '../core/client/auto-skip.js';
 const api = window.matro;
 if (api?.chooseSource && !document.querySelector('.desktop-source-button')) {
@@ -440,10 +440,15 @@ function renderLibrary() {
 }
 function rerender() {
   if (view !== 'library' || tab === 'downloads' || tab === 'movie-requests') return;
-  const focused = document.activeElement?.id === 'search' ? $('#search').selectionStart : null, scroll = $('.shell')?.scrollTop || 0, open = selected?.id;
+  const active = document.activeElement;
+  const caret = active?.id === 'search' ? active.selectionStart : null;
+  const title = active?.matches('.card[data-detail]') ? active.dataset.detail : null;
+  const focusVisible = active?.matches(':focus-visible');
+  const scroll = $('.shell')?.scrollTop || 0, open = selected?.id;
   renderLibrary(); if ($('.shell')) $('.shell').scrollTop = scroll;
-  if (focused !== null && $('#search')) { $('#search').focus(); $('#search').setSelectionRange(focused, focused); }
+  if (caret !== null && $('#search')) { $('#search').focus(); $('#search').setSelectionRange(caret, caret); }
   if (open) detail(open, false);
+  else if (title) root.querySelector('.card[data-detail="' + CSS.escape(title) + '"]')?.focus({ preventScroll: true, focusVisible });
 }
 // Landing poster reel: an endless strip moved by sideways scroll, drag or arrow keys.
 const LINES = [
@@ -1017,10 +1022,18 @@ async function play(id, keepQueue = false, compareEdition = false, remotePositio
   // Starting playback from the library always opens with the queue closed; next, previous and autoplay keep it as it was.
   if (view !== 'player') queueOpen = false;
   hidePreview(); remember();
-  const saved = await api.savedPlayback?.(id);
+  // The web checkpoint is already durable locally. Playback can switch while it syncs.
+  if (api.savedPlayback) void attempt(save);
+  else await save();
   if (token !== generation) return;
-  if (!saved) await save();
+  let saved = await api.savedPlayback?.(id);
   if (token !== generation) return;
+  // Online, a saved copy plays only when it holds the tracks this title opens with; otherwise the title streams.
+  if (saved && api.inspectOnline) {
+    const full = await api.inspectOnline(id).catch(() => null);
+    if (token !== generation) return;
+    if (full && !savedServes(saved.info, full, library.preferences.tracks?.[titleKey(item)], library.preferences)) saved = null;
+  }
   loading = true; frameRun++; selected = null;
   // A preloaded stream is used only if its track choice still matches what this title would pick now.
   const fresh = remotePosition === undefined && prepared?.id === id && (!saved || prepared.url.split('#')[0] === saved.url)
@@ -1529,7 +1542,7 @@ function renderTracks() {
     ${qualityRow()}
     <div class="track-bottom"><div class="delay-controls"><span>Sub delay</span><button class="icon-button" data-action="delay-down" aria-label="Subtitles earlier by 0.1 seconds">−</button><output>${delay > 0 ? '+' : ''}${delay.toFixed(1)} s</output><button class="icon-button" data-action="delay-up" aria-label="Subtitles later by 0.1 seconds">+</button></div>
     <button class="text-button" data-action="subtitle-file">Load subtitle file…</button>${onlineSubtitles ? '<button class="text-button" data-action="find-subtitles">Find subtitles…</button>' : ''}</div>
-    <div class="track-bottom"><div class="audio-delay"><span>Audio delay</span><button class="icon-button" data-action="audio-delay-down" aria-label="Audio earlier by 0.1 seconds">−</button><output>${audioDelay > 0 ? '+' : ''}${audioDelay.toFixed(1)} s</output><button class="icon-button" data-action="audio-delay-up" aria-label="Audio later by 0.1 seconds">+</button></div>${audioDelay ? '<button class="text-button" data-action="audio-delay-reset">Reset</button>' : ''}</div>
+    ${diagnostics?.mode === savedDiagnostics.mode ? '<p class="bitmap-note">Audio delay is not available while the saved copy plays.</p>' : `<div class="track-bottom"><div class="audio-delay"><span>Audio delay</span><button class="icon-button" data-action="audio-delay-down" aria-label="Audio earlier by 0.1 seconds">−</button><output>${audioDelay > 0 ? '+' : ''}${audioDelay.toFixed(1)} s</output><button class="icon-button" data-action="audio-delay-up" aria-label="Audio later by 0.1 seconds">+</button></div>${audioDelay ? '<button class="text-button" data-action="audio-delay-reset">Reset</button>' : ''}</div>`}
     ${subStylePanel(bitmap)}
     ${bitmap ? '<p class="bitmap-note">Bitmap subtitles are part of the picture. Track or delay changes briefly reload playback.</p>' : ''}
     <label class="player-setting"><span>Sleep timer</span><select id="sleep-timer"><option value="off">Off</option><option value="episode">End of episode</option><option value="15">15 minutes</option><option value="30">30 minutes</option><option value="60">60 minutes</option></select></label>

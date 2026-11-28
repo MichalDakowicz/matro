@@ -10,6 +10,7 @@ import { describePlayback, savedPlayback as savedDiagnostics } from '../../../pa
 
 import { knownQuality, qualityOptions } from '../../../packages/core/client/quality.js';
 import { matchOfflineTrack } from '../../../packages/core/client/offline-rules.js';
+import { offlineStart, offlineTrackPatch } from '../../../packages/core/client/track-preferences.js';
 
 const FILE = 20000; // subtitle files found next to the video on the server get indexes from here up
 const SIDECAR = 10000; // uploaded subtitle tracks get indexes from here up, as sidecar files do on the desktop
@@ -130,17 +131,20 @@ export function createAdapter(session, remote = null) {
     })();
   }
   const savedPlayback = id => offline.playback(id).catch(() => null);
+  // Online, the server's info lists every track; the player decides with savedServes whether the saved copy has them.
   async function inspect(id) {
     const saved = await savedPlayback(id);
-    if (saved) return { ...saved.info, qualities: [] };
+    if (saved && session.offline) return { ...saved.info, qualities: [] };
     if (session.offline) throw new Error('This title is not saved on this device.');
     try { return await inspectRemote(id); }
     catch (error) {
-      const fallback = await savedPlayback(id);
-      if (fallback) return fallback.info;
+      const fallback = saved || await savedPlayback(id);
+      if (fallback) return { ...fallback.info, qualities: [] };
       throw error;
     }
   }
+  // A short deadline, so a slow server does not hold up a saved copy.
+  const inspectOnline = id => session.offline ? Promise.resolve(null) : details.has(id) ? Promise.resolve(details.get(id)) : inspectRemote(id, { signal: AbortSignal.timeout(4000), deadline: true });
   async function inspectRemote(id, { signal, deadline } = {}) {
     const info = await api('GET', `/api/items/${id}/info`, undefined, { signal, deadline });
     const result = { duration: info.duration, video: info.video, audio: info.audio, chapters: info.chapters, directPlay: info.directPlay, hdrDirectMime: info.hdrDirectMime, hdrToneMap: info.hdrToneMap, qualities: qualityOptions(info.video),
@@ -221,7 +225,8 @@ export function createAdapter(session, remote = null) {
   async function stream({ id, offset = 0, audio = null, bitmapSubtitle = null, subtitleDelay = 0, audioDelay = 0, preload = false, forceTranscode = false, hdr = false, channels = 2 }) {
     const local = async (fallback = false) => {
       const saved = await savedPlayback(id);
-      if (!saved || (!fallback && (bitmapSubtitle !== null || (audio !== null && audio !== saved.info.audio[0]?.index)))) return null;
+      // Online, an audio delay needs the server's transcode; a saved copy plays the file as it is.
+      if (!saved || (!fallback && (bitmapSubtitle !== null || (audioDelay && !session.offline) || (audio !== null && audio !== saved.info.audio[0]?.index)))) return null;
       return { url: preload && offset > 0 ? `${saved.url}#t=${offset}` : saved.url, offset: 0, diagnostics: savedDiagnostics };
     };
     const saved = await local();
@@ -327,10 +332,10 @@ export function createAdapter(session, remote = null) {
   async function offlineSaveOptions(ids) {
     const id = ids[0], first = await inspect(id);
     const selected = latest.items.find(item => item.id === id);
-    const preferred = latest.preferences?.tracks?.[selected?.groupId || selected?.group];
+    const key = selected?.groupId || selected?.group, start = offlineStart(first, latest.preferences?.tracks?.[key], latest.preferences);
     const bitmaps = first.subtitles.filter(track => track.bitmap);
-    const audio = h('select', { 'aria-label': 'Audio track' }, first.audio.map(track => h('option', { value: track.index, selected: track.index === (matchOfflineTrack(first.audio, preferred?.audio) || first.audio[0])?.index }, trackName(track))));
-    const burn = h('select', { 'aria-label': 'Burn bitmap subtitles into the video' }, h('option', { value: '' }, 'None'), bitmaps.map(track => h('option', { value: track.index, selected: !preferred?.off && track.index === matchOfflineTrack(bitmaps, preferred?.subtitle)?.index }, trackName(track))));
+    const audio = h('select', { 'aria-label': 'Audio track' }, first.audio.map(track => h('option', { value: track.index, selected: track.index === start.audio }, trackName(track))));
+    const burn = h('select', { 'aria-label': 'Burn bitmap subtitles into the video' }, h('option', { value: '' }, 'None'), bitmaps.map(track => h('option', { value: track.index, selected: track.index === start.burn }, trackName(track))));
     const quality = h('select', { 'aria-label': 'Size preset' }, qualityOptions(first.video).map(tier => h('option', { value: tier.id }, tier.label)));
     const text = first.subtitles.filter(track => track.text && !track.bitmap);
     const form = h('form', { onsubmit: event => {
@@ -346,6 +351,13 @@ export function createAdapter(session, remote = null) {
     const box = dialog('Save offline', form);
     const choice = await box.done;
     if (!choice) return null;
+    // Tracks picked for the save become the title's choice, so streaming it later plays the same audio and subtitles.
+    const patch = key && offlineTrackPatch(first, start, choice);
+    if (patch) {
+      latest.preferences = latest.preferences || {};
+      latest.preferences.tracks = { ...latest.preferences.tracks, [key]: { ...latest.preferences.tracks?.[key], ...patch } };
+      void updateState({ preferences: { tracks: { [key]: patch } } }).catch(() => {});
+    }
     const firstAudio = first.audio.find(track => track.index === choice.audio), firstBurn = bitmaps.find(track => track.index === choice.burn);
     return {
       async forTitle(itemId) {
@@ -359,7 +371,7 @@ export function createAdapter(session, remote = null) {
     chooseSource: window.matroDesktop?.chooseSource,
     remote,
     recoveryScope: scope,
-    load, inspect, prepare: inspect, savedPlayback, subtitles, loadSubtitle, stream,
+    load, inspect, inspectOnline, prepare: inspect, savedPlayback, subtitles, loadSubtitle, stream,
     get canEditLists() { return !session.offline && Array.isArray(latest?.lists); },
     async editLists(change) {
       const { lists } = await stateRequest('POST', '/api/lists', change);
