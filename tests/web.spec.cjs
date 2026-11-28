@@ -199,6 +199,17 @@ test('an open web library picks up a catalog change without a reload', async () 
     await page.getByRole('button', { name: 'Rescan folders', exact: true }).press('Enter');
     await expect(page.locator('#toast')).toContainText('No media files were found. Existing titles were kept.');
     await expect(page.locator('.source-count')).toHaveText('2 items');
+    await page.setViewportSize({ width: 375, height: 800 });
+    await page.evaluate(() => window.matroTheme.set('light'));
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    const movies = page.locator('.dock [data-tab="movie"]'), featured = page.locator('.show-title');
+    await movies.click();
+    await expect(featured).toHaveText(/^(Northbound|New Arrival)$/);
+    const start = await featured.textContent(), other = start === 'Northbound' ? 'New Arrival' : 'Northbound';
+    await page.locator('#reel').press('ArrowLeft');
+    await expect(featured).toHaveText(other);
+    await page.reload();
+    await expect(featured).toHaveText(other);
   } finally {
     await browser?.close();
     server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); db.close();
@@ -460,11 +471,31 @@ test('Vite production UI signs in, plays through the HTTP adapter and saves prog
     // Pausing the decoder must not stop downloading the rest of the movie.
     await expect(page.locator('video')).toHaveAttribute('data-buffer-complete', 'true');
     expect(await page.locator('video').evaluate(v => v.src.startsWith('blob:'))).toBe(true);
+    await page.setViewportSize({ width: 375, height: 800 });
+    await page.evaluate(() => window.matroTheme.set('light'));
+    await page.getByRole('button', { name: 'Audio and subtitles', exact: true }).click();
+    const subtitle = page.locator('[data-subtitle="3"]');
+    await subtitle.click();
+    await expect(subtitle).toHaveAttribute('aria-pressed', 'true');
     await page.locator('#seek').evaluate(el => { el.value = '6'; el.dispatchEvent(new Event('change', { bubbles: true })); });
-    await expect(page.locator('#position')).toHaveText('0:06');
-    await page.getByRole('button', { name: 'Back to library (Esc)' }).click();
+    await expect(page.locator('#subtitle-caption')).toHaveText('Subtitles after a seek.');
+    await expect.poll(() => page.locator('video').evaluate(v => v.paused)).toBe(true);
+    const at = await page.locator('#position').textContent();
+    const y = page.getByRole('slider', { name: 'Vertical subtitle position' });
+    await y.press('Home');
+    await y.press('ArrowRight');
+    await expect(y).toHaveValue('1');
+    await expect(page.locator('#position')).toHaveText(at);
+    await expect(page.locator('#subtitle-caption')).toHaveText('Subtitles after a seek.');
+    await page.getByRole('button', { name: 'Close audio and subtitles' }).click();
+    await page.keyboard.press('Escape');
+    await expect(page.locator('video')).toHaveCount(0);
     const saved = await page.evaluate(async () => (await (await fetch('/api/library')).json()).progress);
     expect(Object.values(saved).some(p => p.position >= 5.9)).toBe(true);
+    await page.reload();
+    await page.getByRole('button', { name: 'Resume watching', exact: true }).first().click();
+    await page.getByRole('button', { name: 'Audio and subtitles', exact: true }).click();
+    await expect(y).toHaveValue('1');
     expect(errors).toEqual([]);
   } finally {
     await browser?.close(); app.downloads.close(); app.closePlayback();
