@@ -83,10 +83,11 @@ function editQueue(run: () => Promise<void>) {
   return next;
 }
 
-async function drain(base: string, scope: string, retry = false) {
+async function drain(base: string, scope: string) {
   try {
     const pending = (await recordsFor(scope)).filter(record => !record.complete && !record.paused && !jobs.has(recordKey(scope, record.id)));
-    const ready = pending.filter(record => !record.retryAt || retry && record.retryAt <= Date.now());
+    const now = Date.now();
+    const ready = pending.filter(record => !record.retryAt || record.retryAt <= now);
     const available = DOWNLOAD_SLOTS - scopedJobs(scope).length;
     for (const record of ready.slice(0, available)) {
       if (!holds.has(scope)) holds.set(scope, holdService()); // Android must keep the service alive between titles.
@@ -96,9 +97,11 @@ async function drain(base: string, scope: string, retry = false) {
     clearTimeout(retryTimers.get(scope)); retryTimers.delete(scope);
     if (nextRetry < Infinity) {
       retryDue.set(scope, nextRetry);
-      // Keep the service alive and retry on time even when the app stays in the background.
-      if (!holds.has(scope)) holds.set(scope, holdService());
-      retryTimers.set(scope, setTimeout(() => { retryTimers.delete(scope); void editQueue(() => drain(base, scope, true)).catch(() => {}); }, Math.max(0, nextRetry - Date.now())));
+      // A full queue will drain again when a slot frees up. A due retry timer would just spin.
+      if (scopedJobs(scope).length < DOWNLOAD_SLOTS) {
+        if (!holds.has(scope)) holds.set(scope, holdService());
+        retryTimers.set(scope, setTimeout(() => { retryTimers.delete(scope); void editQueue(() => drain(base, scope)).catch(() => {}); }, Math.max(0, nextRetry - Date.now())));
+      }
     } else retryDue.delete(scope);
   } finally {
     if (!scopedJobs(scope).length && !retryTimers.has(scope)) { holds.get(scope)?.(); holds.delete(scope); }
@@ -107,7 +110,7 @@ async function drain(base: string, scope: string, retry = false) {
 }
 
 export function resumeInterrupted(base: string, user: MatroUser) {
-  return editQueue(() => drain(base, account(base, user), true));
+  return editQueue(() => drain(base, account(base, user)));
 }
 export function retryInterrupted(base: string, user: MatroUser) {
   const scope = account(base, user);
