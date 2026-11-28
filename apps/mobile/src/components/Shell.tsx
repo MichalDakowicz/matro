@@ -56,15 +56,15 @@ export function OfflinePill({ onReconnect }: { onReconnect: () => void }) {
   </View>;
 }
 
-export type DockTab = 'home' | 'search' | 'queue' | 'server';
-const dockItems: { id: DockTab; label: string; icon: Glyph }[] = [{ id: 'home', label: 'Library', icon: 'movies' }, { id: 'search', label: 'Search', icon: 'search' }, { id: 'queue', label: 'Queue', icon: 'queue' }, { id: 'server', label: 'Server', icon: 'network' }];
-/** The artboards' four-item dock: Library, Search, Queue, Server. The active item shows its label. Its bottom fade is drawn in the Backdrop. */
-export function Dock({ active, onChange, queued, hidden }: { active: DockTab; onChange: (tab: DockTab) => void; queued: number; hidden?: boolean }) {
+export type DockTab = 'home' | 'search' | 'offline' | 'server';
+const dockItems: { id: DockTab; label: string; icon: Glyph }[] = [{ id: 'home', label: 'Library', icon: 'movies' }, { id: 'search', label: 'Search', icon: 'search' }, { id: 'offline', label: 'Saved', icon: 'download' }, { id: 'server', label: 'Server', icon: 'network' }];
+/** The four-item dock: Library, Search, Saved, Server. The active item shows its label; Saved carries a dot while downloads run or fail. Its bottom fade is drawn in the Backdrop. */
+export function Dock({ active, onChange, saving, hidden }: { active: DockTab; onChange: (tab: DockTab) => void; saving: number; hidden?: boolean }) {
   const insets = useSafeAreaInsets();
   if (hidden) return null;
   return <View pointerEvents="box-none" style={[s.dockWrap, { bottom: insets.bottom + dockSize.bottom }]}>
     <Glass style={s.dock} accessibilityRole="tablist">{dockItems.map(item => {
-      const on = active === item.id, count = item.id === 'queue' && queued ? ` (${queued})` : '';
+      const on = active === item.id, count = item.id === 'offline' && saving ? `, ${saving} downloading or failed` : '';
       return <Pressable key={item.id} onPress={() => onChange(item.id)} accessibilityRole="tab" accessibilityLabel={item.label + count} accessibilityState={{ selected: on }} style={({ pressed }) => [s.dockItem, on ? s.dockOn : { flex: 1 }, pressed && { opacity: .65 }]}>
         <Icon name={item.icon} color={on ? colors.onPrimary : colors.soft} />
         {on && <Text numberOfLines={1} style={s.dockLabel}>{item.label}</Text>}
@@ -126,7 +126,7 @@ export function AccountSheet({ visible, onClose, data, base, offline, requests, 
     {!offline && data?.scanStatus && <Text accessibilityLiveRegion="polite" style={[t.muted, { marginTop: 8 }]}>{scanMessage(data.scanStatus)}</Text>}
     {data && !offline && <TrackDefaultsRows value={trackDefaults(data.preferences)} onChange={onTrackDefaults} />}
     <SectionLabel>Library</SectionLabel>
-    {data && <Row icon="download" label="Saved for offline" chevron onPress={() => go('offline')} />}
+    {data && <Row icon="queue" label="Queue" detail={data.queue.length ? `${data.queue.length} up next` : undefined} chevron onPress={() => go('queue')} />}
     {admin && <Row icon="folder" label="Folders" chevron onPress={() => go('folders')} />}
     {admin && <Row icon="arrows" label="Host downloads" detail="Find releases and add them to the server" chevron onPress={() => go('downloads')} />}
     {!offline && !!requests && <Row icon="requests" label={requests} chevron onPress={() => go('movie-requests')} />}
