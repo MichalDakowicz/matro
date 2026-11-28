@@ -72,7 +72,10 @@ function argumentsFor({ input, offset = 0, audio = null, burn = null, delay = 0,
   const count = outputChannels(info, audio, channels);
   const audioRate = (tier?.audio || 192) * (count === 6 ? 2 : 1);
   const filters = vaapi ? `${scale},${VAAPI_UPLOAD}` : scale;
-  const args = ['-hide_banner', '-loglevel', 'error', '-nostdin', '-progress', 'pipe:2', '-stats_period', '0.25', '-threads', '2', '-filter_threads', '1', '-filter_complex_threads', '1', '-protocol_whitelist', remote ? 'file,pipe,crypto,http,tcp' : 'file,pipe,crypto'];
+  // Tone-mapping runs on the CPU even with a hardware encoder. Give that
+  // filter graph a bounded worker pool for both plain video and bitmap subtitles.
+  const filterThreads = sdr ? '4' : '1';
+  const args = ['-hide_banner', '-loglevel', 'error', '-nostdin', '-progress', 'pipe:2', '-stats_period', '0.25', '-threads', '2', '-filter_threads', filterThreads, '-filter_complex_threads', filterThreads, '-protocol_whitelist', remote ? 'file,pipe,crypto,http,tcp' : 'file,pipe,crypto'];
   const copy = canCopyVideo(info, burn, offset, quality);
   if (info.video && !copy) {
     if (vaapi) args.push(...VAAPI_DEVICE);

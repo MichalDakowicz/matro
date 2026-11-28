@@ -19,7 +19,7 @@ const flush = async () => { for (let i = 0; i < 8; i++) await new Promise(resolv
 
 // Exercise the real hook with asynchronous native replacements and events. The
 // platform boundary is fake; playback URLs, subtitles and hook logic are real.
-function harness(t: any, directPlay = false, savedAtOpen = false, markers: { type: string; start: number; end: number; source?: string }[] = [], preferences: Record<string, unknown> = {}) {
+function harness(t: any, directPlay = false, savedAtOpen = false, markers: { type: string; start: number; end: number; source?: string }[] = [], preferences: Record<string, unknown> = {}, bitrate?: number) {
   const effects: (() => (() => void) | void)[] = [], states: any[] = [], listeners = new Map<string, Function>();
   const pending: { source: any; resolve: () => void; reject: (error: Error) => void }[] = [], downloads: { ready: (uri: string) => void; cancelled: boolean }[] = [];
   const saved: any[] = [], activity: { session: string; playing: boolean }[] = [], boosts: number[] = [];
@@ -30,7 +30,7 @@ function harness(t: any, directPlay = false, savedAtOpen = false, markers: { typ
     replaceAsync(source: any) { return new Promise<void>((resolve, reject) => pending.push({ source, resolve, reject })); },
     addListener(name: string, callback: Function) { listeners.set(name, callback); return { remove() {} }; },
   };
-  const info = { duration: 200, directPlay, video: { codec: 'h264', height: 1080, width: 1920 }, audio: [{ index: 1 }], embedded: [], uploaded: [{ id: 1, name: 'English', language: 'en' }] };
+  const info = { duration: 200, bitrate, directPlay, video: { codec: 'h264', height: 1080, width: 1920 }, audio: [{ index: 1 }], embedded: [], uploaded: [{ id: 1, name: 'English', language: 'en' }] };
   const data = { user: {}, preferences: { tracks: {}, ...preferences }, progress: {}, markers: { movie: markers } };
   const localCopy = { uri: 'file:///saved.mp4', info, text: {} };
   let available = savedAtOpen, inspections = 0, serves = true;
@@ -50,11 +50,11 @@ function harness(t: any, directPlay = false, savedAtOpen = false, markers: { typ
     './pictureInPicture': { createPictureInPictureLifecycle },
     './volume': volume,
     './volumeBoost': { maxVolume: 1.5, setBoost: (_: any, percent: number) => boosts.push(percent), releaseBoost: () => boosts.push(0) },
-    '../lib/storage': { recoveryScope: () => 'test', progressRecovery: { write: async () => {} }, loadQuality: async () => 'original', saveQuality: async () => {} },
+    '../lib/storage': { recoveryScope: () => 'test', progressRecovery: { write: async () => {} }, loadQuality: async () => 'auto', saveQuality: async () => {} },
     '../lib/offline': { savedTitle: async () => available ? localCopy : undefined },
   };
   const context = { exports: {} as any, require: (name: string) => { assert.ok(modules[name], name); return modules[name]; },
-    setTimeout, clearTimeout, setInterval: () => 0, clearInterval: () => {}, AbortController, Date,
+    setTimeout, clearTimeout, setInterval: () => 0, clearInterval: () => {}, AbortController, Date, URL,
     fetch: async () => ({ ok: true, text: async () => 'WEBVTT\n\n00:00:05.000 --> 00:00:10.000\nCaption' }),
   };
   vm.runInNewContext(code, context);
@@ -90,6 +90,21 @@ test('changing quality replaces the source at the current position while paused'
   assert.match(h.pending[1].source.uri, /\/transcode\?.*t=40.*quality=480p/);
   h.pending[1].resolve(); await flush();
   assert.equal(h.player.playing, false);
+});
+
+test('Auto caps a high-bitrate server stream and Original can still direct play it', async t => {
+  const h = harness(t, true, false, [], {}, 40_000_000); await flush();
+  const start = new URL(h.pending[0].source.uri);
+  assert.match(start.pathname, /\/transcode$/);
+  assert.equal(start.searchParams.get('quality'), '1080p');
+  h.pending[0].resolve(); await flush();
+  h.hook.seek(40); await flush();
+  assert.match(h.pending[1].source.uri, /\/transcode\?.*t=40.*quality=1080p/);
+  h.pending[1].resolve(); await flush();
+  h.hook.chooseQuality('original'); await flush();
+  assert.match(h.pending[2].source.uri, /\/direct\?/);
+  h.pending[2].resolve(); await flush();
+  assert.equal(h.player.currentTime, 40);
 });
 
 test('outro completion does not make a truncated stream eligible for autoplay', async t => {

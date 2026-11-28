@@ -7,7 +7,7 @@ const { fixtures } = require('./fixtures.cjs');
 const { createApp } = require('../packages/core/server');
 const { ffmpeg, run } = require('../packages/core/desktop/media.cjs');
 
-async function withWebPage(respond, run) {
+async function withWebPage(respond, run, hostname = '127.0.0.1') {
   const server = http.createServer(async (req, res) => {
     if (['/adapter.js', '/http.js', '/dom.js', '/offline.js', '/offline-store.js', '/movie-requests.js'].includes(req.url)) {
       res.writeHead(200, { 'Content-Type': 'text/javascript' }).end(await fs.readFile(path.join(__dirname, '../apps/web/web', req.url.slice(1))));
@@ -18,10 +18,10 @@ async function withWebPage(respond, run) {
   });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   const profile = await fs.mkdtemp(path.join(os.tmpdir(), 'matro-network-'));
-  const env = { ...process.env, MATRO_USER_DATA: profile, MATRO_WEB_URL: `http://127.0.0.1:${server.address().port}` }; delete env.ELECTRON_RUN_AS_NODE;
+  const env = { ...process.env, MATRO_USER_DATA: profile, MATRO_WEB_URL: `http://${hostname}:${server.address().port}` }; delete env.ELECTRON_RUN_AS_NODE;
   let browser;
   try {
-    browser = await electron.launch({ args: [path.resolve(__dirname, 'web-host.cjs')], env });
+    browser = await electron.launch({ args: [`--host-resolver-rules=MAP ${hostname} 127.0.0.1`, '--no-proxy-server', path.resolve(__dirname, 'web-host.cjs')], env });
     const page = await browser.firstWindow(); await page.waitForLoadState();
     await run(page);
   } finally {
@@ -29,6 +29,34 @@ async function withWebPage(respond, run) {
     await fs.rm(profile, { recursive: true, force: true });
   }
 }
+
+test('web Auto selects a capped stream on a slow link and preserves an explicit Original choice on reload', async () => {
+  await withWebPage((req, res) => {
+    res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({
+      bitrate: 40_000_000, duration: 100, video: { codec: 'h264' }, directPlay: true, audio: [], embedded: [], uploaded: []
+    }));
+  }, async page => {
+    await page.addInitScript(() => Object.defineProperty(navigator, 'connection', { value: { downlink: 6 } }));
+    await page.reload();
+    const auto = await page.evaluate(async () => {
+      const { createAdapter } = await import('/adapter.js');
+      const { matro } = createAdapter({ user: { id: 1, username: 'viewer', role: 'viewer' } });
+      const result = await matro.stream({ id: 'heavy', offset: 12 });
+      matro.setQuality('original');
+      return result;
+    });
+    expect(auto.url).toMatch(/\/transcode\?.*t=12.*quality=720p/);
+    expect(auto.diagnostics.mode).toBe('Transcode');
+    await page.reload();
+    const original = await page.evaluate(async () => {
+      const { createAdapter } = await import('/adapter.js');
+      const { matro } = createAdapter({ user: { id: 1, username: 'viewer', role: 'viewer' } });
+      return matro.stream({ id: 'heavy', offset: 12 });
+    });
+    expect(original.url).toMatch(/\/direct\?.*#t=12$/);
+    expect(original).toMatchObject({ progressive: true, offset: 0, diagnostics: { mode: 'Direct play' } });
+  }, 'matro.test');
+});
 
 test('overlapping large progress saves work on a slow connection', async () => {
   const requests = [];

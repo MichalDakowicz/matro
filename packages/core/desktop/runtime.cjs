@@ -413,7 +413,7 @@ app.whenReady().then(async () => {
     const channels = options.channels === 6 ? 6 : 2;
     const toneMap = !direct && !!info.video?.hdr && await require('../playback/encoding.cjs').supportsToneMap(ffmpeg);
     const diagnostics = require('../client/playback-info.js').describePlayback(info, { direct, audio, offset, burn: bitmapSubtitle, force: options.forceTranscode, remote: remoteSource, channels, audioDelay, toneMap });
-    return { url: streams.create({ file: item.path, offset, audio, info, direct, bitmapSubtitle, subtitleDelay, audioDelay, channels }, { preload: !!options.preload }) + (direct && offset ? `#t=${offset}` : ''), offset: direct ? 0 : offset, progressive: direct && !!info.video?.hdr, diagnostics };
+    return { url: streams.create({ file: item.path, offset, audio, info, direct, bitmapSubtitle, subtitleDelay, audioDelay, channels }, { preload: !!options.preload }) + (direct && offset ? `#t=${offset}` : ''), offset: direct ? 0 : offset, progressive: direct, diagnostics };
   });
   handle('media:preview', async ({ id, time, hover }) => { const item = find(id); if (!Number.isFinite(time) || time < 0) throw new Error('Invalid preview time'); return previews.frame(item.path, time, { hover: !!hover }); });
   handle('media:subtitles', async ({ id, index }) => {
