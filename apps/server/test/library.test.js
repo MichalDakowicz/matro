@@ -321,3 +321,24 @@ test('unrelated movies sharing a folder stay separate movies', async t => {
   assert.equal(rows.length, 2);
   assert.ok(rows.every(row => row.kind === 'movie' && row.edition_group === null));
 });
+
+test('non-season folders of a show become season groups on rescan without changing item IDs', async t => {
+  const root = path.join(await temporaryDirectory(t), 'Shows'), show = path.join(root, 'Harbor');
+  const regular = path.join(show, 'Season 1', 'Harbor.S01E01.mkv'), cut = path.join(show, 'DC', 'Harbor.S01E01.mkv'), extra = path.join(show, 'OVA', 'Lighthouse.mkv');
+  for (const file of [regular, cut, extra]) {
+    await fs.mkdir(path.dirname(file), { recursive: true });
+    await fs.writeFile(file, path.basename(path.dirname(file)));
+  }
+  const db = open(':memory:');
+  t.after(() => db.close());
+  const library = createLibrary(db, { autoProbe: false });
+  const { id } = await library.addFolder(root);
+  const row = file => db.prepare('SELECT id, group_id, season, episode, season_group FROM active_items WHERE path = ?').get(file);
+  assert.deepEqual({ ...row(regular) }, { id: idFor(regular), group_id: idFor('dir:' + show), season: 1, episode: 1, season_group: null });
+  assert.deepEqual({ ...row(cut) }, { id: idFor(cut), group_id: idFor('dir:' + show), season: 1, episode: 1, season_group: 'DC' });
+  assert.deepEqual([row(extra).season_group, row(extra).episode], ['OVA', 1]);
+  // A catalog from before season groups learns them on the next scan; progress keyed by item ID still matches.
+  db.prepare('UPDATE items SET season_group = NULL').run();
+  await library.rescan(id);
+  assert.deepEqual([row(cut).id, row(cut).season_group, row(extra).season_group], [idFor(cut), 'DC', 'OVA']);
+});
