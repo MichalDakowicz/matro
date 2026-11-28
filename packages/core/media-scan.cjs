@@ -36,10 +36,13 @@ function titleOf(name) {
 function describe(file) {
   const name = path.basename(file, path.extname(file));
   const episode = name.match(/S(\d{1,2})[ ._-]*E(\d{1,4})(?!\d)/i) || name.match(/(?<!\d)(\d{1,2})x(\d{2,4})(?!\d)/i);
-  const numbered = name.match(/(?:^|[ ._-])(?:chapter|episode|ep)[ ._-]*(\d+)/i)
-    || name.match(/^e(\d+)(?:[ ._-]|$)/i) || name.match(/^(?!(?:19|20)\d{2}[ ._-])(\d+)[ ._-]/);
+  const title = titleOf(name);
+  // A release year or a name that repeats its folder's ("28 Days Later/28.Days.Later.2002") marks a feature, not an episode.
+  const parent = squash(titleOf(path.basename(path.dirname(file))).title);
+  const leading = !(/\D/.test(parent) && squash(title.title).startsWith(parent)) && name.match(/^(?!(?:19|20)\d{2}[ ._-])(\d+)[ ._-]/);
+  const numbered = title.year === null && (name.match(/(?:^|[ ._-])(?:chapter|episode|ep)[ ._-]*(\d+)/i) || name.match(/^e(\d+)(?:[ ._-]|$)/i) || leading);
   return {
-    ...titleOf(name), season: episode ? Number(episode[1]) : null, episode: episode ? Number(episode[2]) : null,
+    ...title, season: episode ? Number(episode[1]) : null, episode: episode ? Number(episode[2]) : null,
     folderEpisode: numbered ? Number(numbered[1]) : null,
     group: episode ? clean(name.slice(0, episode.index)).replace(/[-\s]+$/, '') || path.basename(path.dirname(file)) : null
   };
