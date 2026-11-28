@@ -132,6 +132,32 @@ test('desktop and server keep an explicitly numbered lone episode grouped withou
   }
 });
 
+test('movies whose titles start with a number stay movies with their pre-upgrade IDs', async t => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'matro-numbered-movies-'));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const movies = path.join(root, 'Movies');
+  const files = [
+    '28 Days Later/28.Days.Later.2002.mkv', '28 Weeks Later/28 Weeks Later (2007).mkv', '28 Years Later/28 Years Later 2025.mkv',
+    '28 Years Later The Bone Temple/28 Years Later The Bone Temple 2026.mkv', '12 Angry Men/12.Angry.Men.mkv',
+    'Star Wars/Star Wars Episode 4 A New Hope (1977).mkv'
+  ];
+  const lone = path.join(root, 'Shows', 'Serial', '01 Pilot.mkv');
+  for (const file of [...files.map(file => path.join(movies, file)), lone]) {
+    await fs.mkdir(path.dirname(file), { recursive: true });
+    await fs.writeFile(file, '');
+  }
+  const id = value => createHash('sha256').update(value).digest('hex').slice(0, 24);
+  for (const [scanLibrary, prefix] of [[scanServer, 'dir:'], [scan, '']]) {
+    // Rows a 0.7.13 scan stored as shows flip back to movies on the next scan.
+    const misread = new Set(files.map(file => id(prefix + path.dirname(path.join(movies, file)))));
+    const rows = await scanLibrary(movies, undefined, misread);
+    assert.deepEqual(rows.map(row => [row.kind, row.season, row.episode]), files.map(() => ['movie', null, null]));
+    assert.deepEqual(rows.map(row => [row.id, row.groupId]).sort(), files.map(file => path.join(movies, file)).map(file => [id(file), id(prefix + path.dirname(file))]).sort());
+    const [episode] = await scanLibrary(path.join(root, 'Shows'));
+    assert.deepEqual([episode.kind, episode.season, episode.episode], ['show', 1, 1]);
+  }
+});
+
 test('server and desktop agree on loose episodes, release years, unnumbered cuts and extras', async t => {
   const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'matro-shared-scan-'));
   t.after(() => fs.rm(temp, { recursive: true, force: true }));
