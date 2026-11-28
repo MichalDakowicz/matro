@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AppState, Platform } from 'react-native';
 import { useVideoPlayer } from 'expo-video';
-import { inspect, mediaHeaders, playbackPath, playbackState, request, saveProgress, stopPlayback, updateWatchOptions, type Info, type Item, type Library, type Preferences, type Progress, type Track, type TrackPreference } from '../lib/server';
+import { inspect, legacyServer, mediaHeaders, playbackPath, playbackState, request, saveProgress, stopPlayback, updateWatchOptions, type Info, type Item, type Library, type Preferences, type Progress, type Track, type TrackPreference } from '../lib/server';
 import { initialTracks, savedServes, subtitleTracks, titleKey, trackKey } from '../../../../packages/core/client/library';
 import { isContinueDismissed, reachedCompletion, reachedPlaybackEnd } from '../../../../packages/core/client/watch-progress.js';
 import { createAutoSkip } from '../../../../packages/core/client/auto-skip.js';
@@ -18,9 +18,11 @@ import { maxVolume, releaseBoost, setBoost } from './volumeBoost';
 export function usePlayback({ base, data, item, initialPosition, saved, offline = false, background = false, supportsPiP, onEnd }: { base: string; data: Library; item: Item; initialPosition?: number; saved?: SavedMedia; offline?: boolean; background?: boolean; supportsPiP?: boolean; onEnd: () => void }) {
   const initial = initialPosition ?? (data.progress[item.id]?.completed ? 0 : data.progress[item.id]?.position || 0);
   const pref = data.preferences.tracks?.[trackKey(item)];
+  // A server up to 0.7.12 ignores quality and audio delay, so the stream stays original and in sync as sent.
+  const legacy = legacyServer(data);
   const [info, setInfo] = useState<Info | null>(null), [busy, setBusy] = useState(true), [error, setError] = useState(''), [position, setPosition] = useState(initial), [buffered, setBuffered] = useState(initial), [playing, setPlaying] = useState(false), [caption, setCaption] = useState('');
   const [savedCopy, setSavedCopy] = useState(saved), [notice, setNotice] = useState('');
-  const [audio, setAudio] = useState<number | null>(null), [subtitle, setSubtitle] = useState<number | null>(null), [delay, setDelayValue] = useState(pref?.delay || 0), [audioDelay, setAudioDelayValue] = useState(pref?.audioDelay || 0), [subtitleSize, setSubtitleSizeValue] = useState(pref?.size || 1), [rate, setRate] = useState(1);
+  const [audio, setAudio] = useState<number | null>(null), [subtitle, setSubtitle] = useState<number | null>(null), [delay, setDelayValue] = useState(pref?.delay || 0), [audioDelay, setAudioDelayValue] = useState(legacy ? 0 : pref?.audioDelay || 0), [subtitleSize, setSubtitleSizeValue] = useState(pref?.size || 1), [rate, setRate] = useState(1);
   // A saved 0 still opens audible: the phone player has no mute to undo it.
   const [volume, setVolumeValue] = useState(() => clampVolume(Number(data.preferences.volume) || .72, maxVolume));
   const [session] = useState(() => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`);
@@ -100,7 +102,7 @@ export function usePlayback({ base, data, item, initialPosition, saved, offline 
     prefTimer.current = null;
     const changes = prefChanges.current;
     prefChanges.current = {};
-    if (!offline && Object.keys(changes).length) void updateWatchOptions(base, dataRef.current.user, { preferences: { tracks: { [trackKey(item)]: changes } } }).catch(() => {});
+    if (!offline && Object.keys(changes).length) void updateWatchOptions(base, dataRef.current, { preferences: { tracks: { [trackKey(item)]: changes } } }).catch(() => {});
   }, [base, item, offline]);
   const reportsActivity = !offline && !savedCopy;
   const reportsActivityRef = useRef(reportsActivity);
@@ -203,7 +205,7 @@ export function usePlayback({ base, data, item, initialPosition, saved, offline 
     void (async () => {
       try {
         const details = savedCopy?.info || await inspect(base, item.id); if (!mounted.current || run !== generation.current) return;
-        const savedQuality = await loadQuality(); if (!mounted.current || run !== generation.current) return;
+        const savedQuality = legacy ? 'original' : await loadQuality(); if (!mounted.current || run !== generation.current) return;
         choices.current.quality = savedQuality; setQualityValue(savedQuality);
         infoRef.current = details; setInfo(details);
         const preferences = dataRef.current.preferences;
@@ -340,8 +342,8 @@ export function usePlayback({ base, data, item, initialPosition, saved, offline 
   const setPreference = (patch: Partial<Preferences>) => {
     settingsRef.current = { ...settingsRef.current, ...patch };
     setSettings(settingsRef.current);
-    if (!offlineRef.current) void updateWatchOptions(base, dataRef.current.user, { preferences: patch }).catch(() => {});
+    if (!offlineRef.current) void updateWatchOptions(base, dataRef.current, { preferences: patch }).catch(() => {});
   };
   const applyMarkers = (next: typeof markers) => { markersRef.current = next; setMarkers(next); };
-  return { player, info, notice, diagnostics, markers, applyMarkers, settings, setPreference, busy, error, playing: replacing.current && !error ? intent.current : playing, position, buffered, caption, audio, subtitle, delay, audioDelay, subtitleSize, volume, maxVolume, setVolume, rate, quality, qualities: savedCopy ? [] : qualityOptions(info?.video), chooseQuality, persist, toggle, setPlaybackPlaying, seek, chooseAudio, chooseSubtitle, setDelay, setAudioDelay: savedCopy ? undefined : setAudioDelay, setSubtitleSize, setSpeed, allowPiP, autoPiP, pictureInPicture, retry: () => { retries.current = 0; intent.current = true; if (infoRef.current) void load(at.current, true); else setError('Leave the player and try opening the file again.'); } };
+  return { player, info, notice, diagnostics, markers, applyMarkers, settings, setPreference, busy, error, playing: replacing.current && !error ? intent.current : playing, position, buffered, caption, audio, subtitle, delay, audioDelay, subtitleSize, volume, maxVolume, setVolume, rate, quality, qualities: savedCopy || legacy ? [] : qualityOptions(info?.video), chooseQuality, persist, toggle, setPlaybackPlaying, seek, chooseAudio, chooseSubtitle, setDelay, setAudioDelay: savedCopy || legacy ? undefined : setAudioDelay, setSubtitleSize, setSpeed, allowPiP, autoPiP, pictureInPicture, retry: () => { retries.current = 0; intent.current = true; if (infoRef.current) void load(at.current, true); else setError('Leave the player and try opening the file again.'); } };
 }
