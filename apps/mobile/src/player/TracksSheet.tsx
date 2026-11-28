@@ -100,7 +100,7 @@ const s = themed(() => StyleSheet.create({
   track: { minHeight: 52, borderRadius: 9, padding: 12, flexDirection: 'row', alignItems: 'center', gap: 12, marginBottom: 4 }, selected: { backgroundColor: chrome.fill },
   boostScale: { flexDirection: 'row', marginRight: 56 }, boostSegment: { flex: 1, borderTopWidth: 2, borderTopColor: chrome.track, paddingTop: 4 }, boostOn: { borderTopColor: colors.primary },
   boostLabel: { color: colors.dim, fontFamily: fonts.medium, fontSize: 11, letterSpacing: .3 },
-  sizeRow: { flexDirection: 'row', alignItems: 'center', gap: 8 }, readout: { width: 48, textAlign: 'right', color: colors.text, fontFamily: fonts.mono, fontSize: 13 },
+  sizeRow: { flexDirection: 'row', alignItems: 'center', gap: 8 }, readout: { minWidth: 52, flexShrink: 0, paddingRight: 2, textAlign: 'right', color: colors.text, fontFamily: fonts.mono, fontSize: 13 },
   preview: { minHeight: 76, borderRadius: 12, backgroundColor: chrome.video, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 12, overflow: 'hidden' },
   sample: { color: colors.primary, fontFamily: fonts.medium, paddingHorizontal: 8, paddingVertical: 2, borderRadius: 3, textAlign: 'center' },
 }));
