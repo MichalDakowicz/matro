@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AppState, Platform } from 'react-native';
 import { useVideoPlayer } from 'expo-video';
 import { inspect, mediaHeaders, playbackPath, playbackState, request, saveProgress, stopPlayback, updateWatchOptions, type Info, type Item, type Library, type Preferences, type Progress, type Track, type TrackPreference } from '../lib/server';
-import { initialTracks, subtitleTracks, titleKey, trackKey } from '../../../../packages/core/client/library';
+import { initialTracks, savedServes, subtitleTracks, titleKey, trackKey } from '../../../../packages/core/client/library';
 import { isContinueDismissed, reachedCompletion, reachedPlaybackEnd } from '../../../../packages/core/client/watch-progress.js';
 import { createAutoSkip } from '../../../../packages/core/client/auto-skip.js';
 import { parseVtt, type Cue } from '../../../../packages/core/client/subtitles';
@@ -17,7 +17,7 @@ export function usePlayback({ base, data, item, initialPosition, saved, offline 
   const initial = initialPosition ?? (data.progress[item.id]?.completed ? 0 : data.progress[item.id]?.position || 0);
   const pref = data.preferences.tracks?.[trackKey(item)];
   const [info, setInfo] = useState<Info | null>(null), [busy, setBusy] = useState(true), [error, setError] = useState(''), [position, setPosition] = useState(initial), [buffered, setBuffered] = useState(initial), [playing, setPlaying] = useState(false), [caption, setCaption] = useState('');
-  const [savedCopy, setSavedCopy] = useState(saved);
+  const [savedCopy, setSavedCopy] = useState(saved), [notice, setNotice] = useState('');
   const [audio, setAudio] = useState<number | null>(null), [subtitle, setSubtitle] = useState<number | null>(null), [delay, setDelayValue] = useState(pref?.delay || 0), [audioDelay, setAudioDelayValue] = useState(pref?.audioDelay || 0), [subtitleSize, setSubtitleSizeValue] = useState(pref?.size || 1), [rate, setRate] = useState(1);
   const [session] = useState(() => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`);
   const choices = useRef({ audio, subtitle, delay, audioDelay, size: subtitleSize, quality: 'original' }), [quality, setQualityValue] = useState('original'), prefChanges = useRef<TrackPreference>({}), dataRef = useRef(data), infoRef = useRef<Info | null>(null), endRef = useRef(onEnd);
@@ -47,7 +47,7 @@ export function usePlayback({ base, data, item, initialPosition, saved, offline 
   useEffect(() => {
     if (offline) return;
     let active = true;
-    const poll = async () => { try { const update = await request(base, '/api/segments'); if (active) { markersRef.current = update.markers[item.id] || []; setMarkers(markerRef.current); } } catch { /* Keep the last known markers offline. */ } };
+    const poll = async () => { try { const update = await request(base, '/api/segments'); if (active) { markersRef.current = update.markers[item.id] || []; setMarkers(markersRef.current); } } catch { /* Keep the last known markers offline. */ } };
     void poll();
     if (item.kind === 'show') void request(base, `/api/items/${item.id}/segments`, { method: 'POST', body: {}, accountId: dataRef.current.user.id }, 600000).catch(() => {});
     const timer = setInterval(poll, 5000);
@@ -64,7 +64,7 @@ export function usePlayback({ base, data, item, initialPosition, saved, offline 
     const hidden = waitingForPlayback
       ? (previous?.hidden || isContinueDismissed(items.filter(i => i.kind === 'show' && titleKey(i) === titleKey(item)), progress) || undefined)
       : false;
-    const reachedEnd = !waitingForPlayback && reachedCompletion(position, duration, markerRef.current);
+    const reachedEnd = !waitingForPlayback && reachedCompletion(position, duration, markersRef.current);
     let entry: Progress = { ...previous, position, duration, hidden, completed: (!rewatching.current && !!previous?.completed) || reachedEnd, updated: Date.now() };
     if (savedEntry.current?.position === entry.position && savedEntry.current.duration === entry.duration && savedEntry.current.completed === entry.completed && savedEntry.current.hidden === hidden) entry = savedEntry.current;
     if (confirmedEntry.current === entry) return;
@@ -73,13 +73,21 @@ export function usePlayback({ base, data, item, initialPosition, saved, offline 
     catch { if (mounted.current) setError('Could not save playback recovery on this device. Check available storage.'); }
     if (sync && !offlineRef.current && (await saveProgress(base, item.id, entry, user))?.[item.id]) confirmedEntry.current = entry;
   }, [base, item]);
-  // A download may have finished after playback was opened.
-  const trySavedCopy = useCallback(async (run: number) => {
+  // A download may have finished after playback was opened. A copy without the chosen tracks is used only when the
+  // server cannot be reached, with a notice.
+  const trySavedCopy = useCallback(async (run: number, unreachable = false) => {
     if (savedCopy) return false;
     const copy = await savedTitle(base, dataRef.current.user, item.id).catch(() => undefined);
     if (!mounted.current || run !== generation.current) return true;
     if (!copy) return false;
+    const full = infoRef.current, { preferences } = dataRef.current;
+    const serves = !full || savedServes(copy.info, full, preferences.tracks?.[trackKey(item)], preferences);
+    if (!serves && !unreachable) return false;
     setSavedCopy(copy);
+    if (!serves) {
+      setNotice('The server can’t be reached, so the saved copy is playing. Its audio or subtitles differ from your choice.');
+      setTimeout(() => { if (mounted.current) setNotice(''); }, 8000);
+    }
     return true;
   }, [base, item.id, savedCopy]);
   const flushPreferences = useCallback(() => {
@@ -88,10 +96,16 @@ export function usePlayback({ base, data, item, initialPosition, saved, offline 
     prefChanges.current = {};
     if (!offline && Object.keys(changes).length) void updateWatchOptions(base, dataRef.current.user, { preferences: { tracks: { [trackKey(item)]: changes } } }).catch(() => {});
   }, [base, item, offline]);
+  const reportsActivity = !offline && !savedCopy;
+  const reportsActivityRef = useRef(reportsActivity);
+  reportsActivityRef.current = reportsActivity;
+  const reportActivity = useCallback((playing: boolean, buffering = false) => {
+    if (reportsActivityRef.current) void playbackState(base, session, playing, buffering).catch(() => {});
+  }, [base, session]);
   const pictureInPicture = useMemo(() => createPictureInPictureLifecycle(
     () => { void persist().catch(() => {}); },
-    () => { intent.current = false; player.pause(); },
-  ), [persist, player]);
+    () => { intent.current = false; player.pause(); reportActivity(false); },
+  ), [persist, player, reportActivity]);
   const allowPiP = !!supportsPiP && !!info?.video;
   const autoPiP = allowPiP && Number(Platform.Version) >= 31 && playing && !busy && !error;
   const autoPiPRef = useRef(autoPiP); autoPiPRef.current = autoPiP;
@@ -159,7 +173,7 @@ export function usePlayback({ base, data, item, initialPosition, saved, offline 
         // seek/retry instead of interrupting playback when a download finishes.
       });
     } catch (e) {
-      if (mounted.current && run === generation.current && !await trySavedCopy(run)) {
+      if (mounted.current && run === generation.current && !await trySavedCopy(run, true)) {
         replacing.current = false; setBusy(false); setError(e instanceof Error ? e.message : 'Could not play this file.');
       }
     }
@@ -169,7 +183,10 @@ export function usePlayback({ base, data, item, initialPosition, saved, offline 
     recovering.current = true;
     try {
       if (await trySavedCopy(generation.current) || !intent.current) return;
-      if (retries.current++ >= 2) { setBusy(false); setError(savedCopy ? 'Could not play the saved file.' : 'The media service stopped responding. Check the connection, then try again.'); return; }
+      if (retries.current++ >= 2) {
+        if (await trySavedCopy(generation.current, true)) return;
+        setBusy(false); setError(savedCopy ? 'Could not play the saved file.' : 'The media service stopped responding. Check the connection, then try again.'); return;
+      }
       if (player.status === 'error') { forceTranscode.current = true; disk.current = null; cancelDownload.current?.(); cancelDownload.current = null; }
       await load(at.current, true);
     } finally { recovering.current = false; }
@@ -189,7 +206,7 @@ export function usePlayback({ base, data, item, initialPosition, saved, offline 
         await loadText(sub).catch(e => { if (mounted.current) setError(e.message); });
         if (mounted.current && run === generation.current) await load(details.duration > 0 ? Math.min(at.current, Math.max(0, details.duration - .1)) : at.current, intent.current);
       } catch (e) {
-        if (mounted.current && run === generation.current && !await trySavedCopy(run)) {
+        if (mounted.current && run === generation.current && !await trySavedCopy(run, true)) {
           setBusy(false); setError(e instanceof Error ? e.message : 'Could not read this file.');
         }
       }
@@ -202,14 +219,10 @@ export function usePlayback({ base, data, item, initialPosition, saved, offline 
       void persist().catch(() => {});
     };
   }, [base, item.id, load, loadText, persist, flushPreferences, savedCopy, trySavedCopy]);
-  const reportsActivity = !offline && !savedCopy;
   useEffect(() => {
     if (reportsActivity) return () => { void stopPlayback(base, session).catch(() => {}); };
   }, [base, reportsActivity, session]);
   useEffect(() => {
-    const reportActivity = (playing: boolean, buffering = false) => {
-      if (reportsActivity) void playbackState(base, session, playing, buffering).catch(() => {});
-    };
     const sample = (currentTime: number) => {
       if (replacing.current) return;
       // Native decoders emit time zero while applying the initial seek. Keep
@@ -245,7 +258,7 @@ export function usePlayback({ base, data, item, initialPosition, saved, offline 
     const checkpoint = setInterval(() => { if (sourceReady.current && player.playing) sample(player.currentTime); }, 1000);
     const status = player.addListener('statusChange', event => {
       setBusy(event.status === 'loading');
-      if (event.status === 'loading' && intent.current && (AppState.currentState === 'active' || pictureInPicture.isFloating())) reportActivity(true, true);
+      if (event.status === 'loading' && intent.current && (AppState.currentState === 'active' || pictureInPicture.isFloating() || backgroundRef.current)) reportActivity(true, true);
       if (event.status === 'readyToPlay') { setError(''); moved.current = Date.now(); }
       if (event.status === 'error' && !replacing.current) recover();
     });
@@ -277,7 +290,7 @@ export function usePlayback({ base, data, item, initialPosition, saved, offline 
       else reportActivity(false);
     }, 20000);
     return () => { clearInterval(heartbeat); clearInterval(checkpoint); time.remove(); status.remove(); playing.remove(); end.remove(); appState.remove(); pictureInPicture.dispose(); clearInterval(timer); };
-  }, [base, player, persist, recover, pictureInPicture, reportsActivity, session]);
+  }, [player, persist, recover, pictureInPicture, reportActivity]);
   const seek = useCallback((value: number, automatic = false) => {
     const duration = infoRef.current?.duration || 0; if (!duration) return;
     playbackStart.current = null;
@@ -323,5 +336,5 @@ export function usePlayback({ base, data, item, initialPosition, saved, offline 
     if (!offlineRef.current) void updateWatchOptions(base, dataRef.current.user, { preferences: patch }).catch(() => {});
   };
   const applyMarkers = (next: typeof markers) => { markersRef.current = next; setMarkers(next); };
-  return { player, info, diagnostics, markers, applyMarkers, settings, setPreference, busy, error, playing: replacing.current && !error ? intent.current : playing, position, buffered, caption, audio, subtitle, delay, audioDelay, subtitleSize, rate, quality, qualities: savedCopy ? [] : qualityOptions(info?.video), chooseQuality, persist, toggle, setPlaybackPlaying, seek, chooseAudio, chooseSubtitle, setDelay, setAudioDelay, setSubtitleSize, setSpeed, allowPiP, autoPiP, pictureInPicture, retry: () => { retries.current = 0; intent.current = true; if (infoRef.current) void load(at.current, true); else setError('Leave the player and try opening the file again.'); } };
+  return { player, info, notice, diagnostics, markers, applyMarkers, settings, setPreference, busy, error, playing: replacing.current && !error ? intent.current : playing, position, buffered, caption, audio, subtitle, delay, audioDelay, subtitleSize, rate, quality, qualities: savedCopy ? [] : qualityOptions(info?.video), chooseQuality, persist, toggle, setPlaybackPlaying, seek, chooseAudio, chooseSubtitle, setDelay, setAudioDelay: savedCopy ? undefined : setAudioDelay, setSubtitleSize, setSpeed, allowPiP, autoPiP, pictureInPicture, retry: () => { retries.current = 0; intent.current = true; if (infoRef.current) void load(at.current, true); else setError('Leave the player and try opening the file again.'); } };
 }

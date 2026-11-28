@@ -1,5 +1,5 @@
 import type { Info, Item, Library, Metadata, Preferences, Track, TrackPreference } from './server';
-import { initialTracks } from './track-preferences.js';
+import { initialTracks, offlineStart as startTracks, offlineTrackPatch as trackPatch, savedServes as servesTracks } from './track-preferences.js';
 import { compareEditions, compareEpisodes, continueWatching, groupTitles, isCompleted, resumeTarget } from './watch-progress.js';
 export const trackKey = (item: Item) => item.groupId || item.group;
 export const titleKey = (item: Item) => item.kind === 'show' ? item.groupId || item.group : item.editionGroup || item.id;
@@ -26,10 +26,12 @@ export function subtitleTracks(info: Info): Track[] {
   ];
 }
 
-export function savedServes(saved: Info, full: Info, choice?: TrackPreference, preferences?: Preferences) {
-  const { audio, subtitle } = initialTracks({ audio: full.audio, subtitles: subtitleTracks(full) }, choice, preferences);
-  return audio === (saved.audio[0]?.index ?? null) && (subtitle === null || subtitleTracks(saved).some(track => track.index === subtitle));
+export function savedServes(saved: Info, full: Info, choice?: TrackPreference, preferences?: Preferences): boolean {
+  return servesTracks({ audio: saved.audio, subtitles: subtitleTracks(saved) }, { audio: full.audio, subtitles: subtitleTracks(full) }, choice, preferences);
 }
+const tracksOf = (info: Info) => ({ audio: info.audio, subtitles: subtitleTracks(info) });
+export const offlineStart = (info: Info, choice?: TrackPreference, preferences?: Preferences): { audio: number | null; burn: number | null } => startTracks(tracksOf(info), choice, preferences);
+export const offlineTrackPatch = (info: Info, start: { audio: number | null; burn: number | null }, picked: { audio?: number | null; burn?: number | null }): TrackPreference | null => trackPatch(tracksOf(info), start, picked);
 export { initialTracks, matchTrack } from './track-preferences.js';
 export function languageName(value: string) {
   if (!value || value === 'und') return 'Unknown language';

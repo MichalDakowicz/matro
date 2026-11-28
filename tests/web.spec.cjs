@@ -138,19 +138,20 @@ test('receiver shows local title, artwork and plot without TMDB', async () => {
     await page.getByLabel('Password', { exact: true }).fill('local-art-test-pass');
     await page.getByRole('button', { name: 'Sign in', exact: true }).click();
     await page.locator('.dock [data-tab="movie"]').click();
+    await expect(page.getByRole('heading', { name: 'Movies', level: 1, exact: true })).toBeVisible();
     await page.evaluate(() => window.matroTheme.set('dark'));
     await page.setViewportSize({ width: 1280, height: 800 });
     const card = page.getByRole('button', { name: /^Open Family Film/ });
     await expect.poll(() => card.locator('img').evaluate(img => img.naturalWidth)).toBeGreaterThan(0);
-    await card.focus();
-    await page.keyboard.press('Enter');
-    await expect(page.getByRole('heading', { name: 'Family Film' })).toBeVisible();
+    await card.press('Enter');
+    const heading = page.getByRole('dialog', { name: 'Family Film' }).getByRole('heading', { name: 'Family Film', exact: true });
+    await expect(heading).toBeVisible();
     await expect(page.getByText('A local synopsis.')).toBeVisible();
     const backdrop = page.locator('.detail-hero img');
     await expect.poll(() => backdrop.evaluate(img => img.naturalWidth)).toBeGreaterThan(0);
     await page.evaluate(() => window.matroTheme.set('light'));
     await page.setViewportSize({ width: 390, height: 800 });
-    await expect(page.getByRole('heading', { name: 'Family Film' })).toBeVisible();
+    await expect(heading).toBeVisible();
   } finally {
     await browser?.close();
     server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); db.close();
@@ -287,13 +288,17 @@ test('an open web library picks up a catalog change without a reload', async () 
     await page.getByLabel('Password', { exact: true }).fill('local-catalog-test');
     await page.getByRole('button', { name: 'Sign in', exact: true }).click();
     await page.locator('.dock [data-tab="movie"]').click();
-    await expect(page.getByRole('button', { name: 'Open Northbound', exact: true })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Movies', level: 1, exact: true })).toBeVisible();
+    const northbound = page.getByRole('button', { name: 'Open Northbound', exact: true });
+    await northbound.focus();
+    await expect(northbound).toBeFocused();
     const newTitle = page.getByRole('button', { name: 'Open New Arrival', exact: true });
     await expect(newTitle).toHaveCount(0);
     const timeOrigin = await page.evaluate(() => performance.timeOrigin);
     await fs.copyFile(f.mkv, path.join(media, 'New Arrival.mkv'));
     await library.rescanAll();
     await expect(newTitle).toBeVisible({ timeout: 12000 });
+    await expect(northbound).toBeFocused();
     expect(await page.evaluate(() => performance.timeOrigin)).toBe(timeOrigin);
 
     await page.getByRole('button', { name: 'Folders', exact: true }).press('Enter');
@@ -321,8 +326,8 @@ test('an open web library picks up a catalog change without a reload', async () 
     await page.setViewportSize({ width: 375, height: 800 });
     await page.evaluate(() => window.matroTheme.set('light'));
     await page.emulateMedia({ reducedMotion: 'reduce' });
-    const movies = page.locator('.dock [data-tab="movie"]'), featured = page.locator('.show-title');
-    await movies.click();
+    const featured = page.locator('.show-title');
+    await page.getByRole('button', { name: 'Matro, back to landing', exact: true }).click();
     await expect(featured).toHaveText(/^(Northbound|New Arrival)$/);
     const start = await featured.textContent(), other = start === 'Northbound' ? 'New Arrival' : 'Northbound';
     await page.locator('#reel').press('ArrowLeft');
@@ -614,15 +619,17 @@ test('the latest playback selection wins and a stale receiver cannot write into 
     await page.evaluate(() => window.releaseCheckpoint());
     await expect(page.getByRole('heading', { name: 'Gamma', exact: true })).toBeVisible();
     await expect(page.getByRole('heading', { name: 'Beta', exact: true })).toHaveCount(0);
-    await expect.poll(() => page.locator('video').evaluate(video => video.currentTime)).toBeGreaterThan(.2);
-    await page.getByRole('button', { name: 'Pause', exact: true }).click();
-    await expect.poll(() => page.locator('video').evaluate(video => video.paused)).toBe(true);
+    const player = page.locator('video');
+    await expect.poll(() => player.evaluate(video => video.currentTime)).toBeGreaterThan(.2);
+    // Keep the receiver idle during the account switch even if its controls auto-hide.
+    await player.evaluate(video => video.pause());
+    await expect.poll(() => player.evaluate(video => video.paused)).toBe(true);
 
     const switched = browser.waitForEvent('window');
     await browser.evaluate(async ({ BrowserWindow }, url) => {
       const next = new BrowserWindow({ show: false, webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false } });
       await next.loadURL(url);
-    }, base);
+    }, base + '/api/status');
     const other = await switched;
     const changed = await other.evaluate(async () => {
       const headers = { 'x-matro': '1', 'content-type': 'application/json' };
@@ -663,7 +670,9 @@ test('Vite production UI signs in, plays through the HTTP adapter and saves prog
     await page.getByRole('button', { name: 'Open Northbound', exact: true }).click();
     await page.getByRole('button', { name: /^(Play now|Resume)$/ }).click();
     await expect.poll(() => page.locator('video').evaluate(v => v.currentTime)).toBeGreaterThan(.2);
-    await page.getByRole('button', { name: 'Pause', exact: true }).click();
+    // The controls auto-hide after 3.2 s of playback and the hidden test window renders about one frame a second,
+    // so a pointer click can wait until the 12 s clip ends. Press the Pause control directly instead.
+    await page.getByRole('button', { name: 'Pause', exact: true }).dispatchEvent('click');
     // Pausing the decoder must not stop downloading the rest of the movie.
     await expect(page.locator('video')).toHaveAttribute('data-buffer-complete', 'true');
     expect(await page.locator('video').evaluate(v => v.src.startsWith('blob:'))).toBe(true);
