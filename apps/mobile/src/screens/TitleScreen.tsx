@@ -84,7 +84,7 @@ export default function TitleScreen({ data, items, onBack, onPlay, onEnqueue, on
   const episodeTitle = (episode: Item) => cleanEpisodeName(episodeName(data, episode), name, episode.episode);
 
   const header = <View>
-    <MediaArt {...art} quiet path={m.backdrop || m.poster} title={name} style={{ position: 'absolute', top: 0, left: -18, right: -18, height: 420 + insets.top }}><LinearGradient colors={[colors.veil, colors.clear, colors.veil, colors.ground]} locations={[0, .24, .64, .96]} style={StyleSheet.absoluteFill} /></MediaArt>
+    <MediaArt {...art} quiet path={m.backdrop || m.poster} title={name} style={{ position: 'absolute', top: 0, left: -18, right: -18, height: 420 + insets.top }}><LinearGradient colors={[colors.veil, colors.clear, colors.heroFade, colors.ground]} locations={[0, .24, .58, .96]} style={StyleSheet.absoluteFill} /></MediaArt>
     <View style={{ paddingTop: 260 + insets.top }}>
       <Text accessibilityRole="header" style={t.display}>{name}</Text>
       {m.tagline ? <Text style={[t.dim, { fontStyle: 'italic', marginTop: 12 }]}>{m.tagline}</Text> : null}
