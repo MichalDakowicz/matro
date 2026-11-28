@@ -14,6 +14,7 @@ const transpile = (path: string) => ts.transpileModule(readFileSync(new URL(path
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
 }).outputText;
 const offlineCode = transpile('./offline.ts'), bufferCode = transpile('../player/diskBuffer.ts');
+const notificationsCode = transpile('./offline-notifications.ts');
 
 const base = 'http://test.invalid', user = { id: 1, username: 'viewer', role: 'viewer' };
 const prepared = { state: 'ready', version: 'a'.repeat(64), size: 3, type: 'video/mp4' };
@@ -100,6 +101,82 @@ async function until(condition: () => boolean | Promise<boolean>) {
   }
   assert.fail('Download did not reach the expected state');
 }
+
+function notificationFixture(storage = new Map<string, string>()) {
+  const starts: string[] = [], intents: string[] = [], alerts: { text: string; onPress?: () => void }[][] = [];
+  const fixture = { canStart: false, hides: 0, permissionRequests: 0, results: 0 };
+  let onStateChange: (state: string) => void = () => {};
+  const AppState = {
+    currentState: 'background',
+    addEventListener: (_event: string, callback: typeof onStateChange) => { onStateChange = callback; },
+  };
+  const modules: Record<string, unknown> = {
+    'react-native': { Platform: { OS: 'android' }, AppState,
+      Alert: { alert: (_title: string, _message: string, buttons: typeof alerts[number]) => alerts.push(buttons) },
+      Linking: { sendIntent: async (intent: string) => { intents.push(intent); } },
+    },
+    '@react-native-async-storage/async-storage': {
+      getItem: async (key: string) => storage.get(key),
+      setItem: async (key: string, value: string) => { storage.set(key, value); },
+    },
+    expo: { requireOptionalNativeModule: () => ({
+      show(title: string) { starts.push(title); return fixture.canStart; },
+      hide() { fixture.hides++; },
+      isIgnoringBatteryOptimizations: () => false,
+    }) },
+    'expo-notifications': {
+      setNotificationHandler() {}, setNotificationChannelAsync: async () => {}, AndroidImportance: { LOW: 1 },
+      getPermissionsAsync: async () => ({ granted: false, canAskAgain: true }),
+      requestPermissionsAsync: async () => { fixture.permissionRequests++; return { granted: false }; },
+      scheduleNotificationAsync: async () => { fixture.results++; },
+    },
+    './movie-request-alerts': { requestAlertKind: 'movie-request' },
+  };
+  const context = { exports: {}, require: (name: string) => modules[name] };
+  vm.runInNewContext(notificationsCode, context);
+  return { ...context.exports as typeof import('./offline-notifications.ts'), fixture, starts, intents, alerts,
+    activate() { AppState.currentState = 'active'; onStateChange('active'); },
+  };
+}
+
+test('a rejected foreground service start is retried when the app becomes active even without notification permission', async () => {
+  const { holdService, offlineNotice, fixture, starts, activate } = notificationFixture();
+  const release = holdService(), notice = offlineNotice('one', 'One');
+  notice.preparing(null);
+  await setImmediate();
+  assert.equal(fixture.permissionRequests, 0);
+  fixture.canStart = true;
+  activate();
+  assert.deepEqual(starts, ['Saving offline', 'Saving One', 'Saving One']);
+  await until(() => fixture.permissionRequests === 1);
+  notice.preparing(null);
+  assert.equal(starts.length, 3);
+  notice.done();
+  await setImmediate();
+  assert.equal(fixture.hides, 0);
+  assert.equal(fixture.results, 0);
+  release();
+  assert.equal(fixture.hides, 1);
+});
+
+test('the battery settings offer waits until the app is active and is remembered across relaunches', async () => {
+  const storage = new Map<string, string>(), first = notificationFixture(storage);
+  first.offlineNotice('one', 'One').preparing(null);
+  await setImmediate();
+  assert.equal(first.alerts.length, 0);
+  first.activate();
+  await until(() => first.alerts.length === 1);
+  assert.deepEqual(Array.from(first.alerts[0], button => button.text), ['Keep optimized', 'Open settings']);
+  assert.deepEqual(first.intents, []);
+  first.alerts[0][1].onPress?.();
+  assert.deepEqual(first.intents, ['android.settings.IGNORE_BATTERY_OPTIMIZATION_SETTINGS']);
+
+  const next = notificationFixture(storage);
+  next.activate();
+  next.offlineNotice('two', 'Two').preparing(null);
+  await setImmediate();
+  assert.equal(next.alerts.length, 0);
+});
 
 test('relaunch restores queued and preparing records and respects a pause', async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
@@ -275,6 +352,26 @@ test('after a connection outage and relaunch, a download resumes at its last com
   await next.offline.retryInterrupted(base, user);
   await until(async () => (await next.records())[0]?.complete === true);
   assert.equal((await next.offline.savedTitle(base, user, 'one'))?.size, size);
+});
+
+test('a retry that becomes due in a full queue starts as soon as a slot frees up', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 1000 });
+  const key = offlineStorage.offlineMediaPrefix(offlineStorage.offlineAccount(base, user)) + 'retry';
+  const entries = new Map([[key, JSON.stringify({ id: 'retry', title: 'Retry', size: 0, have: 0, complete: false, retryAt: 31000 })]]);
+  const { offline, fixture, records } = setup(entries);
+  fixture.request = async (route, { signal } = {}) => {
+    if (!route.includes('/retry/')) await new Promise((_, reject) => signal!.addEventListener('abort', () => reject(new Error('Cancelled.'))));
+    return prepared;
+  };
+  await offline.saveOfflineBatch(base, user, items('one', 'two'), nameOf);
+  assert.equal(offline.activeDownloads(base, user).length, 2);
+  t.mock.timers.tick(30000);
+  assert.equal(fixture.holds, 1);
+  await offline.pauseOffline(base, user, 'one');
+  await until(async () => (await records()).find(record => record.id === 'retry')?.complete === true);
+  assert.equal(fixture.holds, 1);
+  await offline.removeOffline(base, user, 'two');
+  assert.equal(fixture.holds, 0);
 });
 
 test('preparation persists a server restart and retries a stalled record', async t => {
