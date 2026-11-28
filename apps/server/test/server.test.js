@@ -403,6 +403,7 @@ test('track info, direct play ranges, transcode and embedded subtitles', async (
   const range = await fetch(`${base}/api/items/${movie.id}/direct`, { headers: { cookie: jar.sam, range: 'bytes=0-99' } });
   assert.equal(range.status, 206);
   assert.equal((await range.arrayBuffer()).byteLength, 100);
+  assert.equal(info.bitrate, Math.round(Number(range.headers.get('content-range').split('/')[1]) * 8 / info.duration));
   assert.equal((await fetch(`${base}/api/items/${movie.id}/direct`)).status, 401);
 
   const ep = groups[1][0];

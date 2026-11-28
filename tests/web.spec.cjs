@@ -680,6 +680,7 @@ test('Vite production UI signs in, plays through the HTTP adapter and saves prog
     await page.evaluate(() => window.matroTheme.set('light'));
     await page.getByRole('button', { name: 'Audio and subtitles', exact: true }).click();
     await expect(page.getByText('Playback info · Remux', { exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Auto', exact: true })).toHaveAttribute('aria-pressed', 'true');
     const subtitle = page.locator('[data-subtitle="3"]');
     await subtitle.click();
     await expect(subtitle).toHaveAttribute('aria-pressed', 'true');
@@ -696,7 +697,7 @@ test('Vite production UI signs in, plays through the HTTP adapter and saves prog
 
     const tier = page.getByRole('button', { name: '480p', exact: true });
     const switched = page.waitForResponse(response => response.url().includes('/transcode?') && new URL(response.url()).searchParams.get('quality') === '480p');
-    await tier.click();
+    await tier.press('Enter');
     expect((await switched).ok()).toBe(true);
     await expect(tier).toHaveAttribute('aria-pressed', 'true');
     await expect(page.locator('#position')).toHaveText('0:06');
@@ -709,6 +710,7 @@ test('Vite production UI signs in, plays through the HTTP adapter and saves prog
     await page.reload();
     await page.getByRole('button', { name: 'Resume watching', exact: true }).first().click();
     await page.getByRole('button', { name: 'Audio and subtitles', exact: true }).click();
+    await expect(tier).toHaveAttribute('aria-pressed', 'true');
     await expect(y).toHaveValue('1');
     expect(errors).toEqual([]);
   } finally {
@@ -964,8 +966,6 @@ test('direct-play resume survives leaving before metadata arrives and resumes at
     const env = { ...process.env, MATRO_USER_DATA: path.join(root, 'profile'), MATRO_WEB_URL: `http://127.0.0.1:${server.address().port}`, MATRO_METADATA: 'off' }; delete env.ELECTRON_RUN_AS_NODE;
     browser = await electron.launch({ args: [path.resolve(__dirname, 'web-host.cjs')], env });
     const page = await browser.firstWindow();
-    // Exercise progressive fallback separately from the disk-backed MSE path.
-    await page.addInitScript(() => { window.MediaSource = undefined; });
     await page.getByRole('textbox', { name: 'Username', exact: true }).fill('head');
     await page.getByLabel('Password', { exact: true }).fill('resume-position-test');
     await page.getByRole('button', { name: 'Sign in', exact: true }).click();
@@ -989,6 +989,7 @@ test('direct-play resume survives leaving before metadata arrives and resumes at
     await page.unroute('**/api/items/*/direct?*');
     await page.locator('.continue-card [data-play]').click();
     await expect.poll(() => page.locator('#video').evaluate(v => v.currentTime)).toBeGreaterThanOrEqual(5.9);
+    await expect(page.locator('#video')).toHaveAttribute('src', /\/direct\?/);
   } finally {
     await browser?.close(); app.downloads.close(); app.closePlayback();
     server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); db.close();

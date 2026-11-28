@@ -105,7 +105,8 @@ function register(app) {
     if (info.broken) throw new HttpError(422, 'This file could not be read. It may be damaged or unsupported.');
     return {
       id: item.id, groupId: item.group_id, title: item.title, groupTitle: item.group_title, kind: item.kind, season: item.season, episode: item.episode,
-      duration: info.duration, video: info.video, directPlay: canDirectPlay(item.path, info), chapters: info.chapters,
+      duration: info.duration, bitrate: info.duration > 0 ? Math.round(item.size * 8 / info.duration) : undefined,
+      video: info.video, directPlay: canDirectPlay(item.path, info), chapters: info.chapters,
       hdrToneMap: !!info.video?.hdr && await transcode.supportsToneMap(),
       hdrDirectMime: canDirectPlay(item.path, info, { hdr: true }) ? hdrDirectType(item.path, info) : null,
       audio: info.audio.map(t => ({ ...t, language: normalize(t.language) })),

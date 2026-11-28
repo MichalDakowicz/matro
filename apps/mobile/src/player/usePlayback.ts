@@ -9,7 +9,7 @@ import { parseVtt, type Cue } from '../../../../packages/core/client/subtitles';
 import { downloadPlayback } from './diskBuffer';
 import { createPictureInPictureLifecycle } from './pictureInPicture';
 import { loadQuality, progressRecovery, recoveryScope, saveQuality } from '../lib/storage';
-import { qualityOptions } from '../../../../packages/core/client/quality.js';
+import { playbackQualities, streamQuality } from '../../../../packages/core/client/quality.js';
 import { savedTitle, type SavedMedia } from '../lib/offline';
 import { describePlayback, savedPlayback } from '../../../../packages/core/client/playback-info.js';
 import { clampVolume } from './volume';
@@ -24,7 +24,7 @@ export function usePlayback({ base, data, item, initialPosition, saved, offline 
   // A saved 0 still opens audible: the phone player has no mute to undo it.
   const [volume, setVolumeValue] = useState(() => clampVolume(Number(data.preferences.volume) || .72, maxVolume));
   const [session] = useState(() => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`);
-  const choices = useRef({ audio, subtitle, delay, audioDelay, size: subtitleSize, quality: 'original' }), [quality, setQualityValue] = useState('original'), prefChanges = useRef<TrackPreference>({}), dataRef = useRef(data), infoRef = useRef<Info | null>(null), endRef = useRef(onEnd);
+  const choices = useRef({ audio, subtitle, delay, audioDelay, size: subtitleSize, quality: 'auto' }), [quality, setQualityValue] = useState('auto'), prefChanges = useRef<TrackPreference>({}), dataRef = useRef(data), infoRef = useRef<Info | null>(null), endRef = useRef(onEnd);
   const sourceReady = useRef(false), advanced = useRef(false), sampledPlayback = useRef(false), playbackStart = useRef<number | null>(null);
   const pendingStart = useRef<{ time: number; since: number } | null>(null);
   const replacement = useRef<Promise<void>>(Promise.resolve()), localSource = useRef(false);
@@ -146,7 +146,8 @@ export function usePlayback({ base, data, item, initialPosition, saved, offline 
     try {
       const headers = savedCopy ? undefined : await mediaHeaders(base), burn = details.embedded.find(t => t.index === choices.current.subtitle && t.bitmap)?.index ?? null;
       const compatible = forceTranscode.current || (Platform.OS === 'ios' && item.format === 'WEBM') ? { ...details, directPlay: false } : details;
-      const { audio, delay: subtitleDelay, quality, audioDelay } = choices.current;
+      const { audio, delay: subtitleDelay, quality: preference, audioDelay } = choices.current;
+      const quality = savedCopy ? 'original' : streamQuality(preference, details, new URL(base).hostname);
       const streamOptions = { position, audio, burn, subtitleDelay, session, quality, audioDelay };
       const source = savedCopy ? { path: '', start: position, offset: 0 } : playbackPath(item.id, compatible, streamOptions);
       if (!mounted.current || run !== generation.current) return;
@@ -343,5 +344,5 @@ export function usePlayback({ base, data, item, initialPosition, saved, offline 
     if (!offlineRef.current) void updateWatchOptions(base, dataRef.current.user, { preferences: patch }).catch(() => {});
   };
   const applyMarkers = (next: typeof markers) => { markersRef.current = next; setMarkers(next); };
-  return { player, info, notice, diagnostics, markers, applyMarkers, settings, setPreference, busy, error, playing: replacing.current && !error ? intent.current : playing, position, buffered, caption, audio, subtitle, delay, audioDelay, subtitleSize, volume, maxVolume, setVolume, rate, quality, qualities: savedCopy ? [] : qualityOptions(info?.video), chooseQuality, persist, toggle, setPlaybackPlaying, seek, chooseAudio, chooseSubtitle, setDelay, setAudioDelay: savedCopy ? undefined : setAudioDelay, setSubtitleSize, setSpeed, allowPiP, autoPiP, pictureInPicture, retry: () => { retries.current = 0; intent.current = true; if (infoRef.current) void load(at.current, true); else setError('Leave the player and try opening the file again.'); } };
+  return { player, info, notice, diagnostics, markers, applyMarkers, settings, setPreference, busy, error, playing: replacing.current && !error ? intent.current : playing, position, buffered, caption, audio, subtitle, delay, audioDelay, subtitleSize, volume, maxVolume, setVolume, rate, quality, qualities: savedCopy ? [] : playbackQualities(info?.video), chooseQuality, persist, toggle, setPlaybackPlaying, seek, chooseAudio, chooseSubtitle, setDelay, setAudioDelay: savedCopy ? undefined : setAudioDelay, setSubtitleSize, setSpeed, allowPiP, autoPiP, pictureInPicture, retry: () => { retries.current = 0; intent.current = true; if (infoRef.current) void load(at.current, true); else setError('Leave the player and try opening the file again.'); } };
 }
