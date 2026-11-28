@@ -1,5 +1,5 @@
 const config = require('../config');
-const { HttpError, readJson, sessionCookie } = require('../http');
+const { API_LEVEL, HttpError, readJson, sessionCookie } = require('../http');
 const { USERNAME, validateCredentials, createUsers, publicUser } = require('../users');
 const { tx } = require('../db');
 
@@ -16,7 +16,7 @@ function register(app) {
   app.createUser = users.create;
 
   // `setup` is true until the head account exists; it can only be created from the command line on the server.
-  router.add('GET', '/api/status', { auth: 'none' }, ctx => ({ setup: count.get().n === 0, user: ctx.user || null }));
+  router.add('GET', '/api/status', { auth: 'none' }, ctx => ({ setup: count.get().n === 0, user: ctx.user || null, api: API_LEVEL }));
 
   router.add('POST', '/api/login', { auth: 'none' }, async ctx => {
     const body = await readJson(ctx.req), username = String(body.username || '');
