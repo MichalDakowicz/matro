@@ -13,7 +13,8 @@ function coveredEpisodes({ path, season, episode }) {
 }
 
 function episodeGaps(episodes, owned, today = new Date().toISOString().slice(0, 10)) {
-  const present = new Set(owned.flatMap(item => coveredEpisodes(item).map(episode => item.season + ':' + episode)));
+  // Folder groups ("Director's Cut", "OVA") never fill a gap in the numbered seasons.
+  const present = new Set(owned.filter(item => !item.seasonGroup).flatMap(item => coveredEpisodes(item).map(episode => item.season + ':' + episode)));
   return episodes.filter(episode => episode.airDate && !present.has(episode.season + ':' + episode.episode)).map(episode => ({
     ...episode, status: episode.airDate > today ? 'upcoming' : 'missing',
   })).sort((a, b) => a.status.localeCompare(b.status)

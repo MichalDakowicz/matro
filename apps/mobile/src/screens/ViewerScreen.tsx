@@ -5,7 +5,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { accountChanged, changeProgress, changeProgressMany, inspect, library, mediaHeaders, request, ServerError, syncDismissal, updateWatchOptions, type Item, type Library, type ListChange, type TitleList, type ScheduledEpisode, type TrackDefaults, type TrackPreference } from '../lib/server';
 import { progressRecovery, recoveryScope, rememberProgress } from '../lib/storage';
 import { continueItems, groupLibrary, metadataFor, nameFor, savedServes, titleKey, trackKey } from '../../../../packages/core/client/library';
-import { markedProgress, normalizeProgress, queueChange } from '../../../../packages/core/client/watch-progress.js';
+import { markedProgress, normalizeProgress, queueChange, sameRun } from '../../../../packages/core/client/watch-progress.js';
 import { applyDismissals } from '../../../../packages/core/client/recovery';
 import { colors, dock, setSceneOverride, themed } from '../theme';
 import { titleShelves } from '../../../../packages/core/client/title-shelves.js';
@@ -288,7 +288,7 @@ export default function ViewerScreen({ base, onSignedOut, onChangeServer }: Prop
     setPlaying({ item, start, queue, saved });
   };
   const playbackQueue = (item: Item, data: Library) => item.kind === 'show'
-    ? allGroups.find(items => items.some(i => i.id === item.id)) || [item]
+    ? (allGroups.find(items => items.some(i => i.id === item.id)) || [item]).filter(i => sameRun(i, item))
     : data.queue.includes(item.id) ? data.queue.flatMap(id => data.items.find(i => i.id === id) || []) : [item];
   const play = (item: Item, start?: number) => {
     if (!data) return;

@@ -13,6 +13,15 @@ const stripRelease = name => name.replace(releaseTags, '').replace(/[\s._\[(]+$/
 const extraLabel = '(?:samples?|trailers?|extras?|featurettes?|behind[ ._-]+the[ ._-]+scenes)';
 const extraDirectory = new RegExp(`^${extraLabel}$`, 'i');
 const extraFile = new RegExp(`(?:^|[ ._\\[(\\-])${extraLabel}[)\\]]?$`, 'i');
+const squash = value => value.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
+// A show's non-season subfolder ("Director's Cut", "OVA") becomes its own group. Release folders
+// ("Show.S01.1080p", "Show Complete") and bare numbers stay in the numbered seasons.
+function seasonGroupOf(directory, show) {
+  const name = clean(directory);
+  if (!name || /^\d+$/.test(name) || releaseTags.test(name) || /\b(?:s\d{1,2}(?:e\d+)?|seasons?|complete)\b/i.test(name)) return null;
+  const title = squash(show);
+  return title && squash(name).includes(title) ? null : name;
+}
 
 function titleOf(name) {
   const release = stripRelease(name);
@@ -104,24 +113,28 @@ function groupVideos(entries, wasShow = () => false) {
     const described = group.map(({ file, info }) => {
       const directories = folder ? path.relative(folder, path.dirname(file)).split(path.sep) : [];
       const season = directories.map(seasonNumber).find(value => value !== undefined) ?? seasonNumber(path.basename(folder || ''));
-      return { file, info, season };
+      const seasonGroup = directories[0] && seasonNumber(directories[0]) === undefined
+        ? seasonGroupOf(directories[0], titleOf(path.basename(folder)).title) : null;
+      return { file, info, season, seasonGroup };
     });
     const isShow = described.some(({ info, season }) => info.episode !== null || season !== undefined || (folder && info.folderEpisode !== null))
       || Boolean(folder && group.length > 1 && wasShow(folder));
     const first = group[0].info;
     const groupName = folder || first.group ? titleOf(folder ? path.basename(folder) : first.group) : first;
     const seasons = new Map();
-    for (const { file, info, season } of described) {
+    for (const { file, info, season, seasonGroup } of described) {
       const separateMovie = !isShow && group.length > 1;
       const row = {
         title: info.title, group: separateMovie ? info.title : groupName.title, year: (separateMovie ? null : groupName.year) ?? info.year,
-        groupKey: separateMovie ? `file:${file}` : key, kind: isShow ? 'show' : 'movie', season: null, episode: null
+        groupKey: separateMovie ? `file:${file}` : key, kind: isShow ? 'show' : 'movie', season: null, episode: null, seasonGroup: null
       };
       if (isShow) {
         row.season = info.season ?? Number(season ?? 1);
         row.episode = info.episode ?? info.folderEpisode;
-        if (!seasons.has(row.season)) seasons.set(row.season, []);
-        seasons.get(row.season).push({ file, row });
+        row.seasonGroup = seasonGroup;
+        const bucket = `${seasonGroup ?? ''}:${row.season}`;
+        if (!seasons.has(bucket)) seasons.set(bucket, []);
+        seasons.get(bucket).push({ file, row });
       }
       rows.set(file, row);
     }

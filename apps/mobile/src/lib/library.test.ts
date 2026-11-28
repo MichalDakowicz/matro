@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { dayLabel, markedProgress, seasonLabel, seasonNumbers, watchHistory } from '../../../../packages/core/client/watch-progress.js';
+import { compareEpisodes, dayLabel, markedProgress, sameRun, seasonKey, seasonKeys, seasonLabel, watchHistory } from '../../../../packages/core/client/watch-progress.js';
 import { continueItems, groupLibrary, matchTrack, metadataFor, offlineStart, offlineTrackPatch, resumeItem, savedServes, statusOf, trackKey } from '../../../../packages/core/client/library.ts';
 import { parseVtt } from '../../../../packages/core/client/subtitles.ts';
 import { randomReelStart } from '../../../../packages/core/client/reel-start.js';
@@ -123,9 +123,25 @@ test('a save starts with the tracks playback would open and remembers only track
 
 test('Season 0 stays its own season called Specials, and a missing season counts as season 1', () => {
   const special = { ...episode('special', 1), season: 0 }, unnumbered = { ...episode('plain', 1), season: undefined as unknown as number };
-  assert.deepEqual(seasonNumbers([episode('two', 2), unnumbered, special]), [0, 1]);
+  assert.deepEqual(seasonKeys([episode('two', 2), unnumbered, special]), [0, 1]);
   assert.equal(seasonLabel(0), 'Specials');
   assert.equal(seasonLabel(2), 'Season 2');
+});
+
+test("a show's folder groups follow its numbered seasons, and next episode stays inside one group", () => {
+  const cut = { ...episode('cut', 1), seasonGroup: "Director's Cut" }, ova = { ...episode('ova', 1), seasonGroup: 'OVA' };
+  const second = { ...episode('second', 1), season: 2 }, first = episode('first', 1);
+  const items = [ova, cut, second, first];
+  assert.deepEqual(seasonKeys(items), [1, 2, "Director's Cut", 'OVA']);
+  assert.deepEqual([...items].sort(compareEpisodes).map(i => i.id), ['first', 'second', 'cut', 'ova']);
+  assert.equal(seasonLabel(seasonKey(cut)), "Director's Cut");
+  assert.deepEqual([sameRun(first, second), sameRun(second, cut), sameRun(cut, ova)], [true, false, false]);
+  // Finishing the last numbered episode does not continue into a folder group.
+  const data = blank(items);
+  data.progress = { first: { position: 99, duration: 100, completed: true, updated: 1 }, second: { position: 99, duration: 100, completed: true, updated: 2 } };
+  assert.deepEqual(continueItems(data, groupLibrary(data.items)), []);
+  data.progress.cut = { position: 10, duration: 100, updated: 3 };
+  assert.equal(continueItems(data, groupLibrary(data.items))[0].id, 'cut');
 });
 
 test('marking a season watched skips finished episodes, rewinds on unwatch and keeps a dismissed show hidden', () => {
