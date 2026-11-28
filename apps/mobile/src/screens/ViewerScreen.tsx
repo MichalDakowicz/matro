@@ -9,7 +9,7 @@ import { continueItems, groupLibrary, metadataFor, nameFor, savedServes, titleKe
 import { markedProgress, normalizeProgress, queueChange, sameRun } from '../../../../packages/core/client/watch-progress.js';
 import { applyDismissals } from '../../../../packages/core/client/recovery';
 import { colors, dock, setSceneOverride, themed } from '../theme';
-import { titleShelves } from '../../../../packages/core/client/title-shelves.js';
+import { collectionShelves, titleShelves } from '../../../../packages/core/client/title-shelves.js';
 import { Pill, styles as t } from '../components/Matro';
 import { AboutSheet, AccountSheet, BottomFade, Corner, Dock, Grain, OfflinePill, Toast, TopFade, useKeyboardOpen, useNotice, type DockTab } from '../components/Shell';
 import { Backdrop, GlassScope } from '../components/Glass';
@@ -412,7 +412,7 @@ export default function ViewerScreen({ base, onSignedOut, onChangeServer }: Prop
       else { setPlaying(null); void load(); }
     }} />{remoteDialog}</>;
   const admin = !offline && data?.user.role === 'admin', layout = { top: insets.top + (offline ? 44 : 0), bottom: insets.bottom };
-  const list = data && tab.startsWith('list:') ? titleShelves(allGroups, data.lists, titleKey, item => metadataFor(data, item)).find(shelf => 'list:' + shelf.id === tab) : null;
+  const list = data && tab.startsWith('list:') ? [...titleShelves(allGroups, data.lists, titleKey), ...collectionShelves(allGroups, item => metadataFor(data, item))].find(shelf => 'list:' + shelf.id === tab) : null;
   const editLists = async (body: ListChange) => {
     const { lists }: { lists: TitleList[] } = await request(base, '/api/lists', { method: 'POST', body, accountId: data?.user.id });
     setData(current => current && { ...current, lists });
@@ -463,7 +463,7 @@ export default function ViewerScreen({ base, onSignedOut, onChangeServer }: Prop
     : tab.startsWith('list:') ? <BrowseView {...common} data={data} groups={list?.groups || []} title={list?.name || 'List'} chips={null} />
     : tab === 'following' ? <BrowseView {...common} data={data} groups={following} title="Following" chips={null} />
     : folder ? <BrowseView {...common} data={data} groups={folderGroups} title={folder.split(/[\\/]/).filter(Boolean).pop()} chips={null} />
-    : ['movie', 'show'].includes(tab) ? <BrowseView {...common} data={data} kind={tab} groups={allGroups.filter(items => items[0].kind === tab)} chips={chips} />
+    : ['movie', 'show'].includes(tab) ? <BrowseView {...common} data={data} kind={tab} groups={allGroups.filter(items => items[0].kind === tab)} chips={chips} onCollection={tab === 'movie' ? id => push('list:' + id) : undefined} />
     : <HomeView {...common} data={data} groups={allGroups} featured={featured} continues={continues} chips={chips} onPlay={play} onRemoveContinue={removeContinue} onSeeAll={value => value === 'following' ? push(value) : jump(value)} onAddFolder={() => jump('folders')} />;
   const overlay = !!(detail && data), toastBottom = overlay || keyboard ? insets.bottom + 24 : insets.bottom + dock.bottom + dock.height + 18;
   return <GlassScope><View style={s.fill}>

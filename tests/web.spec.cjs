@@ -1188,6 +1188,74 @@ test('movie editions share a TMDB match and default to the unlabelled file', asy
   }
 });
 
+test('TMDB collections pack into one Movies tile and stay off the landing page', async () => {
+  const f = await fixtures(), root = await fs.mkdtemp(path.join(f.dir, 'collections-'));
+  const media = path.join(root, 'media'); await fs.mkdir(media);
+  const films = [[1, 'Saga One', 2001, 10], [2, 'Saga Two', 2004, 10], [3, 'Harbor Lights', 2015, 0]];
+  for (const [, title, year] of films) await fs.copyFile(f.mkv, path.join(media, `${title} (${year}).mkv`));
+  const body = ([id, title, year, collection]) => ({ id, title, release_date: `${year}-01-01`, genres: [{ name: id === 3 ? 'Drama' : 'Action' }], vote_average: 7, vote_count: 10,
+    belongs_to_collection: collection ? { id: collection, name: 'Saga Collection' } : null });
+  const fetchImpl = async raw => {
+    const url = new URL(raw);
+    if (url.pathname === '/3/search/movie') return Response.json({ results: films.filter(film => film[1] === url.searchParams.get('query')).map(body) });
+    const id = Number(url.pathname.match(/^\/3\/movie\/(\d+)$/)?.[1]);
+    return id ? Response.json(body(films.find(film => film[0] === id))) : new Response(null, { status: 404 });
+  };
+  const { app, server, db, library } = createApp({ dataDir: path.join(root, 'data'), tmdb: { env: { TMDB_API_KEY: 'test-key' }, fetchImpl } });
+  let browser;
+  try {
+    await app.createUser('head', 'collections-pass', 'admin'); await library.addFolder(media);
+    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+    const env = { ...process.env, MATRO_USER_DATA: path.join(root, 'profile'), MATRO_WEB_URL: `http://127.0.0.1:${server.address().port}` };
+    delete env.ELECTRON_RUN_AS_NODE;
+    browser = await electron.launch({ args: [path.resolve(__dirname, 'web-host.cjs')], env });
+    const page = await browser.firstWindow();
+    await browser.evaluate(({ BrowserWindow }) => { BrowserWindow.getAllWindows()[0].show(); });
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.getByRole('textbox', { name: 'Username', exact: true }).fill('head');
+    await page.getByLabel('Password', { exact: true }).fill('collections-pass');
+    await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+    await page.locator('.dock [data-tab="movie"]').click();
+    const tile = page.getByRole('button', { name: 'Open Saga Collection, 2 films', exact: true });
+    await expect(tile).toBeVisible({ timeout: 20000 });
+    await expect(page.locator('.grid .card-name')).toHaveText(['Harbor Lights', 'Saga Collection']);
+    // Filters run before packing: one matching member shows as a plain poster.
+    await page.getByLabel('Sort by').selectOption('year');
+    await expect(page.locator('.grid .card-name')).toHaveText(['Harbor Lights', 'Saga Collection']);
+    await page.getByRole('button', { name: 'Watched', exact: true }).click();
+    await expect(page.locator('.grid')).toHaveCount(0);
+    await page.getByRole('button', { name: 'All', exact: true }).click();
+    for (const [theme, width] of [['dark', 1280], ['light', 390]]) {
+      await page.evaluate(name => window.matroTheme.set(name), theme);
+      await page.setViewportSize({ width, height: 800 });
+      await expect(page.locator('.browse-bar')).toBeVisible();
+      expect(await page.evaluate(() => [...document.querySelectorAll('.browse-bar > *, .browse-selects > *')].every(node => node.getBoundingClientRect().right <= innerWidth))).toBe(true);
+    }
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await tile.focus();
+    await page.keyboard.press('Enter');
+    await expect(page.getByRole('heading', { name: 'Saga Collection', level: 1 })).toBeVisible();
+    await expect(page.locator('.grid .card-name')).toHaveText(['Saga Two', 'Saga One']);
+    await page.keyboard.press('Escape');
+    await expect(tile).toBeFocused();
+    await tile.click();
+    const dockMovies = page.locator('.dock [data-tab="movie"]');
+    await expect(dockMovies).not.toHaveAttribute('aria-current', 'page');
+    await dockMovies.click();
+    await expect(page.getByRole('heading', { name: 'Movies', level: 1 })).toBeVisible();
+    await expect(dockMovies).toHaveAttribute('aria-current', 'page');
+    // Selecting Movies again lands on home: no collection shelf there, the films sit in the Movies row.
+    await dockMovies.click();
+    await expect(page.getByRole('heading', { name: 'Movies', level: 2 })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Saga Collection' })).toHaveCount(0);
+    await expect(page.locator('.section .card-name', { hasText: 'Saga One' })).toHaveCount(1);
+  } finally {
+    await browser?.close();
+    server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); db.close();
+    await fs.rm(root, { recursive: true, force: true, maxRetries: 8, retryDelay: 100 });
+  }
+});
+
 test('the head account turns on OpenSubtitles search and a viewer saves a result as a track', async () => {
   const f = await fixtures(), root = await fs.mkdtemp(path.join(f.dir, 'web-subtitle-search-'));
   const media = path.join(root, 'media'); await fs.mkdir(media);

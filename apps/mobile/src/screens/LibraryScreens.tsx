@@ -4,11 +4,11 @@ import { FocusInput as TextInput, FocusPressable as Pressable, isAndroidTv } fro
 import { request, type Item, type Library, type ScannerStatus } from '../lib/server';
 import { loadRecents, saveRecents } from '../lib/storage';
 import { plural, rememberQuery } from '../lib/text';
-import { titleShelves } from '../../../../packages/core/client/title-shelves.js';
+import { packCollections, titleShelves } from '../../../../packages/core/client/title-shelves.js';
 import { metadataFor, nameFor, statusOf, titleKey } from '../../../../packages/core/client/library';
 import { colors, fonts, radius, themed } from '../theme';
 import { Chip, Icon, MediaArt, Pill, styles as t } from '../components/Matro';
-import { ContinueRow, FeaturedReel, FeaturedShelf, PosterCard, Shelf, gridCardWidth, gridColumns, type ArtProps } from '../components/LibraryParts';
+import { CollectionCard, ContinueRow, FeaturedReel, FeaturedShelf, PosterCard, Shelf, gridCardWidth, gridColumns, type ArtProps } from '../components/LibraryParts';
 
 type Layout = { top: number; bottom: number };
 const content = (insets: Layout) => ({ paddingTop: insets.top + 76, paddingBottom: insets.bottom + 120, paddingHorizontal: 18 });
@@ -33,7 +33,7 @@ export function HomeView({ data, groups, featured, continues, layout, chips, ref
     {!data.items.length ? <View style={{ minHeight: 420, justifyContent: 'center', gap: 18 }}><Text style={t.dim}>Matro · your library</Text><Text style={[t.display, { fontSize: 38, lineHeight: 40 }]}>Your collection.{'\n'}Your kind of player.</Text><Text style={t.muted}>All your films, shows and favourite files in one quiet place. Add a folder on your server to build your library.</Text>{data.user.role === 'admin' && <Pill label="Add folder" icon="folder" onPress={onAddFolder} primary />}</View> : <>
       {isAndroidTv ? <FeaturedShelf {...art} data={data} groups={featured} onDetail={item => onOpen(groups.find(items => titleKey(items[0]) === titleKey(item)) || [item])} /> : <FeaturedReel key={`${art.base}:${featured.length}`} {...art} data={data} groups={featured} onPlay={onPlay} onDetail={item => onOpen(groups.find(items => titleKey(items[0]) === titleKey(item)) || [item])} />}
       <ContinueRow {...art} data={data} items={continues} onPlay={onPlay} onRemove={onRemoveContinue} />
-      {titleShelves(groups, data.lists, titleKey, item => metadataFor(data, item)).map(shelf => <Shelf key={shelf.id} title={shelf.name} count={shelf.groups.length} noun="titles" onSeeAll={() => onSeeAll('list:' + shelf.id)}>
+      {titleShelves(groups, data.lists, titleKey).map(shelf => <Shelf key={shelf.id} title={shelf.name} count={shelf.groups.length} noun="titles" onSeeAll={() => onSeeAll('list:' + shelf.id)}>
         {shelf.groups.slice(0, 8).map(items => <PosterCard key={titleKey(items[0])} {...art} data={data} items={items} width={128} onPress={() => onOpen(items)} />)}
       </Shelf>)}
       {following.length > 0 && <Shelf title="Following" count={following.length} noun="shows" onSeeAll={() => onSeeAll('following')}>
@@ -49,9 +49,9 @@ export function HomeView({ data, groups, featured, continues, layout, chips, ref
 const filters = [['all', 'All'], ['new', 'Unwatched'], ['progress', 'In progress'], ['done', 'Watched']] as const;
 const sorts = [['az', 'A–Z'], ['added', 'Recently added'], ['year', 'Year']] as const;
 type Sort = typeof sorts[number][0];
-/** A poster grid (Movies, Shows or one folder) with one scrolling row of status filters and sorts. */
-export function BrowseView({ data, groups, kind, title, layout, chips, refreshing, onRefresh, onOpen, ...art }: ArtProps & { data: Library; groups: Item[][]; kind?: string; title?: string; layout: Layout; chips: ReactNode; refreshing: boolean; onRefresh: () => void; onOpen: (items: Item[]) => void }) {
-  const [filter, setFilter] = useState<string>('all'), [sort, setSort] = useState<Sort>('az');
+/** A poster grid (Movies, Shows or one folder) with one scrolling row of status filters and sorts. With onCollection, TMDB collections pack into one tile. */
+export function BrowseView({ data, groups, kind, title, layout, chips, refreshing, onRefresh, onOpen, onCollection, ...art }: ArtProps & { data: Library; groups: Item[][]; kind?: string; title?: string; layout: Layout; chips: ReactNode; refreshing: boolean; onRefresh: () => void; onOpen: (items: Item[]) => void; onCollection?: (id: string) => void }) {
+  const [filter, setFilter] = useState<string>('all'), [sort, setSort] = useState<Sort>('az'), pack = !!onCollection;
   const { width } = useWindowDimensions(), columns = gridColumns(width), cardWidth = gridCardWidth(width, columns);
   const added = (items: Item[]) => Math.max(0, ...items.map(item => item.added || 0));
   const shown = useMemo(() => {
@@ -60,15 +60,16 @@ export function BrowseView({ data, groups, kind, title, layout, chips, refreshin
       added: (a, b) => added(b) - added(a),
       year: (a, b) => Number(metadataFor(data, b[0]).year || 0) - Number(metadataFor(data, a[0]).year || 0),
     };
-    return groups.filter(items => filter === 'all' || statusOf(data, items) === filter).sort(order[sort]);
-  }, [groups, data, filter, sort]);
+    const sorted = groups.filter(items => filter === 'all' || statusOf(data, items) === filter).sort(order[sort]);
+    return pack ? packCollections(sorted, item => metadataFor(data, item)) : sorted;
+  }, [groups, data, filter, sort, pack]);
   const noun = kind === 'show' ? 'show' : 'title';
-  return <FlatList removeClippedSubviews={isAndroidTv ? false : undefined} key={columns} data={shown} numColumns={columns} keyExtractor={items => titleKey(items[0])} contentContainerStyle={content(layout)} columnWrapperStyle={{ gap: 12 }} showsVerticalScrollIndicator={false}
+  return <FlatList removeClippedSubviews={isAndroidTv ? false : undefined} key={columns} data={shown} numColumns={columns} keyExtractor={entry => Array.isArray(entry) ? titleKey(entry[0]) : entry.id} contentContainerStyle={content(layout)} columnWrapperStyle={{ gap: 12 }} showsVerticalScrollIndicator={false}
     refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.text} progressViewOffset={layout.top + 70} />}
     ListHeaderComponent={<View style={{ marginBottom: 18 }}>
       {chips}
       {title ? <Text accessibilityRole="header" style={[t.heading, { marginTop: 20 }]} numberOfLines={2}>{title}</Text> : null}
-      <Text style={[t.muted, { marginTop: title ? 6 : 16 }]}>{plural(groups.length, noun)}{filter !== 'all' ? ` · ${shown.length} shown` : ''}</Text>
+      <Text style={[t.muted, { marginTop: title ? 6 : 16 }]}>{plural(groups.length, noun)}{filter !== 'all' ? ` · ${shown.reduce((sum, entry) => sum + (Array.isArray(entry) ? 1 : entry.groups.length), 0)} shown` : ''}</Text>
       <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginHorizontal: -18, marginTop: 14 }} contentContainerStyle={{ paddingHorizontal: 18, gap: 8, alignItems: 'center' }}>
         {filters.map(([value, label]) => <Chip key={value} label={label} small selected={filter === value} onPress={() => setFilter(value)} />)}
         <View style={s.divider} />
@@ -76,7 +77,8 @@ export function BrowseView({ data, groups, kind, title, layout, chips, refreshin
       </ScrollView>
       {kind === 'show' && data.user.role === 'admin' && <ShowScanStatus key={art.base} base={art.base} initial={data.scanner} />}
     </View>}
-    ListEmptyComponent={<Text style={t.muted}>No titles match this filter.</Text>} renderItem={({ item: items }) => <PosterCard {...art} data={data} items={items} width={cardWidth} onPress={() => onOpen(items)} />} />;
+    ListEmptyComponent={<Text style={t.muted}>No titles match this filter.</Text>} renderItem={({ item: entry }) => Array.isArray(entry) ? <PosterCard {...art} data={data} items={entry} width={cardWidth} onPress={() => onOpen(entry)} />
+      : <CollectionCard {...art} data={data} name={entry.name} groups={entry.groups} width={cardWidth} onPress={() => onCollection?.(entry.id)} />} />;
 }
 
 /** Admin-only, one line: how far the intro and outro scan has got. */
