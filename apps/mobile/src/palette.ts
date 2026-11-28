@@ -11,6 +11,8 @@ const dark = {
   glassStrong: '#1a1a1cd9',
   dock: '#1c1c1ff2',
   veil: '#0a0a0b99',
+  // Title page hero, where the title starts: a dark veil, or the page ground in light so dark text stays readable.
+  heroFade: '#0a0a0b99',
   shade: '#000000e8',
   fade: '#0a0a0bf2',
   clear: '#0a0a0b00',
@@ -53,6 +55,7 @@ const light: Palette = {
   glassStrong: '#fffffff5',
   dock: '#fefdfaf2',
   veil: '#00000055',
+  heroFade: '#f4f2ee',
   shade: '#000000e8',
   fade: '#f4f2eef2',
   clear: '#f4f2ee00',
