@@ -1052,7 +1052,11 @@ test('movie browsing combines sorting, watch status and runtime with keyboard fo
     await sort.press('ArrowDown');
     await expect(sort).toBeFocused();
     await expect(names).toHaveText(['Charlie', 'Bravo', 'Alpha']);
-    await page.getByLabel('Under 40 minutes').check();
+    const short = page.getByLabel('Under 40 minutes');
+    await short.focus();
+    await page.keyboard.press('Space');
+    await expect(short).toBeChecked();
+    await expect(short).toBeFocused();
     await expect(names).toHaveText(['Charlie', 'Alpha']);
     await page.getByRole('button', { name: 'Unwatched', exact: true }).click();
     await expect(names).toHaveText(['Charlie']);

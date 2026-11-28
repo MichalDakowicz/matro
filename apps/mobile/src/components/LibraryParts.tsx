@@ -29,6 +29,19 @@ export const PosterCard = memo(function PosterCard({ data, items, width, onPress
   </Lift>;
 });
 
+/** A TMDB collection packed into one Movies tile: its first poster with two sheets peeking out behind. */
+export function CollectionCard({ data, name, groups, width, onPress, ...art }: ArtProps & { data: Library; name: string; groups: Item[][]; width: number; onPress: () => void }) {
+  const height = width * 1.5, sheet = (shift: number, scale: number, opacity: number) => <View style={[s.sheet, { width, height, opacity, transform: [{ translateX: shift }, { translateY: -shift }, { scale }] }]} />;
+  return <Lift accessibilityRole="button" accessibilityLabel={`Open ${name}, ${groups.length} films`} onPress={onPress} style={{ width, marginBottom: 22 }}>
+    <View>
+      {sheet(10, .9, .5)}{sheet(5, .95, 1)}
+      <MediaArt {...art} sheen path={metadataFor(data, groups[0][0]).poster} title={name} style={{ width, height, borderRadius: radius.poster }} />
+    </View>
+    <Text numberOfLines={2} style={s.cardName}>{name}</Text>
+    <Text numberOfLines={1} style={s.cardMeta}>{groups.length} films</Text>
+  </Lift>;
+}
+
 export function FeaturedShelf({ data, groups, onDetail, ...art }: ArtProps & { data: Library; groups: Item[][]; onDetail: (item: Item) => void }) {
   if (!groups.length) return null;
   return <View style={t.section}>
@@ -123,6 +136,7 @@ export function ContinueRow({ data, items, onPlay, onRemove, ...art }: ArtProps 
 
 const s = themed(() => StyleSheet.create({
   watched: { position: 'absolute', top: 7, right: 7, width: 22, height: 22, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.veil, borderRadius: radius.pill }, posterProgress: { position: 'absolute', left: 0, right: 0, bottom: 0 },
+  sheet: { position: 'absolute', top: 0, left: 0, borderRadius: radius.poster, backgroundColor: colors.hairlineStrong },
   cardName: { color: colors.text, fontFamily: fonts.medium, fontSize: 13, marginTop: 8, lineHeight: 17 }, cardMeta: { color: colors.dim, fontFamily: fonts.regular, fontSize: 12, marginTop: 3, lineHeight: 16 },
   seeAll: { minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 2, justifyContent: 'flex-end', marginVertical: -12 },
   dots: { position: 'absolute', alignSelf: 'center', flexDirection: 'row', gap: 7, alignItems: 'center' }, dot: { width: 5, height: 5, borderRadius: 9, backgroundColor: colors.track }, kicker: { color: colors.dim, fontSize: 13, fontFamily: fonts.medium, marginBottom: 12 },
