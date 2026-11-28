@@ -85,6 +85,7 @@ function createPlaybackCache({ ffmpeg, dir = fs.mkdtempSync(path.join(os.tmpdir(
     if (toneMap) identity.push('hdr-sdr');
     if (options.audioDelay) identity.push(options.audioDelay);
     if (options.copyAudio) identity.push('copy-audio');
+    if (options.seekable) identity.push('seekable');
     const key = createHash('sha256').update(JSON.stringify(identity)).digest('hex');
     while (entries.has(key)) {
       const existing = entries.get(key);
@@ -157,12 +158,32 @@ function createPlaybackCache({ ffmpeg, dir = fs.mkdtempSync(path.join(os.tmpdir(
         if (encoder !== SOFTWARE && !entry.exposed && !closed && !entry.error) await attempt(SOFTWARE);
         else throw error;
       }
+      if (options.seekable) await remux(entry, key);
       await fsp.rename(entry.file, final); entry.file = final; entry.size = (await fsp.stat(final)).size; entry.done = true; entry.used = Date.now(); prune();
     };
     entry.finished = render().catch(error => { entry.error = error; entry.child?.kill(); }).finally(async () => {
       if (entry.error && !entry.readers) await fsp.rm(entry.file, { force: true }).catch(() => {});
     });
     return use(entry);
+  }
+  // Fragmented MP4 has no seek index, so phone players ignore seeks in a saved copy.
+  // Rewrite the finished file once with the index at the front, then drop the fragmented copy.
+  async function remux(entry, key) {
+    const temp = path.join(dir, key + '.remux'), { size } = await fsp.stat(entry.file);
+    const free = await fsp.statfs(dir).then(disk => disk.bavail * disk.bsize, () => Infinity);
+    if (free < size * 1.05) throw Error('There is not enough disk space to prepare this offline copy.');
+    try {
+      await new Promise((resolve, reject) => {
+        const child = spawnProcess(ffmpeg, ['-hide_banner', '-loglevel', 'error', '-nostdin', '-y', '-i', entry.file, '-map', '0', '-c', 'copy', '-movflags', '+faststart', '-f', 'mp4', temp], { windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'] });
+        entry.child = child;
+        let errorText = '';
+        child.stderr.on('data', data => { errorText = (errorText + data).slice(-2000); });
+        child.once('error', reject);
+        child.once('close', code => code === 0 && !entry.error && !closed ? resolve() : reject(entry.error || Error(errorText || 'Media preparation failed.')));
+      });
+    } catch (error) { await fsp.rm(temp, { force: true }); throw error; }
+    await fsp.rm(entry.file, { force: true });
+    entry.file = temp;
   }
   async function serve(req, res, options, headers = {}, owner) {
     const entry = await get(options, owner, { read: true });
@@ -217,7 +238,7 @@ function createPlaybackCache({ ffmpeg, dir = fs.mkdtempSync(path.join(os.tmpdir(
     stats() {
       let bytes = 0;
       for (const name of fs.readdirSync(dir)) {
-        if (/^[a-f0-9]{64}\.(mp4|part)$/.test(name)) bytes += fs.statSync(path.join(dir, name), { throwIfNoEntry: false })?.size ?? 0;
+        if (/^[a-f0-9]{64}\.(mp4|part|remux)$/.test(name)) bytes += fs.statSync(path.join(dir, name), { throwIfNoEntry: false })?.size ?? 0;
       }
       return { active: [...entries.values()].filter(e => !e.done && !e.error).length, capacity: maxJobs, bytes };
     },

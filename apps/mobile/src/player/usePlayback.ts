@@ -13,13 +13,14 @@ import { playbackQualities, streamQuality } from '../../../../packages/core/clie
 import { savedTitle, type SavedMedia } from '../lib/offline';
 import { describePlayback, savedPlayback } from '../../../../packages/core/client/playback-info.js';
 import { clampVolume } from './volume';
+import { seekSettled } from './playerTools';
 import { maxVolume, releaseBoost, setBoost } from './volumeBoost';
 
 export function usePlayback({ base, data, item, initialPosition, saved, offline = false, background = false, supportsPiP, onEnd }: { base: string; data: Library; item: Item; initialPosition?: number; saved?: SavedMedia; offline?: boolean; background?: boolean; supportsPiP?: boolean; onEnd: () => void }) {
   const initial = initialPosition ?? (data.progress[item.id]?.completed ? 0 : data.progress[item.id]?.position || 0);
   const pref = data.preferences.tracks?.[trackKey(item)];
   const [info, setInfo] = useState<Info | null>(null), [busy, setBusy] = useState(true), [error, setError] = useState(''), [position, setPosition] = useState(initial), [buffered, setBuffered] = useState(initial), [playing, setPlaying] = useState(false), [caption, setCaption] = useState('');
-  const [savedCopy, setSavedCopy] = useState(saved), [notice, setNotice] = useState('');
+  const [savedCopy, setSavedCopy] = useState(saved), [notice, setNotice] = useState(''), [attempt, setAttempt] = useState(0);
   const [audio, setAudio] = useState<number | null>(null), [subtitle, setSubtitle] = useState<number | null>(null), [delay, setDelayValue] = useState(pref?.delay || 0), [audioDelay, setAudioDelayValue] = useState(pref?.audioDelay || 0), [subtitleSize, setSubtitleSizeValue] = useState(pref?.size || 1), [rate, setRate] = useState(1);
   // A saved 0 still opens audible: the phone player has no mute to undo it.
   const [volume, setVolumeValue] = useState(() => clampVolume(Number(data.preferences.volume) || .72, maxVolume));
@@ -225,18 +226,16 @@ export function usePlayback({ base, data, item, initialPosition, saved, offline 
       if (prefTimer.current) { clearTimeout(prefTimer.current); flushPreferences(); }
       void persist().catch(() => {});
     };
-  }, [base, item.id, load, loadText, persist, flushPreferences, savedCopy, trySavedCopy]);
+  }, [base, item.id, load, loadText, persist, flushPreferences, savedCopy, trySavedCopy, attempt]);
   useEffect(() => {
     if (reportsActivity) return () => { void stopPlayback(base, session).catch(() => {}); };
   }, [base, reportsActivity, session]);
   useEffect(() => {
     const sample = (currentTime: number) => {
       if (replacing.current) return;
-      // Native decoders emit time zero while applying the initial seek. Keep
-      // the requested resume position until that seek has actually landed.
+      // Keep the requested position until that seek has actually landed.
       if (pendingStart.current !== null) {
-        const pending = pendingStart.current, elapsed = Math.max(0, Date.now() - pending.since) / 1000 * rateRef.current;
-        if (currentTime < pending.time - .25 || currentTime > pending.time + .5 + elapsed) return;
+        if (!seekSettled(pendingStart.current, currentTime, player.playing, rateRef.current)) return;
         pendingStart.current = null;
       }
       const next = Math.min(infoRef.current?.duration || Infinity, offset.current + currentTime);
@@ -344,5 +343,5 @@ export function usePlayback({ base, data, item, initialPosition, saved, offline 
     if (!offlineRef.current) void updateWatchOptions(base, dataRef.current.user, { preferences: patch }).catch(() => {});
   };
   const applyMarkers = (next: typeof markers) => { markersRef.current = next; setMarkers(next); };
-  return { player, info, notice, diagnostics, markers, applyMarkers, settings, setPreference, busy, error, playing: replacing.current && !error ? intent.current : playing, position, buffered, caption, audio, subtitle, delay, audioDelay, subtitleSize, volume, maxVolume, setVolume, rate, quality, qualities: savedCopy ? [] : playbackQualities(info?.video), chooseQuality, persist, toggle, setPlaybackPlaying, seek, chooseAudio, chooseSubtitle, setDelay, setAudioDelay: savedCopy ? undefined : setAudioDelay, setSubtitleSize, setSpeed, allowPiP, autoPiP, pictureInPicture, retry: () => { retries.current = 0; intent.current = true; if (infoRef.current) void load(at.current, true); else setError('Leave the player and try opening the file again.'); } };
+  return { player, info, notice, diagnostics, markers, applyMarkers, settings, setPreference, busy, error, playing: replacing.current && !error ? intent.current : playing, position, buffered, caption, audio, subtitle, delay, audioDelay, subtitleSize, volume, maxVolume, setVolume, rate, quality, qualities: savedCopy ? [] : playbackQualities(info?.video), chooseQuality, persist, toggle, setPlaybackPlaying, seek, chooseAudio, chooseSubtitle, setDelay, setAudioDelay: savedCopy ? undefined : setAudioDelay, setSubtitleSize, setSpeed, allowPiP, autoPiP, pictureInPicture, retry: () => { retries.current = 0; intent.current = true; if (infoRef.current) void load(at.current, true); else { setError(''); setBusy(true); setAttempt(value => value + 1); } } };
 }
