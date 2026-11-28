@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { captionLift, delayLabel, holdDelay, movieFacts, preparingLabel, previewFontSize, runtimeLabel, sizeLabel, speeds, trackName } from '../player/playerView.ts';
+import { captionLift, delayLabel, holdDelay, movieFacts, playbackError, preparingLabel, previewFontSize, runtimeLabel, sizeLabel, speeds, trackName } from '../player/playerView.ts';
 import { DOUBLE_TAP_SECONDS } from '../player/playerTools.ts';
 
 const name = (language: string) => ({ eng: 'English' })[language as 'eng'] || language;
@@ -42,4 +42,12 @@ test('readouts and the speed choices', () => {
   assert.equal(preparingLabel('1:12'), 'Preparing playback · 1:12');
   assert.ok(speeds.includes(1) && speeds.every((rate, index) => index === 0 || rate > speeds[index - 1]));
   assert.equal(DOUBLE_TAP_SECONDS, 10);
+});
+
+test('platform errors become one plain line with the raw text kept as details', () => {
+  const raw = 'fetch failed: java.io.IOException: unexpected end of stream on http://10.0.0.2:8080/...';
+  assert.deepEqual(playbackError(raw), { text: 'Matro couldn’t reach the server. Check the connection, then try again.', details: raw });
+  assert.equal(playbackError('androidx.media3.exoplayer.ExoPlaybackException: Source error').text, 'Something went wrong while opening this file.');
+  assert.deepEqual(playbackError('The media service stopped responding. Check the connection, then try again.').details, '');
+  assert.deepEqual(playbackError('This file could not be read. It may be damaged or unsupported.'), { text: 'This file could not be read. It may be damaged or unsupported.', details: '' });
 });
