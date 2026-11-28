@@ -9,11 +9,29 @@ const { execFile } = require('node:child_process');
 const { PassThrough } = require('node:stream');
 const { createPlaybackCache } = require('../packages/core/playback/cache.cjs');
 const { copiesVideo, describePlayback } = require('../packages/core/client/playback-info.js');
+const { playbackQualities, qualityOptions, qualityPreference, streamQuality } = require('../packages/core/client/quality.js');
 const { argumentsFor, SOFTWARE } = require('../packages/core/playback/encoding.cjs');
 const { fixtures } = require('./fixtures.cjs');
 const { ffmpeg, probe, run } = require('../packages/core/desktop/media.cjs');
 const ffprobe = require('ffprobe-static').path;
 async function until(fn) { for (let i = 0; i < 500; i++) { if (fn()) return; await new Promise(r => setTimeout(r, 20)); } throw Error('Timed out waiting for preparation'); }
+
+test('automatic stream quality uses bitrate and a bounded network budget', () => {
+  const heavy = { video: {}, bitrate: 40_000_000 }, host = 'matro.example';
+  assert.equal(qualityPreference(null), 'auto');
+  assert.equal(qualityPreference('original'), 'original');
+  assert.equal(playbackQualities(heavy.video)[0].id, 'auto');
+  assert.equal(qualityOptions(heavy.video)[0].id, 'original');
+  assert.equal(streamQuality('auto', heavy, host), '1080p');
+  assert.equal(streamQuality('auto', heavy, host, 6), '720p');
+  assert.equal(streamQuality('auto', heavy, host, 3), '480p');
+  assert.equal(streamQuality('auto', { ...heavy, bitrate: 3_000_000 }, host, 6), 'original');
+  assert.equal(streamQuality('auto', { video: {} }, host), 'original');
+  assert.equal(streamQuality('auto', { video: null, bitrate: 40_000_000 }, host), 'original');
+  assert.equal(streamQuality('auto', heavy, '127.0.0.1', 3), 'original');
+  assert.equal(streamQuality('original', heavy, host, 3), 'original');
+  assert.equal(streamQuality('480p', heavy, 'localhost'), '480p');
+});
 
 test('compatible H.264 is remuxed; precise seeks and bitmap subtitles require encoding with bounded CPU threads', () => {
   const options = { input: 'movie.mkv', info: { video: { codec: 'h264', pixelFormat: 'yuv420p' } } };
@@ -299,6 +317,8 @@ test('5.1 is kept only when the source has it and the client asked for it; HDR i
   assert.equal(flag(surround, '-ac'), '6'); assert.equal(flag(surround, '-b:a'), '384k');
   assert.equal(flag(stereo, '-ac'), '2'); assert.equal(flag(stereo, '-b:a'), '192k');
   assert.match(flag(surround, '-vf'), /tonemap=tonemap=hable.*format=yuv420p/);
+  assert.equal(flag(surround, '-filter_threads'), '4');
+  assert.equal(flag(argumentsFor({ input: 'a.mkv', info: source, burn: 3 }), '-filter_complex_threads'), '4');
   assert.equal(flag(surround, '-colorspace'), 'bt709');
   assert.equal(surround.includes('copy'), false);
   assert.match(flag(surround, '-vf'), /^scale=.*min\(iw,1920\).*min\(ih,1080\).*zscale=t=linear/);
@@ -308,6 +328,7 @@ test('5.1 is kept only when the source has it and the client asked for it; HDR i
   assert.match(flag(hardware, '-vf'), /^scale=.*min\(iw,1280\).*min\(ih,720\).*tonemap=.*?,scale=.*min\(iw,1280\)/);
   const fallback = argumentsFor({ input: 'a.mkv', info: source, toneMap: false });
   assert.equal(fallback.includes('-colorspace'), false);
+  assert.equal(flag(fallback, '-filter_threads'), '1');
   assert.doesNotMatch(flag(fallback, '-vf'), /zscale|tonemap/);
   assert.equal(argumentsFor({ input: 'a.mkv', info: source, burn: 3 }, ['-c:v', 'h264_nvenc']).includes('-hwaccel'), false);
   assert.match(flag(argumentsFor({ input: 'a.mkv', info: source, burn: 3 }), '-filter_complex'), /\[0:v:0\]scale=.*zscale.*\[sdr\];\[sub\]\[sdr\]scale2ref=.*\[picture\]\[scaledSub\]overlay/);

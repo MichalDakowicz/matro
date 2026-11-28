@@ -3,12 +3,32 @@ const fs = require('node:fs/promises');
 const http = require('node:http');
 const path = require('node:path');
 const { fixtures, bitmapFixture } = require('./fixtures.cjs');
-const { describe } = require('../packages/core/desktop/media.cjs');
+const { describe, ffmpeg, run } = require('../packages/core/desktop/media.cjs');
 
 function launchOptions(profile) {
   const env = { ...process.env, MATRO_USER_DATA: profile, MATRO_METADATA: 'off' }; delete env.ELECTRON_RUN_AS_NODE;
   return process.env.MATRO_EXECUTABLE ? { executablePath: process.env.MATRO_EXECUTABLE, args: [`--user-data-dir=${profile}`], env } : { args: [path.resolve(__dirname, '..')], env };
 }
+
+test('desktop plays compatible files directly with MediaSource available and seeks on the same source', async ({}, testInfo) => {
+  const profile = testInfo.outputPath('profile'), file = path.join(profile, 'Northbound.mp4');
+  await fs.mkdir(profile, { recursive: true });
+  const { mkv } = await fixtures();
+  await run(ffmpeg, ['-y', '-v', 'error', '-i', mkv, '-map', '0:v:0', '-map', '0:a:0', '-c', 'copy', '-movflags', '+faststart', file]);
+  const app = await electron.launch(launchOptions(profile));
+  try {
+    const page = await app.firstWindow();
+    await app.evaluate(({ dialog }, file) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [file] }); }, file);
+    await page.getByRole('button', { name: 'Open files', exact: true }).click();
+    const player = page.locator('video');
+    await expect.poll(() => player.evaluate(video => video.currentTime)).toBeGreaterThan(.2);
+    const src = await player.getAttribute('src');
+    expect(src).toMatch(/^http:\/\/127\.0\.0\.1:/);
+    await page.locator('#seek').evaluate(el => { el.value = '6'; el.dispatchEvent(new Event('change', { bubbles: true })); });
+    await expect.poll(() => player.evaluate(video => video.currentTime)).toBeGreaterThanOrEqual(5.9);
+    await expect(player).toHaveAttribute('src', src);
+  } finally { await app.close(); }
+});
 
 test('the featured reel starts on a different title when reopened', async ({}, testInfo) => {
   const profile = testInfo.outputPath('profile');

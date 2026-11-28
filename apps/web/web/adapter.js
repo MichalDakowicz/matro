@@ -8,7 +8,7 @@ import { mountMovieRequests } from './movie-requests.js';
 import { dismissedProgress, isContinueDismissed } from '../../../packages/core/client/watch-progress.js';
 import { describePlayback, savedPlayback as savedDiagnostics } from '../../../packages/core/client/playback-info.js';
 
-import { knownQuality, qualityOptions } from '../../../packages/core/client/quality.js';
+import { playbackQualities, qualityOptions, qualityPreference, streamQuality } from '../../../packages/core/client/quality.js';
 import { matchOfflineTrack } from '../../../packages/core/client/offline-rules.js';
 import { offlineStart, offlineTrackPatch } from '../../../packages/core/client/track-preferences.js';
 
@@ -53,7 +53,7 @@ export function createAdapter(session, remote = null) {
     return (value === undefined ? await get(url) : await post(url, value)).result;
   };
   const details = new Map();
-  let quality = knownQuality((() => { try { return localStorage.getItem('matro-quality'); } catch { return null; } })());
+  let quality = qualityPreference((() => { try { return localStorage.getItem('matro-quality'); } catch { return null; } })());
   let latest = null, offlineSync;
 
   async function load() {
@@ -147,7 +147,7 @@ export function createAdapter(session, remote = null) {
   const inspectOnline = id => session.offline ? Promise.resolve(null) : details.has(id) ? Promise.resolve(details.get(id)) : inspectRemote(id, { signal: AbortSignal.timeout(4000), deadline: true });
   async function inspectRemote(id, { signal, deadline } = {}) {
     const info = await api('GET', `/api/items/${id}/info`, undefined, { signal, deadline });
-    const result = { duration: info.duration, video: info.video, audio: info.audio, chapters: info.chapters, directPlay: info.directPlay, hdrDirectMime: info.hdrDirectMime, hdrToneMap: info.hdrToneMap, qualities: qualityOptions(info.video),
+    const result = { duration: info.duration, bitrate: info.bitrate, video: info.video, audio: info.audio, chapters: info.chapters, directPlay: info.directPlay, hdrDirectMime: info.hdrDirectMime, hdrToneMap: info.hdrToneMap, qualities: playbackQualities(info.video),
       subtitles: [...info.embedded, ...info.uploaded.map(u => track(u)), ...(info.files || []).map(f => ({ index: FILE + f.id, language: f.language, title: f.title, codec: f.codec, text: true, bitmap: false, sidecar: true, forced: f.forced, sdh: f.sdh }))] };
     details.set(id, result);
     return result;
@@ -240,11 +240,12 @@ export function createAdapter(session, remote = null) {
       throw error;
     }
     const first = d.audio[0];
-    const tier = d.video && quality !== 'original' ? quality : null;
+    const selectedQuality = streamQuality(quality, d, location.hostname, navigator.connection?.downlink);
+    const tier = selectedQuality === 'original' ? null : selectedQuality;
     const q = new URLSearchParams({ session: playerSession });
     if (preload) q.set('preload', '1');
     const directHDR = hdr && !!d.hdrDirectMime;
-    if (!tier && !audioDelay && !forceTranscode && (d.directPlay || directHDR) && bitmapSubtitle === null && (audio === null || !first || audio === first.index)) return { url: `/api/items/${id}/direct?${q}${offset > 0 ? `#t=${offset}` : ''}`, offset: 0, progressive: directHDR, diagnostics: describePlayback(d, { direct: true, audio }) };
+    if (!tier && !audioDelay && !forceTranscode && (d.directPlay || directHDR) && bitmapSubtitle === null && (audio === null || !first || audio === first.index)) return { url: `/api/items/${id}/direct?${q}${offset > 0 ? `#t=${offset}` : ''}`, offset: 0, progressive: true, diagnostics: describePlayback(d, { direct: true, audio }) };
     const start = Math.floor(offset * 10) / 10;
     q.set('t', String(start));
     if (audio !== null) q.set('audio', audio);
@@ -385,7 +386,7 @@ export function createAdapter(session, remote = null) {
       return followed;
     },
     async showSchedule(key) { return (await get('/api/follows/' + encodeURIComponent(key) + '/episodes')).episodes; },
-    quality: () => quality, setQuality: id => { quality = knownQuality(id); try { localStorage.setItem('matro-quality', quality); } catch { /* The choice only lasts for this visit. */ } },
+    quality: () => quality, setQuality: id => { quality = qualityPreference(id); try { localStorage.setItem('matro-quality', quality); } catch { /* The choice only lasts for this visit. */ } },
     get subtitleSearchStatus() { return session.offline ? null : () => get('/api/subtitle-search'); },
     searchSubtitles: async ({ id, language }) => (await get(`/api/items/${id}/subtitle-search?${new URLSearchParams({ language })}`)).results,
     downloadSubtitle: async ({ id, token }) => {
