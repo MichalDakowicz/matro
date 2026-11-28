@@ -1,14 +1,12 @@
 package expo.modules.matrokeepalive
 
 import android.content.Context
-import android.content.Intent
 import android.os.PowerManager
+import android.util.Log
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 
 class MatroKeepAliveModule : Module() {
-  private var running = false
-
   override fun definition() = ModuleDefinition {
     Name("MatroKeepAlive")
 
@@ -16,21 +14,25 @@ class MatroKeepAliveModule : Module() {
     Function("show") { title: String, text: String, percent: Int ->
       val context = appContext.reactContext ?: return@Function false
       try {
-        OfflineService.show(context, title, text, percent, running)
-        running = true
+        OfflineService.show(context, title, text, percent)
         true
-      } catch (error: Exception) {
-        // The OS refused a foreground service (e.g. started while the app was already backgrounded).
-        running = false
+      } catch (error: RuntimeException) {
+        Log.w("MatroKeepAlive", "Could not start or update the offline download service", error)
         false
       }
     }
 
     Function("hide") {
-      val context = appContext.reactContext ?: return@Function null
-      context.stopService(Intent(context, OfflineService::class.java))
-      running = false
-      null
+      OfflineService.hide()
+    }
+
+    OnDestroy {
+      OfflineService.hide()
+    }
+
+    Function("isIgnoringBatteryOptimizations") {
+      val context = appContext.reactContext ?: return@Function false
+      context.getSystemService(PowerManager::class.java)?.isIgnoringBatteryOptimizations(context.packageName) == true
     }
 
     // Battery saver: glass drops its backdrop blur and keeps the solid fill.
