@@ -1,6 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { Animated, FlatList, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import { Animated, FlatList, ScrollView, StyleSheet, Text, View, useWindowDimensions, type ViewToken } from 'react-native';
 import { FocusPressable as Pressable, isAndroidTv } from './TvFocus';
 import { LinearGradient } from 'expo-linear-gradient';
 import type { Item, Library } from '../lib/server';
@@ -14,6 +14,22 @@ export type ArtProps = { base: string; headers: Record<string, string> };
 
 /** Phones under 380 dp get two columns; wider ones three or more. */
 export const gridColumns = (width: number) => width < 380 ? 2 : Math.max(3, Math.floor((width - 24) / (isAndroidTv ? 158 : 108)));
+/** A grid keyed on its column count remounts when the window turns (as under the fullscreen player). This keeps its
+ * first visible title on screen across that remount. Spread the result onto the FlatList. */
+export function useGridAnchor<T>(data: readonly T[], columns: number, keyOf: (item: T) => string) {
+  const ref = useRef<FlatList<T>>(null), top = useRef<string | null>(null);
+  const onViewableItemsChanged = useRef(({ viewableItems }: { viewableItems: ViewToken<T>[] }) => { top.current = viewableItems[0]?.key ?? null; }).current;
+  useEffect(() => {
+    const index = top.current ? data.findIndex(item => keyOf(item) === top.current) : -1, row = Math.floor(index / columns);
+    if (row > 0) ref.current?.scrollToIndex({ index: row, animated: false });
+  }, [columns]);
+  // Rows not laid out yet: jump near the estimate, then once more onto the row.
+  const onScrollToIndexFailed = ({ index, averageItemLength }: { index: number; averageItemLength: number }) => {
+    ref.current?.scrollToOffset({ offset: index * averageItemLength, animated: false });
+    setTimeout(() => ref.current?.scrollToIndex({ index, animated: false }), 60);
+  };
+  return { ref, onViewableItemsChanged, onScrollToIndexFailed };
+}
 export const gridCardWidth = (width: number, columns: number) => (width - 36 - (columns - 1) * 12) / columns;
 
 export const PosterCard = memo(function PosterCard({ data, items, width, onPress, ...art }: ArtProps & { data: Library; items: Item[]; width: number; onPress: () => void }) {

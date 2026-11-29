@@ -10,7 +10,7 @@ import { alternateTitles, discover as discoverReleases, previewTitles, type Disc
 import { groupReleases, seedText, type ReleaseGroup } from '../lib/release-groups';
 import ReleaseCards from '../components/ReleaseCards';
 import { Icon, IconButton, MediaArt, Pill, ProgressBar, styles as t } from '../components/Matro';
-import type { ArtProps } from '../components/LibraryParts';
+import { useGridAnchor, type ArtProps } from '../components/LibraryParts';
 import { colors, fonts, radius, overArt, themed, useSceneActive } from '../theme';
 
 type Job = { id: string; hash: string; title: string; phase: string; season?: number; episode?: number; error?: string; banner?: string; finalRoot?: string };
@@ -45,7 +45,7 @@ export default function DownloadsScreen({ base, headers, initialRequest }: ArtPr
   const catalogLabel = kind === 'movie' ? 'Movies' : kind === 'anime' ? 'Anime' : 'Series';
   const searchRun = useRef(0), mounted = useRef(true);
   const call = async (route: string, body?: unknown) => (await request(base, '/api/admin/downloads/' + route, body === undefined ? {} : { method: 'POST', body }, route === 'series-releases' ? 55000 : 20000)).result;
-  const refresh = async () => { const [j, tr] = await Promise.all([call('jobs'), call('list')]); if (mounted.current) { setJobs(j); setTransfers(tr); } };
+  const refresh = async (live = () => mounted.current) => { const [j, tr] = await Promise.all([call('jobs'), call('list')]); if (live()) { setJobs(j); setTransfers(tr); } };
   const run = async (fn: () => Promise<void>) => { setBusy(true); setError(''); try { await fn(); } catch (e) { if (mounted.current) setError(e instanceof Error ? e.message : 'Download request failed.'); } finally { if (mounted.current) setBusy(false); } };
   useEffect(() => {
     mounted.current = true;
@@ -55,13 +55,15 @@ export default function DownloadsScreen({ base, headers, initialRequest }: ArtPr
     return () => { mounted.current = false; searchRun.current++; };
   }, [base]);
   // No polling while the player covers this screen.
-  const playerUp = useSceneActive();
+  const playerUp = useSceneActive(), anchor = useGridAnchor(titles || [], columns, title => title.id);
   useEffect(() => {
     if (playerUp) return;
-    let running = false;
-    const poll = async () => { if (running) return; running = true; try { await refresh(); } catch (e) { if (mounted.current) setError(e instanceof Error ? e.message : 'Could not load downloads.'); } finally { running = false; } };
+    // A request still in flight when the player opens belongs to this polling session: its late answer is dropped.
+    let running = false, active = true;
+    const live = () => active && mounted.current;
+    const poll = async () => { if (running) return; running = true; try { await refresh(live); } catch (e) { if (live()) setError(e instanceof Error ? e.message : 'Could not load downloads.'); } finally { running = false; } };
     void poll(); const timer = setInterval(() => void poll(), 5000);
-    return () => clearInterval(timer);
+    return () => { active = false; clearInterval(timer); };
   }, [base, playerUp]);
   const changeSeed = (value: boolean) => { setSeed(value); void AsyncStorage.setItem(SEED_KEY, value ? '1' : '0').catch(() => {}); };
 
@@ -199,7 +201,7 @@ export default function DownloadsScreen({ base, headers, initialRequest }: ArtPr
   </>;
   const sheetTitle = confirm ? 'Download to Matro host?' : settings ? 'Download settings' : magnetOpen ? 'Add magnet link' : selected?.title;
   return <KeyboardAvoidingView style={{ flex: 1 }} behavior="padding">
-    <FlatList removeClippedSubviews={isAndroidTv ? false : undefined} key={`${kind}:${columns}`} data={titles || []} numColumns={columns} keyExtractor={title => title.id} keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingHorizontal: 18, paddingBottom: insets.bottom + 104 }} columnWrapperStyle={{ gap: 12 }} ListHeaderComponent={header} ListFooterComponent={<View>{titles && kind === 'movie' ? <View style={[t.row, { marginVertical: 18 }]}><Pill label="Previous page" compact disabled={page <= 1 || busy} onPress={() => search(page - 1)} /><Pill label="Next page" compact disabled={page * 20 >= total || busy} onPress={() => search(page + 1)} /></View> : null}{kind === 'show' && titles?.length ? <Text style={[t.dim, { marginBottom: 24 }]} onPress={() => void Linking.openURL('https://creativecommons.org/licenses/by-sa/4.0/')}>Metadata from TVmaze · CC BY-SA 4.0</Text> : null}{kind === 'anime' && titles && query.trim() ? <Pill label="Try alternate titles" compact disabled={busy} onPress={alternates} style={{ alignSelf: 'flex-start', marginBottom: 18 }} /> : null}{found && kind !== 'anime' && (found.mode === 'browse' || found.pending || groups.length || found.error || found.response?.warnings?.length || found.response?.prowlarrEnabled) ? <ReleaseCards base={base} headers={headers} cardWidth={cardWidth} onOpen={openGroup} onRetry={() => void discover(found.mode === 'browse' ? '' : query.trim())} onMore={() => setFound(previous => previous && { ...previous, limit: previous.limit + 24 })}
+    <FlatList {...anchor} removeClippedSubviews={isAndroidTv ? false : undefined} key={`${kind}:${columns}`} data={titles || []} numColumns={columns} keyExtractor={title => title.id} keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingHorizontal: 18, paddingBottom: insets.bottom + 104 }} columnWrapperStyle={{ gap: 12 }} ListHeaderComponent={header} ListFooterComponent={<View>{titles && kind === 'movie' ? <View style={[t.row, { marginVertical: 18 }]}><Pill label="Previous page" compact disabled={page <= 1 || busy} onPress={() => search(page - 1)} /><Pill label="Next page" compact disabled={page * 20 >= total || busy} onPress={() => search(page + 1)} /></View> : null}{kind === 'show' && titles?.length ? <Text style={[t.dim, { marginBottom: 24 }]} onPress={() => void Linking.openURL('https://creativecommons.org/licenses/by-sa/4.0/')}>Metadata from TVmaze · CC BY-SA 4.0</Text> : null}{kind === 'anime' && titles && query.trim() ? <Pill label="Try alternate titles" compact disabled={busy} onPress={alternates} style={{ alignSelf: 'flex-start', marginBottom: 18 }} /> : null}{found && kind !== 'anime' && (found.mode === 'browse' || found.pending || groups.length || found.error || found.response?.warnings?.length || found.response?.prowlarrEnabled) ? <ReleaseCards base={base} headers={headers} cardWidth={cardWidth} onOpen={openGroup} onRetry={() => void discover(found.mode === 'browse' ? '' : query.trim())} onMore={() => setFound(previous => previous && { ...previous, limit: previous.limit + 24 })}
       view={{ heading: found.mode === 'browse' ? 'Most seeded' : 'Additional releases', groups, pending: found.pending, searched: !!found.response, warnings: found.response?.warnings || [], error: found.error, limit: found.limit, posters }} /> : null}{activity}</View>}
       renderItem={({ item: title }) => <Pressable onPress={() => { setReleases([]); void run(() => findReleases(title)); }} accessibilityLabel={`Open ${title.title}`} style={{ width: cardWidth, marginBottom: 22 }}><MediaArt base={base} headers={headers} path={title.poster} title={title.poster ? undefined : title.title} style={{ width: cardWidth, height: cardWidth * 1.5, borderRadius: 8 }} />{title.poster ? <Text numberOfLines={1} style={s.cardTitle}>{title.title}</Text> : null}<Text numberOfLines={1} style={[t.dim, { fontSize: 11, marginTop: title.poster ? 3 : 8 }]}>{[title.year, title.torrents ? `${title.torrents.length} releases` : title.status].filter(Boolean).join(' · ')}</Text></Pressable>} />
     <Modal visible={(!!selected || settings || magnetOpen) && !playerUp} transparent animationType={isAndroidTv ? "none" : "slide"} presentationStyle="overFullScreen" onRequestClose={closeSheet}><KeyboardAvoidingView style={s.modalRoot} behavior="padding"><Pressable focusable={isAndroidTv ? false : undefined} accessibilityLabel="Close download details" style={s.scrim} onPress={closeSheet} /><View style={[s.sheet, { paddingBottom: insets.bottom + 20 }]}><View style={t.sectionHeading}><Text accessibilityRole="header" style={[t.sectionTitle, { flex: 1 }]}>{sheetTitle}</Text><IconButton name="close" preferredFocus={isAndroidTv} label="Close download details" onPress={closeSheet} /></View><ScrollView keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>

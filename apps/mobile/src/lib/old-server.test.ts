@@ -10,6 +10,7 @@ import vm from 'node:vm';
 import * as client from '../../../../packages/core/client/server.ts';
 import * as trackPreferences from '../../../../packages/core/client/track-preferences.js';
 import { withChoice } from '../../../../packages/core/client/offline-rules.js';
+import * as pendingWrites from './pending-writes.ts';
 
 // Phones and the server update at different times. This runs the real Matro 0.7.12 server (main at 5db39c7, read
 // from git objects) and drives the Android client code against it.
@@ -73,6 +74,7 @@ function mobileServer() {
     '../../../../packages/core/client/server': client,
     '../../../../packages/core/client/track-preferences.js': trackPreferences,
     './storage': storage,
+    './pending-writes': pendingWrites,
   };
   const context = { exports: {} as Record<string, any>, require: (name: string) => { assert.ok(modules[name], name); return modules[name]; } };
   vm.runInNewContext(code, context);

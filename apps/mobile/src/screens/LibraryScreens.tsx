@@ -8,7 +8,7 @@ import { packCollections, titleShelves } from '../../../../packages/core/client/
 import { metadataFor, nameFor, statusOf, titleKey } from '../../../../packages/core/client/library';
 import { colors, fonts, radius, themed, useSceneActive } from '../theme';
 import { Chip, Icon, MediaArt, Pill, styles as t } from '../components/Matro';
-import { CollectionCard, ContinueRow, FeaturedReel, FeaturedShelf, PosterCard, Shelf, gridCardWidth, gridColumns, type ArtProps } from '../components/LibraryParts';
+import { CollectionCard, ContinueRow, FeaturedReel, FeaturedShelf, PosterCard, Shelf, gridCardWidth, gridColumns, useGridAnchor, type ArtProps } from '../components/LibraryParts';
 
 type Layout = { top: number; bottom: number };
 const content = (insets: Layout) => ({ paddingTop: insets.top + 76, paddingBottom: insets.bottom + 120, paddingHorizontal: 18 });
@@ -63,8 +63,9 @@ export function BrowseView({ data, groups, kind, title, layout, chips, refreshin
     const sorted = groups.filter(items => filter === 'all' || statusOf(data, items) === filter).sort(order[sort]);
     return pack ? packCollections(sorted, item => metadataFor(data, item)) : sorted;
   }, [groups, data, filter, sort, pack]);
-  const noun = kind === 'show' ? 'show' : 'title';
-  return <FlatList removeClippedSubviews={isAndroidTv ? false : undefined} key={columns} data={shown} numColumns={columns} keyExtractor={entry => Array.isArray(entry) ? titleKey(entry[0]) : entry.id} contentContainerStyle={content(layout)} columnWrapperStyle={{ gap: 12 }} showsVerticalScrollIndicator={false}
+  const noun = kind === 'show' ? 'show' : 'title', keyOf = (entry: typeof shown[number]) => Array.isArray(entry) ? titleKey(entry[0]) : entry.id;
+  const anchor = useGridAnchor(shown, columns, keyOf);
+  return <FlatList {...anchor} removeClippedSubviews={isAndroidTv ? false : undefined} key={columns} data={shown} numColumns={columns} keyExtractor={keyOf} contentContainerStyle={content(layout)} columnWrapperStyle={{ gap: 12 }} showsVerticalScrollIndicator={false}
     refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.text} progressViewOffset={layout.top + 70} />}
     ListHeaderComponent={<View style={{ marginBottom: 18 }}>
       {chips}
