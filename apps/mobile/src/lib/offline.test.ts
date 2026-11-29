@@ -682,9 +682,53 @@ test('Save on an unreadable row reports it skipped, and the row is a manual save
   assert.ok(!files.has(video) && ![...entries.keys()].some(entry => entry.endsWith(':big')));
 });
 
+/** The folder offline.ts saves a scope's videos in. */
+const savedFolder = (scope: string) =>
+  ['/documents/matro-saved', ...Array.from(scope, character => character.charCodeAt(0).toString(16).padStart(2, '0')).join('').match(/.{1,100}/g)!].join('/');
+const version = 'a'.repeat(64), otherAccount = savedFolder(offlineStorage.offlineAccount(base, { ...user, id: 2 }));
+
+test('Remove deletes a row’s video only if it is that title’s own file directly in one of the account’s folders', async () => {
+  const { offline, entries, files } = setup(), scope = offlineStorage.offlineAccount(base, user), own = savedFolder(scope);
+  const uris = {
+    another: `${own}/victim-${version}.mp4`, account: `${otherAccount}/account-${version}.mp4`, parent: `${own}/../parent-${version}.mp4`,
+    valid: `${own}/valid-${version}.mp4`,
+  };
+  for (const [id, uri] of Object.entries(uris)) {
+    files.set(uri, 3);
+    entries.set(offlineStorage.offlineMediaPrefix(scope) + id, JSON.stringify({ id, title: id, size: 3, have: 3, complete: true, uri, version }));
+  }
+  files.set(uris.valid + '.info.json', 3);
+  for (const id of Object.keys(uris)) await offline.removeOffline(base, user, id);
+  assert.deepEqual([...files.keys()], [uris.another, uris.account, uris.parent]);
+  assert.deepEqual([...entries.keys()], []);
+});
+
+test('Remove of an unreadable row deletes only that title’s videos in the account’s folders, whatever a stored file key points to', async () => {
+  const legacy = encodeURIComponent(`${base}:account-v2:legacy:${user.id}:${user.username}`), scope = offlineStorage.offlineAccount(base, user);
+  for (const forged of [`${savedFolder(scope)}/small-${version}.mp4`, `${otherAccount}/big-${version}.mp4`, `${savedFolder(scope)}/../big-${version}.mp4`]) {
+    const { offline, entries, files, video } = await oversizedRow(), legacyVideo = `${savedFolder(legacy)}/big-${'b'.repeat(64)}.mp4`;
+    for (const uri of [forged, legacyVideo]) files.set(uri, 3);
+    entries.set(`matro:offline:file:${scope}:big`, forged);
+    await offline.removeOffline(base, user, 'big');
+    assert.deepEqual([files.has(forged), files.has(video), files.has(legacyVideo)], [true, false, false], forged);
+  }
+});
+
+test('Cancel batch clears a dropped row’s keep key, so a later smart save of that title stays a smart save', async () => {
+  const { offline, fixture, entries, records } = setup(), keep = offlineStorage.offlineKeepKey(offlineStorage.offlineAccount(base, user), 'one');
+  fixture.request = (_, { signal } = {}) => new Promise((_, reject) => { signal!.addEventListener('abort', () => reject(new Error('Cancelled.'))); });
+  await offline.saveOfflineBatch(base, user, items('one', 'two'), nameOf);
+  entries.set(keep, '1');
+  await offline.cancelBatch(base, user, (await records())[0].batch!);
+  assert.equal(entries.has(keep), false);
+  await offline.saveOfflineBatch(base, user, items('one'), nameOf, { batch: { id: 'smart:show', label: 'Show' } });
+  assert.equal((await records()).find(record => record.id === 'one')?.batch, 'smart:show');
+  await offline.cancelBatch(base, user, 'smart:show');
+});
+
 test('Remove of a migrated row that later can’t be read deletes its video from the earlier account’s folder', async () => {
   const context = setup(), { offline, fixture, entries, files, texts } = context;
-  const legacy = encodeURIComponent(`${base}:account-v2:legacy:${user.id}:${user.username}`), folder = '/documents/matro-saved/legacy';
+  const legacy = encodeURIComponent(`${base}:account-v2:legacy:${user.id}:${user.username}`), folder = savedFolder(legacy);
   const video = `${folder}/big-${'a'.repeat(64)}.mp4`, other = `${folder}/small-${'a'.repeat(64)}.mp4`;
   for (const uri of [video, video + '.info.json', other]) files.set(uri, 3);
   const row = { id: 'big', title: 'Big', size: 3, have: 3, complete: true, uri: video, version: 'a'.repeat(64), info: fixture.info, text: { 1: 'x'.repeat(2.5 * 1024 * 1024) } };
