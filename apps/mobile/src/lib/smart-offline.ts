@@ -1,11 +1,12 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { recoveryScope } from './storage';
+import { offlineAccount, smartKey } from './offline-storage';
 import { isSaved, removeOffline, saveOfflineBatch, savedBytes, savedTitles } from './offline';
 import { planSmart, NO_SMART, type SmartSettings } from '../../../../packages/core/client/smart-plan.js';
 import type { Library, MatroUser } from './server';
 import { groupLibrary, titleKey } from '../../../../packages/core/client/library';
 
-const key = (base: string, user: MatroUser) => `matro:offline:smart:${encodeURIComponent(recoveryScope(base, user))}`;
+const key = (base: string, user: MatroUser) => smartKey(offlineAccount(base, user));
 export async function loadSmart(base: string, user: MatroUser): Promise<SmartSettings> {
   try {
     const saved = JSON.parse(await AsyncStorage.getItem(key(base, user)) || 'null');
@@ -21,12 +22,15 @@ export function reconcileSmart(base: string, data: Library, settings: SmartSetti
   const scope = recoveryScope(base, data.user);
   const pending = (running.get(scope) ?? Promise.resolve()).catch(() => {}).then(async () => {
     if (!active()) return { capped: 0 };
-    const held = (await savedTitles(base, data.user)).map(record => {
+    const records = await savedTitles(base, data.user);
+    // A capped save holds only what is on disk; its prepared size is the estimate for trying it again.
+    const held = records.map(record => {
       const bytes = savedBytes(record);
-      return { id: record.id, batch: record.batch, bytes: Math.max(record.size || 0, bytes), complete: isSaved(record) };
+      return { id: record.id, batch: record.batch, bytes: record.capped ? bytes : Math.max(record.size || 0, bytes), complete: isSaved(record), capped: record.capped };
     });
+    const cappedSize = new Map(records.flatMap(record => record.capped ? [[record.id, record.size] as const] : []));
     const shows = Object.fromEntries(groupLibrary(data.items).filter(group => group[0].kind === 'show').map(group => [titleKey(group[0]), group]));
-    const plan = planSmart({ shows, progress: data.progress, settings, held });
+    const plan = planSmart({ shows, progress: data.progress, settings, held, estimate: item => cappedSize.get(item.id) });
     for (const id of plan.remove) {
       if (!active()) return { capped: 0 };
       await removeOffline(base, data.user, id, { smartOnly: true });
