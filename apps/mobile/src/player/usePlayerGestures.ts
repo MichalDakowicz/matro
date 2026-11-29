@@ -50,7 +50,7 @@ export function usePlayerGestures({ stage, width, height, onTap, seekBy, volume,
   useEffect(() => {
     if (!androidPhone) return;
     void Brightness.isUsingSystemBrightnessAsync()
-      .then(system => system ? null : Brightness.getBrightnessAsync())
+      .then(system => system ? Brightness.getSystemBrightnessAsync() : Brightness.getBrightnessAsync())
       .then(override => brightness.seed(override), () => {});
     return () => brightness.release();
   }, [brightness]);
