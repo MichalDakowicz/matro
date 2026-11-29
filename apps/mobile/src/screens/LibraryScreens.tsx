@@ -4,12 +4,13 @@ import { FocusInput as TextInput, FocusPressable as Pressable, isAndroidTv } fro
 import { request, type Item, type Library, type ScannerStatus } from '../lib/server';
 import { loadRecents, saveRecents } from '../lib/storage';
 import { plural, rememberQuery } from '../lib/text';
-import { compareNames, letterRows } from '../lib/letters';
+import { jumpRow, letterRows } from '../lib/letters';
+import { compareTitles } from '../../../../packages/core/client/library-browse.js';
 import { packCollections, titleShelves } from '../../../../packages/core/client/title-shelves.js';
 import { metadataFor, nameFor, statusOf, titleKey } from '../../../../packages/core/client/library';
 import { colors, dock, fonts, radius, themed } from '../theme';
 import { Chip, Icon, MediaArt, Pill, styles as t } from '../components/Matro';
-import { CollectionCard, ContinueRow, FeaturedReel, FeaturedShelf, LetterScrubber, PosterCard, Shelf, gridCardWidth, gridColumns, type ArtProps } from '../components/LibraryParts';
+import { CollectionCard, ContinueRow, FeaturedReel, FeaturedShelf, LetterScrubber, PosterCard, Shelf, gridCardWidth, gridColumns, gridRowHeight, scrubGutter, scrubSlot, type ArtProps } from '../components/LibraryParts';
 
 type Layout = { top: number; bottom: number };
 const content = (insets: Layout) => ({ paddingTop: insets.top + 76, paddingBottom: insets.bottom + 120, paddingHorizontal: 18 });
@@ -53,28 +54,33 @@ type Sort = typeof sorts[number][0];
 /** A poster grid (Movies, Shows or one folder) with one scrolling row of status filters and sorts. With onCollection, TMDB collections pack into one tile. Long A–Z grids get a letter scrubber. */
 export function BrowseView({ data, groups, kind, title, layout, chips, refreshing, onRefresh, onOpen, onCollection, ...art }: ArtProps & { data: Library; groups: Item[][]; kind?: string; title?: string; layout: Layout; chips: ReactNode; refreshing: boolean; onRefresh: () => void; onOpen: (items: Item[]) => void; onCollection?: (id: string) => void }) {
   const [filter, setFilter] = useState<string>('all'), [sort, setSort] = useState<Sort>('az'), pack = !!onCollection;
-  const { width } = useWindowDimensions(), columns = gridColumns(width), cardWidth = gridCardWidth(width, columns);
+  const { width, fontScale } = useWindowDimensions(), columns = gridColumns(width), [height, setHeight] = useState(0), [header, setHeader] = useState(0);
   const added = (items: Item[]) => Math.max(0, ...items.map(item => item.added || 0));
   const shown = useMemo(() => {
     const order: Record<Sort, (a: Item[], b: Item[]) => number> = {
-      az: (a, b) => compareNames(nameFor(data, a[0]), nameFor(data, b[0])),
+      az: (a, b) => compareTitles(nameFor(data, a[0]), nameFor(data, b[0])),
       added: (a, b) => added(b) - added(a),
       year: (a, b) => Number(metadataFor(data, b[0]).year || 0) - Number(metadataFor(data, a[0]).year || 0),
     };
     const sorted = groups.filter(items => filter === 'all' || statusOf(data, items) === filter).sort(order[sort]);
     return pack ? packCollections(sorted, item => metadataFor(data, item)) : sorted;
   }, [groups, data, filter, sort, pack]);
-  const noun = kind === 'show' ? 'show' : 'title', list = useRef<FlatList<typeof shown[number]>>(null), target = useRef(0);
+  const noun = kind === 'show' ? 'show' : 'title', list = useRef<FlatList<typeof shown[number]>>(null), top = layout.top + 76;
   // A collection tile sits where its first film sorts, so it files under that film's letter.
   const letters = useMemo(() => sort === 'az' && !isAndroidTv && shown.length >= 30 ? letterRows(shown.map(entry => nameFor(data, Array.isArray(entry) ? entry[0] : entry.groups[0][0])), columns) : [], [shown, sort, columns, data]);
-  const toRow = (row: number) => {
-    target.current = row;
-    if (row) list.current?.scrollToIndex({ index: row, animated: false, viewOffset: layout.top + 76 });
-    else list.current?.scrollToOffset({ offset: 0, animated: false });
+  const scrubBottom = layout.bottom + dock.bottom + dock.height + 12, slot = letters.length > 1 ? scrubSlot(height - top - scrubBottom, letters.length) : 0;
+  const gutter = slot ? scrubGutter - 18 : 0, cardWidth = gridCardWidth(width - gutter, columns), rowHeight = gridRowHeight(cardWidth, fontScale);
+  // Reads the current letters and row count, so a jump never aims at a row a filter, refresh or rotation removed.
+  const jump = (letter: string) => {
+    const row = jumpRow(letters, letter, Math.ceil(shown.length / columns));
+    if (row) list.current?.scrollToIndex({ index: row, animated: false, viewOffset: top });
+    else if (row === 0) list.current?.scrollToOffset({ offset: 0, animated: false });
   };
-  return <View style={{ flex: 1 }}><FlatList ref={list} removeClippedSubviews={isAndroidTv ? false : undefined} key={columns} data={shown} numColumns={columns} keyExtractor={entry => Array.isArray(entry) ? titleKey(entry[0]) : entry.id} contentContainerStyle={content(layout)} columnWrapperStyle={{ gap: 12 }} showsVerticalScrollIndicator={false}
+  return <View style={{ flex: 1 }} onLayout={event => setHeight(event.nativeEvent.layout.height)}><FlatList ref={list} removeClippedSubviews={isAndroidTv ? false : undefined} key={columns} data={shown} numColumns={columns} keyExtractor={entry => Array.isArray(entry) ? titleKey(entry[0]) : entry.id} contentContainerStyle={content(layout)} columnWrapperStyle={{ gap: 12, paddingRight: gutter }} showsVerticalScrollIndicator={false}
     refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.text} progressViewOffset={layout.top + 70} />}
-    ListHeaderComponent={<View style={{ marginBottom: 18 }}>
+    // Rows are one fixed height (see gridRowHeight), so offsets are exact below the top padding and the measured header.
+    getItemLayout={(_, index) => ({ length: rowHeight, offset: top + header + index * rowHeight, index })}
+    ListHeaderComponent={<View style={{ marginBottom: 18 }} onLayout={event => setHeader(event.nativeEvent.layout.height + 18)}>
       {chips}
       {title ? <Text accessibilityRole="header" style={[t.heading, { marginTop: 20 }]} numberOfLines={2}>{title}</Text> : null}
       <Text style={[t.muted, { marginTop: title ? 6 : 16 }]}>{plural(groups.length, noun)}{filter !== 'all' ? ` · ${shown.reduce((sum, entry) => sum + (Array.isArray(entry) ? 1 : entry.groups.length), 0)} shown` : ''}</Text>
@@ -86,10 +92,8 @@ export function BrowseView({ data, groups, kind, title, layout, chips, refreshin
       {kind === 'show' && data.user.role === 'admin' && <ShowScanStatus key={art.base} base={art.base} initial={data.scanner} />}
     </View>}
     ListEmptyComponent={<Text style={t.muted}>No titles match this filter.</Text>} renderItem={({ item: entry }) => Array.isArray(entry) ? <PosterCard {...art} data={data} items={entry} width={cardWidth} onPress={() => onOpen(entry)} />
-      : <CollectionCard {...art} data={data} name={entry.name} groups={entry.groups} width={cardWidth} onPress={() => onCollection?.(entry.id)} />}
-    // Rows below the rendered window have no size yet: land near them by the average, then aim again once drawn.
-    onScrollToIndexFailed={({ index, averageItemLength }) => { list.current?.scrollToOffset({ offset: index * averageItemLength, animated: false }); setTimeout(() => target.current === index && list.current?.scrollToIndex({ index, animated: false, viewOffset: layout.top + 76 }), 60); }} />
-    {letters.length > 1 && <LetterScrubber letters={letters.map(entry => entry.letter)} top={layout.top + 76} bottom={layout.bottom + dock.bottom + dock.height + 12} onPick={index => toRow(letters[index].row)} />}
+      : <CollectionCard {...art} data={data} name={entry.name} groups={entry.groups} width={cardWidth} onPress={() => onCollection?.(entry.id)} />} />
+    {slot > 0 && <LetterScrubber letters={letters.map(entry => entry.letter)} top={top} bottom={scrubBottom} slot={slot} onPick={jump} />}
   </View>;
 }
 
