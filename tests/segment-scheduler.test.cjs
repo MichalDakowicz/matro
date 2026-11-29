@@ -149,6 +149,21 @@ test('requests during and after an idle check wake the scanner during playback',
   } finally { scanner.close(); }
 });
 
+test('a plain refresh during the idle wait does not start an extra pass', async () => {
+  const state = await sampleState();
+  let reads = 0;
+  const scanner = createSegmentScheduler({ getState: () => { reads++; return state; }, engine: { close() {}, async detect() { return []; } }, persist: async () => {}, delay: 1 });
+  scanner.refresh();
+  try {
+    await until(() => scanner.snapshot().complete);
+    await new Promise(resolve => setTimeout(resolve, 20));
+    const idle = reads;
+    for (let i = 0; i < 5; i++) scanner.refresh();
+    await new Promise(resolve => setTimeout(resolve, 50));
+    assert.equal(reads, idle);
+  } finally { scanner.close(); }
+});
+
 test('buffering slows scan input further while scanner continues working', async () => {
   const state = await sampleState(), calls = [];
   const scanner = createSegmentScheduler({ getState: () => state, engine: { close() {}, async detect(item, siblings, update, options) { calls.push(options); return []; } }, persist: async () => {}, delay: 1 });
