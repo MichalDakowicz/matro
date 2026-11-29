@@ -10,6 +10,7 @@ type KeepAlive = { show(title: string, text: string, percent: number): boolean; 
 const keepAlive = Platform.OS === 'android' ? requireOptionalNativeModule<KeepAlive>('MatroKeepAlive') : null;
 type Row = { title: string; text: string; percent: number };
 const rows = new Map<string, Row>();
+const waiting = new Map<string, string>();
 let shown = '', holds = 0;
 let permission: Promise<boolean> | undefined;
 let checkingBattery = false, offeredBatterySettings = false;
@@ -61,9 +62,9 @@ async function offerBatterySettings() {
   }
 }
 function render(force = false) {
-  if (!rows.size && !holds) { shown = ''; keepAlive?.hide(); return; }
+  if (!rows.size && !holds && !waiting.size) { shown = ''; keepAlive?.hide(); return; }
   const list = [...rows.values()], [first] = list;
-  const [title, text, percent] = !first ? ['Saving offline', 'Waiting for the next download attempt…', -1]
+  const [title, text, percent] = !first ? ['Saving offline', waiting.values().next().value ?? 'Waiting for the next download attempt…', -1]
     : list.length === 1 ? [`Saving ${first.title}`, first.text, first.percent]
     : [`Saving ${list.length} titles`, list.map(row => row.title).join(', '), list.every(row => row.percent >= 0) ? Math.round(list.reduce((sum, row) => sum + row.percent, 0) / list.length) : -1];
   const next = JSON.stringify([title, text, percent]);
@@ -72,7 +73,7 @@ function render(force = false) {
   shown = keepAlive?.show(title, text, percent) ? next : '';
 }
 if (keepAlive) AppState.addEventListener('change', state => {
-  if (state !== 'active' || (!rows.size && !holds)) return;
+  if (state !== 'active' || (!rows.size && !holds && !waiting.size)) return;
   render(true);
   if (rows.size) void allowed().then(offerBatterySettings).catch(() => {});
 });
@@ -82,6 +83,13 @@ const result = (identifier: string, title: string, body: string) => void allowed
 
 // A queue of downloads holds the service open so it survives the gap between one title and the next.
 export function holdService() { holds++; render(); return () => { holds = Math.max(0, holds - 1); render(); }; }
+
+// The foreground service keeps the same JS queue and its network listener alive with the screen off.
+export function showOfflineWait(scope: string, reason?: string) {
+  if (reason) waiting.set(scope, reason);
+  else if (!waiting.delete(scope)) return;
+  render();
+}
 
 export function offlineNotice(key: string, title: string) {
   const update = (text: string, percent: number) => {

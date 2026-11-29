@@ -12,7 +12,7 @@ import { cleanEpisodeName, plural, runtimeText } from '../lib/text';
 import { Chip, Icon, IconButton, MediaArt, Pill, ProgressBar, Row, Sheet, styles as t } from '../components/Matro';
 import type { ArtProps } from '../components/LibraryParts';
 import { SmartKeep } from '../components/SmartSaves';
-import type { SmartRule } from '../lib/smart-plan';
+import type { SmartRule } from '../../../../packages/core/client/smart-plan.js';
 import { TopFade } from '../components/Shell';
 import { Backdrop, Glass, GlassScope } from '../components/Glass';
 import { MetadataSheet, SubtitleSheet } from '../components/TitleSheets';

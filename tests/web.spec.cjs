@@ -1124,6 +1124,77 @@ test('on a phone the show page keeps every action labelled and reachable, with m
   }
 });
 
+test('smart offline settings and batch controls work from the keyboard and survive a reload', async () => {
+  const f = await fixtures(), root = await fs.mkdtemp(path.join(f.dir, 'smart-saves-'));
+  const media = path.join(root, 'media'); await fs.mkdir(media);
+  for (const episode of [1, 2, 3]) await fs.copyFile(f.mkv, path.join(media, `Lighthouse Keepers S01E0${episode}.mkv`));
+  const { app, server, db, library } = createApp({ dataDir: path.join(root, 'data'), tmdb: { env: {} } });
+  let browser;
+  try {
+    await app.createUser('head', 'smart-saves-test', 'admin'); await library.addFolder(media);
+    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+    const env = { ...process.env, MATRO_USER_DATA: path.join(root, 'profile'), MATRO_WEB_URL: `http://127.0.0.1:${server.address().port}` };
+    delete env.ELECTRON_RUN_AS_NODE;
+    browser = await electron.launch({ args: [path.resolve(__dirname, 'web-host.cjs')], env });
+    const page = await browser.firstWindow(), preparing = new Set();
+    await page.route('**/api/items/*/offline', route => {
+      preparing.add(route.request().url());
+      return route.fulfill({ json: { state: 'preparing', progress: .2 } });
+    });
+    await page.setViewportSize({ width: 1280, height: 840 });
+    await page.getByRole('textbox', { name: 'Username', exact: true }).fill('head');
+    await page.getByLabel('Password', { exact: true }).fill('smart-saves-test');
+    await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+    await page.getByRole('button', { name: 'Open Lighthouse Keepers' }).press('Enter');
+    await page.evaluate(() => window.matroTheme.set('dark'));
+    await page.getByRole('button', { name: 'Smart saves', exact: true }).press('Enter');
+    const smart = page.getByRole('dialog', { name: 'Smart saves for Lighthouse Keepers' });
+    await smart.getByLabel('Keep next unwatched episodes').selectOption('3');
+    await smart.getByRole('checkbox', { name: 'Remove watched episodes' }).press('Space');
+    await smart.getByRole('button', { name: 'Save settings' }).press('Enter');
+    await expect.poll(() => preparing.size).toBe(2);
+    await page.keyboard.press('Escape');
+    const saved = page.getByRole('dialog', { name: 'Saved for offline' });
+    const openSaved = async () => {
+      await page.getByRole('button', { name: 'Profile: head' }).press('Enter');
+      await page.getByRole('button', { name: 'View offline downloads' }).press('Enter');
+      await expect(saved.getByText('Keep next 3 unwatched · Removes watched episodes')).toBeVisible();
+    };
+    await openSaved();
+    await saved.getByLabel('Storage cap').selectOption({ label: '5 GB' });
+    await saved.getByRole('button', { name: /^Pause batch/ }).press('Enter');
+    await expect(saved.getByText('3 paused')).toBeVisible();
+    await expect(saved.getByRole('button', { name: /^Resume batch/ })).toBeFocused();
+    await page.reload();
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.getByRole('button', { name: 'Profile: head' }).waitFor();
+    await page.evaluate(() => window.matroTheme.set('light'));
+    await openSaved();
+    await expect(saved.getByLabel('Storage cap')).toHaveValue('1');
+    expect(await saved.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+    await expect(saved.getByText('3 paused')).toBeVisible();
+    await saved.getByRole('button', { name: /^Resume batch/ }).press('Enter');
+    await expect(saved.getByText('3 saving or waiting')).toBeVisible();
+    page.once('dialog', dialog => dialog.accept());
+    await saved.getByRole('button', { name: /^Cancel batch/ }).press('Enter');
+    await expect(saved.getByRole('button', { name: /^Cancel batch/ })).toHaveCount(0);
+    await expect(saved.getByText('0 saved · 0.0 MB on this device')).toBeVisible();
+    await saved.getByRole('button', { name: 'Close', exact: true }).press('Enter');
+    await page.getByRole('button', { name: 'Open Lighthouse Keepers' }).press('Enter');
+    await page.getByRole('button', { name: 'Save offline', exact: true }).press('Enter');
+    await page.getByRole('button', { name: 'Smart saves', exact: true }).press('Enter');
+    await expect(smart.getByLabel('Keep next unwatched episodes')).toHaveValue('3');
+    expect(await smart.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+    await smart.getByLabel('Keep next unwatched episodes').selectOption('0');
+    await smart.getByRole('button', { name: 'Save settings' }).press('Enter');
+    await expect(page.getByRole('button', { name: 'Save offline', exact: true })).toBeFocused();
+  } finally {
+    await browser?.close(); app.scanner.close(); app.downloads.close(); app.closePlayback();
+    server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); db.close();
+    await fs.rm(root, { recursive: true, force: true, maxRetries: 8, retryDelay: 100 });
+  }
+});
+
 test('movie editions share a TMDB match and default to the unlabelled file', async () => {
   const f = await fixtures(), root = await fs.mkdtemp(path.join(f.dir, 'editions-'));
   const media = path.join(root, 'media'), folder = path.join(media, 'Twin Cuts (2021)'); await fs.mkdir(folder, { recursive: true });

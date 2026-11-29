@@ -11,7 +11,7 @@ async function withWebPage(respond, run, hostname = '127.0.0.1') {
   const server = http.createServer(async (req, res) => {
     if (['/adapter.js', '/http.js', '/dom.js', '/offline.js', '/offline-store.js', '/movie-requests.js'].includes(req.url)) {
       res.writeHead(200, { 'Content-Type': 'text/javascript' }).end(await fs.readFile(path.join(__dirname, '../apps/web/web', req.url.slice(1))));
-    } else if (['/packages/browser-ui/recovery.js', '/packages/core/client/watch-progress.js', '/packages/core/client/quality.js', '/packages/core/client/playback-info.js', '/packages/core/client/offline-rules.js', '/packages/core/client/track-preferences.js'].includes(req.url)) {
+    } else if (['/packages/browser-ui/recovery.js', '/packages/core/client/watch-progress.js', '/packages/core/client/quality.js', '/packages/core/client/playback-info.js', '/packages/core/client/offline-rules.js', '/packages/core/client/smart-plan.js', '/packages/core/client/track-preferences.js'].includes(req.url)) {
       res.writeHead(200, { 'Content-Type': 'text/javascript' }).end(await fs.readFile(path.join(__dirname, '..', req.url.slice(1))));
     } else if (req.url.startsWith('/api/')) await respond(req, res);
     else res.writeHead(200, { 'Content-Type': 'text/html' }).end('<!doctype html><title>Network regression</title><div id="toast"></div>');
@@ -190,6 +190,52 @@ test('reloading resumes both preparing and waiting episodes in an offline save b
     expect(captions).toBe(2);
     const saved = await page.evaluate(() => window.adapter.offline.store.meta('one'));
     expect(saved.info.subtitles).toEqual([]);
+  });
+});
+
+test('confirmed watch progress refills smart saves and deferred offline progress refills them on reconnect', async () => {
+  const ids = ['one', 'two', 'three'], user = { id: 1, username: 'viewer', role: 'viewer' }, version = 'a'.repeat(64);
+  const items = ids.map((id, index) => ({ id, title: id, kind: 'show', groupId: 'show', group: 'Show', season: 1, episode: index + 1, size: 1 }));
+  let progress = {}, offline = false;
+  await withWebPage(async (req, res) => {
+    const json = body => res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(body));
+    if (req.url === '/api/library') return json({ user, items, metadata: {}, progress });
+    if (req.url === '/api/state' && req.method === 'PUT') {
+      if (offline) return res.writeHead(503).end();
+      let body = '';
+      for await (const chunk of req) body += chunk;
+      progress = { ...progress, ...JSON.parse(body).progress };
+      return json({ progress });
+    }
+    const [, route] = req.url.match(/^\/api\/items\/[^/]+\/(.+)$/) || [];
+    if (route === 'info') return json({ duration: 1, audio: [], embedded: [], uploaded: [] });
+    if (route === 'offline') return json({ state: 'ready', size: 1, version, type: 'video/mp4' });
+    if (route === 'offline/file?version=' + version) return res.writeHead(206, { 'Content-Range': 'bytes 0-0/1' }).end('x');
+    res.writeHead(404).end();
+  }, async page => {
+    const load = () => page.evaluate(async user => {
+      const { createAdapter } = await import('/adapter.js');
+      window.adapter = createAdapter({ user });
+      window.library = await window.adapter.matro.load();
+    }, user);
+    const saved = () => page.evaluate(async () => (await window.adapter.offline.store.list()).filter(record => record.complete).map(record => record.id));
+    const complete = id => page.evaluate(async id => {
+      const entry = { completed: true, position: 1, duration: 1, updated: Date.now() };
+      window.library.progress[id] = entry;
+      await window.adapter.matro.save({ progress: { [id]: entry } });
+    }, id);
+    await load();
+    await page.evaluate(() => window.adapter.matro.setOfflineRule('show', { keep: 1, removeWatched: true }));
+    await expect.poll(saved).toEqual(['one']);
+    await complete('one');
+    await expect.poll(saved).toEqual(['two']);
+    offline = true;
+    await complete('two');
+    expect(await saved()).toEqual(['two']);
+    offline = false;
+    await page.reload();
+    await load();
+    await expect.poll(saved).toEqual(['three']);
   });
 });
 

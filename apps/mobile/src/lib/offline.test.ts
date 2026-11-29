@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { setImmediate } from 'node:timers/promises';
 import vm from 'node:vm';
-import * as smartPlan from './smart-plan.ts';
+import * as smartPlan from '../../../../packages/core/client/smart-plan.js';
 import * as client from '../../../../packages/core/client/server.ts';
 import * as offlineStorage from './offline-storage.ts';
 import * as offlineRules from '../../../../packages/core/client/offline-rules.js';
@@ -15,6 +15,7 @@ const transpile = (path: string) => ts.transpileModule(readFileSync(new URL(path
 }).outputText;
 const offlineCode = transpile('./offline.ts'), bufferCode = transpile('../player/diskBuffer.ts');
 const notificationsCode = transpile('./offline-notifications.ts');
+const networkCode = transpile('./offline-network.ts');
 
 const base = 'http://test.invalid', user = { id: 1, username: 'viewer', role: 'viewer' };
 const prepared = { state: 'ready', version: 'a'.repeat(64), size: 3, type: 'video/mp4' };
@@ -24,8 +25,17 @@ const nameOf = (item: { title: string }) => item.title;
 const never = () => new Promise<never>(() => {});
 
 function setup(entries = new Map<string, string>(), files = new Map<string, number>()) {
+  type NetworkState = { type: string; isConnected: boolean };
+  let onNetworkChange: ((state: NetworkState) => void) | undefined;
+  let networkState: NetworkState = { type: 'WIFI', isConnected: true }, metered = false;
   const fixture = {
     holds: 0, free: Infinity, failWrite: false, maxFileSize: 0,
+    waits: new Map<string, string>(),
+    network(type: string, isMetered = false, notify = true) {
+      metered = isMetered;
+      networkState = { type, isConnected: type !== 'NONE' };
+      if (notify) onNetworkChange?.(networkState);
+    },
     info: { duration: 5, directPlay: true, audio: [], uploaded: [], embedded: [] as { index: number; text: boolean }[] },
     fetch: async (_: string, _init: RequestInit) => media(),
     request: async (_: string, _init?: { signal?: AbortSignal }) => prepared as { state: string; progress?: number },
@@ -65,7 +75,17 @@ function setup(entries = new Map<string, string>(), files = new Map<string, numb
     Paths: { document: '/documents', cache: { list: () => new fixture.Directory('/cache').list(), uri: '/cache' }, get availableDiskSpace() { return fixture.free; } },
   };
   const modules: Record<string, unknown> = {
-    './smart-plan': smartPlan,
+    '../../../../packages/core/client/smart-plan.js': smartPlan,
+    expo: { requireOptionalNativeModule: () => ({ isUnmeteredWifi: () => networkState.type === 'WIFI' && !metered }) },
+    'expo-network': {
+      NetworkStateType: { WIFI: 'WIFI' },
+      getNetworkStateAsync: async () => networkState,
+      addNetworkStateListener(listener: typeof onNetworkChange) {
+        onNetworkChange = listener;
+        return { remove() { onNetworkChange = undefined; } };
+      },
+    },
+    'react-native': { Platform: { OS: 'android' } },
     '@react-native-async-storage/async-storage': fixture.storage,
     'expo-file-system': fixture,
     'expo/fetch': { fetch: (...args: Parameters<typeof fixture.fetch>) => fixture.fetch(...args) },
@@ -74,6 +94,10 @@ function setup(entries = new Map<string, string>(), files = new Map<string, numb
     './storage': { recoveryScope: offlineStorage.recoveryScope, progressRecovery: { snapshot: async (_: string, _items: unknown, progress: unknown) => ({ progress }) } },
     './offline-notifications': {
       holdService() { fixture.holds++; return () => { fixture.holds--; }; },
+      showOfflineWait(scope: string, reason?: string) {
+        if (reason) fixture.waits.set(scope, reason);
+        else fixture.waits.delete(scope);
+      },
       offlineNotice: () => ({ preparing() {}, progress() {}, done() {}, failed() {}, dismiss() {} }),
     },
     './server': {
@@ -88,6 +112,7 @@ function setup(entries = new Map<string, string>(), files = new Map<string, numb
     vm.runInNewContext(code, context);
     return context.exports as T;
   };
+  modules['./offline-network'] = load<typeof import('./offline-network.ts')>(networkCode);
   const offline = load<typeof import('./offline.ts')>(offlineCode);
   const buffer = () => load<typeof import('../player/diskBuffer.ts')>(bufferCode);
   const records = () => offline.savedTitles(base, user);
@@ -202,6 +227,70 @@ test('relaunch restores queued and preparing records and respects a pause', asyn
   const saved = (await next.offline.savedTitle(base, user, 'one'))!;
   next.files.set(saved.uri, saved.size - 1);
   assert.equal(await next.offline.savedTitle(base, user, 'one'), undefined);
+});
+
+test('Wi-Fi only suspends active and queued saves headlessly and keeps manual pauses after reconnect', async () => {
+  const { offline, fixture, records } = setup();
+  const requests: AbortSignal[] = [];
+  fixture.request = (_, { signal } = {}) => new Promise((_, reject) => {
+    requests.push(signal!);
+    signal!.addEventListener('abort', () => reject(new Error('Cancelled.')));
+  });
+  await offline.setWifiOnly(base, user, true);
+  await offline.saveOfflineBatch(base, user, items('one', 'two', 'three', 'four'), nameOf);
+  await until(() => requests.length === 2);
+  fixture.network('CELLULAR');
+  await until(() => offline.waitingForWifi(base, user) && offline.activeDownloads(base, user).length === 0);
+  assert.ok(requests.every(signal => signal.aborted));
+  assert.equal(fixture.waits.values().next().value, 'Waiting for unmetered Wi-Fi');
+  assert.equal(fixture.holds, 1);
+  assert.deepEqual((await records()).map(record => record.state), ['preparing', 'preparing', 'queued', 'queued']);
+  await offline.pauseOffline(base, user, 'three');
+  fixture.network('WIFI', true);
+  await offline.resumeInterrupted(base, user);
+  assert.equal(requests.length, 2);
+  assert.equal(offline.waitingForWifi(base, user), true);
+
+  fixture.request = async () => prepared;
+  fixture.network('WIFI');
+  await until(async () => (await records()).filter(record => record.complete).length === 3 && !fixture.holds);
+  assert.equal((await records()).find(record => record.id === 'three')?.paused, true);
+  assert.equal(fixture.waits.size, 0);
+});
+
+test('an interrupted Wi-Fi-only save waits after a relaunch and disabling the setting resumes it', async () => {
+  const first = setup();
+  first.fixture.network('NONE');
+  await first.offline.setWifiOnly(base, user, true);
+  await first.offline.saveOffline(base, user, items('one')[0], 'One');
+  assert.equal(first.offline.activeDownloads(base, user).length, 0);
+  const next = setup(new Map(first.entries));
+  next.fixture.network('CELLULAR');
+  assert.equal(await next.offline.loadWifiOnly(base, user), true);
+  await next.offline.resumeInterrupted(base, user, { online: false });
+  assert.equal(next.offline.waitingForWifi(base, user), true);
+  assert.equal(next.offline.activeDownloads(base, user).length, 0);
+  await next.offline.setWifiOnly(base, user, false);
+  await until(async () => (await next.records())[0]?.complete === true);
+  assert.equal(next.fixture.waits.size, 0);
+});
+
+test('a transfer checks metering before sending more requests even before the network event arrives', async () => {
+  const { offline, fixture, records } = setup();
+  let transfers = 0;
+  fixture.fetch = async () => { transfers++; return media(); };
+  fixture.request = async () => {
+    fixture.network('WIFI', true, false);
+    return prepared;
+  };
+  await offline.setWifiOnly(base, user, true);
+  await offline.saveOffline(base, user, items('one')[0], 'One');
+  await until(() => offline.waitingForWifi(base, user) && offline.activeDownloads(base, user).length === 0);
+  assert.equal(transfers, 0);
+  fixture.request = async () => prepared;
+  fixture.network('WIFI');
+  await until(async () => (await records())[0]?.complete === true);
+  assert.equal(transfers, 1);
 });
 
 test('smart cleanup keeps manual saves and does not stop an active smart download', async () => {

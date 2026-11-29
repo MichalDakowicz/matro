@@ -1,7 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { recoveryScope } from './storage';
 import { isSaved, removeOffline, saveOfflineBatch, savedBytes, savedTitles } from './offline';
-import { planSmart, NO_SMART, type SmartSettings } from './smart-plan';
+import { planSmart, NO_SMART, type SmartSettings } from '../../../../packages/core/client/smart-plan.js';
 import type { Library, MatroUser } from './server';
 import { groupLibrary, titleKey } from '../../../../packages/core/client/library';
 

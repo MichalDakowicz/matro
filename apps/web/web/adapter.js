@@ -2,10 +2,11 @@
 // Everything here turns those calls into requests to the server.
 import { get, post, del, api } from './http.js';
 import { h, say, dialog, languageName, languageSelect } from './dom.js';
-import { accountScope, createOffline, networkLost } from './offline.js';
-import { toVtt } from './offline-store.js';
+import { accountScope, createOffline, mergeProgress, networkLost } from './offline.js';
+import { newRequestId, toVtt } from './offline-store.js';
 import { mountMovieRequests } from './movie-requests.js';
-import { dismissedProgress, isContinueDismissed } from '../../../packages/core/client/watch-progress.js';
+import { dismissedProgress, isCompleted, isContinueDismissed } from '../../../packages/core/client/watch-progress.js';
+import { KEEP_CHOICES } from '../../../packages/core/client/smart-plan.js';
 import { describePlayback, savedPlayback as savedDiagnostics } from '../../../packages/core/client/playback-info.js';
 
 import { playbackQualities, qualityOptions, qualityPreference, streamQuality } from '../../../packages/core/client/quality.js';
@@ -32,7 +33,9 @@ export function createAdapter(session, remote = null) {
     updates = update;
     return update;
   };
-  const scope = accountScope(session.user), offline = createOffline(session.user, { inspect: inspectRemote, subtitlePath, sendSubtitle });
+  const scope = accountScope(session.user), offline = createOffline(session.user, {
+    inspect: inspectRemote, subtitlePath, sendSubtitle, onSmartSaved: () => { void refreshOfflineSmart().catch(error => say(error.message)); },
+  });
   function checkAccount(data) {
     if (accountScope(data.user) === scope) return;
     location.reload();
@@ -54,7 +57,17 @@ export function createAdapter(session, remote = null) {
   };
   const details = new Map();
   let quality = qualityPreference((() => { try { return localStorage.getItem('matro-quality'); } catch { return null; } })());
-  let latest = null, offlineSync;
+  let latest = null, offlineSync, smartProgress = {};
+  const refreshOfflineSmart = () => !session.offline && latest
+    ? offline.reconcileSmart({ ...latest, progress: smartProgress }) : Promise.resolve();
+  function acceptOfflineProgress(patch) {
+    if (!latest || !patch) return;
+    const previous = smartProgress;
+    smartProgress = mergeProgress(previous, patch);
+    if (Object.keys(patch).some(id => isCompleted(previous[id]) !== isCompleted(smartProgress[id]))) {
+      void refreshOfflineSmart().catch(error => say(error.message));
+    }
+  }
 
   async function load() {
     if (session.offline) return latest = await offline.library();
@@ -82,6 +95,9 @@ export function createAdapter(session, remote = null) {
   const toldRequests = new Set();
   function acceptLibrary(data) {
     session.user = data.user; latest = data;
+    // The renderer updates its copy optimistically while playback is running.
+    smartProgress = { ...data.progress };
+    void refreshOfflineSmart().catch(error => say(error.message));
     // A request the viewer made has been answered: say so once per tab until they open the requests page.
     const fresh = (data.requestUpdates || []).filter(update => !toldRequests.has(update.id));
     for (const update of fresh) toldRequests.add(update.id);
@@ -302,17 +318,49 @@ export function createAdapter(session, remote = null) {
 
   async function saveOffline(ids, choices) {
     if (session.offline) throw new Error('Reconnect to save titles for offline playback.');
-    const items = new Map(latest.items.map(item => [item.id, item]));
-    await offline.enqueue(await Promise.all([...new Set(ids)].map(async id => {
+    const data = latest, items = new Map(data.items.map(item => [item.id, item]));
+    const unique = [...new Set(ids)], first = items.get(unique[0]);
+    const batch = unique.length > 1 ? newRequestId() : undefined;
+    const batchLabel = batch && (data.metadata[first?.groupId || first?.group]?.title || first?.group || 'Offline batch');
+    await offline.enqueue(await Promise.all(unique.map(async id => {
       const item = items.get(id);
       if (!item) throw new Error('That title is no longer in the library.');
-      return { id, title: latest.metadata[item.groupId || id]?.title || item.title, choice: await choices?.forTitle(id) };
+      return { id, title: item.kind === 'show' ? item.title : data.metadata[id]?.title || item.title, choice: await choices?.forTitle(id), batch, batchLabel };
     })));
+  }
+
+  async function updateOfflineSmart(change) {
+    await offline.updateSmart(change);
+    await refreshOfflineSmart();
+  }
+  async function offlineSmartOptions(id) {
+    if (session.offline) return;
+    const item = latest.items.find(item => item.id === id && item.kind === 'show');
+    if (!item) return;
+    const key = item.groupId || item.group, { rules } = await offline.store.smartSettings(), rule = rules[key];
+    const removeWatched = h('input', { type: 'checkbox', checked: rule?.removeWatched, disabled: !rule });
+    const keep = h('select', { onchange: () => { removeWatched.disabled = keep.value === '0'; } },
+      [0, ...KEEP_CHOICES].map(n => h('option', { value: n, selected: n === (rule?.keep || 0) }, n ? String(n) : 'Off')));
+    const form = h('form', { onsubmit: event => {
+      event.preventDefault();
+      const count = Number(keep.value);
+      box.close({ rule: count ? { keep: count, removeWatched: removeWatched.checked } : null });
+    } },
+    h('label', { class: 'player-setting' }, 'Keep next unwatched episodes', keep),
+    h('label', { class: 'player-setting' }, 'Remove watched episodes', removeWatched),
+    h('div', { class: 'show-actions' }, h('button', { class: 'pill primary', type: 'submit' }, 'Save settings')));
+    const box = dialog(`Smart saves for ${latest.metadata[key]?.title || item.group}`, form);
+    const picked = await box.done;
+    if (picked) await updateOfflineSmart({ key, rule: picked.rule });
   }
 
   async function changeProgress(id, change, localProgress = {}) {
     if (!session.offline) {
-      try { return (await stateRequest('PATCH', `/api/items/${encodeURIComponent(id)}/progress`, change)).progress; }
+      try {
+        const { progress } = await stateRequest('PATCH', `/api/items/${encodeURIComponent(id)}/progress`, change);
+        acceptOfflineProgress(progress);
+        return progress;
+      }
       catch (error) { if (!networkLost(error)) throw error; }
     }
     const cached = await offline.cachedProgress(), progress = { ...cached.progress, ...localProgress };
@@ -395,6 +443,10 @@ export function createAdapter(session, remote = null) {
       return { text: await subtitles({ id, index: saved.index }), track: saved };
     },
     offlineSaveOptions,
+    get offlineSmartOptions() { return session.offline ? null : offlineSmartOptions; },
+    setOfflineRule: (key, rule) => updateOfflineSmart({ key, rule }),
+    setOfflineCap: capBytes => updateOfflineSmart({ capBytes }),
+    refreshOfflineSmart,
     async offlineUnsaved(ids) {
       const saved = new Set((await offline.store.list()).filter(record => record.complete).map(record => record.id));
       return ids.filter(id => !saved.has(id));
@@ -405,20 +457,28 @@ export function createAdapter(session, remote = null) {
     setCompleted: (id, completed, checkpoint) => changeProgress(id, { completed, checkpoint }),
     async setCompletedMany(ids, completed) {
       if (session.offline) return null;
-      try { return (await stateRequest('PATCH', '/api/progress', { ids, completed })).progress; }
+      try {
+        const { progress } = await stateRequest('PATCH', '/api/progress', { ids, completed });
+        acceptOfflineProgress(progress);
+        return progress;
+      }
       catch (error) { if (!networkLost(error)) throw error; return null; }
     },
     savePreferences: preferences => updateState({ preferences }),
     changeQueue: queueChange => updateState({ queueChange }),
-    save: ({ progress }, { keepalive = false } = {}) => {
+    save: async ({ progress }, { keepalive = false } = {}) => {
       const body = { progress };
       // Keepalive has a small shared in-flight byte quota. Reserve it for exit;
       // ordinary overlapping checkpoints must not consume that quota.
       if (session.offline) return offline.queue(body);
-      return stateRequest('PUT', '/api/state', body, { keepalive: keepalive && new Blob([JSON.stringify(body)]).size < 60000 }).catch(error => {
+      try {
+        const result = await stateRequest('PUT', '/api/state', body, { keepalive: keepalive && new Blob([JSON.stringify(body)]).size < 60000 });
+        acceptOfflineProgress(result?.progress || progress);
+        return result;
+      } catch (error) {
         if (!networkLost(error)) throw error;
         return offline.queue(body);
-      });
+      }
     },
     stop: async (keepUrl, { background = false } = {}) => {
       offline.release(keepUrl);
