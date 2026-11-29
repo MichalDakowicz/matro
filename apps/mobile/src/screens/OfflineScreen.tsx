@@ -42,7 +42,7 @@ export default function OfflineScreen({ data, offline, smart, onResume, onOpenTi
       done,
       saved: groupLibrary(data.items.filter(item => done.has(item.id))),
       unavailable: records.filter(record => (
-        !catalog.has(record.id) || (record.complete && !done.has(record.id))
+        !catalog.has(record.id) || record.unreadable || (record.complete && !done.has(record.id))
       )),
       bytes: records.reduce((total, record) => total + savedBytes(record), 0),
     };
@@ -56,6 +56,9 @@ export default function OfflineScreen({ data, offline, smart, onResume, onOpenTi
     { text: 'Keep going', style: 'cancel' }, { text: 'Cancel all', style: 'destructive', onPress: () => void cancelBatch(base, user, id).then(onRemoved).catch(fail) },
   ]);
   const remove = (id: string) => void removeOffline(base, user, id).then(onRemoved).catch(e => setError(e.message));
+  const confirmRemove = (id: string, name: string) => Alert.alert('Remove this download?', `${name} will be deleted from this phone. You can save it again later.`, [
+    { text: 'Cancel', style: 'cancel' }, { text: 'Remove', style: 'destructive', onPress: () => remove(id) },
+  ]);
   const shelves = shelvesOf.map(shelf => ({ ...shelf, groups: saved.filter(items => items[0].kind === shelf.kind) })).filter(shelf => shelf.groups.length);
   return <FlatList data={rows} keyExtractor={id => id} contentContainerStyle={{ paddingTop: insets.top + 74, paddingBottom: insets.bottom + 100, paddingHorizontal: 18, gap: 14 }}
     ListHeaderComponent={<View style={{ gap: 8 }}><Text style={t.heading}>Saved for offline</Text><Text style={t.dim}>{done.size} saved · {size(bytes)} on this device</Text>{free > 0 ? <View accessible accessibilityLabel={`Saved titles use ${size(bytes)}. ${size(free)} free on this phone.`} style={{ gap: 6, marginTop: 2 }}><ProgressBar value={bytes / (bytes + free)} /><Text style={t.dim}>{size(free)} free on this phone</Text></View> : null}{error ? <Text style={t.text}>{error}</Text> : null}{smart.capped > 0 && !offline ? <Text style={t.dim}>Storage cap reached: {smart.capped} {smart.capped === 1 ? 'episode was' : 'episodes were'} not saved. Free space or raise the cap.</Text> : null}<SmartSaves settings={smart.settings} names={names} batches={batchesOf(records)} offline={offline} onCap={smart.onCap} onStop={smart.onStop} onPause={id => void pauseBatch(base, user, id).catch(fail)} onResume={id => void resumeBatch(base, user, id).catch(fail)} onCancel={cancel} /></View>}
@@ -67,10 +70,10 @@ export default function OfflineScreen({ data, offline, smart, onResume, onOpenTi
       {!!unavailable.length && <View>
         <View style={t.sectionHeading}><Text style={t.sectionTitle}>Unavailable</Text><Text style={t.dim}>{unavailable.length}</Text></View>
         {unavailable.map(record => <View key={record.id} style={{ gap: 8, paddingVertical: 10 }}>
-          <Text style={t.text}>{record.title || record.id}</Text>
-          <Text style={t.dim}>{size(savedBytes(record))} on this device</Text>
+          <Text style={t.text}>{record.title || data.items.find(item => item.id === record.id)?.title || record.id}</Text>
+          {record.unreadable ? null : <Text style={t.dim}>{size(savedBytes(record))} on this device</Text>}
           {record.error ? <Text style={t.dim}>{record.error}</Text> : null}
-          <View style={t.row}><Pill label="Remove" compact onPress={() => remove(record.id)} /></View>
+          <View style={t.row}><Pill label="Remove" compact onPress={() => record.unreadable ? confirmRemove(record.id, record.title || record.id) : remove(record.id)} /></View>
         </View>)}
       </View>}
       {!shelves.length && !rows.length && !unavailable.length ? <Text style={t.muted}>Save a movie or episode to watch it without a connection.</Text> : null}
@@ -84,9 +87,6 @@ export default function OfflineScreen({ data, offline, smart, onResume, onOpenTi
         : record?.error ? record.paused ? 'Download stopped' : 'Waiting to retry'
         : record?.paused ? 'Paused' : 'Waiting to resume';
       const item = data.items.find(entry => entry.id === id), name = job?.title || record?.title || item?.title || '';
-      const confirmRemove = () => Alert.alert('Remove this download?', `${name} will be deleted from this phone. You can save it again later.`, [
-        { text: 'Cancel', style: 'cancel' }, { text: 'Remove', style: 'destructive', onPress: () => remove(id) },
-      ]);
       return <View style={{ flexDirection: 'row', gap: 14, paddingVertical: 10 }}>
         <MediaArt {...art} path={item ? metadataFor(data, item).poster : undefined} title={name} style={{ width: 56, height: 84, borderRadius: 6 }} />
         <View style={{ flex: 1, gap: 8 }}><Text style={t.text} numberOfLines={2}>{name}</Text>
@@ -96,7 +96,7 @@ export default function OfflineScreen({ data, offline, smart, onResume, onOpenTi
         <View style={[t.row, { gap: 8 }]}>
           {job ? <Pill label="Pause" compact onPress={() => void pauseOffline(base, user, id).catch(e => setError(e.message))} /> : queued ? <Pill label="Cancel" compact onPress={() => remove(id)} /> : <>
             <Pill label="Resume" compact primary disabled={offline} onPress={() => onResume(id)} />
-            <IconButton name="trash" label={`Remove ${name}`} onPress={confirmRemove} />
+            <IconButton name="trash" label={`Remove ${name}`} onPress={() => confirmRemove(id, name)} />
           </>}
         </View></View></View>;
     }} />;

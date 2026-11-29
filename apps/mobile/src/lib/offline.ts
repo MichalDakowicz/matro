@@ -27,12 +27,10 @@ type RecordState = {
   state?: 'queued' | 'preparing' | 'downloading'; prepared?: number; progressAt?: number; error?: string; retryAt?: number;
   /** Saves started together share a batch, so the whole group can be paused, resumed or cancelled. */
   batch?: string; batchLabel?: string;
-  /** Rebuilt from the video on this phone: that video must never be replaced, shortened or deleted until the rebuild finishes. */
-  repair?: boolean;
   /** The batch whose save created the file at `uri`. Cancelling a batch deletes only files it created, never an older video. */
   fileBatch?: string;
-  /** Stands in, in memory only, for a row Android could not read. It is never written over that row. */
-  placeholder?: boolean;
+  /** Stands in, in memory only, for a row neither reader could read. It is listed read-only and never written, resumed or batched. */
+  unreadable?: boolean;
 };
 export type OfflineRecord = RecordState & Partial<Media>;
 export type SavedMedia = RecordState & Media;
@@ -87,47 +85,29 @@ const savedDirectory = (scope: string) => {
   const name = Array.from(scope, character => character.charCodeAt(0).toString(16).padStart(2, '0')).join('');
   return new Directory(Paths.document, 'matro-saved', ...(name.match(/.{1,100}/g) || []));
 };
-const REPAIR = 'This save could not be read. Resume rebuilds it from the copy on this phone.';
-const REPAIR_CHANGED = 'This save can’t be checked against the server’s copy, so it can’t be rebuilt. Its video stays on this phone as it is.';
-/**
- * Last resort when the native reader can't read the row either: the title stays listed with the video found on disk, so it is
- * never lost, and resuming rebuilds the row from that file. The placeholder lives only in memory until the server's copy matches.
- */
-function unreadable(scope: string, id: string): OfflineRecord {
+const UNREADABLE = 'This save can’t be read on this version. Its video is kept on the phone.';
+/** Videos of a title in the saved folder, whatever their version. Only Remove of an unreadable save looks for them. */
+function videosOf(scope: string, id: string) {
   const name = encodeURIComponent(id) + '-';
-  let video: File | undefined;
   try {
-    for (const entry of savedDirectory(scope).list()) {
-      if (entry instanceof File && entry.name.startsWith(name) && /^[0-9a-f]+\.(?:mp4|webm)$/i.test(entry.name.slice(name.length)) && (!video || entry.size > video.size)) video = entry;
-    }
-  } catch { /* No saved folder yet. */ }
-  const bytes = video?.size ?? 0;
-  return { id, title: '', size: bytes, have: bytes, complete: false, paused: true, repair: true, placeholder: true, error: REPAIR,
-    uri: video?.uri, version: video?.name.slice(name.length).replace(/\.\w+$/, '') };
+    return savedDirectory(scope).list().filter((entry): entry is File => entry instanceof File && entry.name.startsWith(name) && /^[0-9a-f]+\.(?:mp4|webm)$/i.test(entry.name.slice(name.length)));
+  } catch { return []; } // No saved folder yet.
 }
 const rowReader = requireOptionalNativeModule<{ readStorageRow(key: string): Promise<string | null> }>('MatroKeepAlive');
-/** Placeholders resumed, paused or failed in this run. */
-const placeholders = new Map<string, OfflineRecord>();
-/** Every record write goes through here: a placeholder stays in memory and is never written over the row Android could not read. */
+/** Every record write goes through here. A placeholder for an unreadable row is never written over that row. */
 async function writeRecords(entries: [string, OfflineRecord][]) {
-  const rows: [string, string][] = [];
-  for (const [key, record] of entries) {
-    if (record.placeholder) placeholders.set(key, { ...record }); else rows.push([key, JSON.stringify(record)]);
-  }
+  const rows = entries.filter(([, record]) => !record.unreadable).map(([key, record]): [string, string] => [key, JSON.stringify(record)]);
   if (rows.length) await AsyncStorage.multiSet(rows);
-  for (const [key] of rows) placeholders.delete(key); // The real row now holds the latest state.
 }
-const pausedRecord = (record: OfflineRecord): OfflineRecord => ({ ...record, paused: true, error: record.placeholder ? REPAIR : undefined, retryAt: undefined });
-async function readRecord(scope: string, key: string) {
+const pausedRecord = (record: OfflineRecord): OfflineRecord => ({ ...record, paused: true, error: undefined, retryAt: undefined });
+async function readRecord(scope: string, key: string): Promise<OfflineRecord | null> {
   try { return decode<OfflineRecord>(await AsyncStorage.getItem(key)); } catch (error) {
     if (!oversized(error)) throw error;
     const id = key.slice(prefix(scope).length);
     // The native reader reads the row in slices, so the real record keeps its choice and size and compactLegacy rewrites it small.
     const full = decode<OfflineRecord>(await rowReader?.readStorageRow(key).catch(() => null) ?? null);
-    const pending = placeholders.get(key);
-    if (full?.id !== id) return pending ?? unreadable(scope, id);
-    // A manual Save, pause or batch move made while the row was unreadable still applies, so smart cleanup never takes a manual save.
-    return pending ? { ...full, batch: pending.batch, batchLabel: pending.batchLabel, ...(full.complete ? {} : { paused: pending.paused }) } : full;
+    // No uri, batch or video: nothing can resume, batch, clean up or open a file for it. Only Remove deletes it.
+    return full?.id === id ? full : { id, title: '', size: 0, have: 0, complete: false, paused: true, unreadable: true, error: UNREADABLE };
   }
 }
 
@@ -263,7 +243,7 @@ export function saveOfflineBatch(base: string, user: MatroUser, items: Item[], n
     const entries: [string, OfflineRecord][] = [];
     for (const item of items) {
       const key = recordKey(scope, item.id), previous = records.get(item.id);
-      if (jobs.has(key) || previous && (smart || isSaved(previous))) continue;
+      if (jobs.has(key) || previous?.unreadable || previous && (smart || isSaved(previous))) continue;
       const record: OfflineRecord = {
         have: 0, size: 0, ...previous, id: item.id, title: nameOf(item), complete: false,
         choice: choices?.get(item.id) ?? previous?.choice,
@@ -303,10 +283,10 @@ const stopBatch = (base: string, user: MatroUser, batch: string, change: (scope:
 export const pauseBatch = (base: string, user: MatroUser, batch: string) => stopBatch(base, user, batch, (scope, records) =>
   writeRecords(records.map(record => [recordKey(scope, record.id), pausedRecord(record)])));
 export const cancelBatch = (base: string, user: MatroUser, batch: string) => stopBatch(base, user, batch, async (scope, records) => {
-  // Only a partial file this batch created is deleted: an older video (a rebuild's, or one saved before it joined) only leaves the batch.
-  const kept = records.filter(record => record.placeholder || record.repair || (record.uri && record.fileBatch !== batch)), dropped = records.filter(record => !kept.includes(record));
+  // Only a partial file this batch created is deleted: a video saved before the title joined the batch only leaves the batch.
+  const kept = records.filter(record => record.uri && record.fileBatch !== batch), dropped = records.filter(record => !kept.includes(record));
   for (const record of records) unsavedRetry.delete(recordKey(scope, record.id));
-  for (const record of dropped) { placeholders.delete(recordKey(scope, record.id)); deleteSaved(record.uri); }
+  for (const record of dropped) deleteSaved(record.uri);
   await writeRecords(kept.map(record => [recordKey(scope, record.id), { ...pausedRecord(record), batch: undefined, batchLabel: undefined }]));
   if (dropped.length) await AsyncStorage.multiRemove(dropped.map(record => recordKey(scope, record.id)));
 });
@@ -329,8 +309,7 @@ export function removeOffline(base: string, user: MatroUser, id: string, { smart
     const record = await readRecord(scope, key);
     if (smartOnly && (!record || !isSmartBatch(record.batch) || !isSaved(record))) return;
     unsavedRetry.delete(key);
-    placeholders.delete(key);
-    deleteSaved(record?.uri);
+    if (record?.unreadable) videosOf(scope, id).forEach(video => deleteSaved(video.uri)); else deleteSaved(record?.uri);
     await AsyncStorage.removeItem(key);
     if (holds.has(scope)) await drain(base, scope); else changed();
   });
@@ -341,7 +320,6 @@ function startDownload(base: string, scope: string, record: OfflineRecord) {
   const job: OfflineJob = { id: record.id, title: record.title, have: 0, size: 0, prepared: record.prepared ?? null, controller, task: Promise.resolve() };
   const notice = offlineNotice(key, record.title);
   const route = offlinePath(record.id);
-  // A placeholder is written over the real row only once the server's copy has matched the video on disk and `placeholder` is cleared.
   const persist = () => writeRecords([[key, record]]);
   async function download() {
     record.state = 'preparing';
@@ -363,10 +341,8 @@ function startDownload(base: string, scope: string, record: OfflineRecord) {
     Object.assign(record, { state: 'downloading', prepared: undefined, progressAt: undefined });
     const dir = savedDirectory(scope);
     const file = new File(dir, `${encodeURIComponent(record.id)}-${version}.${type === 'video/webm' ? 'webm' : 'mp4'}`);
-    const existing = file.exists ? file.size : 0;
-    // A rebuilt row may only reuse the server version's video on disk as it is: never replace, shorten or delete a video.
-    if (record.repair && (!file.exists || existing > size)) throw new Error(REPAIR_CHANGED);
-    if (record.uri !== file.uri && !record.repair) deleteSaved(record.uri);
+    const existed = file.exists, existing = existed ? file.size : 0;
+    if (record.uri !== file.uri) deleteSaved(record.uri);
     // Pieces are written in order, so a short tail (a kill or a full disk mid-write) is the only damage: keep the whole pieces before it.
     const have = existing === size ? size : existing < size ? existing - existing % CHUNK : 0;
 
@@ -377,9 +353,9 @@ function startDownload(base: string, scope: string, record: OfflineRecord) {
     // Writes from `have` overwrite the partial tail, so only growth past the current file counts, plus room for the captions.
     if (have < size && size - existing + textTracks * CAPTION_BUDGET > Paths.availableDiskSpace - reserved) throw new DiskFullError();
     Object.assign(job, { have, size, prepared: null });
-    Object.assign(record, { uri: file.uri, size, have, version, error: undefined, retryAt: undefined, placeholder: undefined,
-      fileBatch: !existing ? record.batch : record.uri === file.uri ? record.fileBatch : undefined });
-    placeholders.delete(key);
+    // The batch owns the file only if it created it; an existing file, even an empty one, keeps its earlier owner.
+    Object.assign(record, { uri: file.uri, size, have, version, error: undefined, retryAt: undefined,
+      fileBatch: !existed ? record.batch : record.uri === file.uri ? record.fileBatch : undefined });
     // Save the path before writing so a kill or disk error leaves removable files.
     await persist();
     dir.create({ idempotent: true, intermediates: true });
@@ -424,7 +400,7 @@ function startDownload(base: string, scope: string, record: OfflineRecord) {
       notice.progress(record.have, size); changed();
     }
     if (signal.aborted) return;
-    await writeRecords([[key, { ...record, complete: true, state: undefined, repair: undefined }]]);
+    await writeRecords([[key, { ...record, complete: true, state: undefined }]]);
     notice.done();
   }
 
