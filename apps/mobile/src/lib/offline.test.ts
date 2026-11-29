@@ -26,6 +26,7 @@ const never = () => new Promise<never>(() => {});
 function setup(entries = new Map<string, string>(), files = new Map<string, number>(), texts = new Map<string, string>()) {
   const fixture = {
     holds: 0, free: Infinity, failWrite: false, maxFileSize: 0,
+    native: null as null | { readStorageRow(key: string): Promise<string | null> },
     info: { duration: 5, directPlay: true, audio: [], uploaded: [], embedded: [] as { index: number; text: boolean }[] },
     fetch: async (_: string, _init: RequestInit) => media(),
     request: async (_: string, _init?: { signal?: AbortSignal }) => prepared as { state: string; progress?: number },
@@ -71,6 +72,7 @@ function setup(entries = new Map<string, string>(), files = new Map<string, numb
   const modules: Record<string, unknown> = {
     './smart-plan': smartPlan,
     '@react-native-async-storage/async-storage': fixture.storage,
+    expo: { requireOptionalNativeModule: () => ({ readStorageRow: (key: string) => fixture.native ? fixture.native.readStorageRow(key) : Promise.reject(new Error('No native reader')) }) },
     'expo-file-system': fixture,
     'expo/fetch': { fetch: (...args: Parameters<typeof fixture.fetch>) => fixture.fetch(...args) },
     '../../../../packages/core/client/offline-rules.js': offlineRules,
@@ -441,10 +443,13 @@ test('a row too big for Android to read hides no other save, stays listed with i
 test('a row that cannot be read is never rebuilt over a changed server copy, and only Remove deletes its video', async () => {
   const { offline, fixture, entries, files, records, key, video } = await oversizedRow();
   fixture.request = async () => ({ ...prepared, version: 'b'.repeat(64) });
+  const original = entries.get(key);
   await offline.saveOffline(base, user, items('big')[0], 'Big');
-  await until(async () => /changed since this was saved/.test((await records()).find(record => record.id === 'big')?.error ?? ''));
+  await until(async () => /can’t be checked/.test((await records()).find(record => record.id === 'big')?.error ?? ''));
   const [stopped] = (await records()).filter(record => record.id === 'big');
   assert.deepEqual([stopped.paused, stopped.uri, files.get(video)], [true, video, 3]);
+  assert.doesNotMatch(stopped.error!, /Remove/);
+  assert.equal(entries.get(key), original); // The real row is never replaced by the placeholder.
   assert.ok(![...files.keys()].some(uri => uri.includes('b'.repeat(64))));
   await offline.resumeInterrupted(base, user);
   assert.equal(offline.activeDownloads(base, user).length, 0);
@@ -452,6 +457,101 @@ test('a row that cannot be read is never rebuilt over a changed server copy, and
   await offline.removeOffline(base, user, 'big');
   assert.ok(!files.has(video) && !entries.has(key));
   assert.ok(await offline.savedTitle(base, user, 'small'));
+});
+
+test('an oversized row read by the native reader keeps its choice and size, and its captions move to files', async () => {
+  const { offline, fixture, entries, records, key } = await oversizedRow();
+  const choice = { audio: 2, burn: null, quality: '720p' };
+  entries.set(key, JSON.stringify({ ...JSON.parse(entries.get(key)!), choice, text: { 1: 'WEBVTT ' + 'x'.repeat(2.5 * 1024 * 1024) } }));
+  let reads = 0;
+  fixture.native = { readStorageRow: async entry => { reads++; return entries.get(entry) ?? null; } };
+  let prepares = 0;
+  fixture.request = async () => { prepares++; return prepared; };
+  const listed = (await records()).find(record => record.id === 'big')!;
+  assert.deepEqual([listed.complete, listed.repair, listed.error, plain(listed.choice)], [true, undefined, undefined, choice]);
+
+  await offline.resumeInterrupted(base, user);
+  const small = JSON.parse(entries.get(key)!);
+  assert.ok(entries.get(key)!.length < 4096 && reads > 0 && prepares === 0);
+  assert.deepEqual([small.sidecar, small.complete, small.size, small.choice], [true, true, 3, choice]);
+  const saved = (await offline.savedTitle(base, user, 'big'))!;
+  assert.match(await offline.savedCaption(saved, 1), /^WEBVTT x/);
+});
+
+test('an unreadable row stays untouched when its rebuild fails, is paused or its server copy is missing', async () => {
+  const { offline, fixture, entries, files, records, key, video } = await oversizedRow();
+  const original = entries.get(key);
+  await offline.pauseOffline(base, user, 'big');
+  fixture.request = async () => { throw Object.assign(new Error('Sign in again'), { status: 401 }); };
+  await offline.saveOffline(base, user, items('big')[0], 'Big');
+  await until(async () => /Sign in again/.test((await records()).find(record => record.id === 'big')?.error ?? ''));
+  assert.equal(entries.get(key), original);
+
+  // A larger leftover from an older version is listed, but the rebuild uses the server version's file and deletes neither.
+  const older = video.replace(/-a+\.mp4$/, '-' + 'c'.repeat(64) + '.mp4');
+  files.set(older, 7);
+  fixture.request = async () => prepared;
+  await offline.saveOffline(base, user, items('big')[0], 'Big');
+  await until(async () => (await records()).find(record => record.id === 'big')?.complete === true);
+  assert.deepEqual([files.get(video), files.get(older), (await offline.savedTitle(base, user, 'big'))?.uri], [3, 7, video]);
+});
+
+test('a storage error other than an oversized row is not mistaken for one', async () => {
+  const { offline, fixture } = await oversizedRow();
+  fixture.storage.getItem = async () => { throw new Error('disk I/O error (code 10)'); };
+  await assert.rejects(offline.savedTitle(base, user, 'big'), /disk I\/O/);
+  await assert.rejects(offline.removeOffline(base, user, 'big'), /disk I\/O/);
+});
+
+test('a kill during an overwrite leaves only the temporary file, which is still read', async () => {
+  const { offline, fixture, files, texts } = setup();
+  fixture.info.embedded = [{ index: 1, text: true }];
+  Object.assign(fixture.info, { chapters: [{ start: 0, title: 'Opening' }] });
+  fixture.fetch = async url => url.endsWith('/subtitles/e1') ? new Response('WEBVTT') : media();
+  await offline.saveOffline(base, user, items('one')[0], 'One');
+  await until(() => !fixture.holds);
+  const { uri } = (await offline.savedTitle(base, user, 'one'))!;
+  for (const name of [uri + '.info.json', uri + '.caption-1.vtt']) {
+    files.set(name + '.tmp', 1); texts.set(name + '.tmp', texts.get(name)!); files.delete(name); texts.delete(name);
+  }
+  const saved = (await offline.savedTitle(base, user, 'one'))!;
+  assert.deepEqual(plain(saved.info.chapters), [{ start: 0, title: 'Opening' }]);
+  assert.equal(await offline.savedCaption(saved, 1), 'WEBVTT');
+  texts.set(uri + '.info.json.tmp', '{"duration":5,"aud');
+  assert.equal((await offline.savedTitle(base, user, 'one'))!.info.chapters, undefined);
+});
+
+/** A save as an ec50858 build wrote it: full info in the row, no sidecar flag, every caption in `<video>.captions.json`. */
+async function ec50858Save() {
+  const context = setup(), { offline, fixture, entries, files, texts } = context;
+  await offline.saveOffline(base, user, items('one')[0], 'One');
+  await until(() => !fixture.holds);
+  const [key] = entries.keys(), row = JSON.parse(entries.get(key)!);
+  for (const uri of [...files.keys()]) if (uri !== row.uri) { files.delete(uri); texts.delete(uri); }
+  entries.set(key, JSON.stringify({ ...row, sidecar: undefined, text: {}, info: { ...row.info, embedded: [{ index: 1, text: true }], uploaded: [{ id: 4 }] } }));
+  files.set(row.uri + '.captions.json', 1);
+  texts.set(row.uri + '.captions.json', JSON.stringify({ 1: 'WEBVTT one', 10004: 'WEBVTT upload' }));
+  return { ...context, key, row };
+}
+
+test('an ec50858 save has its captions file split into one file per track', async () => {
+  const { offline, entries, files, key, row } = await ec50858Save();
+  await offline.resumeInterrupted(base, user);
+  assert.equal(JSON.parse(entries.get(key)!).sidecar, true);
+  const saved = (await offline.savedTitle(base, user, 'one'))!;
+  assert.deepEqual([await offline.savedCaption(saved, 1), await offline.savedCaption(saved, 10004)], ['WEBVTT one', 'WEBVTT upload']);
+  assert.ok(files.has(row.uri + '.captions.json'));
+});
+
+test('a legacy row is slimmed only after its files read back as written', async () => {
+  const { offline, fixture, entries, key } = await ec50858Save();
+  const text = fixture.File.prototype.text;
+  fixture.File.prototype.text = async function (this: { uri: string }) { return this.uri.endsWith('.vtt') ? '' : text.call(this); };
+  await offline.resumeInterrupted(base, user);
+  assert.equal(JSON.parse(entries.get(key)!).sidecar, undefined);
+  fixture.File.prototype.text = text;
+  await offline.resumeInterrupted(base, user);
+  assert.equal(JSON.parse(entries.get(key)!).sidecar, true);
 });
 
 test('a half-written or foreign info file only loses captions, and temporary files go with the save', async () => {
