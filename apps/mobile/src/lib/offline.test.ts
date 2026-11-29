@@ -37,6 +37,7 @@ function setup(entries = new Map<string, string>(), files = new Map<string, numb
       removeItem: async (key: string) => { entries.delete(key); },
       multiGet: async (keys: string[]) => keys.map(key => [key, entries.get(key)]),
       multiSet: async (pairs: [string, string][]) => { for (const [key, value] of pairs) entries.set(key, value); },
+      multiRemove: async (keys: string[]) => { for (const key of keys) entries.delete(key); },
     },
     Directory: class {
       uri: string;
@@ -496,6 +497,47 @@ test('an unreadable row stays untouched when its rebuild fails, is paused or its
   assert.deepEqual([files.get(video), files.get(older), (await offline.savedTitle(base, user, 'big'))?.uri], [3, 7, video]);
 });
 
+test('batching, pausing, resuming and cancelling a batch with an unreadable row never write over that row or delete its video', async () => {
+  const { offline, fixture, entries, files, records, key, video } = await oversizedRow();
+  const original = entries.get(key);
+  fixture.request = (_, { signal } = {}) => new Promise((_, reject) => {
+    signal!.addEventListener('abort', () => reject(new Error('Cancelled.')));
+  });
+  await offline.saveOfflineBatch(base, user, items('big', 'other'), nameOf);
+  await until(() => offline.activeDownloads(base, user).length === 2);
+  const batch = (await records()).find(record => record.id === 'big')!.batch!;
+  assert.ok(batch && entries.get(key) === original);
+
+  await offline.pauseBatch(base, user, batch);
+  const paused = (await records()).find(record => record.id === 'big')!;
+  assert.deepEqual([paused.paused, paused.batch, entries.get(key) === original], [true, batch, true]);
+  assert.match(paused.error!, /could not be read/);
+
+  await offline.resumeBatch(base, user, batch);
+  await until(() => offline.activeDownloads(base, user).length === 2);
+  assert.equal(entries.get(key), original);
+
+  await offline.cancelBatch(base, user, batch);
+  const kept = (await records()).find(record => record.id === 'big')!;
+  assert.deepEqual([entries.get(key) === original, files.get(video), kept.paused, kept.batch], [true, 3, true, undefined]);
+  assert.ok(!(await records()).some(record => record.id === 'other'));
+  assert.ok(await offline.savedTitle(base, user, 'small'));
+});
+
+test('an unfinished oversized row is slimmed once, so it is not read natively on every refresh', async () => {
+  const { offline, fixture, entries, records, key } = await oversizedRow();
+  entries.set(key, JSON.stringify({ ...JSON.parse(entries.get(key)!), complete: false, paused: true, have: 1 }));
+  let reads = 0;
+  fixture.native = { readStorageRow: async entry => { reads++; return entries.get(entry) ?? null; } };
+  await offline.resumeInterrupted(base, user);
+  const small = JSON.parse(entries.get(key)!);
+  assert.ok(entries.get(key)!.length < 4096);
+  assert.deepEqual([small.complete, small.paused, small.have, small.sidecar], [false, true, 1, true]);
+  const before = reads;
+  await records();
+  assert.equal(reads, before);
+});
+
 test('a storage error other than an oversized row is not mistaken for one', async () => {
   const { offline, fixture } = await oversizedRow();
   fixture.storage.getItem = async () => { throw new Error('disk I/O error (code 10)'); };
@@ -574,9 +616,13 @@ test('a half-written or foreign info file only loses captions, and temporary fil
 
 test('a failure whose record cannot be written waits for the retry delay instead of restarting at once', async t => {
   t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 1000 });
-  const { offline, fixture } = setup();
+  const { offline, fixture, entries } = setup();
   let writes = 0;
-  fixture.storage.setItem = async () => { writes++; throw new Error('database or disk is full (code 13 SQLITE_FULL)'); };
+  // Queuing the save still writes; every write once it runs fails.
+  fixture.storage.multiSet = async pairs => {
+    if (pairs.some(([, value]) => JSON.parse(value).state !== 'queued')) { writes++; throw new Error('database or disk is full (code 13 SQLITE_FULL)'); }
+    for (const [key, value] of pairs) entries.set(key, value);
+  };
   await offline.saveOffline(base, user, items('one')[0], 'One');
   await until(() => writes === 2);
   for (let turn = 0; turn < 20; turn++) await setImmediate();
@@ -592,7 +638,11 @@ test('a stored retry time that has passed does not cut short the wait after a wr
   const entries = new Map([[key, JSON.stringify({ id: 'one', title: 'One', size: 0, have: 0, complete: false, retryAt: 1000 })]]);
   const { offline, fixture } = setup(entries);
   let writes = 0;
-  fixture.storage.setItem = async () => { writes++; throw new Error('database or disk is full (code 13 SQLITE_FULL)'); };
+  // Queuing the save still writes; every write once it runs fails.
+  fixture.storage.multiSet = async pairs => {
+    if (pairs.some(([, value]) => JSON.parse(value).state !== 'queued')) { writes++; throw new Error('database or disk is full (code 13 SQLITE_FULL)'); }
+    for (const [key, value] of pairs) entries.set(key, value);
+  };
   await offline.resumeInterrupted(base, user);
   await until(() => writes === 2);
   for (let turn = 0; turn < 20; turn++) await setImmediate();

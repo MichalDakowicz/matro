@@ -11,9 +11,12 @@ export const offlineMediaPrefix = (scope: string) => `matro:offline:media:${scop
 export const savesNeedingAttention = (records: { id: string; complete: boolean; paused?: boolean; error?: string }[], jobs: { id: string }[]) =>
   new Set([...records.filter(record => !record.complete && (!record.paused || !!record.error)).map(record => record.id), ...jobs.map(job => job.id)]).size;
 
+// Android cannot read a row over its 2 MB CursorWindow, and 0.8.0 kept every caption inline.
+export const oversizedRow = (error: unknown) => /too big|CursorWindow|Row too big/i.test(String(error));
+
 type ScopeStorage = {
   getAllKeys: () => Promise<readonly string[]>;
-  multiGet: (keys: string[]) => Promise<readonly (readonly [string, string | null])[]>;
+  getItem: (key: string) => Promise<string | null>;
   multiSet: (entries: [string, string][]) => Promise<unknown>;
   multiRemove: (keys: string[]) => Promise<unknown>;
 };
@@ -27,8 +30,12 @@ function earlierScopes(base: string, user: MatroUser) {
   return user.legacyScope ? [encodeURIComponent(unkeyedScope(base, user)), testBuild] : [];
 }
 
-/** Moves earlier saves into the current scope. Files stay where they are, and a record whose id already exists in the destination is left in place. */
-export async function migrateOfflineAccount(storage: ScopeStorage, base: string, user: MatroUser) {
+const UNREADABLE = Symbol('unreadable');
+/**
+ * Moves earlier saves into the current scope. Files stay where they are, and a record whose id already exists in the destination is left in place.
+ * Rows are read one at a time, so one oversized row can't fail the rest; a row neither reader can read is never moved, removed or written over.
+ */
+export async function migrateOfflineAccount(storage: ScopeStorage, base: string, user: MatroUser, readOversized?: (key: string) => Promise<string | null>) {
   const to = offlineAccount(base, user), active = activeOfflineAccountKey(base), sources = earlierScopes(base, user);
   if (!sources.length) return;
   const targets = new Map<string, string>(), keys = await storage.getAllKeys();
@@ -44,11 +51,17 @@ export async function migrateOfflineAccount(storage: ScopeStorage, base: string,
       if (target) targets.set(key, target);
     }
   }
-  const values = new Map(await storage.multiGet([active, ...new Set([...targets.keys(), ...targets.values()])]));
+  const values = new Map<string, string | null | typeof UNREADABLE>();
+  for (const key of new Set([active, ...targets.keys(), ...targets.values()])) {
+    values.set(key, await storage.getItem(key).catch(async error => {
+      if (!oversizedRow(error)) throw error;
+      return await readOversized?.(key).catch(() => null) ?? UNREADABLE;
+    }));
+  }
   const copies: [string, string][] = [], moved: string[] = [];
   for (const [key, target] of targets) {
     const value = values.get(key);
-    if (value == null) continue;
+    if (value == null || value === UNREADABLE) continue;
     const copy = key.startsWith(offlineLibraryKey('')) ? JSON.stringify({ ...JSON.parse(value), user }) : value;
     const existing = values.get(target);
     if (existing === copy) moved.push(key); // An interrupted earlier run already copied it.
@@ -57,7 +70,8 @@ export async function migrateOfflineAccount(storage: ScopeStorage, base: string,
     values.set(target, copy);
     moved.push(key);
   }
-  if (sources.includes(values.get(active) ?? '')) copies.push([active, to]);
+  const current = values.get(active);
+  if (typeof current === 'string' && sources.includes(current)) copies.push([active, to]);
   if (copies.length) await storage.multiSet(copies);
   if (moved.length) await storage.multiRemove(moved);
 }

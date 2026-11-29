@@ -6,7 +6,7 @@ import { fetch } from 'expo/fetch';
 import { inspect, mediaHeaders, request, type Info, type Item, type Library, type MatroUser } from './server';
 import { cachedLibrary, progressRecovery, recoveryScope } from './storage';
 export { forgetOfflineAccount } from './storage';
-import { offlineAccount as account, offlineMediaPrefix as prefix } from './offline-storage';
+import { offlineAccount as account, offlineMediaPrefix as prefix, oversizedRow as oversized } from './offline-storage';
 import { holdService, offlineNotice } from './offline-notifications';
 
 import {
@@ -103,11 +103,18 @@ function unreadable(scope: string, id: string): OfflineRecord {
   return { id, title: '', size: bytes, have: bytes, complete: false, paused: true, repair: true, placeholder: true, error: REPAIR,
     uri: video?.uri, version: video?.name.slice(name.length).replace(/\.\w+$/, '') };
 }
-// Android cannot read a row over its 2 MB CursorWindow, and 0.8.0 kept every caption inline.
-const oversized = (error: unknown) => /too big|CursorWindow|Row too big/i.test(String(error));
 const rowReader = requireOptionalNativeModule<{ readStorageRow(key: string): Promise<string | null> }>('MatroKeepAlive');
 /** Placeholders resumed, paused or failed in this run. */
 const placeholders = new Map<string, OfflineRecord>();
+/** Every record write goes through here: a placeholder stays in memory and is never written over the row Android could not read. */
+async function writeRecords(entries: [string, OfflineRecord][]) {
+  const rows: [string, string][] = [];
+  for (const [key, record] of entries) {
+    if (record.placeholder) placeholders.set(key, { ...record }); else rows.push([key, JSON.stringify(record)]);
+  }
+  if (rows.length) await AsyncStorage.multiSet(rows);
+}
+const pausedRecord = (record: OfflineRecord): OfflineRecord => ({ ...record, paused: true, error: record.placeholder ? REPAIR : undefined, retryAt: undefined });
 async function readRecord(scope: string, key: string) {
   try { return decode<OfflineRecord>(await AsyncStorage.getItem(key)); } catch (error) {
     if (!oversized(error)) throw error;
@@ -139,19 +146,26 @@ async function recordsFor(scope: string): Promise<OfflineRecord[]> {
   // Android fails the whole multiGet when one row is too big to read, so then read rows one at a time.
   const rows = await AsyncStorage.multiGet(keys).catch(() => null);
   if (rows) return rows.flatMap(([, raw]) => decode<OfflineRecord>(raw) ?? []);
-  return (await Promise.all(keys.map(key => readRecord(scope, key)))).flatMap(record => record ?? []);
+  const records: OfflineRecord[] = [];
+  // One at a time, so at most one oversized row is held in memory by the native reader.
+  for (const key of keys) { const record = await readRecord(scope, key); if (record) records.push(record); }
+  return records;
 }
-/** Moves a 0.8.0 save's inline captions and full info to files beside the video, then rewrites its row small. */
+/**
+ * Moves a 0.8.0 row's inline captions and full info to files beside the video, then rewrites the row small. Unfinished rows
+ * that still hold captions are slimmed too, so an oversized one is not read natively again on every refresh.
+ */
 async function compactLegacy(scope: string, records: OfflineRecord[]) {
   for (const record of records) {
-    if (!isSaved(record) || record.sidecar) continue;
+    const unfinishedInline = !record.complete && Object.keys(record.text ?? {}).length > 0 && !jobs.has(recordKey(scope, record.id));
+    if (record.sidecar || !record.uri || !record.info || !(isSaved(record) || unfinishedInline)) continue;
     try {
       await writeChecked(infoFile(record.uri), JSON.stringify(record.info));
       // The ec50858 captions file stays where it is; Remove deletes it with the video.
       const text = { ...await captionsJson(record.uri), ...record.text };
       for (const [index, vtt] of Object.entries(text)) if (typeof vtt === 'string') await writeChecked(captionFile(record.uri, index), vtt);
       const small = { ...record, info: rowInfo(record.info), text: {}, sidecar: true };
-      await AsyncStorage.setItem(recordKey(scope, record.id), JSON.stringify(small));
+      await writeRecords([[recordKey(scope, record.id), small]]);
       Object.assign(record, small);
     } catch { /* The row stays as it was and is tried again on the next pass. */ }
   }
@@ -240,7 +254,7 @@ export function saveOfflineBatch(base: string, user: MatroUser, items: Item[], n
   const smart = isSmartBatch(batchInfo?.id), release = holdService();
   return editQueue(async () => {
     const records = new Map((await recordsFor(scope)).map(record => [record.id, record]));
-    const entries = new Map<string, string>();
+    const entries: [string, OfflineRecord][] = [];
     for (const item of items) {
       const key = recordKey(scope, item.id), previous = records.get(item.id);
       if (jobs.has(key) || previous && (smart || isSaved(previous))) continue;
@@ -250,10 +264,10 @@ export function saveOfflineBatch(base: string, user: MatroUser, items: Item[], n
         state: 'queued', paused: false, error: undefined, retryAt: undefined, prepared: undefined, progressAt: undefined,
         batch: batchInfo?.id ?? previous?.batch, batchLabel: batchInfo?.label ?? previous?.batchLabel,
       };
-      if (record.placeholder) placeholders.set(key, record); else entries.set(key, JSON.stringify(record));
+      entries.push([key, record]);
       unsavedRetry.delete(key);
     }
-    if (entries.size) await AsyncStorage.multiSet([...entries]);
+    await writeRecords(entries);
     await drain(base, scope);
   }).finally(release);
 }
@@ -267,8 +281,7 @@ export function pauseOffline(base: string, user: MatroUser, id: string) {
     await job?.task;
     unsavedRetry.delete(key);
     const record = await readRecord(scope, key);
-    if (record?.placeholder) placeholders.set(key, { ...record, paused: true, error: REPAIR, retryAt: undefined });
-    else if (record && !record.complete) await AsyncStorage.setItem(key, JSON.stringify({ ...record, paused: true, error: undefined, retryAt: undefined }));
+    if (record && !record.complete) await writeRecords([[key, pausedRecord(record)]]);
     if (holds.has(scope)) await drain(base, scope); else changed();
   });
 }
@@ -282,10 +295,14 @@ const stopBatch = (base: string, user: MatroUser, batch: string, change: (scope:
   if (holds.has(scope)) await drain(base, scope); else changed();
 });
 export const pauseBatch = (base: string, user: MatroUser, batch: string) => stopBatch(base, user, batch, (scope, records) =>
-  AsyncStorage.multiSet(records.map(record => [recordKey(scope, record.id), JSON.stringify({ ...record, paused: true, error: undefined, retryAt: undefined })])));
+  writeRecords(records.map(record => [recordKey(scope, record.id), pausedRecord(record)])));
 export const cancelBatch = (base: string, user: MatroUser, batch: string) => stopBatch(base, user, batch, async (scope, records) => {
-  for (const record of records) { deleteSaved(record.uri); unsavedRetry.delete(recordKey(scope, record.id)); }
-  await AsyncStorage.multiRemove(records.map(record => recordKey(scope, record.id)));
+  // A rebuild's video is the user's real save, so cancelling only pauses it outside the batch; Remove still deletes it.
+  const kept = records.filter(record => record.placeholder || record.repair), dropped = records.filter(record => !kept.includes(record));
+  for (const record of records) unsavedRetry.delete(recordKey(scope, record.id));
+  for (const record of dropped) { placeholders.delete(recordKey(scope, record.id)); deleteSaved(record.uri); }
+  await writeRecords(kept.map(record => [recordKey(scope, record.id), { ...pausedRecord(record), batch: undefined, batchLabel: undefined }]));
+  if (dropped.length) await AsyncStorage.multiRemove(dropped.map(record => recordKey(scope, record.id)));
 });
 export function resumeBatch(base: string, user: MatroUser, batch: string) {
   const scope = account(base, user), release = holdService();
@@ -293,7 +310,7 @@ export function resumeBatch(base: string, user: MatroUser, batch: string) {
     const unfinishedBatch = (await recordsFor(scope)).filter(record => record.batch === batch && !record.complete);
     unfinishedBatch.forEach(record => unsavedRetry.delete(recordKey(scope, record.id)));
     const paused = unfinishedBatch.filter(record => record.paused);
-    if (paused.length) await AsyncStorage.multiSet(paused.map(record => [recordKey(scope, record.id), JSON.stringify({ ...record, paused: false, state: 'queued', error: undefined, retryAt: undefined })]));
+    await writeRecords(paused.map(record => [recordKey(scope, record.id), { ...record, paused: false, state: 'queued', error: undefined, retryAt: undefined }]));
     await drain(base, scope);
   }).finally(release);
 }
@@ -318,9 +335,8 @@ function startDownload(base: string, scope: string, record: OfflineRecord) {
   const job: OfflineJob = { id: record.id, title: record.title, have: 0, size: 0, prepared: record.prepared ?? null, controller, task: Promise.resolve() };
   const notice = offlineNotice(key, record.title);
   const route = offlinePath(record.id);
-  // A placeholder is written over the real row only once the server's copy has matched the video on disk.
-  let stored = !record.placeholder;
-  const persist = async () => { if (stored) await AsyncStorage.setItem(key, JSON.stringify(record)); else placeholders.set(key, { ...record }); };
+  // A placeholder is written over the real row only once the server's copy has matched the video on disk and `placeholder` is cleared.
+  const persist = () => writeRecords([[key, record]]);
   async function download() {
     record.state = 'preparing';
     record.progressAt ??= Date.now();
@@ -356,7 +372,6 @@ function startDownload(base: string, scope: string, record: OfflineRecord) {
     if (have < size && size - existing + textTracks * CAPTION_BUDGET > Paths.availableDiskSpace - reserved) throw new DiskFullError();
     Object.assign(job, { have, size, prepared: null });
     Object.assign(record, { uri: file.uri, size, have, version, error: undefined, retryAt: undefined, placeholder: undefined });
-    stored = true;
     placeholders.delete(key);
     // Save the path before writing so a kill or disk error leaves removable files.
     await persist();
@@ -402,7 +417,7 @@ function startDownload(base: string, scope: string, record: OfflineRecord) {
       notice.progress(record.have, size); changed();
     }
     if (signal.aborted) return;
-    await AsyncStorage.setItem(key, JSON.stringify({ ...record, complete: true, state: undefined }));
+    await writeRecords([[key, { ...record, complete: true, state: undefined }]]);
     notice.done();
   }
 
