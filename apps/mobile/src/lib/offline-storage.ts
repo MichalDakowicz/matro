@@ -9,6 +9,10 @@ export const offlineLibraryKey = (scope: string) => `matro:offline:library:${sco
 export const offlineMediaPrefix = (scope: string) => `matro:offline:media:${scope}:`;
 export const wifiOnlyKey = (scope: string) => `matro:offline:wifi-only:${scope}`;
 export const smartKey = (scope: string) => `matro:offline:smart:${scope}`;
+/** Where a migrated title's video was when its row was last read, so Remove finds it even if the row can't be read later. */
+export const offlineFileKey = (scope: string, id: string) => `matro:offline:file:${scope}:${id}`;
+/** Set when Save is pressed on a row that can't be read, so the row counts as a manual save once it reads again. */
+export const offlineKeepKey = (scope: string, id: string) => `matro:offline:keep:${scope}:${id}`;
 /** Saves the dock's Saved badge counts: running jobs plus records still waiting or stopped by an error. Paused saves are left out. */
 export const savesNeedingAttention = (records: { id: string; complete: boolean; paused?: boolean; error?: string }[], jobs: { id: string }[]) =>
   new Set([...records.filter(record => !record.complete && (!record.paused || !!record.error)).map(record => record.id), ...jobs.map(job => job.id)]).size;
@@ -33,6 +37,7 @@ function earlierScopes(base: string, user: MatroUser) {
 }
 
 const UNREADABLE = Symbol('unreadable');
+const parsed = (raw: string) => { try { return JSON.parse(raw); } catch { return null; } };
 /**
  * Moves earlier saves into the current scope. Files stay where they are, and a record whose id already exists in the destination is left in place.
  * Rows are read one at a time, so one oversized row can't fail the rest; a row neither reader can read is never moved, removed or written over.
@@ -67,11 +72,12 @@ export async function migrateOfflineAccount(storage: ScopeStorage, base: string,
     if (value == null || value === UNREADABLE) continue;
     const copy = key.startsWith(offlineLibraryKey('')) ? JSON.stringify({ ...JSON.parse(value), user }) : value;
     const existing = values.get(target);
-    if (existing === copy) moved.push(key); // An interrupted earlier run already copied it.
-    if (existing != null) continue;
-    copies.push([target, copy]);
-    values.set(target, copy);
+    if (existing != null && existing !== copy) continue;
+    if (existing == null) { copies.push([target, copy]); values.set(target, copy); } // Else an interrupted earlier run already copied it.
     moved.push(key);
+    // The video stays in the earlier scope's folder, so keep its location beside the row in case the row can't be read later.
+    const id = target.slice(offlineMediaPrefix(to).length), row = target.startsWith(offlineMediaPrefix(to)) ? parsed(copy) : null;
+    if (row?.id === id && typeof row.uri === 'string') copies.push([offlineFileKey(to, id), row.uri]);
   }
   const current = values.get(active);
   if (typeof current === 'string' && sources.includes(current)) copies.push([active, to]);
