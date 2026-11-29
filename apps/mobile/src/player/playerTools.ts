@@ -14,6 +14,21 @@ export function tapZone(x: number, width: number): TapZone {
   return share < .33 ? 'left' : share > .67 ? 'right' : 'center';
 }
 
+export type SwipeTarget = 'brightness' | 'volume';
+/** Swipes that start this close to a screen edge belong to Android's back, notification and home gestures. */
+export const SWIPE_EDGE = 32;
+
+/** A vertical swipe on the left half sets brightness, on the right half volume; edge starts are left to the system. */
+export function swipeTarget(x: number, y: number, width: number, height: number): SwipeTarget | null {
+  if (x < SWIPE_EDGE || x > width - SWIPE_EDGE || y < SWIPE_EDGE || y > height - SWIPE_EDGE) return null;
+  return x < width / 2 ? 'brightness' : 'volume';
+}
+
+/** Dragging up by 60% of the screen height moves a level by 1 (0–100%), clamped to 0–max. */
+export function swipeLevel(start: number, dy: number, height: number, max = 1) {
+  return Math.max(0, Math.min(max, start + dy / Math.max(1, height * .6)));
+}
+
 /** Server preview frames are cached per second; five-second buckets keep scrubbing cheap. */
 export function framePath(id: string, time: number, width = 320) {
   return `/api/items/${encodeURIComponent(id)}/frame?t=${Math.max(0, Math.floor(time / 5) * 5)}&w=${width}`;

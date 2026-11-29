@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createAutoSkip } from '../../../../packages/core/client/auto-skip.js';
-import { chapterIndex, framePath, seasonCopies, seekSettled, showCreditsNext, sleepMinutes, tapZone } from '../player/playerTools.ts';
+import { chapterIndex, framePath, seasonCopies, seekSettled, showCreditsNext, sleepMinutes, swipeLevel, swipeTarget, tapZone } from '../player/playerTools.ts';
 import { defaultSubtitleStyle, parseSubtitleStyle, subtitleTextStyle } from '../player/subtitleStyle.ts';
 
 const intro = { type: 'intro' as const, start: 10, end: 40, source: 'manual' as const };
@@ -12,6 +12,24 @@ test('taps in the outer thirds seek and the middle toggles the controls', () => 
   assert.equal(tapZone(200, 400), 'center');
   assert.equal(tapZone(360, 400), 'right');
   assert.equal(tapZone(10, 0), 'center');
+});
+
+test('vertical swipes split the screen in halves and leave the system edges alone', () => {
+  assert.equal(swipeTarget(100, 400, 400, 800), 'brightness');
+  assert.equal(swipeTarget(300, 400, 400, 800), 'volume');
+  assert.equal(swipeTarget(10, 400, 400, 800), null);
+  assert.equal(swipeTarget(390, 400, 400, 800), null);
+  assert.equal(swipeTarget(100, 10, 400, 800), null);
+  assert.equal(swipeTarget(300, 790, 400, 800), null);
+});
+
+test('a swipe of 60% of the height moves a level by 100% and stays in range', () => {
+  assert.equal(swipeLevel(.5, 240, 800), 1);
+  assert.equal(swipeLevel(.5, -120, 800), .25);
+  assert.equal(swipeLevel(.2, -800, 800), 0);
+  assert.equal(swipeLevel(1, 240, 800, 1.5), 1.5);
+  assert.equal(swipeLevel(1, 960, 800, 1.5), 1.5);
+  assert.equal(swipeLevel(.4, 10, 0), 1);
 });
 
 test('seek frames are snapped to five-second buckets and the id is escaped', () => {
