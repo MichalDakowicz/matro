@@ -586,7 +586,7 @@ function startDownload(base: string, scope: string, record: OfflineRecord) {
       record.progressAt = undefined;
       await persist().catch(() => {});
     }
-    notice.dismiss();
+    try { notice.dismiss(); } catch { /* A notification error must not strand the job, its cap reservation or the service hold. */ }
     jobs.delete(key);
     // Released in the queue lock, after the final row write, so a cap check always sees the reservation or the written row.
     void editQueue(() => { capReserved.delete(key); return drain(base, scope); }).catch(() => {});
