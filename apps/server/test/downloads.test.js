@@ -124,36 +124,22 @@ test('Docker path mappings check existing files through the library mount', asyn
   } finally { downloads.close(); fs.rmSync(root, { recursive: true, force: true }); }
 });
 
-test('movie search includes cached TMDB posters only for matched titles', async t => {
+test('movie search responds without waiting for TMDB', async t => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'matro-search-art-'));
-  const calls = [];
   const json = data => new Response(JSON.stringify(data), { headers: { 'content-type': 'application/json' } });
-  const catalog = async () => json({ status: 'ok', data: { movie_count: 3, movies: [
-    { id: 1, title: 'Example', year: 2024, torrents: [] },
-    { id: 2, title: 'Example', year: 2024, torrents: [] },
-    { id: 3, title: 'Missing', year: 2024, torrents: [] }
-  ] } });
-  const tmdbFetch = async url => {
-    const u = new URL(url); calls.push(u.href);
-    if (u.hostname === 'image.tmdb.org') return new Response(Buffer.from([0xff, 0xd8, 0xff, 0xd9]));
-    if (u.pathname === '/3/search/movie') return json({ results: u.searchParams.get('query') === 'Example' ? [{ id: 7, title: 'Example', release_date: '2024-01-01', poster_path: '/example.jpg' }] : [] });
-    throw new Error(`Unexpected TMDB request: ${u.pathname}`);
-  };
+  const catalog = async () => json({ status: 'ok', data: { movie_count: 1, movies: [{ id: 1, title: 'Example', year: 2024, torrents: [] }] } });
+  let tmdbCalls = 0;
+  const tmdbFetch = () => { tmdbCalls++; return new Promise(() => {}); };
   const { app, server, db, library } = createApp({ dataDir: root, downloads: { fetch: catalog, catalog: 'http://127.0.0.1/catalog/' }, tmdb: { env: { TMDB_API_KEY: 'test-key' }, fetchImpl: tmdbFetch } });
   t.after(async () => { app.downloads.close(); await new Promise(resolve => server.close(resolve)); while (library.state.probing) await new Promise(resolve => setTimeout(resolve, 20)); db.close(); fs.rmSync(root, { recursive: true, force: true }); });
   await app.createUser('head', 'head password', 'admin');
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   const base = `http://127.0.0.1:${server.address().port}`;
-  const post = (route, body, cookie = '') => fetch(base + route, { method: 'POST', headers: { 'x-matro': '1', cookie, 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  const post = (route, body, cookie = '', signal) => fetch(base + route, { method: 'POST', headers: { 'x-matro': '1', cookie, 'content-type': 'application/json' }, body: JSON.stringify(body), signal });
   const login = await post('/api/login', { username: 'head', password: 'head password' });
   const cookie = login.headers.get('set-cookie').split(';')[0];
-  const search = async () => (await (await post('/api/admin/downloads/search', { query: 'Example' }, cookie)).json()).result.movies;
-  const movies = await search();
-  assert.equal(movies[0].poster, '/api/artwork/movie-7-poster.jpg');
-  assert.equal(movies[1].poster, movies[0].poster);
-  assert.equal(movies[2].poster, undefined);
-  assert.equal(calls.filter(url => new URL(url).searchParams.get('query') === 'Example').length, 1);
-  const count = calls.length;
-  assert.equal((await search())[0].poster, movies[0].poster);
-  assert.equal(calls.length, count);
+  const response = await post('/api/admin/downloads/search', { query: 'Example' }, cookie, AbortSignal.timeout(2000));
+  assert.equal(response.status, 200);
+  assert.equal((await response.json()).result.movies[0].title, 'Example');
+  assert.equal(tmdbCalls, 0);
 });

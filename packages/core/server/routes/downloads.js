@@ -27,18 +27,7 @@ function register({ router, downloads, tmdb }) {
     const body = await readJson(ctx.req);
     if (['add', 'remove', 'configure'].includes(route) && body.target && body.target !== 'server') throw new HttpError(400, 'Downloads run on the Matro host.');
     if (['add', 'remove'].includes(route)) body.target = 'server';
-    return run(async () => {
-      const result = await downloads[method](body);
-      if (route !== 'search' || !tmdb.enabled) return result;
-      // The catalog returns at most 20 movies. Share the existing bounded preview cache
-      // and leave the search usable if artwork is unavailable.
-      try {
-        const titles = result.movies.slice(0, 20).map((movie, index) => ({ key: String(index), kind: 'movie', title: movie.title, year: movie.year, tmdbId: movie.tmdbId, imdbId: movie.imdbId }));
-        const previews = await tmdb.preview({ titles });
-        const posters = new Map(previews.results.map(row => [row.key, row.metadata?.poster]));
-        return { ...result, movies: result.movies.map((movie, index) => posters.get(String(index)) ? { ...movie, poster: posters.get(String(index)) } : movie) };
-      } catch { return result; }
-    });
+    return run(() => downloads[method](body));
   });
   router.add('POST', `${prefix}/preview`, { auth: 'admin' }, async ctx => {
     const body = await readJson(ctx.req);
