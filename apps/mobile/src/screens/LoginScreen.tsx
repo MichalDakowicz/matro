@@ -50,7 +50,7 @@ export default function LoginScreen({ base, setup, invite = '', onSignedIn, onCh
     <Page
       kicker={joining ? 'Matro · you are invited' : 'Matro · welcome back'}
       title={joining ? 'Create your account.' : 'Sign in to watch.'}
-      lede={joining ? 'Enter the one-time code you were sent, then choose your own username and password.' : `Signing in to ${host}. Your progress, dubs and subtitle choices follow your account on every device.`}
+      lede={joining ? `Joining ${host}. Enter the one-time code you were sent, then choose your own username and password.` : `Signing in to ${host}. Your progress, dubs and subtitle choices follow your account on every device.`}
     >
       {joining && (
         <Field value={code} onChangeText={setCode} placeholder="Invite code, e.g. ABCD-EFGH-JKMN" autoCapitalize="characters" autoCorrect={false} maxLength={20} returnKeyType="next" onSubmitEditing={() => userRef.current?.focus()} accessibilityLabel="Invite code" />

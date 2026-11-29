@@ -11,3 +11,8 @@ test('splash follows the system theme on the palette grounds', () => {
   assert.equal(splash.dark.backgroundColor, palettes.dark.ground);
   assert.equal(splash.dark.image, splash.image);
 });
+
+test('the window behind the app after the splash uses the same palette grounds, day and night', () => {
+  const [, window] = app.expo.plugins.find((plugin: unknown) => Array.isArray(plugin) && plugin[0] === './plugins/with-window-background');
+  assert.deepEqual(window, { light: palettes.light.ground, dark: palettes.dark.ground });
+});
