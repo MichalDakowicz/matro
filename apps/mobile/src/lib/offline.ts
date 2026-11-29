@@ -6,8 +6,8 @@ import { inspect, mediaHeaders, request, type Info, type Item, type Library, typ
 import { cachedLibrary, progressRecovery, recoveryScope } from './storage';
 export { forgetOfflineAccount } from './storage';
 import { offlineAccount as account, offlineMediaPrefix as prefix, wifiOnlyKey } from './offline-storage';
-import { holdService, offlineNotice, showOfflineWait } from './offline-notifications';
-import { WIFI_WAIT, onUnmeteredWifi, watchWifi, wifiAvailable } from './offline-network';
+import { holdService, offlineNotice, watchServiceTimeout } from './offline-notifications';
+import { WIFI_WAIT, onUnmeteredWifi, watchWifi } from './offline-network';
 
 import {
   CHUNK, DOWNLOAD_SLOTS, PREFETCH_PIECES, RETRY_DELAY_MS, RetryableDownloadError, chunkRange,
@@ -30,7 +30,10 @@ type RecordState = {
 };
 export type OfflineRecord = RecordState & Partial<Media>;
 export type SavedMedia = RecordState & Media;
-type OfflineJob = { id: string; title: string; have: number; size: number; prepared: number | null; controller: AbortController; task: Promise<void>; wifiInterrupted?: boolean };
+type OfflineJob = {
+  id: string; title: string; have: number; size: number; prepared: number | null; controller: AbortController;
+  task: Promise<void>; wifiInterrupted?: boolean; dismissNotice(): void; makeManual(batch?: Batch): Promise<void>;
+};
 class DiskFullError extends Error {
   constructor() { super('Not enough storage to save this title. Free up space, then resume.'); }
 }
@@ -38,6 +41,7 @@ const diskFull = (error: unknown) => /ENOSPC|no space left on device|not enough 
 
 const jobs = new Map<string, OfflineJob>();
 const holds = new Map<string, () => void>();
+watchServiceTimeout(() => holds.clear());
 const retryDue = new Map<string, number>();
 const retryTimers = new Map<string, ReturnType<typeof setTimeout>>();
 const wifiQueues = new Map<string, { base: string; blocked: boolean }>();
@@ -89,16 +93,22 @@ function editQueue(run: () => Promise<void>) {
   return next;
 }
 
+function releaseHold(scope: string) {
+  holds.get(scope)?.();
+  holds.delete(scope);
+}
 function blockWifi(scope: string, queue: { blocked: boolean }) {
   queue.blocked = true;
-  // Keep the existing foreground service across the handoff. Android can reject a fresh start in the background.
-  if (!holds.has(scope)) holds.set(scope, holdService());
-  showOfflineWait(scope, WIFI_WAIT);
+  clearTimeout(retryTimers.get(scope)); retryTimers.delete(scope);
+  retryDue.delete(scope);
   for (const job of scopedJobs(scope)) {
-    if (job.controller.signal.aborted) continue;
-    job.wifiInterrupted = true;
-    job.controller.abort();
+    if (!job.controller.signal.aborted) {
+      job.wifiInterrupted = true;
+      job.controller.abort();
+    }
+    job.dismissNotice();
   }
+  releaseHold(scope);
 }
 function watchQueueWifi(base: string, scope: string) {
   const queue = wifiQueues.get(scope) ?? { base, blocked: false };
@@ -114,7 +124,7 @@ function watchQueueWifi(base: string, scope: string) {
   return queue;
 }
 function clearWifiWait(scope: string) {
-  if (wifiQueues.delete(scope)) showOfflineWait(scope);
+  wifiQueues.delete(scope);
   if (!wifiQueues.size) { unwatchWifi?.(); unwatchWifi = undefined; }
 }
 
@@ -124,21 +134,19 @@ async function drain(base: string, scope: string) {
     clearTimeout(retryTimers.get(scope)); retryTimers.delete(scope);
     if ((pending.length || scopedJobs(scope).length) && await wifiOnly(scope)) {
       const queue = watchQueueWifi(base, scope);
-      if (!await wifiAvailable()) {
-        retryDue.delete(scope);
+      if (!onUnmeteredWifi()) {
         blockWifi(scope, queue);
         return;
       }
       queue.blocked = false;
-      showOfflineWait(scope);
     } else clearWifiWait(scope);
     const now = Date.now();
     const ready = pending.filter(record => !record.retryAt || record.retryAt <= now);
     const available = DOWNLOAD_SLOTS - scopedJobs(scope).length;
-    for (const record of ready.slice(0, available)) {
-      if (!holds.has(scope)) holds.set(scope, holdService()); // Android must keep the service alive between titles.
-      startDownload(base, scope, record);
-    }
+    const starting = ready.slice(0, available);
+    // Keep the service alive between titles and reacquire the hold for active jobs after a native timeout.
+    if ((starting.length || available < DOWNLOAD_SLOTS) && !holds.has(scope)) holds.set(scope, holdService());
+    for (const record of starting) startDownload(base, scope, record);
     const nextRetry = pending.reduce((next, record) => record.retryAt && !jobs.has(recordKey(scope, record.id)) ? Math.min(next, record.retryAt) : next, Infinity);
     if (nextRetry < Infinity) {
       retryDue.set(scope, nextRetry);
@@ -149,9 +157,7 @@ async function drain(base: string, scope: string) {
       }
     } else retryDue.delete(scope);
   } finally {
-    if (!scopedJobs(scope).length && !retryTimers.has(scope) && !wifiQueues.get(scope)?.blocked) {
-      holds.get(scope)?.(); holds.delete(scope);
-    }
+    if (!scopedJobs(scope).length && !retryTimers.has(scope)) releaseHold(scope);
     changed();
   }
 }
@@ -182,18 +188,31 @@ export function saveOfflineBatch(base: string, user: MatroUser, items: Item[], n
   return editQueue(async () => {
     const records = new Map((await recordsFor(scope)).map(record => [record.id, record]));
     const entries = new Map<string, string>();
+    const activeUpdates: Promise<void>[] = [];
     for (const item of items) {
-      const key = recordKey(scope, item.id), previous = records.get(item.id);
-      if (jobs.has(key) || previous && (smart || isSaved(previous))) continue;
+      const key = recordKey(scope, item.id), previous = records.get(item.id), job = jobs.get(key);
+      if (job) {
+        if (!smart) activeUpdates.push(job.makeManual(batchInfo));
+        continue;
+      }
+      if (previous && smart) continue;
+      const wasSmart = isSmartBatch(previous?.batch);
+      const inherited = wasSmart ? undefined : previous;
+      const batchFields = { batch: batchInfo?.id ?? inherited?.batch, batchLabel: batchInfo?.label ?? inherited?.batchLabel };
+      if (previous && isSaved(previous)) {
+        if (wasSmart) entries.set(key, JSON.stringify({ ...previous, ...batchFields }));
+        continue;
+      }
       const record: OfflineRecord = {
         have: 0, size: 0, ...previous, id: item.id, title: nameOf(item), complete: false,
         choice: choices?.get(item.id) ?? previous?.choice,
         state: 'queued', paused: false, error: undefined, retryAt: undefined, prepared: undefined, progressAt: undefined,
-        batch: batchInfo?.id ?? previous?.batch, batchLabel: batchInfo?.label ?? previous?.batchLabel,
+        ...batchFields,
       };
       entries.set(key, JSON.stringify(record));
     }
-    if (entries.size) await AsyncStorage.multiSet([...entries]);
+    if (entries.size) activeUpdates.push(AsyncStorage.multiSet([...entries]));
+    await Promise.all(activeUpdates);
     await drain(base, scope);
   }).finally(release);
 }
@@ -207,7 +226,7 @@ export function pauseOffline(base: string, user: MatroUser, id: string) {
     await job?.task;
     const record = await read<OfflineRecord>(key);
     if (record && !record.complete) await AsyncStorage.setItem(key, JSON.stringify({ ...record, paused: true, error: undefined, retryAt: undefined }));
-    if (holds.has(scope)) await drain(base, scope); else changed();
+    if (holds.has(scope) || wifiQueues.has(scope)) await drain(base, scope); else changed();
   });
 }
 const unfinished = async (scope: string, batch: string) => (await recordsFor(scope)).filter(record => record.batch === batch && !record.complete);
@@ -217,7 +236,7 @@ const stopBatch = (base: string, user: MatroUser, batch: string, change: (scope:
   running.forEach(job => job.controller.abort());
   await Promise.all(running.map(job => job.task));
   await change(scope, (await unfinished(scope, batch)));
-  if (holds.has(scope)) await drain(base, scope); else changed();
+  if (holds.has(scope) || wifiQueues.has(scope)) await drain(base, scope); else changed();
 });
 export const pauseBatch = (base: string, user: MatroUser, batch: string) => stopBatch(base, user, batch, (scope, records) =>
   AsyncStorage.multiSet(records.map(record => [recordKey(scope, record.id), JSON.stringify({ ...record, paused: true, error: undefined, retryAt: undefined })])));
@@ -243,16 +262,24 @@ export function removeOffline(base: string, user: MatroUser, id: string, { smart
     if (smartOnly && (!record || !isSmartBatch(record.batch) || !isSaved(record))) return;
     if (record?.uri) { const file = new File(record.uri); if (file.exists) file.delete(); }
     await AsyncStorage.removeItem(key);
-    if (holds.has(scope)) await drain(base, scope); else changed();
+    if (holds.has(scope) || wifiQueues.has(scope)) await drain(base, scope); else changed();
   });
 }
 
 function startDownload(base: string, scope: string, record: OfflineRecord) {
   const key = recordKey(scope, record.id), controller = new AbortController(), { signal } = controller;
-  const job: OfflineJob = { id: record.id, title: record.title, have: 0, size: 0, prepared: record.prepared ?? null, controller, task: Promise.resolve() };
   const notice = offlineNotice(key, record.title);
   const route = offlinePath(record.id);
   const persist = () => AsyncStorage.setItem(key, JSON.stringify(record));
+  const job: OfflineJob = {
+    id: record.id, title: record.title, have: 0, size: 0, prepared: record.prepared ?? null, controller, task: Promise.resolve(),
+    dismissNotice: notice.dismiss,
+    async makeManual(batch) {
+      if (!isSmartBatch(record.batch)) return;
+      Object.assign(record, { batch: batch?.id, batchLabel: batch?.label });
+      await persist();
+    },
+  };
   // Recheck before traffic in case the default network changed before Expo delivered its event.
   function checkNetwork() {
     const queue = wifiQueues.get(scope);
@@ -345,7 +372,13 @@ function startDownload(base: string, scope: string, record: OfflineRecord) {
       notice.progress(record.have, size); changed();
     }
     if (signal.aborted) return;
-    await AsyncStorage.setItem(key, JSON.stringify({ ...record, complete: true, state: undefined }));
+    record.complete = true;
+    record.state = undefined;
+    try { await persist(); } catch (error) {
+      record.complete = false;
+      record.state = 'downloading';
+      throw error;
+    }
     notice.done();
   }
 

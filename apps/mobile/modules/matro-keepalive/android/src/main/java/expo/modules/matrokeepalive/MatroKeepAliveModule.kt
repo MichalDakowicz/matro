@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.os.PowerManager
+import android.os.Bundle
 import android.util.Log
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
@@ -11,6 +12,16 @@ import expo.modules.kotlin.modules.ModuleDefinition
 class MatroKeepAliveModule : Module() {
   override fun definition() = ModuleDefinition {
     Name("MatroKeepAlive")
+    val timeoutEvent = "onServiceTimeout"
+    Events(timeoutEvent)
+
+    OnStartObserving(timeoutEvent) {
+      OfflineService.setTimeoutListener { sendEvent(timeoutEvent, Bundle()) }
+    }
+
+    OnStopObserving(timeoutEvent) {
+      OfflineService.setTimeoutListener(null)
+    }
 
     // percent < 0 shows an indeterminate bar.
     Function("show") { title: String, text: String, percent: Int ->
@@ -28,7 +39,7 @@ class MatroKeepAliveModule : Module() {
       OfflineService.hide()
     }
 
-    // Android's active network capabilities supply the metering state for Expo Network.
+    // The active VPN network also exposes the transports and metering of its underlying connections.
     Function("isUnmeteredWifi") {
       val context = appContext.reactContext ?: return@Function false
       val manager = context.getSystemService(ConnectivityManager::class.java) ?: return@Function false
@@ -39,6 +50,7 @@ class MatroKeepAliveModule : Module() {
     }
 
     OnDestroy {
+      OfflineService.setTimeoutListener(null)
       OfflineService.hide()
     }
 

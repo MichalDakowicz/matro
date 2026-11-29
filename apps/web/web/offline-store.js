@@ -55,20 +55,27 @@ export function createStore(backend) {
     if (next && next !== previous) await tx.set(key, next);
     return next;
   });
-  async function enqueueItems(tx, items, smart = false) {
+  async function enqueueItems(tx, items, source) {
     const records = [], queuedAt = Date.now();
     for (const [index, { id, title, choice, batch, batchLabel }] of items.entries()) {
       const key = metaKey(id), previous = await tx.get(key);
-      if (previous?.complete || (smart && previous && previous.state !== 'capped')) continue;
-      const record = previous?.requestId && resumable(previous) && !previous.error ? previous
-        : { ...previous, id, title, choice: choice ?? previous?.choice, batch: batch ?? previous?.batch,
-          batchLabel: batchLabel ?? previous?.batchLabel, state: 'queued', error: null, requestId: newRequestId(), queuedAt, order: index };
+      if (source === 'smart' && previous && previous.state !== 'capped') continue;
+      const manual = source === 'manual' && isSmartBatch(previous?.batch);
+      if (previous?.complete) {
+        if (manual) await tx.set(key, { ...previous, batch, batchLabel });
+        continue;
+      }
+      const record = previous?.requestId && resumable(previous) && !previous.error
+        ? manual ? { ...previous, batch, batchLabel } : previous
+        : { ...previous, id, title, choice: choice ?? previous?.choice,
+          batch: batch ?? (manual ? undefined : previous?.batch), batchLabel: batchLabel ?? (manual ? undefined : previous?.batchLabel),
+          state: 'queued', error: null, requestId: newRequestId(), queuedAt, order: index };
       if (record !== previous) await tx.set(key, record);
       records.push(record);
     }
     return records;
   }
-  const enqueue = items => backend.transaction('readwrite', tx => enqueueItems(tx, items));
+  const enqueue = items => backend.transaction('readwrite', tx => enqueueItems(tx, items, 'manual'));
   const smartSettings = async (tx = backend) => (await tx.get(SMART_SETTINGS)) ?? NO_SMART;
   const updateSmart = ({ key, rule, capBytes }) => backend.transaction('readwrite', async tx => {
     const current = await smartSettings(tx);
@@ -99,7 +106,7 @@ export function createStore(backend) {
       const records = await enqueueItems(tx, plan.save.map(item => ({
         id: item.id, title: item.title, batch: smartBatch(showKey(item)),
         batchLabel: `Keeping ${data.metadata?.[showKey(item)]?.title || item.group} ready`,
-      })), true);
+      })), 'smart');
       return { records, capped: plan.capped, removed: plan.remove };
     });
   }
@@ -108,7 +115,7 @@ export function createStore(backend) {
     return backend.transaction('readwrite', async tx => {
       const records = (await list(tx)).filter(record => record.batch === batch && !record.complete);
       if (action === 'resume') {
-        return enqueueItems(tx, records.filter(record => ['paused', 'failed'].includes(record.state)));
+        return enqueueItems(tx, records.filter(record => ['paused', 'failed'].includes(record.state)), 'resume');
       }
       if (action === 'cancel' && records.length && isSmartBatch(batch)) await skipSmart(tx, records);
       for (const record of records) {
