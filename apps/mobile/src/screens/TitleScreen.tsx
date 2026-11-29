@@ -12,7 +12,7 @@ import { cleanEpisodeName, plural, runtimeText } from '../lib/text';
 import { Chip, Icon, IconButton, MediaArt, Pill, ProgressBar, Row, Sheet, styles as t } from '../components/Matro';
 import type { ArtProps } from '../components/LibraryParts';
 import { SmartKeep } from '../components/SmartSaves';
-import type { SmartRule } from '../lib/smart-plan';
+import type { SmartRule } from '../../../../packages/core/client/smart-plan.js';
 import { TopFade } from '../components/Shell';
 import { Backdrop, Glass, GlassScope } from '../components/Glass';
 import { MetadataSheet, SubtitleSheet } from '../components/TitleSheets';
@@ -29,11 +29,11 @@ type Props = ArtProps & {
   onFollow?: (groupId: string, follow: boolean) => Promise<void>;
   onSearchEpisode?: (item: Item, episode: ScheduledEpisode) => void;
   smart?: { rule?: SmartRule; onChange: (rule: SmartRule | null) => void };
-  onSave?: (item: Item) => void; onSaveMany?: (items: Item[]) => void; onRemoveSaved?: (items: Item[]) => void; savedIds?: Set<string>; savingIds?: Set<string>;
+  onSave?: (item: Item) => void; onSaveMany?: (items: Item[]) => void; onRemoveSaved?: (items: Item[]) => void; savedIds?: Set<string>; savingIds?: Set<string>; unavailableIds?: Set<string>;
 };
 type Menu = null | 'save' | 'watched' | 'metadata' | 'lists' | 'schedule' | { episode: Item };
 
-export default function TitleScreen({ data, items, onBack, onPlay, onEnqueue, onMark, onDevices, online, onEditLists, onFollow, onSearchEpisode, onSave, onSaveMany, onRemoveSaved, savedIds, savingIds, smart, ...art }: Props) {
+export default function TitleScreen({ data, items, onBack, onPlay, onEnqueue, onMark, onDevices, online, onEditLists, onFollow, onSearchEpisode, onSave, onSaveMany, onRemoveSaved, savedIds, savingIds, unavailableIds, smart, ...art }: Props) {
   const item = items[0], m = metadataFor(data, item), target = resumeItem(data, items), p = data.progress[target.id], name = nameFor(data, item);
   const insets = useSafeAreaInsets(), seasons = seasonKeys(items);
   const [season, setSeason] = useState(seasonKey(target)), [menu, setMenu] = useState<Menu>(null), [scrolled, setScrolled] = useState(false), [picked, setPicked] = useState<{ item: Item; file: File } | null>(null);
@@ -72,8 +72,8 @@ export default function TitleScreen({ data, items, onBack, onPlay, onEnqueue, on
   // From the episode Play would start now to the end of its season.
   const rest = items.filter(i => seasonKey(i) === seasonKey(target) && compareEpisodes(i, target) >= 0);
   const facts = [m.year, m.genres?.slice(0, 3).join(' · '), show ? `${plural(new Set(items.map(seasonOf)).size, 'season')} · ${plural(items.length, 'episode')}` : m.runtime ? runtimeText(m.runtime) : '', item.format].filter(Boolean).join(' · ');
-  const state = (id: string) => savedIds?.has(id) ? 'saved' : savingIds?.has(id) ? 'saving' : 'idle';
-  const saveLabel = (id: string) => ({ saved: 'Saved offline', saving: 'Saving…', idle: 'Save offline' })[state(id)];
+  const state = (id: string) => savedIds?.has(id) ? 'saved' : savingIds?.has(id) ? 'saving' : unavailableIds?.has(id) ? 'unavailable' : 'idle';
+  const saveLabel = (id: string) => ({ saved: 'Saved offline', saving: 'Saving…', unavailable: 'Unavailable', idle: 'Save offline' })[state(id)];
   const close = (run: () => void) => { setMenu(null); run(); };
   const pickSubtitles = async (target: Item) => {
     try {
@@ -139,7 +139,7 @@ export default function TitleScreen({ data, items, onBack, onPlay, onEnqueue, on
         return <View style={s.episodeEntry}>
           <Pressable onPress={() => onPlay(ep)} onLongPress={() => setMenu({ episode: ep })} accessibilityLabel={`Play ${label}`} accessibilityHint="Long press for more actions" style={s.episodeRow}>
             <MediaArt {...art} quiet path={e?.still} title={name} style={s.episodeStill}><LinearGradient colors={[colors.clear, overArt.shade]} style={StyleSheet.absoluteFill} /><Text style={s.episodeCode}>S{ep.season} E{ep.episode}</Text>{progress?.duration > 0 && !watched && <View style={s.episodeProgress}><ProgressBar onArt value={progress.position / progress.duration} /></View>}</MediaArt>
-            <View style={{ flex: 1, gap: 4 }}><Text style={[t.text, { fontFamily: fonts.medium, lineHeight: 20 }, watched && { color: colors.dim }]} numberOfLines={2}>{ep.episode}. {label}</Text><Text style={[t.dim, { fontSize: 11 }]}>{[e?.runtime ? e.runtime + 'm' : '', watched ? 'Watched' : progress?.position ? formatTime(progress.position) + ' watched' : '', state(ep.id) === 'saved' ? 'Saved offline' : state(ep.id) === 'saving' ? 'Saving…' : ''].filter(Boolean).join(' · ')}</Text>{e?.overview && <Text numberOfLines={2} style={[t.dim, { fontSize: 11, lineHeight: 17 }]}>{e.overview}</Text>}</View>
+            <View style={{ flex: 1, gap: 4 }}><Text style={[t.text, { fontFamily: fonts.medium, lineHeight: 20 }, watched && { color: colors.dim }]} numberOfLines={2}>{ep.episode}. {label}</Text><Text style={[t.dim, { fontSize: 11 }]}>{[e?.runtime ? e.runtime + 'm' : '', watched ? 'Watched' : progress?.position ? formatTime(progress.position) + ' watched' : '', state(ep.id) !== 'idle' ? saveLabel(ep.id) : ''].filter(Boolean).join(' · ')}</Text>{e?.overview && <Text numberOfLines={2} style={[t.dim, { fontSize: 11, lineHeight: 17 }]}>{e.overview}</Text>}</View>
           </Pressable>
           <IconButton name="more" label={`More actions for ${label}`} onPress={() => setMenu({ episode: ep })} />
         </View>;
