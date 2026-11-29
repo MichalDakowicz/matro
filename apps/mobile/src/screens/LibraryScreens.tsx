@@ -6,7 +6,7 @@ import { loadRecents, saveRecents } from '../lib/storage';
 import { plural, rememberQuery } from '../lib/text';
 import { packCollections, titleShelves } from '../../../../packages/core/client/title-shelves.js';
 import { metadataFor, nameFor, statusOf, titleKey } from '../../../../packages/core/client/library';
-import { colors, fonts, radius, themed } from '../theme';
+import { colors, fonts, radius, themed, useSceneActive } from '../theme';
 import { Chip, Icon, MediaArt, Pill, styles as t } from '../components/Matro';
 import { CollectionCard, ContinueRow, FeaturedReel, FeaturedShelf, PosterCard, Shelf, gridCardWidth, gridColumns, type ArtProps } from '../components/LibraryParts';
 
@@ -83,8 +83,9 @@ export function BrowseView({ data, groups, kind, title, layout, chips, refreshin
 
 /** Admin-only, one line: how far the intro and outro scan has got. */
 function ShowScanStatus({ base, initial }: { base: string; initial?: ScannerStatus }) {
-  const [scan, setScan] = useState(initial);
+  const [scan, setScan] = useState(initial), playerUp = useSceneActive();
   useEffect(() => {
+    if (playerUp) return; // no polling under the player
     let active = true, timer: ReturnType<typeof setTimeout>;
     const poll = async () => {
       try { const { scanner } = await request(base, '/api/segments'); if (active) setScan(scanner); }
@@ -93,7 +94,7 @@ function ShowScanStatus({ base, initial }: { base: string; initial?: ScannerStat
     };
     void poll();
     return () => { active = false; clearTimeout(timer); };
-  }, [base]);
+  }, [base, playerUp]);
   if (!scan || (scan.complete ?? (scan.message === 'Background scan complete'))) return null;
   const { ready, total } = scan;
   return <View style={s.scan} accessible accessibilityLabel={total > 0 ? `Checking intros and outros, ${ready} of ${total} episodes` : 'Checking intros and outros'}>
