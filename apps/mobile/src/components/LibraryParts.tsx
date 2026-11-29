@@ -17,16 +17,20 @@ export const gridColumns = (width: number) => width < 380 ? 2 : Math.max(3, Math
 /** A grid keyed on its column count remounts when the window turns (as under the fullscreen player). This keeps its
  * first visible title on screen across that remount. Spread the result onto the FlatList. */
 export function useGridAnchor<T>(data: readonly T[], columns: number, keyOf: (item: T) => string) {
-  const ref = useRef<FlatList<T>>(null), top = useRef<string | null>(null);
+  const ref = useRef<FlatList<T>>(null), top = useRef<string | null>(null), tries = useRef(0), timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const rows = useRef(0); rows.current = Math.ceil(data.length / columns);
   const onViewableItemsChanged = useRef(({ viewableItems }: { viewableItems: ViewToken<T>[] }) => { top.current = viewableItems[0]?.key ?? null; }).current;
   useEffect(() => {
+    clearTimeout(timer.current); tries.current = 0;
     const index = top.current ? data.findIndex(item => keyOf(item) === top.current) : -1, row = Math.floor(index / columns);
     if (row > 0) ref.current?.scrollToIndex({ index: row, animated: false });
   }, [columns]);
-  // Rows not laid out yet: jump near the estimate, then once more onto the row.
+  useEffect(() => () => clearTimeout(timer.current), []);
+  // Rows not laid out yet: jump near the estimate, then retry onto the row a few times; skip if the grid shrank meanwhile.
   const onScrollToIndexFailed = ({ index, averageItemLength }: { index: number; averageItemLength: number }) => {
     ref.current?.scrollToOffset({ offset: index * averageItemLength, animated: false });
-    setTimeout(() => ref.current?.scrollToIndex({ index, animated: false }), 60);
+    if (++tries.current > 3) return;
+    timer.current = setTimeout(() => { if (index < rows.current) ref.current?.scrollToIndex({ index, animated: false }); }, 60);
   };
   return { ref, onViewableItemsChanged, onScrollToIndexFailed };
 }
