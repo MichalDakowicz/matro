@@ -35,7 +35,15 @@ class DiskFullError extends Error {
 }
 const diskFull = (error: unknown) => /ENOSPC|no space left on device|not enough (?:disk )?(?:space|storage)|out of (?:disk )?space/i.test(String(error));
 
+// Captions live next to the video. A record holding every track outgrew AsyncStorage's 2 MB row and 6 MB database limits.
+const captionsFile = (uri: string) => new File(uri + '.captions.json');
+function deleteSaved(uri: string | undefined) {
+  if (uri) for (const file of [new File(uri), captionsFile(uri)]) if (file.exists) file.delete();
+}
+
 const jobs = new Map<string, OfflineJob>();
+// Retry times of failures whose record could not be written, so the queue does not restart them in a tight loop.
+const unsavedRetry = new Map<string, number>();
 const holds = new Map<string, () => void>();
 const retryDue = new Map<string, number>();
 const retryTimers = new Map<string, ReturnType<typeof setTimeout>>();
@@ -64,7 +72,10 @@ export const isSaved = (record: OfflineRecord): record is SavedMedia =>
 export const savedTitles = (base: string, user: MatroUser) => recordsFor(account(base, user));
 export async function savedTitle(base: string, user: MatroUser, id: string) {
   const record = await read<OfflineRecord>(recordKey(account(base, user), id));
-  return record && isSaved(record) ? record : undefined;
+  if (!record || !isSaved(record)) return undefined;
+  // Saves from 0.8.0 and older keep their captions in the record.
+  try { const captions = captionsFile(record.uri); if (captions.exists) record.text = JSON.parse(await captions.text()); } catch { /* A damaged caption file only loses the captions. */ }
+  return record;
 }
 export async function offlineLibrary(base: string): Promise<(Library & { catalogIds: string[] }) | null> {
   const data = await cachedLibrary(base);
@@ -85,7 +96,8 @@ function editQueue(run: () => Promise<void>) {
 
 async function drain(base: string, scope: string) {
   try {
-    const pending = (await recordsFor(scope)).filter(record => !record.complete && !record.paused && !jobs.has(recordKey(scope, record.id)));
+    const pending = (await recordsFor(scope)).map(record => ({ retryAt: unsavedRetry.get(recordKey(scope, record.id)), ...record }))
+      .filter(record => !record.complete && !record.paused && !jobs.has(recordKey(scope, record.id)));
     const now = Date.now();
     const ready = pending.filter(record => !record.retryAt || record.retryAt <= now);
     const available = DOWNLOAD_SLOTS - scopedJobs(scope).length;
@@ -167,7 +179,7 @@ const stopBatch = (base: string, user: MatroUser, batch: string, change: (scope:
 export const pauseBatch = (base: string, user: MatroUser, batch: string) => stopBatch(base, user, batch, (scope, records) =>
   AsyncStorage.multiSet(records.map(record => [recordKey(scope, record.id), JSON.stringify({ ...record, paused: true, error: undefined, retryAt: undefined })])));
 export const cancelBatch = (base: string, user: MatroUser, batch: string) => stopBatch(base, user, batch, async (scope, records) => {
-  for (const record of records) if (record.uri) { const file = new File(record.uri); if (file.exists) file.delete(); }
+  for (const record of records) deleteSaved(record.uri);
   await AsyncStorage.multiRemove(records.map(record => recordKey(scope, record.id)));
 });
 export function resumeBatch(base: string, user: MatroUser, batch: string) {
@@ -186,7 +198,7 @@ export function removeOffline(base: string, user: MatroUser, id: string, { smart
     await job?.task;
     const record = await read<OfflineRecord>(key);
     if (smartOnly && (!record || !isSmartBatch(record.batch) || !isSaved(record))) return;
-    if (record?.uri) { const file = new File(record.uri); if (file.exists) file.delete(); }
+    deleteSaved(record?.uri);
     await AsyncStorage.removeItem(key);
     if (holds.has(scope)) await drain(base, scope); else changed();
   });
@@ -217,9 +229,10 @@ function startDownload(base: string, scope: string, record: OfflineRecord) {
     const directory = Array.from(scope, character => character.charCodeAt(0).toString(16).padStart(2, '0')).join('');
     const dir = new Directory(Paths.document, 'matro-saved', ...(directory.match(/.{1,100}/g) || []));
     const file = new File(dir, `${encodeURIComponent(record.id)}-${version}.${type === 'video/webm' ? 'webm' : 'mp4'}`);
-    if (record.uri && record.uri !== file.uri) { const old = new File(record.uri); if (old.exists) old.delete(); }
+    if (record.uri !== file.uri) deleteSaved(record.uri);
     const existing = file.exists ? file.size : 0;
-    const have = existing <= size && (existing === size || existing % CHUNK === 0) ? existing : 0;
+    // Pieces are written in order, so a short tail (a kill or a full disk mid-write) is the only damage: keep the whole pieces before it.
+    const have = existing === size ? size : existing < size ? existing - existing % CHUNK : 0;
     const reserved = [...jobs.values()].reduce((bytes, other) => other === job ? bytes : bytes + other.size - other.have, 0);
     const reclaimable = have === 0 ? existing : 0;
     if (have < size && size - have > Paths.availableDiskSpace + reclaimable - reserved) throw new DiskFullError();
@@ -244,13 +257,14 @@ function startDownload(base: string, scope: string, record: OfflineRecord) {
     }
     if (signal.aborted) return;
     Object.assign(record, {
-      uri: file.uri, size, have, version, info: { ...info, embedded: captions, uploaded: uploads, files: [], audio: keptAudio(info.audio, record.choice) }, text,
+      uri: file.uri, size, have, version, info: { ...info, embedded: captions, uploaded: uploads, files: [], audio: keptAudio(info.audio, record.choice) }, text: {},
       error: undefined, retryAt: undefined,
     });
     // Save the path before writing so a kill or disk error leaves a removable partial file.
     await persist();
     dir.create({ idempotent: true, intermediates: true });
-    if (!file.exists || have !== existing) file.create({ overwrite: true });
+    captionsFile(file.uri).write(JSON.stringify(text));
+    if (!file.exists || !have) file.create({ overwrite: true });
     notice.progress(have, size); changed();
 
     const requestPiece = (start: number) => {
@@ -279,6 +293,7 @@ function startDownload(base: string, scope: string, record: OfflineRecord) {
   }
 
   jobs.set(key, job);
+  unsavedRetry.delete(key);
   job.task = download().catch(async error => {
     if (signal.aborted) return;
     const retry = error instanceof RetryableDownloadError;
@@ -286,7 +301,7 @@ function startDownload(base: string, scope: string, record: OfflineRecord) {
     record.paused = !retry;
     record.retryAt = retry ? Date.now() + RETRY_DELAY_MS : undefined;
     if (record.paused) notice.failed(record.error);
-    await persist();
+    await persist().catch(() => { unsavedRetry.set(key, record.retryAt ?? Date.now() + RETRY_DELAY_MS); });
   }).catch(() => {}).finally(() => {
     controller.abort(); // Cancel prefetched work if any piece failed.
     notice.dismiss();
