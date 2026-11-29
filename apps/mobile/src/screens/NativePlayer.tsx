@@ -79,7 +79,7 @@ export default function NativePlayer({ base, headers, item, data, initialPositio
   const insets = useSafeAreaInsets(), { width, height } = useWindowDimensions(), landscape = width > height;
   const [subtitlePosition, setSubtitlePosition] = useSubtitlePosition();
   const [captionSize, setCaptionSize] = useState({ width: 0, height: 0 });
-  const [headerEnd, setHeaderEnd] = useState(0), [controlsTop, setControlsTop] = useState<number | null>(null);
+  const [floating, setFloating] = useState(false), [headerEnd, setHeaderEnd] = useState(0), [controlsTop, setControlsTop] = useState<number | null>(null);
   const queueIndex = queue.findIndex(i => i.id === item.id), hasPrevious = queueIndex > 0, hasNext = queueIndex >= 0 && queueIndex < queue.length - 1;
   const duration = p.info?.duration || 0;
   const segment = p.markers.find(m => p.position >= m.start && p.position < m.end);
@@ -130,7 +130,7 @@ export default function NativePlayer({ base, headers, item, data, initialPositio
       Alert.alert('Picture-in-picture unavailable', 'Check the picture-in-picture permission in Android settings.');
     }
   };
-  const gestures = usePlayerGestures({ stage: stageTouches, width, onTap: () => setControls(visible => !visible), seekBy: delta => p.seek(p.position + delta), volume: () => playback.current.volume, setVolume: value => { playback.current.setVolume(value); }, maxVolume: p.maxVolume });
+  const gestures = usePlayerGestures({ stage: stageTouches, width, height, onTap: () => setControls(visible => !visible), seekBy: delta => p.seek(p.position + delta), volume: () => playback.current.volume, setVolume: value => { playback.current.setVolume(value); }, maxVolume: p.maxVolume, brightnessAllowed: !floating && !p.error });
   tapRef.current = gestures.tap;
   useEffect(() => { sleep.check(); }, [p.position, sleep.check]);
   const editing = useSkipEditing({ base, item, queue, markers: p.markers, position: p.position, duration: p.info?.duration || 0, applyMarkers: p.applyMarkers });
@@ -160,8 +160,8 @@ export default function NativePlayer({ base, headers, item, data, initialPositio
   return <View style={s.fill}>
     <VideoView ref={videoView} player={p.player} nativeControls={false} contentFit={fit} fullscreenOptions={{ enable: false }} focusable={isAndroidTv ? false : undefined} style={StyleSheet.absoluteFill}
       allowsPictureInPicture={p.allowPiP} startsPictureInPictureAutomatically={p.autoPiP}
-      onPictureInPictureStart={() => { p.pictureInPicture.started(); setSheet(null); }}
-      onPictureInPictureStop={() => { p.pictureInPicture.stopped(); setControls(true); }} />
+      onPictureInPictureStart={() => { p.pictureInPicture.started(); setFloating(true); setSheet(null); }}
+      onPictureInPictureStop={() => { p.pictureInPicture.stopped(); setFloating(false); setControls(true); }} />
     {isAndroidTv ? (!controls && <View style={[s.showControls, { bottom: Math.max(16, insets.bottom) }]}><Pill label="Show controls" compact preferredFocus onPress={() => setControls(true)} /></View>)
       : <Pressable style={StyleSheet.absoluteFill} {...gestures.bind} accessibilityLabel="Show or hide playback controls" />}
     {p.caption && captionHeight >= captionLineHeight + 4 && <Animated.View pointerEvents="none" style={[s.captionArea, { top: captionTop, bottom: captionBottom, left: captionLeft, right: captionRight, transform: [{ translateY: captionShift }] }]}>

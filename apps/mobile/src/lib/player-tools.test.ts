@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createAutoSkip } from '../../../../packages/core/client/auto-skip.js';
-import { chapterIndex, framePath, seasonCopies, seekSettled, showCreditsNext, sleepMinutes, tapZone } from '../player/playerTools.ts';
+import { brightnessBaseline, chapterIndex, createBrightnessOverride, createPlayerGestures, framePath, seasonCopies, seekSettled, showCreditsNext, sleepMinutes, swipeLevel, swipeTarget, tapZone, type SwipeTarget } from '../player/playerTools.ts';
 import { defaultSubtitleStyle, parseSubtitleStyle, subtitleTextStyle } from '../player/subtitleStyle.ts';
 
 const intro = { type: 'intro' as const, start: 10, end: 40, source: 'manual' as const };
@@ -12,6 +12,139 @@ test('taps in the outer thirds seek and the middle toggles the controls', () => 
   assert.equal(tapZone(200, 400), 'center');
   assert.equal(tapZone(360, 400), 'right');
   assert.equal(tapZone(10, 0), 'center');
+});
+
+test('Android swipes split the screen in halves and leave the system edges alone', () => {
+  assert.equal(swipeTarget(100, 400, 400, 800), 'brightness');
+  assert.equal(swipeTarget(300, 400, 400, 800), 'volume');
+  assert.equal(swipeTarget(220, 400, 400, 800), 'volume', 'between the midpoint and the old right third');
+  assert.equal(swipeTarget(10, 400, 400, 800), null);
+  assert.equal(swipeTarget(390, 400, 400, 800), null);
+  assert.equal(swipeTarget(100, 10, 400, 800), null);
+  assert.equal(swipeTarget(300, 790, 400, 800), null);
+  assert.equal(swipeTarget(Number.NaN, 400, 400, 800), null);
+  assert.equal(swipeTarget(300, 400, Number.POSITIVE_INFINITY, 800), null);
+});
+
+test('iOS keeps the right-third volume swipe with no brightness and no edge rules', () => {
+  assert.equal(swipeTarget(100, 400, 400, 800, false), null);
+  assert.equal(swipeTarget(220, 400, 400, 800, false), null);
+  assert.equal(swipeTarget(300, 400, 400, 800, false), 'volume');
+  assert.equal(swipeTarget(395, 5, 400, 800, false), 'volume');
+  assert.equal(swipeLevel(.5, 160, 800, 1, false), 1);
+  assert.equal(swipeLevel(.5, -80, 800, 1, false), .25);
+});
+
+test('a swipe of 60% of the height moves a level by 100%, stays in range and never yields NaN', () => {
+  assert.equal(swipeLevel(.5, 240, 800), 1);
+  assert.equal(swipeLevel(.5, -120, 800), .25);
+  assert.equal(swipeLevel(.2, -800, 800), 0);
+  assert.equal(swipeLevel(1, 240, 800, 1.5), 1.5);
+  assert.equal(swipeLevel(1, 960, 800, 1.5), 1.5);
+  assert.equal(swipeLevel(.4, 10, 0), 1);
+  assert.equal(swipeLevel(Number.NaN, 10, 800), null);
+  assert.equal(swipeLevel(.4, Number.NaN, 800), null);
+  assert.equal(swipeLevel(.4, 10, Number.NaN), null);
+  assert.equal(swipeLevel(.4, 10, 800, Number.NaN), null);
+});
+
+test('the brightness baseline is the window override, or the middle when none is set', () => {
+  assert.equal(brightnessBaseline(.3), .3);
+  assert.equal(brightnessBaseline(-1), .5);
+  assert.equal(brightnessBaseline(null), .5);
+  assert.equal(brightnessBaseline(Number.NaN), .5);
+  assert.equal(brightnessBaseline(2), .5);
+});
+
+test('the brightness override is handed back outside foreground playback and re-applied on return', () => {
+  const calls: string[] = [];
+  const brightness = createBrightnessOverride({ set: value => calls.push(`set ${value}`), restore: () => calls.push('restore') });
+  brightness.seed(-1);
+  assert.equal(brightness.start(), .5);
+  assert.equal(brightness.set(.3), true);
+  assert.equal(brightness.start(), .3);
+  brightness.allow(false); // backgrounded, PiP or the error screen
+  assert.equal(brightness.set(.9), false, 'no writes while not allowed');
+  assert.equal(brightness.set(Number.NaN), false);
+  brightness.allow(false);
+  brightness.allow(true);
+  brightness.release();
+  assert.deepEqual(calls, ['set 0.3', 'restore', 'set 0.3', 'restore']);
+  const untouched: string[] = [];
+  const fresh = createBrightnessOverride({ set: value => untouched.push(`set ${value}`), restore: () => untouched.push('restore') });
+  fresh.allow(false); fresh.allow(true);
+  assert.deepEqual(untouched, ['restore'], 'nothing is applied when the viewer never swiped');
+});
+
+const at = (pageX: number, pageY: number) => ({ pageX, pageY });
+function gestures(options: { android?: boolean; brightness?: () => boolean } = {}) {
+  const log: string[] = [];
+  const levels: Record<SwipeTarget, number> = { volume: .5, brightness: .4 };
+  const core = createPlayerGestures({
+    android: options.android ?? true,
+    size: () => ({ width: 400, height: 800 }),
+    canSwipe: target => target === 'volume' || (options.brightness?.() ?? true),
+    level: target => levels[target],
+    maxVolume: () => 1.5,
+    setLevel: (target, value) => log.push(`${target} ${value.toFixed(2)}`),
+    onTap: () => log.push('tap'),
+    onSeek: seconds => log.push(`seek ${seconds}`),
+  });
+  return { core, log };
+}
+
+test('a side tap followed quickly by a swipe changes the level and never toggles the controls', context => {
+  context.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  const { core, log } = gestures();
+  core.start([at(300, 400)]); core.tap();
+  context.mock.timers.tick(100);
+  core.start([at(300, 400)]); core.move([at(300, 300)]); core.move([at(300, 160)]);
+  context.mock.timers.tick(1000);
+  core.tap();
+  assert.deepEqual(log, ['volume 0.71', 'volume 1.00']);
+});
+
+test('a second finger cancels the pending tap and any swipe, so pinch stays pinch', context => {
+  context.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  const { core, log } = gestures();
+  core.start([at(100, 400)]); core.tap();
+  context.mock.timers.tick(100);
+  core.start([at(100, 400)]); core.start([at(100, 400), at(300, 400)]);
+  core.move([at(100, 200), at(300, 600)]); core.move([at(100, 200)]);
+  context.mock.timers.tick(1000);
+  core.tap();
+  assert.deepEqual(log, []);
+});
+
+test('taps still toggle, double taps still seek, and small or edge drags are taps', context => {
+  context.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  const { core, log } = gestures();
+  core.start([at(200, 400)]); core.tap();
+  core.start([at(380, 400)]); core.tap(); context.mock.timers.tick(100);
+  core.start([at(380, 400)]); core.tap();
+  context.mock.timers.tick(1000);
+  core.start([at(20, 400)]); core.move([at(20, 200)]); core.tap();
+  context.mock.timers.tick(1000);
+  core.start([at(300, 400)]); core.move([at(300, 390)]); core.tap();
+  context.mock.timers.tick(1000);
+  assert.deepEqual(log, ['tap', 'seek 10', 'tap', 'tap'], 'an edge drag is left to the system and ends as a tap');
+});
+
+test('brightness swipes stop writing once the player leaves foreground playback', () => {
+  let allowed = true;
+  const { core, log } = gestures({ brightness: () => allowed });
+  core.start([at(100, 400)]); core.move([at(100, 280)]);
+  allowed = false;
+  core.move([at(100, 160)]);
+  core.start([at(100, 400)]); core.move([at(100, 160)]);
+  assert.deepEqual(log, ['brightness 0.65']);
+});
+
+test('iOS gestures ignore the left half and keep the 320-point volume scale', () => {
+  const { core, log } = gestures({ android: false });
+  core.start([at(100, 400)]); core.move([at(100, 240)]);
+  core.start([at(380, 400)]); core.move([at(380, 240)]);
+  assert.deepEqual(log, ['volume 1.00']);
 });
 
 test('seek frames are snapped to five-second buckets and the id is escaped', () => {
