@@ -31,7 +31,7 @@ function setup(entries = new Map<string, string>(), files = new Map<string, numb
   let onTimeout: (() => void) | undefined;
   const holds = new Set<symbol>();
   const fixture = {
-    get holds() { return holds.size; }, free: Infinity, failWrite: false, maxFileSize: 0,
+    get holds() { return holds.size; }, free: Infinity, failWrite: false, maxFileSize: 0, dismiss: () => {},
     network(type: string, isMetered = false, notify = true, underlying = type) {
       transport = underlying;
       metered = isMetered;
@@ -109,7 +109,7 @@ function setup(entries = new Map<string, string>(), files = new Map<string, numb
         return () => holds.delete(token);
       },
       watchServiceTimeout(listener: () => void) { onTimeout = listener; },
-      offlineNotice: () => ({ preparing() {}, progress() {}, done() {}, failed() {}, dismiss() {} }),
+      offlineNotice: () => ({ preparing() {}, progress() {}, done() {}, failed() {}, dismiss() { fixture.dismiss(); } }),
     },
     './server': {
       ...client,
@@ -1157,6 +1157,14 @@ test('a smart save whose prepared size would pass the storage cap waits as cappe
   await offline.saveOfflineBatch(base, user, items('next'), nameOf, { batch });
   await until(async () => (await records()).find(record => record.id === 'next')?.complete === true);
   assert.equal((await records()).find(record => record.id === 'next')!.capped, undefined);
+});
+
+test('a notification that fails to dismiss still ends its job and lets the smart queue go on and release its hold', async () => {
+  const { offline, fixture, entries, records } = setup();
+  entries.set(offlineStorage.smartKey(offlineStorage.offlineAccount(base, user)), JSON.stringify({ rules: {}, capBytes: 9 }));
+  fixture.dismiss = () => { throw new Error('Notification service went away'); };
+  await offline.saveOfflineBatch(base, user, items('one', 'two', 'three'), nameOf, { batch: { id: 'smart:show', label: 'Show' } });
+  await until(async () => (await records()).every(record => record.complete) && !fixture.holds && !offline.activeDownloads(base, user).length);
 });
 
 test('two smart saves preparing at once cannot both take the last room under the cap', async () => {
