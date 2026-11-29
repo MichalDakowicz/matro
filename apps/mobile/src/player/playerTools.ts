@@ -35,7 +35,7 @@ export function swipeLevel(start: number, dy: number, height: number, max = 1, a
   return Number.isFinite(next) && Number.isFinite(max) ? Math.max(0, Math.min(max, next)) : null;
 }
 
-/** Brightness to start a swipe from: the window override when one is set, otherwise the middle. -1 or null means no override. */
+/** Brightness to start a swipe from: the window override, else the system level, else the middle when neither reads. -1 or null means unknown. */
 export function brightnessBaseline(override: number | null | undefined) {
   return typeof override === 'number' && Number.isFinite(override) && override >= 0 && override <= 1 ? override : .5;
 }
