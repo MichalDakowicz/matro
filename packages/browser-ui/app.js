@@ -768,7 +768,8 @@ const menuToggle = (cls, label, content) => `<button class="${cls} menu-toggle" 
 function offlineActions(items, target) {
   const one = api.offlineSave ? `<button class="pill" data-offline-save="${target.id}">${icon('download')}${selected.kind === 'show' ? 'Save episode offline' : 'Save offline'}</button>` : '';
   const many = api.offlineSaveMany && selected.kind === 'show' ? offlineSeasonButtons(items, target) : '';
-  return one && many ? menu(menuToggle('pill', 'Save offline', `${icon('download')}Save offline${icon('chevron')}`), one + many, 'save-menu') : one + many;
+  const smart = api.offlineSmartOptions && selected.kind === 'show' ? `<button class="pill" data-offline-smart="${esc(selected.id)}">Smart saves</button>` : '';
+  return one && (many || smart) ? menu(menuToggle('pill', 'Save offline', `${icon('download')}Save offline${icon('chevron')}`), one + many + smart, 'save-menu') : one + many + smart;
 }
 // One button for the current season and one for "from the current episode to the season's end" (current = what Play starts).
 function offlineSeasonButtons(items, target) {
@@ -1948,6 +1949,11 @@ document.addEventListener('click', event => {
     return void attempt(() => markMany(targets, btn.dataset.markBefore ? true : !targets.every(i => completed(i.id))));
   }
   void attempt(async () => {
+    if (btn.dataset.offlineSmart && api.offlineSmartOptions) {
+      try { await api.offlineSmartOptions(btn.dataset.offlineSmart); }
+      finally { restoreFocus(btn.getClientRects().length ? btn : btn.closest('.menu')?.querySelector('[data-menu]')); }
+      return;
+    }
     if (btn.dataset.offlineMany && api.offlineSaveMany) {
       const ids = await api.offlineUnsaved(btn.dataset.offlineMany.split(','));
       if (!ids.length) return toast('These episodes are already saved on this device.');

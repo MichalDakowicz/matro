@@ -1,6 +1,8 @@
 package expo.modules.matrokeepalive
 
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.os.PowerManager
 import android.util.Log
 import expo.modules.kotlin.modules.Module
@@ -24,6 +26,16 @@ class MatroKeepAliveModule : Module() {
 
     Function("hide") {
       OfflineService.hide()
+    }
+
+    // Android's active network capabilities supply the metering state for Expo Network.
+    Function("isUnmeteredWifi") {
+      val context = appContext.reactContext ?: return@Function false
+      val manager = context.getSystemService(ConnectivityManager::class.java) ?: return@Function false
+      val network = manager.activeNetwork ?: return@Function false
+      val capabilities = manager.getNetworkCapabilities(network) ?: return@Function false
+      capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) &&
+        capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
     }
 
     OnDestroy {

@@ -2,10 +2,16 @@
 // record per title plus its pieces. A file is pulled in CHUNK-sized byte ranges, so a dropped connection resumes where it
 // stopped instead of starting over, and nothing larger than one piece is ever held in memory while downloading.
 import { CHUNK, PREFETCH_PIECES, chunkCount, chunkRange } from '../../../packages/core/client/offline-rules.js';
+import { NO_SMART, isSmartBatch, planSmart } from '../../../packages/core/client/smart-plan.js';
+import { compareEpisodes, groupTitles, normalizeProgress } from '../../../packages/core/client/watch-progress.js';
 export { CHUNK, chunkCount, chunkRange };
 export const newRequestId = () => Array.from(crypto.getRandomValues(new Uint32Array(4))).join('-');
 
 export const metaKey = id => `meta:${id}`;
+const SMART_SETTINGS = 'smart-settings';
+const smartBatch = key => `smart:${key}`;
+const showKey = item => item.groupId || item.group;
+const storedBytes = record => Math.min((record.have || 0) * CHUNK, record.size || 0);
 const chunkPrefix = id => `piece:${encodeURIComponent(id)}:`;
 const chunkKey = (record, n) => record.transfer
   ? `${chunkPrefix(record.id)}${encodeURIComponent(record.version ?? '')}:${record.size}:${n}`
@@ -39,9 +45,9 @@ export function memoryBackend() {
 
 export function createStore(backend) {
   const meta = id => backend.get(metaKey(id));
-  async function list() {
+  async function list(tx = backend) {
     const out = [];
-    for (const key of await backend.keys('meta:')) { const record = await backend.get(key); if (record) out.push(record); }
+    for (const key of await tx.keys('meta:')) { const record = await tx.get(key); if (record) out.push(record); }
     return out.sort((a, b) => (b.savedAt ?? b.queuedAt ?? 0) - (a.savedAt ?? a.queuedAt ?? 0));
   }
   const update = (id, edit) => backend.transaction('readwrite', async tx => {
@@ -49,19 +55,73 @@ export function createStore(backend) {
     if (next && next !== previous) await tx.set(key, next);
     return next;
   });
-  function enqueue(items) {
+  async function enqueueItems(tx, items, smart = false) {
+    const records = [], queuedAt = Date.now();
+    for (const [index, { id, title, choice, batch, batchLabel }] of items.entries()) {
+      const key = metaKey(id), previous = await tx.get(key);
+      if (previous?.complete || (smart && previous && previous.state !== 'capped')) continue;
+      const record = previous?.requestId && resumable(previous) && !previous.error ? previous
+        : { ...previous, id, title, choice: choice ?? previous?.choice, batch: batch ?? previous?.batch,
+          batchLabel: batchLabel ?? previous?.batchLabel, state: 'queued', error: null, requestId: newRequestId(), queuedAt, order: index };
+      if (record !== previous) await tx.set(key, record);
+      records.push(record);
+    }
+    return records;
+  }
+  const enqueue = items => backend.transaction('readwrite', tx => enqueueItems(tx, items));
+  const smartSettings = async (tx = backend) => (await tx.get(SMART_SETTINGS)) ?? NO_SMART;
+  const updateSmart = ({ key, rule, capBytes }) => backend.transaction('readwrite', async tx => {
+    const current = await smartSettings(tx);
+    const next = { ...current, rules: { ...current.rules }, capBytes: capBytes === undefined ? current.capBytes : capBytes };
+    if (key !== undefined) {
+      if (rule) next.rules = { ...next.rules, [key]: rule };
+      else delete next.rules[key];
+      next.skipped = Object.fromEntries(Object.entries(current.skipped || {}).filter(([, batch]) => batch !== smartBatch(key)));
+    }
+    await tx.set(SMART_SETTINGS, next);
+  });
+
+  async function reconcileSmart(data) {
+    const shows = Object.fromEntries(groupTitles(data.items.filter(item => item.kind === 'show'))
+      .map(group => [showKey(group[0]), group.sort(compareEpisodes)]));
+    const progress = normalizeProgress(data.progress || {});
     return backend.transaction('readwrite', async tx => {
-      const records = [], queuedAt = Date.now();
-      for (const [index, { id, title, choice }] of items.entries()) {
-        const key = metaKey(id), previous = await tx.get(key);
-        if (previous?.complete) continue;
-        const record = previous?.requestId && resumable(previous) && !previous.error ? previous
-          : { ...previous, id, title, choice: choice ?? previous?.choice, state: 'queued', error: null, requestId: newRequestId(), queuedAt, order: index };
-        if (record !== previous) await tx.set(key, record);
-        records.push(record);
+      const settings = await smartSettings(tx);
+      if (!Object.keys(settings.rules).length) return { records: [], capped: 0, removed: [] };
+      const current = new Map((await list(tx)).map(record => [record.id, record]));
+      const held = [...current.values()].map(record => ({
+        id: record.id, batch: record.batch, complete: record.complete, capped: record.state === 'capped',
+        bytes: resumable(record) || record.complete ? record.size || record.blockedBytes || 0 : storedBytes(record),
+      }));
+      const plan = planSmart({ shows, progress, settings, held, skipped: new Set(Object.keys(settings.skipped || {})),
+        estimate: item => current.get(item.id)?.blockedBytes || item.size });
+      for (const id of plan.remove) await deleteRecord(tx, current.get(id));
+      const records = await enqueueItems(tx, plan.save.map(item => ({
+        id: item.id, title: item.title, batch: smartBatch(showKey(item)),
+        batchLabel: `Keeping ${data.metadata?.[showKey(item)]?.title || item.group} ready`,
+      })), true);
+      return { records, capped: plan.capped, removed: plan.remove };
+    });
+  }
+
+  async function changeBatch(batch, action) {
+    return backend.transaction('readwrite', async tx => {
+      const records = (await list(tx)).filter(record => record.batch === batch && !record.complete);
+      if (action === 'resume') {
+        return enqueueItems(tx, records.filter(record => ['paused', 'failed'].includes(record.state)));
+      }
+      if (action === 'cancel' && records.length && isSmartBatch(batch)) await skipSmart(tx, records);
+      for (const record of records) {
+        if (action === 'cancel') await deleteRecord(tx, record);
+        else await tx.set(metaKey(record.id), { ...record, state: 'paused', error: null });
       }
       return records;
     });
+  }
+  async function skipSmart(tx, records) {
+    const settings = await smartSettings(tx);
+    const skipped = { ...settings.skipped, ...Object.fromEntries(records.map(record => [record.id, record.batch])) };
+    await tx.set(SMART_SETTINGS, { ...settings, skipped });
   }
   // Pulls every missing piece of `size` bytes through `fetchRange(start, end) -> Blob`. Pieces already stored are kept, so calling it
   // again after a failure resumes. Throws AbortError when `signal` fires, leaving the partial download in place.
@@ -76,15 +136,27 @@ export function createStore(backend) {
       const previous = await tx.get(key);
       if (previous?.complete && previous.version === version && previous.size === size) return previous;
       checkRequest(previous);
+      if (requestId && isSmartBatch(previous.batch)) {
+        const { capBytes } = await smartSettings(tx);
+        if (capBytes !== null) {
+          const others = (await list(tx)).filter(record => record.id !== id);
+          const used = others.reduce((total, record) => total + (resumable(record) ? (record.size || 0) : storedBytes(record)), 0);
+          if (used + size > capBytes) {
+            const capped = { ...previous, state: 'capped', blockedBytes: size };
+            await tx.set(key, capped);
+            return capped;
+          }
+        }
+      }
       const same = previous?.transfer && previous.size === size && previous.version === version;
       if (!same && previous) await clearPieces(tx, previous);
       const next = { ...previous, id, size, type, version, info, subtitles, title, chunks: total,
         transfer: same ? previous.transfer : newRequestId(), have: same ? previous.have : 0,
-        complete: false, state: 'downloading', savedAt: Date.now() };
+        complete: false, state: 'downloading', blockedBytes: undefined, savedAt: Date.now() };
       await tx.set(key, next);
       return next;
     });
-    if (record.complete) return record;
+    if (record.complete || record.state === 'capped') return record;
     const owned = async tx => {
       signal?.throwIfAborted();
       const current = await tx.get(key);
@@ -127,12 +199,16 @@ export function createStore(backend) {
   async function clearPieces(tx, record) {
     for (let n = 0; n < record.chunks; n++) await tx.delete(chunkKey(record, n));
   }
-  function remove(id) {
+  async function deleteRecord(tx, record) {
+    await clearPieces(tx, record);
+    await tx.delete(metaKey(record.id));
+  }
+  function remove(id, { skip = false } = {}) {
     return backend.transaction('readwrite', async tx => {
       const record = await tx.get(metaKey(id));
       if (!record) return;
-      await clearPieces(tx, record);
-      await tx.delete(metaKey(id));
+      if (skip && isSmartBatch(record.batch)) await skipSmart(tx, [record]);
+      await deleteRecord(tx, record);
     });
   }
   // Read the metadata and pieces from one snapshot, so removal or replacement in another tab cannot split the read.
@@ -152,7 +228,7 @@ export function createStore(backend) {
   // Bytes on this device: every stored piece, finished or not.
   async function usage() {
     let bytes = 0, titles = 0;
-    for (const record of await list()) { titles += record.complete ? 1 : 0; bytes += Math.min((record.have || 0) * CHUNK, record.size || 0); }
+    for (const record of await list()) { titles += record.complete ? 1 : 0; bytes += storedBytes(record); }
     return { bytes, titles };
   }
   // A subtitle added on this device to a saved title (works with no connection).
@@ -161,7 +237,8 @@ export function createStore(backend) {
       info: { ...record.info, subtitles: [...record.info.subtitles.filter(other => other.index !== track.index), track] },
       subtitles: { ...record.subtitles, [key]: text } } : null));
   }
-  return { meta, list, enqueue, update, addSubtitle, download, remove, read, file: async id => (await read(id))?.file ?? null, usage };
+  return { meta, list, enqueue, update, addSubtitle, download, remove, read, file: async id => (await read(id))?.file ?? null, usage,
+    smartSettings, updateSmart, reconcileSmart, changeBatch };
 }
 
 export const resumable = record => ['queued', 'preparing', 'downloading'].includes(record?.state);

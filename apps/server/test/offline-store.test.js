@@ -7,6 +7,77 @@ const load = () => import(pathToFileURL(path.join(__dirname, '..', '..', 'web', 
 const bytes = n => new Blob([new Uint8Array(n).fill(7)]);
 // Serves slices of a pretend file of `size` bytes and can be told to fail on the Nth request.
 const source = (size, failAt = Infinity) => { const calls = []; return { calls, fetchRange: async (start, end) => { calls.push([start, end]); if (calls.length === failAt) throw new TypeError('network down'); return bytes(end - start + 1); } }; };
+const show = (...numbers) => numbers.map(episode => ({ id: `ep${episode}`, title: `Episode ${episode}`, kind: 'show', groupId: 'show', group: 'Show', season: 1, episode, size: 5 }));
+const watched = (...ids) => Object.fromEntries(ids.map(id => [id, { completed: true, updated: 1 }]));
+const finish = (store, record, size = 5, fetchRange = source(size).fetchRange) => store.download({
+  ...record, size, version: 'ready', type: 'video/mp4', fetchRange,
+});
+
+test('smart saves refill by episode order, remove watched smart copies and preserve manual saves across reload', async () => {
+  const { createStore, memoryBackend } = await load();
+  const backend = memoryBackend(), store = createStore(backend);
+  const [manual] = await store.enqueue([{ id: 'ep1', title: 'Manual episode' }]);
+  await finish(store, manual);
+  await store.updateSmart({ key: 'show', rule: { keep: 2, removeWatched: true }, capBytes: 15 });
+  const library = { items: show(4, 2, 1, 3), progress: watched('ep1') };
+  const first = await store.reconcileSmart(library);
+  assert.deepEqual(first.records.map(record => record.id), ['ep2', 'ep3']);
+  assert.ok(first.records.every(record => record.batch === 'smart:show'));
+  await Promise.all(first.records.map(record => finish(store, record)));
+
+  const reloaded = createStore(backend);
+  assert.equal((await reloaded.smartSettings()).capBytes, 15);
+  const next = await reloaded.reconcileSmart({ ...library, progress: watched('ep1', 'ep2') });
+  assert.deepEqual(next.removed, ['ep2']);
+  assert.deepEqual(next.records.map(record => record.id), ['ep4']);
+  assert.equal(await reloaded.file('ep2'), null);
+  assert.equal((await reloaded.file('ep1')).size, 5);
+});
+
+test('prepared sizes are checked against the cap atomically and blocked saves can resume', async () => {
+  const { createStore, memoryBackend } = await load();
+  const store = createStore(memoryBackend()), library = { items: show(1, 2, 3), progress: {} };
+  await store.updateSmart({ key: 'show', rule: { keep: 3, removeWatched: false }, capBytes: 10 });
+  const first = await store.reconcileSmart(library);
+  assert.equal(first.capped, 1);
+  assert.deepEqual(first.records.map(record => record.id), ['ep1', 'ep2']);
+  const unused = source(6);
+  const results = await Promise.all(first.records.map(record => finish(store, record, 6, unused.fetchRange)));
+  assert.deepEqual(results.map(record => record.state), ['complete', 'capped']);
+  assert.equal(unused.calls.length, 1);
+  assert.equal((await store.reconcileSmart(library)).capped, 2);
+  await store.updateSmart({ capBytes: 18 });
+  const resumed = await store.reconcileSmart(library);
+  assert.deepEqual(resumed.records.map(record => record.id), ['ep2', 'ep3']);
+  await Promise.all(resumed.records.map(record => finish(store, record, 6)));
+  assert.deepEqual(await store.usage(), { bytes: 18, titles: 3 });
+});
+
+test('batch pause invalidates transfers and cancel preserves completed titles and the smart rule', async () => {
+  const { createStore, memoryBackend } = await load();
+  const backend = memoryBackend(), store = createStore(backend), library = { items: show(1, 2, 3), progress: {} };
+  await store.updateSmart({ key: 'show', rule: { keep: 3, removeWatched: false } });
+  const { records: [one, two, three] } = await store.reconcileSmart(library);
+  await finish(store, one);
+  const { promise: requested, resolve: markRequested } = Promise.withResolvers();
+  const { promise: piece, resolve: release } = Promise.withResolvers();
+  const transfer = finish(store, two, 5, () => { markRequested(); return piece; });
+  await requested;
+  await store.changeBatch(two.batch, 'pause');
+  const aborted = assert.rejects(transfer, { name: 'AbortError' });
+  release(bytes(5));
+  await aborted;
+  const reloaded = createStore(backend);
+  assert.deepEqual((await reloaded.reconcileSmart(library)).records, []);
+  const resumed = await reloaded.changeBatch(two.batch, 'resume');
+  assert.equal(resumed.length, 2);
+  assert.ok(resumed.every(record => record.state === 'queued' && ![two.requestId, three.requestId].includes(record.requestId)));
+  await reloaded.changeBatch(two.batch, 'cancel');
+  assert.deepEqual((await reloaded.list()).map(record => record.id), [one.id]);
+  assert.equal((await reloaded.file(one.id)).size, 5);
+  assert.equal((await reloaded.smartSettings()).rules.show.keep, 3);
+  assert.deepEqual((await reloaded.reconcileSmart(library)).records, []);
+});
 
 test('chunk ranges tile the file exactly', async () => {
   const { CHUNK, chunkCount, chunkRange } = await load();

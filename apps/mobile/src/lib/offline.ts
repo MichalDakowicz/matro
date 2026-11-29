@@ -1,12 +1,13 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { isSmartBatch } from './smart-plan';
+import { isSmartBatch } from '../../../../packages/core/client/smart-plan.js';
 import { Directory, File, Paths } from 'expo-file-system';
 import { fetch } from 'expo/fetch';
 import { inspect, mediaHeaders, request, type Info, type Item, type Library, type MatroUser } from './server';
 import { cachedLibrary, progressRecovery, recoveryScope } from './storage';
 export { forgetOfflineAccount } from './storage';
-import { offlineAccount as account, offlineMediaPrefix as prefix } from './offline-storage';
-import { holdService, offlineNotice } from './offline-notifications';
+import { offlineAccount as account, offlineMediaPrefix as prefix, wifiOnlyKey } from './offline-storage';
+import { holdService, offlineNotice, showOfflineWait } from './offline-notifications';
+import { WIFI_WAIT, onUnmeteredWifi, watchWifi, wifiAvailable } from './offline-network';
 
 import {
   CHUNK, DOWNLOAD_SLOTS, PREFETCH_PIECES, RETRY_DELAY_MS, RetryableDownloadError, chunkRange,
@@ -29,7 +30,7 @@ type RecordState = {
 };
 export type OfflineRecord = RecordState & Partial<Media>;
 export type SavedMedia = RecordState & Media;
-type OfflineJob = { id: string; title: string; have: number; size: number; prepared: number | null; controller: AbortController; task: Promise<void> };
+type OfflineJob = { id: string; title: string; have: number; size: number; prepared: number | null; controller: AbortController; task: Promise<void>; wifiInterrupted?: boolean };
 class DiskFullError extends Error {
   constructor() { super('Not enough storage to save this title. Free up space, then resume.'); }
 }
@@ -39,6 +40,8 @@ const jobs = new Map<string, OfflineJob>();
 const holds = new Map<string, () => void>();
 const retryDue = new Map<string, number>();
 const retryTimers = new Map<string, ReturnType<typeof setTimeout>>();
+const wifiQueues = new Map<string, { base: string; blocked: boolean }>();
+let unwatchWifi: (() => void) | undefined;
 const observers = new Set<() => void>();
 const changed = () => { observers.forEach(listener => listener()); };
 export function watchOffline(listener: () => void) { observers.add(listener); return () => { observers.delete(listener); }; }
@@ -47,6 +50,9 @@ function scopedJobs(scope: string) {
   return [...jobs.entries()].filter(([key]) => key.startsWith(prefix(scope))).map(([, job]) => job);
 }
 export const activeDownloads = (base: string, user: MatroUser) => scopedJobs(account(base, user));
+const wifiOnly = async (scope: string) => await AsyncStorage.getItem(wifiOnlyKey(scope)) === '1';
+export const loadWifiOnly = (base: string, user: MatroUser) => wifiOnly(account(base, user));
+export const waitingForWifi = (base: string, user: MatroUser) => wifiQueues.get(account(base, user))?.blocked === true;
 
 async function recordsFor(scope: string): Promise<OfflineRecord[]> {
   const keys = (await AsyncStorage.getAllKeys()).filter(key => key.startsWith(prefix(scope)));
@@ -83,9 +89,49 @@ function editQueue(run: () => Promise<void>) {
   return next;
 }
 
+function blockWifi(scope: string, queue: { blocked: boolean }) {
+  queue.blocked = true;
+  // Keep the existing foreground service across the handoff. Android can reject a fresh start in the background.
+  if (!holds.has(scope)) holds.set(scope, holdService());
+  showOfflineWait(scope, WIFI_WAIT);
+  for (const job of scopedJobs(scope)) {
+    if (job.controller.signal.aborted) continue;
+    job.wifiInterrupted = true;
+    job.controller.abort();
+  }
+}
+function watchQueueWifi(base: string, scope: string) {
+  const queue = wifiQueues.get(scope) ?? { base, blocked: false };
+  wifiQueues.set(scope, queue);
+  unwatchWifi ??= watchWifi(available => {
+    const blocked = !available;
+    for (const [scope, queue] of wifiQueues) {
+      if (blocked && queue.blocked) continue;
+      if (blocked) blockWifi(scope, queue);
+      void editQueue(() => drain(queue.base, scope)).catch(() => {});
+    }
+  });
+  return queue;
+}
+function clearWifiWait(scope: string) {
+  if (wifiQueues.delete(scope)) showOfflineWait(scope);
+  if (!wifiQueues.size) { unwatchWifi?.(); unwatchWifi = undefined; }
+}
+
 async function drain(base: string, scope: string) {
   try {
     const pending = (await recordsFor(scope)).filter(record => !record.complete && !record.paused && !jobs.has(recordKey(scope, record.id)));
+    clearTimeout(retryTimers.get(scope)); retryTimers.delete(scope);
+    if ((pending.length || scopedJobs(scope).length) && await wifiOnly(scope)) {
+      const queue = watchQueueWifi(base, scope);
+      if (!await wifiAvailable()) {
+        retryDue.delete(scope);
+        blockWifi(scope, queue);
+        return;
+      }
+      queue.blocked = false;
+      showOfflineWait(scope);
+    } else clearWifiWait(scope);
     const now = Date.now();
     const ready = pending.filter(record => !record.retryAt || record.retryAt <= now);
     const available = DOWNLOAD_SLOTS - scopedJobs(scope).length;
@@ -94,7 +140,6 @@ async function drain(base: string, scope: string) {
       startDownload(base, scope, record);
     }
     const nextRetry = pending.reduce((next, record) => record.retryAt && !jobs.has(recordKey(scope, record.id)) ? Math.min(next, record.retryAt) : next, Infinity);
-    clearTimeout(retryTimers.get(scope)); retryTimers.delete(scope);
     if (nextRetry < Infinity) {
       retryDue.set(scope, nextRetry);
       // A full queue will drain again when a slot frees up. A due retry timer would just spin.
@@ -104,13 +149,23 @@ async function drain(base: string, scope: string) {
       }
     } else retryDue.delete(scope);
   } finally {
-    if (!scopedJobs(scope).length && !retryTimers.has(scope)) { holds.get(scope)?.(); holds.delete(scope); }
+    if (!scopedJobs(scope).length && !retryTimers.has(scope) && !wifiQueues.get(scope)?.blocked) {
+      holds.get(scope)?.(); holds.delete(scope);
+    }
     changed();
   }
 }
 
-export function resumeInterrupted(base: string, user: MatroUser) {
-  return editQueue(() => drain(base, account(base, user)));
+export function resumeInterrupted(base: string, user: MatroUser, { online = true } = {}) {
+  const scope = account(base, user);
+  return editQueue(async () => { if (online || await wifiOnly(scope)) await drain(base, scope); });
+}
+export function setWifiOnly(base: string, user: MatroUser, enabled: boolean) {
+  const scope = account(base, user);
+  return editQueue(async () => {
+    await AsyncStorage.setItem(wifiOnlyKey(scope), enabled ? '1' : '0');
+    await drain(base, scope);
+  });
 }
 export function retryInterrupted(base: string, user: MatroUser) {
   const scope = account(base, user);
@@ -198,12 +253,23 @@ function startDownload(base: string, scope: string, record: OfflineRecord) {
   const notice = offlineNotice(key, record.title);
   const route = offlinePath(record.id);
   const persist = () => AsyncStorage.setItem(key, JSON.stringify(record));
+  // Recheck before traffic in case the default network changed before Expo delivered its event.
+  function checkNetwork() {
+    const queue = wifiQueues.get(scope);
+    if (!queue || onUnmeteredWifi()) return;
+    blockWifi(scope, queue);
+    changed();
+    throw new Error(WIFI_WAIT);
+  }
   async function download() {
     record.state = 'preparing';
     record.progressAt ??= Date.now();
     await persist();
     notice.preparing(job.prepared);
-    const preparation = await prepareDownload(signal, () => request(base, withChoice(route, record.choice), { signal }), async (progress, advancedAt) => {
+    const preparation = await prepareDownload(signal, () => {
+      checkNetwork();
+      return request(base, withChoice(route, record.choice), { signal });
+    }, async (progress, advancedAt) => {
       if (progress !== undefined && (progress !== record.prepared || advancedAt !== record.progressAt)) {
         record.prepared = progress;
         record.progressAt = advancedAt;
@@ -226,10 +292,15 @@ function startDownload(base: string, scope: string, record: OfflineRecord) {
     Object.assign(job, { have, size, prepared: null });
 
     const headers = await mediaHeaders(base);
-    const info = await retrying(signal, () => inspect(base, record.id, signal)), text: Record<string, string> = {};
+    const info = await retrying(signal, () => {
+      checkNetwork();
+      return inspect(base, record.id, signal);
+    }), text: Record<string, string> = {};
     const captions: Info['embedded'] = [], uploads: Info['uploaded'] = [];
-    const send = (path: string, extraHeaders: Record<string, string>, requestSignal: AbortSignal) =>
-      fetch(base + path, { headers: { ...headers, ...extraHeaders }, signal: requestSignal });
+    const send = (path: string, extraHeaders: Record<string, string>, requestSignal: AbortSignal) => {
+      checkNetwork();
+      return fetch(base + path, { headers: { ...headers, ...extraHeaders }, signal: requestSignal });
+    };
     const caption = (track: string) => optionalCaption(
       requestSignal => send(`/api/items/${encodeURIComponent(record.id)}/subtitles/${track}`, {}, requestSignal), signal,
     );
@@ -287,8 +358,12 @@ function startDownload(base: string, scope: string, record: OfflineRecord) {
     record.retryAt = retry ? Date.now() + RETRY_DELAY_MS : undefined;
     if (record.paused) notice.failed(record.error);
     await persist();
-  }).catch(() => {}).finally(() => {
+  }).catch(() => {}).finally(async () => {
     controller.abort(); // Cancel prefetched work if any piece failed.
+    if (job.wifiInterrupted && record.state === 'preparing') {
+      record.progressAt = undefined;
+      await persist().catch(() => {});
+    }
     notice.dismiss();
     jobs.delete(key);
     void editQueue(() => drain(base, scope)).catch(() => {});
