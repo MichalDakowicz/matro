@@ -4,7 +4,7 @@ import { FocusInput as TextInput, FocusPressable as Pressable, isAndroidTv } fro
 import { request, type Item, type Library, type ScannerStatus } from '../lib/server';
 import { loadRecents, saveRecents } from '../lib/storage';
 import { plural, rememberQuery } from '../lib/text';
-import { jumpRow, letterRows } from '../lib/letters';
+import { jumpIndex, letterStarts } from '../lib/letters';
 import { compareTitles } from '../../../../packages/core/client/library-browse.js';
 import { packCollections, titleShelves } from '../../../../packages/core/client/title-shelves.js';
 import { metadataFor, nameFor, statusOf, titleKey } from '../../../../packages/core/client/library';
@@ -67,15 +67,16 @@ export function BrowseView({ data, groups, kind, title, layout, chips, refreshin
   }, [groups, data, filter, sort, pack]);
   const noun = kind === 'show' ? 'show' : 'title', keyOf = (entry: typeof shown[number]) => Array.isArray(entry) ? titleKey(entry[0]) : entry.id, top = layout.top + 76;
   // A collection tile sits where its first film sorts, so it files under that film's letter.
-  const letters = useMemo(() => sort === 'az' && !isAndroidTv && shown.length >= 30 ? letterRows(shown.map(entry => nameFor(data, Array.isArray(entry) ? entry[0] : entry.groups[0][0])), columns) : [], [shown, sort, columns, data]);
+  const letters = useMemo(() => sort === 'az' && !isAndroidTv && shown.length >= 30 ? letterStarts(shown.map(entry => nameFor(data, Array.isArray(entry) ? entry[0] : entry.groups[0][0]))) : [], [shown, sort, data]);
   const scrubBottom = layout.bottom + dock.bottom + dock.height + 12, slot = letters.length > 1 ? scrubSlot(height - top - scrubBottom, letters.length) : 0;
   const gutter = slot ? scrubGutter - 18 : 0, cardWidth = gridCardWidth(width - gutter, columns), rowHeight = gridRowHeight(cardWidth, fontScale);
   // Rows are one fixed height (see gridRowHeight), so offsets are exact below the top padding and the measured header.
-  const { scrollToRow, ...anchor } = useGridAnchor(shown, columns, keyOf, { start: top + header, height: rowHeight });
-  // Reads the current letters and row count, so a jump never aims at a row a filter, refresh or rotation removed.
+  const { jumpTo, ...anchor } = useGridAnchor(shown, columns, keyOf, { start: top + header, height: rowHeight }, `${filter}:${sort}`);
+  // Reads the current letters and titles, so a jump never aims at a title a filter or refresh removed. It anchors the
+  // letter's first title, not its row's first tile, which can belong to the previous letter.
   const jump = (letter: string) => {
-    const row = jumpRow(letters, letter, Math.ceil(shown.length / columns));
-    if (row !== null) scrollToRow(row, top);
+    const index = jumpIndex(letters, letter, shown.length);
+    if (index !== null) jumpTo(index, top);
   };
   return <View style={{ flex: 1 }} onLayout={event => setHeight(event.nativeEvent.layout.height)}><FlatList {...anchor} removeClippedSubviews={isAndroidTv ? false : undefined} key={columns} data={shown} numColumns={columns} keyExtractor={keyOf} contentContainerStyle={content(layout)} columnWrapperStyle={{ gap: 12, paddingRight: gutter }} showsVerticalScrollIndicator={false}
     refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.text} progressViewOffset={layout.top + 70} />}
