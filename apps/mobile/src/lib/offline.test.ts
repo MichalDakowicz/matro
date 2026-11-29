@@ -23,7 +23,7 @@ const items = (...ids: string[]) => ids.map(id => ({ id, title: id, kind: 'show'
 const nameOf = (item: { title: string }) => item.title;
 const never = () => new Promise<never>(() => {});
 
-function setup(entries = new Map<string, string>(), files = new Map<string, number>()) {
+function setup(entries = new Map<string, string>(), files = new Map<string, number>(), texts = new Map<string, string>()) {
   const fixture = {
     holds: 0, free: Infinity, failWrite: false, maxFileSize: 0,
     info: { duration: 5, directPlay: true, audio: [], uploaded: [], embedded: [] as { index: number; text: boolean }[] },
@@ -50,7 +50,9 @@ function setup(entries = new Map<string, string>(), files = new Map<string, numb
       get exists() { return files.has(this.uri); }
       get size() { return files.get(this.uri) ?? 0; }
       create() { files.set(this.uri, 0); }
-      delete() { files.delete(this.uri); }
+      delete() { files.delete(this.uri); texts.delete(this.uri); }
+      write(content: string) { files.set(this.uri, content.length); texts.set(this.uri, content); }
+      async text() { return texts.get(this.uri) ?? ''; }
       open() {
         const file = this;
         return { offset: 0, close() {}, writeBytes(bytes: Uint8Array) {
@@ -91,7 +93,7 @@ function setup(entries = new Map<string, string>(), files = new Map<string, numb
   const offline = load<typeof import('./offline.ts')>(offlineCode);
   const buffer = () => load<typeof import('../player/diskBuffer.ts')>(bufferCode);
   const records = () => offline.savedTitles(base, user);
-  return { fixture, entries, files, offline, buffer, records };
+  return { fixture, entries, files, texts, offline, buffer, records };
 }
 
 async function until(condition: () => boolean | Promise<boolean>) {
@@ -351,6 +353,67 @@ test('after a connection outage and relaunch, a download resumes at its last com
   t.mock.timers.tick(30000);
   await next.offline.retryInterrupted(base, user);
   await until(async () => (await next.records())[0]?.complete === true);
+  assert.equal((await next.offline.savedTitle(base, user, 'one'))?.size, size);
+});
+
+test('captions are kept beside the video instead of in the queue record, and older inline captions still load', async () => {
+  const { offline, fixture, entries, files, texts } = setup();
+  fixture.info.embedded = [{ index: 1, text: true }];
+  fixture.fetch = async url => url.endsWith('/subtitles/e1') ? new Response('WEBVTT big') : media();
+  await offline.saveOffline(base, user, items('one')[0], 'One');
+  await until(() => !fixture.holds);
+  assert.ok(![...entries.values()].some(value => value.includes('WEBVTT')));
+  const saved = (await offline.savedTitle(base, user, 'one'))!;
+  assert.deepEqual({ ...saved.text }, { 1: 'WEBVTT big' });
+
+  const [key] = entries.keys();
+  files.delete(saved.uri + '.captions.json');
+  entries.set(key, JSON.stringify({ ...JSON.parse(entries.get(key)!), text: { 1: 'WEBVTT old' } }));
+  assert.deepEqual({ ...(await offline.savedTitle(base, user, 'one'))?.text }, { 1: 'WEBVTT old' });
+
+  texts.set(saved.uri + '.captions.json', '{"1":"WEBVTT big"}');
+  files.set(saved.uri + '.captions.json', 1);
+  await offline.removeOffline(base, user, 'one');
+  assert.deepEqual([...files.keys()], []);
+});
+
+test('a failure whose record cannot be written waits for the retry delay instead of restarting at once', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 1000 });
+  const { offline, fixture } = setup();
+  let writes = 0;
+  fixture.storage.setItem = async () => { writes++; throw new Error('database or disk is full (code 13 SQLITE_FULL)'); };
+  await offline.saveOffline(base, user, items('one')[0], 'One');
+  await until(() => writes === 2);
+  for (let turn = 0; turn < 20; turn++) await setImmediate();
+  assert.equal(writes, 2);
+  assert.equal(fixture.holds, 1);
+  t.mock.timers.tick(30000);
+  await until(() => writes === 4);
+});
+
+test('a partial piece left by a kill or a full disk resumes from the last whole piece', async () => {
+  const piece = 8 * 1024 * 1024, size = piece + 3;
+  const first = setup();
+  first.fixture.request = async () => ({ ...prepared, size });
+  first.fixture.fetch = async (_, init) => (init.headers as Record<string, string>).range === `bytes=0-${piece - 1}`
+    ? new Response(new Uint8Array(piece), { status: 206, headers: { 'content-range': `bytes 0-${piece - 1}/${size}` } })
+    : never();
+  await first.offline.saveOffline(base, user, items('one')[0], 'One');
+  await until(async () => (await first.records())[0]?.have === piece);
+  await first.offline.pauseOffline(base, user, 'one');
+  const [paused] = await first.records();
+  first.files.set(paused.uri!, piece + 2);
+
+  const next = setup(new Map(first.entries), new Map(first.files), new Map(first.texts));
+  next.fixture.request = async () => ({ ...prepared, size });
+  const ranges: string[] = [];
+  next.fixture.fetch = async (_, init) => {
+    ranges.push((init.headers as Record<string, string>).range);
+    return new Response(new Uint8Array(3), { status: 206, headers: { 'content-range': `bytes ${piece}-${size - 1}/${size}` } });
+  };
+  await next.offline.saveOffline(base, user, items('one')[0], 'One');
+  await until(async () => (await next.records())[0]?.complete === true);
+  assert.deepEqual(ranges, [`bytes=${piece}-${size - 1}`]);
   assert.equal((await next.offline.savedTitle(base, user, 'one'))?.size, size);
 });
 
