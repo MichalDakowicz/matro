@@ -1,4 +1,5 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { requireOptionalNativeModule } from 'expo';
 import { qualityPreference } from '../../../../packages/core/client/quality.js';
 import { createProgressRecovery } from '../../../../packages/core/client/recovery';
 import type { Library, MatroUser, Progress } from '../../../../packages/core/client/server';
@@ -30,7 +31,9 @@ function writeCache(task: () => Promise<void>) {
   cacheWrites = cacheWrites.catch(() => {}).then(task);
   return cacheWrites;
 }
-export const migrateLegacyScope = (base: string, user: MatroUser) => writeCache(() => migrateOfflineAccount(AsyncStorage, base, user));
+const rowReader = requireOptionalNativeModule<{ readStorageRow(key: string): Promise<string | null> }>('MatroKeepAlive');
+export const migrateLegacyScope = (base: string, user: MatroUser) =>
+  writeCache(() => migrateOfflineAccount(AsyncStorage, base, user, key => rowReader?.readStorageRow(key) ?? Promise.resolve(null)));
 export const rememberLibrary = (base: string, data: Library) => writeCache(async () => {
   const scope = offlineAccount(base, data.user);
   await AsyncStorage.setItem(libraryKey(scope), JSON.stringify(data));
