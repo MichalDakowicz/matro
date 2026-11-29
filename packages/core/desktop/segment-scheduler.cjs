@@ -32,12 +32,17 @@ function mergeMarkers(existing, detected, dismissed = []) {
 }
 
 function createSegmentScheduler({ getState, engine, persist, onUpdate = () => {}, delay = 200 }) {
-  let timer, active = null, currentId = null, closed = false, running = false, playing = false, buffering = false;
+  let timer, idleTimer = false, refreshPending = false, active = null, currentId = null, closed = false, running = false, playing = false, buffering = false;
   let status = { running: false, complete: false, ready: 0, total: 0, message: 'Preparing background scan…' };
   const waiters = new Map(), stats = new Map();
   function snapshot() { return { ...status }; }
   function publish(update = {}) { onUpdate({ ...update, scanner: snapshot() }); }
-  function refresh() { if (!closed && !running && !timer) timer = setTimeout(() => { timer = null; void run(); }, delay); }
+  function refresh() {
+    if (closed) return;
+    if (running) { refreshPending = true; return; }
+    if (idleTimer) { clearTimeout(timer); timer = null; idleTimer = false; }
+    if (!timer) timer = setTimeout(() => { timer = null; void run(); }, delay);
+  }
   function settle(id, error, markers) {
     for (const waiter of waiters.get(id) || []) error ? waiter.reject(error) : waiter.resolve(markers);
     waiters.delete(id);
@@ -126,7 +131,10 @@ function createSegmentScheduler({ getState, engine, persist, onUpdate = () => {}
       }
     } finally {
       active = null; running = false;
-      if (!closed) { if (job) refresh(); else timer = setTimeout(() => { timer = null; void run(); }, 30000); }
+      if (!closed) {
+        if (job || refreshPending) { refreshPending = false; refresh(); }
+        else { idleTimer = true; timer = setTimeout(() => { timer = null; idleTimer = false; void run(); }, 30000); }
+      }
     }
   }
   return {
