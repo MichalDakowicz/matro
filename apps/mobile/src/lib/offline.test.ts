@@ -578,6 +578,114 @@ const hangingFetch = async (_: string, init: RequestInit) => new Promise<Respons
   init.signal!.addEventListener('abort', () => reject(new Error('Cancelled.')));
 });
 
+const replacementChoice = { audio: null, burn: null, quality: '480p' };
+const replacementOptions = { batch: { id: 'replacement', label: 'Replacement' }, choices: new Map([['movie', replacementChoice]]) };
+
+async function movieForReplacement({ foreign = false, complete = true } = {}) {
+  const context = setup(), { fixture, entries, files } = context;
+  const account = { ...user, accountKey: 'test-key', legacyScope: true };
+  const source = offlineStorage.offlineAccount(base, user), target = offlineStorage.offlineAccount(base, account);
+  const movie = { ...items('movie')[0], kind: 'movie' } as const;
+  const uri = `${foreign ? otherAccount : savedFolder(source)}/movie-${version}.mp4`;
+  const newVersion = 'b'.repeat(64), newUri = `${savedFolder(target)}/movie-${newVersion}.mp4`;
+  const key = offlineStorage.offlineMediaPrefix(target) + movie.id;
+  files.set(uri, 3);
+  entries.set(offlineStorage.offlineMediaPrefix(source) + movie.id, JSON.stringify({
+    id: movie.id, title: movie.title, uri, version, size: 3, have: 3, complete, info: fixture.info, text: { 1: 'WEBVTT old' },
+  }));
+  await offlineStorage.migrateOfflineAccount(fixture.storage, base, account);
+  fixture.request = async () => ({ ...prepared, version: newVersion });
+  return { ...context, account, movie, uri, newUri, key };
+}
+
+test('a migrated movie stays playable until the replacement row has been written', async () => {
+  for (const foreign of [false, true]) {
+    const { offline, fixture, account, movie, files, uri, newUri, key } = await movieForReplacement({ foreign });
+    const originalWrite = fixture.storage.multiSet;
+    let committing = false, finishCommit: () => void = () => {};
+    fixture.storage.multiSet = async pairs => {
+      if (pairs.some(([k, raw]) => k === key && JSON.parse(raw).complete && JSON.parse(raw).uri === newUri)) {
+        committing = true;
+        await new Promise<void>(resolve => { finishCommit = resolve; });
+      }
+      return originalWrite(pairs);
+    };
+    await offline.saveOfflineBatch(base, account, [movie], nameOf, replacementOptions);
+    try {
+      await until(() => committing);
+      assert.equal(files.get(newUri), 3);
+      const saved = (await offline.savedTitle(base, account, movie.id))!;
+      assert.equal(saved.uri, uri);
+      assert.equal(await offline.savedCaption(saved, 1), 'WEBVTT old');
+    } finally { finishCommit(); }
+    await until(() => !offline.activeDownloads(base, account).length);
+    assert.equal((await offline.savedTitle(base, account, movie.id))?.uri, newUri);
+    assert.equal(files.has(uri), foreign);
+    if (!foreign) assert.equal(files.has(uri + '.caption-1.vtt'), false);
+  }
+});
+
+test('a failed replacement commit and a cancelled replacement keep the completed movie across relaunch', async () => {
+  const { offline, fixture, account, movie, files, uri, newUri, key, entries, texts } = await movieForReplacement();
+  fixture.fetch = hangingFetch;
+  await offline.saveOfflineBatch(base, account, [movie], nameOf, replacementOptions);
+  await until(() => files.has(newUri));
+  await offline.pauseOffline(base, account, movie.id);
+
+  const restarted = setup(entries, files, texts);
+  restarted.fixture.request = fixture.request;
+  const originalWrite = restarted.fixture.storage.multiSet;
+  restarted.fixture.storage.multiSet = async pairs => {
+    if (pairs.some(([k, raw]) => k === key && JSON.parse(raw).complete && JSON.parse(raw).uri === newUri)) {
+      throw new Error('Could not commit replacement');
+    }
+    return originalWrite(pairs);
+  };
+  await restarted.offline.resumeBatch(base, account, replacementOptions.batch.id);
+  await until(() => !restarted.offline.activeDownloads(base, account).length);
+  assert.equal(files.get(newUri), 3);
+  assert.equal((await restarted.offline.savedTitle(base, account, movie.id))?.uri, uri);
+  await restarted.offline.cancelBatch(base, account, replacementOptions.batch.id);
+  assert.equal(files.has(newUri), false);
+  assert.equal(JSON.parse(entries.get(key)!).complete, true);
+  const saved = (await restarted.offline.savedTitle(base, account, movie.id))!;
+  assert.equal(saved.uri, uri);
+  assert.equal(await restarted.offline.savedCaption(saved, 1), 'WEBVTT old');
+});
+
+test('startup recovers a fully written migrated movie before a changed server version can replace it', async () => {
+  const { offline, fixture, account, movie, entries, files, uri, newUri, key } = await movieForReplacement({ complete: false });
+  let prepares = 0;
+  const prepare = fixture.request;
+  fixture.request = async (...args) => { prepares++; return prepare(...args); };
+  await offline.resumeInterrupted(base, account);
+  assert.equal(prepares, 0);
+  assert.equal(files.has(uri), true);
+  assert.equal(files.has(newUri), false);
+  assert.equal(JSON.parse(entries.get(key)!).complete, true);
+  assert.equal((await offline.savedTitle(base, account, movie.id))?.uri, uri);
+});
+
+test('a replacement running in a scope that is migrated cannot delete the movie copied to the new scope', async () => {
+  const { offline, fixture, entries, files } = setup();
+  const scope = offlineStorage.offlineAccount(base, user), key = offlineStorage.offlineMediaPrefix(scope) + 'movie';
+  const uri = `${savedFolder(scope)}/movie-${version}.mp4`;
+  const account = { ...user, accountKey: 'test-key', legacyScope: true };
+  files.set(uri, 3);
+  entries.set(key, JSON.stringify({ id: 'movie', title: 'Movie', uri, version, size: 3, have: 3, complete: true, info: fixture.info, text: {} }));
+  fixture.request = async () => ({ ...prepared, version: 'b'.repeat(64) });
+  let fetching = false, finishFetch: () => void = () => {};
+  fixture.fetch = () => new Promise(resolve => { fetching = true; finishFetch = () => resolve(media()); });
+  await offline.saveOfflineBatch(base, user, items('movie'), nameOf, replacementOptions);
+  await until(() => fetching);
+  await offlineStorage.migrateOfflineAccount(fixture.storage, base, account);
+  finishFetch();
+  await until(() => !offline.activeDownloads(base, user).length);
+  assert.equal(entries.has(key), false);
+  assert.equal((await offline.savedTitle(base, account, 'movie'))?.uri, uri);
+  assert.equal(files.get(uri), 3);
+});
+
 test('cancelling a batch deletes only partial files it created, never a video saved before the batch took it over', async () => {
   const { offline, fixture, files, records } = setup();
   fixture.fetch = hangingFetch;

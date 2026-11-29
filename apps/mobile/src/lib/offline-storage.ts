@@ -10,8 +10,10 @@ export const offlineMediaPrefix = (scope: string) => `matro:offline:media:${scop
 /** Set when Save is pressed on a row that can't be read, so the row counts as a manual save once it reads again. */
 export const offlineKeepKey = (scope: string, id: string) => `matro:offline:keep:${scope}:${id}`;
 /** Saves the dock's Saved badge counts: running jobs plus records still waiting or stopped by an error. Paused saves are left out. */
-export const savesNeedingAttention = (records: { id: string; complete: boolean; paused?: boolean; error?: string }[], jobs: { id: string }[]) =>
-  new Set([...records.filter(record => !record.complete && (!record.paused || !!record.error)).map(record => record.id), ...jobs.map(job => job.id)]).size;
+type DownloadStatus = { id: string; complete: boolean; paused?: boolean; error?: string };
+export const savesNeedingAttention = (records: (DownloadStatus & { replacement?: DownloadStatus })[], jobs: { id: string }[]) =>
+  new Set([...records.map(record => record.replacement ?? record)
+    .filter(record => !record.complete && (!record.paused || !!record.error)).map(record => record.id), ...jobs.map(job => job.id)]).size;
 
 // Android cannot read a row over its 2 MB CursorWindow, and 0.8.0 kept every caption inline.
 export const oversizedRow = (error: unknown) => /too big|CursorWindow|Row too big/i.test(String(error));
@@ -35,11 +37,21 @@ function earlierScopes(base: string, user: MatroUser) {
 export const offlineScopes = (base: string, user: MatroUser) => [offlineAccount(base, user), ...earlierScopes(base, user)];
 
 const UNREADABLE = Symbol('unreadable');
+let offlineWrites = Promise.resolve();
+/** Orders account migration and replacement commits so a copied row cannot point at a deleted video. */
+export function serializeOfflineWrites<T>(write: () => Promise<T>) {
+  const next = offlineWrites.then(write);
+  offlineWrites = next.then(() => {}, () => {});
+  return next;
+}
 /**
  * Moves earlier saves into the current scope. Files stay where they are, and a record whose id already exists in the destination is left in place.
  * Rows are read one at a time, so one oversized row can't fail the rest; a row neither reader can read is never moved, removed or written over.
  */
-export async function migrateOfflineAccount(storage: ScopeStorage, base: string, user: MatroUser, readOversized?: (key: string) => Promise<string | null>) {
+export function migrateOfflineAccount(storage: ScopeStorage, base: string, user: MatroUser, readOversized?: (key: string) => Promise<string | null>) {
+  return serializeOfflineWrites(() => migrateAccount(storage, base, user, readOversized));
+}
+async function migrateAccount(storage: ScopeStorage, base: string, user: MatroUser, readOversized?: (key: string) => Promise<string | null>) {
   const to = offlineAccount(base, user), active = activeOfflineAccountKey(base), sources = earlierScopes(base, user);
   if (!sources.length) return;
   const targets = new Map<string, string>(), keys = await storage.getAllKeys(), stored = new Set(keys);
