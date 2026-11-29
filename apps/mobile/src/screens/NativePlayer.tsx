@@ -130,7 +130,7 @@ export default function NativePlayer({ base, headers, item, data, initialPositio
       Alert.alert('Picture-in-picture unavailable', 'Check the picture-in-picture permission in Android settings.');
     }
   };
-  const gestures = usePlayerGestures({ stage: stageTouches, width, onTap: () => setControls(visible => !visible), seekBy: delta => p.seek(p.position + delta), volume: () => playback.current.volume, setVolume: value => { playback.current.setVolume(value); }, maxVolume: p.maxVolume });
+  const gestures = usePlayerGestures({ stage: stageTouches, width, height, onTap: () => setControls(visible => !visible), seekBy: delta => p.seek(p.position + delta), volume: () => playback.current.volume, setVolume: value => { playback.current.setVolume(value); }, maxVolume: p.maxVolume });
   tapRef.current = gestures.tap;
   useEffect(() => { sleep.check(); }, [p.position, sleep.check]);
   const editing = useSkipEditing({ base, item, queue, markers: p.markers, position: p.position, duration: p.info?.duration || 0, applyMarkers: p.applyMarkers });
