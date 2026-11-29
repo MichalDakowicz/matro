@@ -1185,11 +1185,16 @@ test('movie editions share a TMDB match and default to the unlabelled file', asy
       await page.setViewportSize({ width, height: 800 });
       await expect(rows.first()).toBeVisible();
     }
-    await rows.filter({ hasText: "Director's Cut" }).focus();
-    const inspected = page.waitForRequest(request => new URL(request.url()).pathname === '/api/items/' + cut.id + '/info');
-    await page.keyboard.press('Enter');
-    await inspected;
-    await expect(page.locator('video')).toBeVisible();
+    const [inspected] = await Promise.all([
+      page.waitForResponse(response => new URL(response.url()).pathname === '/api/items/' + cut.id + '/info'),
+      rows.filter({ hasText: "Director's Cut" }).press('Enter')
+    ]);
+    expect(inspected.ok()).toBe(true);
+    // The video element exists while the stream is still starting. Verify playback and leave the player before quitting Electron.
+    const player = page.locator('video');
+    await expect.poll(() => player.evaluate(video => video.currentTime)).toBeGreaterThan(0);
+    await page.keyboard.press('Escape');
+    await expect(card).toBeVisible();
   } finally {
     await browser?.close();
     server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); db.close();
