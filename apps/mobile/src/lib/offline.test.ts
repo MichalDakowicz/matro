@@ -406,58 +406,75 @@ test('a 0.8.0 save with inline captions moves them to files and gets a small row
   assert.ok(files.has(row.uri));
 });
 
-/** Two saved titles, then the first row grown past Android's 2 MB CursorWindow, as 0.8.0 could leave it. */
-async function oversizedRow() {
-  const context = setup(), { offline, fixture, entries, records } = context;
-  await offline.saveOfflineBatch(base, user, items('big', 'small'), nameOf);
-  await until(async () => (await records()).filter(record => record.complete).length === 2 && !fixture.holds);
-  const key = [...entries.keys()].find(entry => entry.endsWith('big'))!, video: string = JSON.parse(entries.get(key)!).uri;
-  entries.set(key, JSON.stringify({ ...JSON.parse(entries.get(key)!), sidecar: undefined, text: { 1: 'x'.repeat(2.5 * 1024 * 1024) } }));
+/** Android refuses any row over its 2 MB CursorWindow, for one key or a batch read that includes it. */
+function refuseOversized({ fixture, entries }: ReturnType<typeof setup>) {
   const tooBig = (entry: string) => (entries.get(entry)?.length ?? 0) > 2 * 1024 * 1024;
   const refuse = () => new Error('Row too big to fit into CursorWindow requiredPos=0, totalRows=1');
   fixture.storage.multiGet = async keys => { if (keys.some(tooBig)) throw refuse(); return keys.map(entry => [entry, entries.get(entry)]); };
   fixture.storage.getItem = async entry => { if (tooBig(entry)) throw refuse(); return entries.get(entry) ?? null; };
+}
+/** Two saved titles, then the first row grown past Android's 2 MB CursorWindow, as 0.8.0 could leave it. */
+async function oversizedRow(batch?: { id: string; label: string }) {
+  const context = setup(), { offline, fixture, entries, records } = context;
+  await offline.saveOfflineBatch(base, user, items('big', 'small'), nameOf, { batch });
+  await until(async () => (await records()).filter(record => record.complete).length === 2 && !fixture.holds);
+  const key = [...entries.keys()].find(entry => entry.endsWith('big'))!, video: string = JSON.parse(entries.get(key)!).uri;
+  entries.set(key, JSON.stringify({ ...JSON.parse(entries.get(key)!), sidecar: undefined, text: { 1: 'x'.repeat(2.5 * 1024 * 1024) } }));
+  refuseOversized(context);
   return { ...context, key, video };
 }
+/** The unreadable row and every file of its title, byte for byte as the fixture holds them. */
+const untouched = ({ entries, files, texts }: ReturnType<typeof setup>, key: string) =>
+  JSON.stringify([entries.get(key), [...files].filter(([uri]) => uri.includes('/big-')), [...texts].filter(([uri]) => uri.includes('/big-'))]);
 
-test('a row too big for Android to read hides no other save, stays listed with its video, and resuming rebuilds it from that file', async () => {
-  const { offline, fixture, entries, files, records, key, video } = await oversizedRow();
-  const listed = await records(), broken = listed.find(record => record.id === 'big')!;
-  assert.ok(await offline.savedTitle(base, user, 'small'));
-  assert.deepEqual([broken.paused, broken.complete, broken.uri, broken.size], [true, false, video, 3]);
-  assert.match(broken.error!, /could not be read/);
-  assert.equal(offline.savedBytes(broken), 3);
+test('a row neither reader can read is listed read-only, and nothing but Remove changes its row or video', async () => {
+  const context = await oversizedRow({ id: 'smart:show', label: 'Show' }), { offline, fixture, entries, files, texts, records, key, video } = context;
+  const before = untouched(context, key);
+  const broken = (await records()).find(record => record.id === 'big')!;
+  assert.deepEqual([broken.unreadable, broken.complete, broken.paused, broken.uri, broken.batch], [true, false, true, undefined, undefined]);
+  assert.equal(broken.error, 'This save can’t be read on this version. Its video is kept on the phone.');
   assert.equal(await offline.savedTitle(base, user, 'big'), undefined);
-
-  await offline.saveOffline(base, user, items('next')[0], 'Next');
-  await until(async () => (await records()).find(record => record.id === 'next')?.complete === true);
-
-  let ranges = 0;
-  fixture.fetch = async () => { ranges++; return media(); };
-  await offline.saveOffline(base, user, items('big')[0], 'Big');
-  await until(async () => (await records()).find(record => record.id === 'big')?.complete === true);
-  assert.equal(ranges, 0); // Nothing downloaded again: the video on disk is reused as it is.
-  assert.ok(files.has(video) && entries.get(key)!.length < 4096);
-  assert.equal((await offline.savedTitle(base, user, 'big'))?.uri, video);
-});
-
-test('a row that cannot be read is never rebuilt over a changed server copy, and only Remove deletes its video', async () => {
-  const { offline, fixture, entries, files, records, key, video } = await oversizedRow();
-  fixture.request = async () => ({ ...prepared, version: 'b'.repeat(64) });
-  const original = entries.get(key);
-  await offline.saveOffline(base, user, items('big')[0], 'Big');
-  await until(async () => /can’t be checked/.test((await records()).find(record => record.id === 'big')?.error ?? ''));
-  const [stopped] = (await records()).filter(record => record.id === 'big');
-  assert.deepEqual([stopped.paused, stopped.uri, files.get(video)], [true, video, 3]);
-  assert.doesNotMatch(stopped.error!, /Remove/);
-  assert.equal(entries.get(key), original); // The real row is never replaced by the placeholder.
-  assert.ok(![...files.keys()].some(uri => uri.includes('b'.repeat(64))));
-  await offline.resumeInterrupted(base, user);
-  assert.equal(offline.activeDownloads(base, user).length, 0);
-
-  await offline.removeOffline(base, user, 'big');
-  assert.ok(!files.has(video) && !entries.has(key));
   assert.ok(await offline.savedTitle(base, user, 'small'));
+
+  let prepares = 0;
+  fixture.request = (_, { signal } = {}) => { prepares++; return new Promise((_, reject) => { signal!.addEventListener('abort', () => reject(new Error('Cancelled.'))); }); };
+  // Manual Save and Resume all never start it.
+  await offline.saveOffline(base, user, items('big')[0], 'Big');
+  await offline.resumeInterrupted(base, user);
+  assert.deepEqual([offline.activeDownloads(base, user).length, prepares, untouched(context, key)], [0, 0, before]);
+
+  // A batch holding it starts only the other title, and Pause all, Resume all and Cancel batch leave it.
+  await offline.saveOfflineBatch(base, user, items('big', 'other'), nameOf);
+  await until(() => offline.activeDownloads(base, user).length === 1);
+  const batch = (await records()).find(record => record.id === 'other')!.batch!;
+  assert.equal((await records()).find(record => record.id === 'big')!.batch, undefined);
+  await offline.pauseBatch(base, user, batch);
+  assert.equal(untouched(context, key), before);
+  await offline.resumeBatch(base, user, batch);
+  await until(() => offline.activeDownloads(base, user).length === 1);
+  assert.deepEqual(plain(offline.activeDownloads(base, user).map(job => job.id)), ['other']);
+  await offline.cancelBatch(base, user, batch);
+  assert.ok(!(await records()).some(record => record.id === 'other'));
+  assert.equal(untouched(context, key), before);
+
+  // Smart requeue and smart cleanup leave it, though its unreadable row came from a smart batch.
+  await offline.saveOfflineBatch(base, user, items('big'), nameOf, { batch: { id: 'smart:show', label: 'Show' } });
+  await offline.removeOffline(base, user, 'big', { smartOnly: true });
+  await offline.pauseOffline(base, user, 'big');
+  assert.deepEqual([offline.activeDownloads(base, user).length, untouched(context, key)], [0, before]);
+
+  // After a restart it is still listed read-only and untouched.
+  const restarted = setup(entries, files, texts);
+  refuseOversized(restarted);
+  restarted.fixture.request = fixture.request;
+  await restarted.offline.resumeInterrupted(base, user);
+  assert.equal((await restarted.records()).find(record => record.id === 'big')?.unreadable, true);
+  assert.deepEqual([restarted.offline.activeDownloads(base, user).length, untouched(context, key)], [0, before]);
+
+  // Remove deletes the row, its video and the files beside it, and nothing of the other save.
+  await restarted.offline.removeOffline(base, user, 'big');
+  assert.ok(!entries.has(key) && !files.has(video) && ![...files.keys()].some(uri => uri.includes('/big-')));
+  assert.ok(await restarted.offline.savedTitle(base, user, 'small'));
 });
 
 test('an oversized row read by the native reader keeps its choice and size, and its captions move to files', async () => {
@@ -469,7 +486,7 @@ test('an oversized row read by the native reader keeps its choice and size, and 
   let prepares = 0;
   fixture.request = async () => { prepares++; return prepared; };
   const listed = (await records()).find(record => record.id === 'big')!;
-  assert.deepEqual([listed.complete, listed.repair, listed.error, plain(listed.choice)], [true, undefined, undefined, choice]);
+  assert.deepEqual([listed.complete, listed.unreadable, listed.error, plain(listed.choice)], [true, undefined, undefined, choice]);
 
   await offline.resumeInterrupted(base, user);
   const small = JSON.parse(entries.get(key)!);
@@ -479,68 +496,8 @@ test('an oversized row read by the native reader keeps its choice and size, and 
   assert.match(await offline.savedCaption(saved, 1), /^WEBVTT x/);
 });
 
-test('an unreadable row stays untouched when its rebuild fails, is paused or its server copy is missing', async () => {
-  const { offline, fixture, entries, files, records, key, video } = await oversizedRow();
-  const original = entries.get(key);
-  await offline.pauseOffline(base, user, 'big');
-  fixture.request = async () => { throw Object.assign(new Error('Sign in again'), { status: 401 }); };
-  await offline.saveOffline(base, user, items('big')[0], 'Big');
-  await until(async () => /Sign in again/.test((await records()).find(record => record.id === 'big')?.error ?? ''));
-  assert.equal(entries.get(key), original);
-
-  // A larger leftover from an older version is listed, but the rebuild uses the server version's file and deletes neither.
-  const older = video.replace(/-a+\.mp4$/, '-' + 'c'.repeat(64) + '.mp4');
-  files.set(older, 7);
-  fixture.request = async () => prepared;
-  await offline.saveOffline(base, user, items('big')[0], 'Big');
-  await until(async () => (await records()).find(record => record.id === 'big')?.complete === true);
-  assert.deepEqual([files.get(video), files.get(older), (await offline.savedTitle(base, user, 'big'))?.uri], [3, 7, video]);
-});
-
-test('batching, pausing, resuming and cancelling a batch with an unreadable row never write over that row or delete its video', async () => {
-  const { offline, fixture, entries, files, records, key, video } = await oversizedRow();
-  const original = entries.get(key);
-  fixture.request = (_, { signal } = {}) => new Promise((_, reject) => {
-    signal!.addEventListener('abort', () => reject(new Error('Cancelled.')));
-  });
-  await offline.saveOfflineBatch(base, user, items('big', 'other'), nameOf);
-  await until(() => offline.activeDownloads(base, user).length === 2);
-  const batch = (await records()).find(record => record.id === 'big')!.batch!;
-  assert.ok(batch && entries.get(key) === original);
-
-  await offline.pauseBatch(base, user, batch);
-  const paused = (await records()).find(record => record.id === 'big')!;
-  assert.deepEqual([paused.paused, paused.batch, entries.get(key) === original], [true, batch, true]);
-  assert.match(paused.error!, /could not be read/);
-
-  await offline.resumeBatch(base, user, batch);
-  await until(() => offline.activeDownloads(base, user).length === 2);
-  assert.equal(entries.get(key), original);
-
-  await offline.cancelBatch(base, user, batch);
-  const kept = (await records()).find(record => record.id === 'big')!;
-  assert.deepEqual([entries.get(key) === original, files.get(video), kept.paused, kept.batch], [true, 3, true, undefined]);
-  assert.ok(!(await records()).some(record => record.id === 'other'));
-  assert.ok(await offline.savedTitle(base, user, 'small'));
-});
-
 const hangingFetch = async (_: string, init: RequestInit) => new Promise<Response>((_, reject) => {
   init.signal!.addEventListener('abort', () => reject(new Error('Cancelled.')));
-});
-
-test('cancelling a batch while a rebuild is fetching keeps the video it is rebuilt from', async () => {
-  const { offline, fixture, entries, files, records, key, video } = await oversizedRow();
-  files.set(video, 2); // Shorter than the server copy, so the rebuild has pieces left to fetch after its info is written.
-  fixture.fetch = hangingFetch;
-  await offline.saveOfflineBatch(base, user, items('big', 'other'), nameOf);
-  await until(() => JSON.parse(entries.get(key) ?? '{}').sidecar === true);
-  const batch = (await records()).find(record => record.id === 'big')!.batch!;
-  assert.equal(JSON.parse(entries.get(key)!).repair, true);
-
-  await offline.cancelBatch(base, user, batch);
-  const kept = (await records()).find(record => record.id === 'big')!;
-  assert.deepEqual([files.has(video), kept.paused, kept.batch], [true, true, undefined]);
-  assert.ok(!(await records()).some(record => record.id === 'other'));
 });
 
 test('cancelling a batch deletes only partial files it created, never a video saved before the batch took it over', async () => {
@@ -560,26 +517,20 @@ test('cancelling a batch deletes only partial files it created, never a video sa
   assert.deepEqual((await records()).map(record => [record.id, record.paused, record.batch]), [['older', true, undefined]]);
 });
 
-test('a row the native reader recovers keeps a manual save made while it was unreadable, so smart cleanup leaves it', async () => {
-  const context = setup(), { offline, fixture, entries, files, records } = context;
-  await offline.saveOfflineBatch(base, user, items('big', 'small'), nameOf, { batch: { id: 'smart:show', label: 'Show' } });
-  await until(async () => (await records()).filter(record => record.complete).length === 2 && !fixture.holds);
-  const key = [...entries.keys()].find(entry => entry.endsWith('big'))!, row = JSON.parse(entries.get(key)!);
-  entries.set(key, JSON.stringify({ ...row, sidecar: undefined, text: { 1: 'x'.repeat(2.5 * 1024 * 1024) } }));
-  const refuse = (entry: string) => (entries.get(entry)?.length ?? 0) > 2 * 1024 * 1024;
-  fixture.storage.multiGet = async keys => { if (keys.some(refuse)) throw new Error('Row too big to fit into CursorWindow'); return keys.map(entry => [entry, entries.get(entry)]); };
-  fixture.storage.getItem = async entry => { if (refuse(entry)) throw new Error('Row too big to fit into CursorWindow'); return entries.get(entry) ?? null; };
-  fixture.request = (_, { signal } = {}) => new Promise((_, reject) => { signal!.addEventListener('abort', () => reject(new Error('Cancelled.'))); });
+test('cancelling a batch keeps an empty partial file that existed before the batch opened it', async () => {
+  const { offline, fixture, files, records } = setup();
+  fixture.fetch = hangingFetch;
+  await offline.saveOffline(base, user, items('older')[0], 'Older');
+  await until(async () => !!(await records())[0]?.uri && offline.activeDownloads(base, user).length === 1);
+  await offline.pauseOffline(base, user, 'older');
+  const older = (await records())[0].uri!;
+  files.set(older, 0);
 
-  // The native reader fails at first, so the manual Save and pause land on the in-memory placeholder.
-  await offline.saveOffline(base, user, items('big')[0], 'Big');
-  await offline.pauseOffline(base, user, 'big');
-  fixture.native = { readStorageRow: async entry => entries.get(entry) ?? null };
-  const recovered = (await records()).find(record => record.id === 'big')!;
-  assert.deepEqual([recovered.complete, recovered.batch, recovered.placeholder], [true, undefined, undefined]);
-  await offline.removeOffline(base, user, 'big', { smartOnly: true });
-  assert.equal(files.get(row.uri), 3);
-  assert.ok((await records()).some(record => record.id === 'big'));
+  await offline.saveOfflineBatch(base, user, items('older', 'fresh'), nameOf);
+  await until(async () => (await records()).every(record => record.uri) && offline.activeDownloads(base, user).length === 2);
+  await offline.cancelBatch(base, user, (await records())[0].batch!);
+  assert.deepEqual([files.has(older), files.has(older + '.info.json')], [true, true]);
+  assert.deepEqual((await records()).map(record => record.id), ['older']);
 });
 
 test('an unfinished oversized row is slimmed once, so it is not read natively on every refresh', async () => {
