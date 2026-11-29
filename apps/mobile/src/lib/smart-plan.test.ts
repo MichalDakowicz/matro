@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { batchesOf, planSmart, NO_SMART, type Held, type SmartSettings } from './smart-plan.ts';
+import { batchesOf, planSmart, NO_SMART, type Held, type SmartSettings } from '../../../../packages/core/client/smart-plan.js';
 import type { Item } from '../../../../packages/core/client/server.ts';
 
 const show = (items: Item[]) => ({ show: items.slice().sort((a, b) => (a.episode ?? 0) - (b.episode ?? 0)) });
