@@ -29,6 +29,8 @@ type RecordState = {
   batch?: string; batchLabel?: string;
   /** Rebuilt from the video on this phone: that video must never be replaced, shortened or deleted until the rebuild finishes. */
   repair?: boolean;
+  /** The batch whose save created the file at `uri`. Cancelling a batch deletes only files it created, never an older video. */
+  fileBatch?: string;
   /** Stands in, in memory only, for a row Android could not read. It is never written over that row. */
   placeholder?: boolean;
 };
@@ -113,6 +115,7 @@ async function writeRecords(entries: [string, OfflineRecord][]) {
     if (record.placeholder) placeholders.set(key, { ...record }); else rows.push([key, JSON.stringify(record)]);
   }
   if (rows.length) await AsyncStorage.multiSet(rows);
+  for (const [key] of rows) placeholders.delete(key); // The real row now holds the latest state.
 }
 const pausedRecord = (record: OfflineRecord): OfflineRecord => ({ ...record, paused: true, error: record.placeholder ? REPAIR : undefined, retryAt: undefined });
 async function readRecord(scope: string, key: string) {
@@ -121,7 +124,10 @@ async function readRecord(scope: string, key: string) {
     const id = key.slice(prefix(scope).length);
     // The native reader reads the row in slices, so the real record keeps its choice and size and compactLegacy rewrites it small.
     const full = decode<OfflineRecord>(await rowReader?.readStorageRow(key).catch(() => null) ?? null);
-    return full?.id === id ? full : placeholders.get(key) ?? unreadable(scope, id);
+    const pending = placeholders.get(key);
+    if (full?.id !== id) return pending ?? unreadable(scope, id);
+    // A manual Save, pause or batch move made while the row was unreadable still applies, so smart cleanup never takes a manual save.
+    return pending ? { ...full, batch: pending.batch, batchLabel: pending.batchLabel, ...(full.complete ? {} : { paused: pending.paused }) } : full;
   }
 }
 
@@ -297,8 +303,8 @@ const stopBatch = (base: string, user: MatroUser, batch: string, change: (scope:
 export const pauseBatch = (base: string, user: MatroUser, batch: string) => stopBatch(base, user, batch, (scope, records) =>
   writeRecords(records.map(record => [recordKey(scope, record.id), pausedRecord(record)])));
 export const cancelBatch = (base: string, user: MatroUser, batch: string) => stopBatch(base, user, batch, async (scope, records) => {
-  // A rebuild's video is the user's real save, so cancelling only pauses it outside the batch; Remove still deletes it.
-  const kept = records.filter(record => record.placeholder || record.repair), dropped = records.filter(record => !kept.includes(record));
+  // Only a partial file this batch created is deleted: an older video (a rebuild's, or one saved before it joined) only leaves the batch.
+  const kept = records.filter(record => record.placeholder || record.repair || (record.uri && record.fileBatch !== batch)), dropped = records.filter(record => !kept.includes(record));
   for (const record of records) unsavedRetry.delete(recordKey(scope, record.id));
   for (const record of dropped) { placeholders.delete(recordKey(scope, record.id)); deleteSaved(record.uri); }
   await writeRecords(kept.map(record => [recordKey(scope, record.id), { ...pausedRecord(record), batch: undefined, batchLabel: undefined }]));
@@ -371,7 +377,8 @@ function startDownload(base: string, scope: string, record: OfflineRecord) {
     // Writes from `have` overwrite the partial tail, so only growth past the current file counts, plus room for the captions.
     if (have < size && size - existing + textTracks * CAPTION_BUDGET > Paths.availableDiskSpace - reserved) throw new DiskFullError();
     Object.assign(job, { have, size, prepared: null });
-    Object.assign(record, { uri: file.uri, size, have, version, error: undefined, retryAt: undefined, placeholder: undefined });
+    Object.assign(record, { uri: file.uri, size, have, version, error: undefined, retryAt: undefined, placeholder: undefined,
+      fileBatch: !existing ? record.batch : record.uri === file.uri ? record.fileBatch : undefined });
     placeholders.delete(key);
     // Save the path before writing so a kill or disk error leaves removable files.
     await persist();
@@ -391,7 +398,7 @@ function startDownload(base: string, scope: string, record: OfflineRecord) {
     if (signal.aborted) return;
     const kept = { ...info, embedded: captions, uploaded: uploads, files: [], audio: keptAudio(info.audio, record.choice) };
     writeWhole(infoFile(file.uri), JSON.stringify(kept));
-    Object.assign(record, { info: rowInfo(kept), text: {}, sidecar: true, repair: undefined });
+    Object.assign(record, { info: rowInfo(kept), text: {}, sidecar: true });
     await persist();
     if (!file.exists || !have) file.create({ overwrite: true });
     notice.progress(have, size); changed();
@@ -417,7 +424,7 @@ function startDownload(base: string, scope: string, record: OfflineRecord) {
       notice.progress(record.have, size); changed();
     }
     if (signal.aborted) return;
-    await writeRecords([[key, { ...record, complete: true, state: undefined }]]);
+    await writeRecords([[key, { ...record, complete: true, state: undefined, repair: undefined }]]);
     notice.done();
   }
 
