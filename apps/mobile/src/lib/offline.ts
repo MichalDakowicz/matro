@@ -412,6 +412,8 @@ export function removeOffline(base: string, user: MatroUser, id: string, { smart
 }
 
 const SMART_CAPPED = 'Waiting for space under the storage cap';
+/** Bytes each running save will take, held from its size check until its job has ended, so a stale row never hides them. */
+const capReserved = new Map<string, number>();
 /** Smart saves are admitted on an estimate, so the prepared size is checked before any transfer to keep them under the cap. */
 async function overSmartCap(scope: string, key: string, size: number) {
   const cap = decode<{ capBytes?: unknown }>(await AsyncStorage.getItem(smartKey(scope)))?.capBytes;
@@ -419,7 +421,7 @@ async function overSmartCap(scope: string, key: string, size: number) {
   let used = size;
   for (const other of await recordsFor(scope)) {
     const otherKey = recordKey(scope, other.id);
-    if (otherKey !== key) used += Math.max(savedBytes(other), other.complete || !other.paused ? other.size : 0, jobs.get(otherKey)?.size ?? 0);
+    if (otherKey !== key) used += Math.max(savedBytes(other), other.complete || !other.paused ? other.size : 0, jobs.get(otherKey)?.size ?? 0, capReserved.get(otherKey) ?? 0);
   }
   return used > cap;
 }
@@ -468,7 +470,9 @@ function startDownload(base: string, scope: string, record: OfflineRecord) {
     // Checked and reserved in the queue lock, so two smart saves can't both take the last room and a manual Save can't land in between.
     // Waiting on the lock stops at an abort, since pause, cancel and remove hold it while they wait for this job.
     const capped = isSmartBatch(record.batch) && await new Promise<boolean>((resolve, reject) => {
-      signal.addEventListener('abort', () => reject(new Error('Cancelled.')), { once: true });
+      const abort = () => reject(new Error('Cancelled.'));
+      if (signal.aborted) return abort(); // An abort that came before the listener never fires it.
+      signal.addEventListener('abort', abort, { once: true });
       editQueue(async () => {
         if (signal.aborted) return false;
         if (isSmartBatch(record.batch) && await overSmartCap(scope, key, size)) {
@@ -477,11 +481,13 @@ function startDownload(base: string, scope: string, record: OfflineRecord) {
           return true;
         }
         job.size = size; // Counted by smart saves preparing at the same time.
+        capReserved.set(key, size);
         return false;
-      }).then(resolve, reject);
+      }).then(resolve, reject).finally(() => signal.removeEventListener('abort', abort));
     });
     if (capped) return;
     job.size = size;
+    capReserved.set(key, size);
     Object.assign(record, { state: 'downloading', prepared: undefined, progressAt: undefined });
     const dir = savedDirectory(scope);
     const file = new File(dir, `${encodeURIComponent(record.id)}-${version}.${type === 'video/webm' ? 'webm' : 'mp4'}`);
@@ -573,6 +579,7 @@ function startDownload(base: string, scope: string, record: OfflineRecord) {
     }
     notice.dismiss();
     jobs.delete(key);
-    void editQueue(() => drain(base, scope)).catch(() => {});
+    // Released in the queue lock, after the final row write, so a cap check always sees the reservation or the written row.
+    void editQueue(() => { capReserved.delete(key); return drain(base, scope); }).catch(() => {});
   });
 }

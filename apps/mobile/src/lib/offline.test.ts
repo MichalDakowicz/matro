@@ -1123,6 +1123,53 @@ test('two smart saves preparing at once cannot both take the last room under the
   assert.deepEqual((await records()).map(record => record.complete ? 'saved' : 'capped').sort(), ['capped', 'saved']);
 });
 
+test('a pause that aborts a smart save just before its cap wait listens leaves the queue working', async () => {
+  const { offline, fixture, entries, records } = setup();
+  entries.set(offlineStorage.smartKey(offlineStorage.offlineAccount(base, user)), JSON.stringify({ rules: {}, capBytes: 100 }));
+  let paused: Promise<void> | undefined;
+  // `type` is read right before the cap wait, so the abort lands after preparation and before the listener.
+  fixture.request = async () => paused ? prepared : { ...prepared, get type() {
+    paused = offline.pauseOffline(base, user, 'one');
+    offline.activeDownloads(base, user).find(job => job.id === 'one')!.controller.abort();
+    return prepared.type;
+  } };
+  await offline.saveOfflineBatch(base, user, items('one'), nameOf, { batch: { id: 'smart:show', label: 'Show' } });
+  let settled = false;
+  await until(() => !!paused);
+  void paused!.then(() => { settled = true; });
+  await until(() => settled);
+  await offline.saveOffline(base, user, items('two')[0], 'Two');
+  await until(async () => (await records()).find(record => record.id === 'two')?.complete === true && !fixture.holds);
+  assert.equal((await records()).find(record => record.id === 'one')?.paused, true);
+  let removed = false;
+  void offline.removeOffline(base, user, 'one').then(() => { removed = true; });
+  await until(() => removed);
+});
+
+test('a cap check that reads a stale row of a save that then finishes still counts that save', async () => {
+  const { offline, fixture, entries, records } = setup();
+  const scope = offlineStorage.offlineAccount(base, user), settings = offlineStorage.smartKey(scope), first = offlineStorage.offlineMediaPrefix(scope) + 'one';
+  entries.set(settings, JSON.stringify({ rules: {}, capBytes: 5 }));
+  const { getItem, multiGet } = fixture.storage;
+  let checks = 0, stale: string | undefined;
+  fixture.storage.getItem = async key => {
+    if (key === settings && ++checks === 1) stale = entries.get(first); // The first save's row before its size is known.
+    return getItem(key);
+  };
+  // The second check's read returns that old row, and only after the first save has finished and left the queue.
+  fixture.storage.multiGet = async keys => {
+    if (checks !== 2) return multiGet(keys);
+    checks++;
+    const rows = (await multiGet(keys)).map(([key, value]) => [key, key === first ? stale : value]);
+    await until(() => !offline.activeDownloads(base, user).some(job => job.id === 'one'));
+    return rows;
+  };
+  await offline.saveOfflineBatch(base, user, items('one', 'two'), nameOf, { batch: { id: 'smart:show', label: 'Show' } });
+  await until(async () => (await records()).every(record => record.complete || record.capped) && !fixture.holds);
+  assert.ok(checks > 2);
+  assert.deepEqual((await records()).map(record => [record.id, record.complete ? 'saved' : 'capped']), [['one', 'saved'], ['two', 'capped']]);
+});
+
 test('a manual Save made while the cap is checked keeps the title manual, so smart saves never take it back or clean it up', async () => {
   const { offline, fixture, entries, files, records } = setup();
   const settings = offlineStorage.smartKey(offlineStorage.offlineAccount(base, user));
