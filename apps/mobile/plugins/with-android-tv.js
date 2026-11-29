@@ -17,7 +17,8 @@ module.exports = function withAndroidTv(config) {
       });
     }
     const features = manifest['uses-feature'] ??= [];
-    for (const name of ['android.software.leanback', 'android.hardware.touchscreen']) {
+    // The QR scanner's CAMERA permission would otherwise imply a required camera and hide Matro from camera-less TVs on Google Play.
+    for (const name of ['android.software.leanback', 'android.hardware.touchscreen', 'android.hardware.camera', 'android.hardware.camera.autofocus']) {
       const entry = features.find(feature => feature.$['android:name'] === name);
       if (entry) entry.$['android:required'] = 'false';
       else features.push({ $: { 'android:name': name, 'android:required': 'false' } });

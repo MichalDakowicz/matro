@@ -1,13 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
-import { Modal, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Linking, Modal, Pressable, StyleSheet, Text, View } from 'react-native';
 import { Camera, CameraView, type BarcodeScanningResult } from 'expo-camera';
 import { connect, ServerError, type Status } from '../lib/server';
 import { loadServerHistory, removeServerFromHistory } from '../lib/storage';
 import { serverHost } from '../lib/server-history';
 import { parseServerCode } from '../lib/server-code';
+import { exclusive } from '../lib/exclusive';
 import { IconButton } from '../components/Matro';
 import { isAndroidTv } from '../components/TvFocus';
-import { ErrorLine, Field, Page, PrimaryPill, SecondaryPill } from '../ui';
+import { ErrorLine, Field, Page, PrimaryPill, SecondaryPill, TextButton } from '../ui';
 import { colors, fonts, overArt, radius, themed } from '../theme';
 
 type Props = { initial?: string; notice?: string; onConnected: (base: string, status: Status, invite?: string) => void };
@@ -20,15 +21,18 @@ export default function ServerScreen({ initial = '', notice = '', onConnected }:
   const [busy, setBusy] = useState(false);
   const [history, setHistory] = useState<string[]>([]);
   const [scanning, setScanning] = useState(false);
-  const scanned = useRef(false);
+  const [invite, setInvite] = useState(''); // from a scanned code; kept while the field still holds that code's address
+  const [settings, setSettings] = useState(false);
+  const scanned = useRef(true); // true whenever the scanner must ignore codes: closed, or one already taken
+  const [once] = useState(exclusive); // Connect, Scan and recent servers share one in-flight slot
   useEffect(() => { void loadServerHistory().then(setHistory); }, []);
 
-  async function go(target = address, invite?: string) {
-    setError(''); setHint('');
+  const go = (target: string, code?: string) => once(async () => {
+    setError(''); setHint(''); setSettings(false);
     setBusy(true);
     try {
       const { base, status } = await connect(target);
-      onConnected(base, status, invite);
+      onConnected(base, status, code);
     } catch (e) {
       if (e instanceof ServerError && (e.status || /^Enter your server/.test(e.message))) {
         setError(e.message);
@@ -40,24 +44,28 @@ export default function ServerScreen({ initial = '', notice = '', onConnected }:
     } finally {
       setBusy(false);
     }
-  }
+  });
 
-  async function scan() {
-    setError(''); setHint('');
-    const { granted } = await Camera.requestCameraPermissionsAsync().catch(() => ({ granted: false }));
-    if (!granted) {
+  const scan = () => once(async () => {
+    setError(''); setHint(''); setSettings(false);
+    let permission = await Camera.getCameraPermissionsAsync().catch(() => null);
+    if (permission && !permission.granted && permission.canAskAgain) permission = await Camera.requestCameraPermissionsAsync().catch(() => null);
+    if (!permission?.granted) {
       setError("Matro can't use the camera.");
-      setHint('Allow camera access for Matro in Android settings, or type the address.');
+      const blocked = !!permission && !permission.canAskAgain; // Android won't ask again: only settings can allow it now
+      setSettings(blocked);
+      setHint(blocked ? 'Allow camera access for Matro in settings, or type the address.' : 'Allow camera access to scan, or type the address.');
       return;
     }
     scanned.current = false;
     setScanning(true);
-  }
+  });
+
+  const stopScan = () => { scanned.current = true; setScanning(false); };
 
   function read({ data }: BarcodeScanningResult) {
-    if (scanned.current) return; // the camera reports the same code many times a second
-    scanned.current = true;
-    setScanning(false);
+    if (scanned.current) return; // the camera reports the same code many times a second, and queued events can land after closing
+    stopScan();
     const code = parseServerCode(data);
     if (!code) {
       setError("That code doesn't hold a server address.");
@@ -65,6 +73,7 @@ export default function ServerScreen({ initial = '', notice = '', onConnected }:
       return;
     }
     setAddress(code.address);
+    setInvite(code.invite ?? '');
     void go(code.address, code.invite);
   }
 
@@ -74,34 +83,35 @@ export default function ServerScreen({ initial = '', notice = '', onConnected }:
     <Page kicker="Matro · receiver" title="Connect to your server." lede="Enter the address of your Matro server, like matro.example.com or 192.168.1.5:8484.">
       <Field
         value={address}
-        onChangeText={setAddress}
+        onChangeText={text => { setAddress(text); setInvite(''); }}
         placeholder="matro.example.com"
         autoCapitalize="none"
         autoCorrect={false}
         keyboardType="url"
         textContentType="URL"
         returnKeyType="go"
-        onSubmitEditing={() => void go()}
+        onSubmitEditing={() => void go(address, invite || undefined)}
         accessibilityLabel="Server address"
       />
       <ErrorLine text={error} hint={hint} />
-      <PrimaryPill label="Connect" onPress={() => void go()} busy={busy} />
-      {!isAndroidTv && <SecondaryPill label="Scan code" onPress={() => void scan()} />}
+      {settings && <TextButton label="Open settings" onPress={() => void Linking.openSettings().catch(() => {})} />}
+      <PrimaryPill label="Connect" onPress={() => void go(address, invite || undefined)} busy={busy} />
+      {!isAndroidTv && <SecondaryPill label="Scan code" onPress={() => void scan()} disabled={busy} />}
       {history.length > 0 && <View style={s.history}>
         <Text style={s.label}>Recent servers</Text>
         {history.map(base => <View key={base} style={s.row}>
-          <Pressable accessibilityRole="button" accessibilityLabel={`Connect to ${serverHost(base)}`} disabled={busy} onPress={() => { setAddress(serverHost(base)); void go(base); }} style={({ pressed }) => [s.entry, pressed && { opacity: .68 }]}>
+          <Pressable accessibilityRole="button" accessibilityLabel={`Connect to ${serverHost(base)}`} disabled={busy} onPress={() => { setAddress(serverHost(base)); setInvite(''); void go(base); }} style={({ pressed }) => [s.entry, pressed && { opacity: .68 }]}>
             <Text style={s.host} numberOfLines={1}>{serverHost(base)}</Text>
           </Pressable>
           <IconButton name="close" size={44} label={`Forget ${serverHost(base)}`} onPress={() => forget(base)} />
         </View>)}
       </View>}
-      <Modal visible={scanning} animationType="fade" statusBarTranslucent onRequestClose={() => setScanning(false)}>
+      <Modal visible={scanning} animationType="fade" statusBarTranslucent onRequestClose={stopScan}>
         <View style={s.scanner}>
           {scanning && <CameraView style={StyleSheet.absoluteFill} facing="back" barcodeScannerSettings={{ barcodeTypes: ['qr'] }} onBarcodeScanned={read} />}
           <View style={s.scanBar}>
             <Text style={s.scanText}>Point the camera at your server's code.</Text>
-            <IconButton name="close" size={44} color={overArt.text} label="Stop scanning" onPress={() => setScanning(false)} />
+            <IconButton name="close" size={44} color={overArt.text} label="Stop scanning" onPress={stopScan} />
           </View>
         </View>
       </Modal>
