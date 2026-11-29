@@ -24,7 +24,7 @@ const items = (...ids: string[]) => ids.map(id => ({ id, title: id, kind: 'show'
 const nameOf = (item: { title: string }) => item.title;
 const never = () => new Promise<never>(() => {});
 
-function setup(entries = new Map<string, string>(), files = new Map<string, number>()) {
+function setup(entries = new Map<string, string>(), files = new Map<string, number>(), texts = new Map<string, string>()) {
   type NetworkState = { type: string; isConnected: boolean };
   let onNetworkChange: ((state: NetworkState) => void) | undefined;
   let networkState: NetworkState = { type: 'WIFI', isConnected: true }, transport = 'WIFI', metered = false;
@@ -39,6 +39,7 @@ function setup(entries = new Map<string, string>(), files = new Map<string, numb
       if (notify) onNetworkChange?.(networkState);
     },
     timeout() { holds.clear(); onTimeout?.(); },
+    native: null as null | { readStorageRow(key: string): Promise<string | null> },
     info: { duration: 5, directPlay: true, audio: [], uploaded: [], embedded: [] as { index: number; text: boolean }[] },
     fetch: async (_: string, _init: RequestInit) => media(),
     request: async (_: string, _init?: { signal?: AbortSignal }) => prepared as { state: string; progress?: number },
@@ -49,6 +50,7 @@ function setup(entries = new Map<string, string>(), files = new Map<string, numb
       removeItem: async (key: string) => { entries.delete(key); },
       multiGet: async (keys: string[]) => keys.map(key => [key, entries.get(key)]),
       multiSet: async (pairs: [string, string][]) => { for (const [key, value] of pairs) entries.set(key, value); },
+      multiRemove: async (keys: string[]) => { for (const key of keys) entries.delete(key); },
     },
     Directory: class {
       uri: string;
@@ -59,11 +61,15 @@ function setup(entries = new Map<string, string>(), files = new Map<string, numb
     File: class {
       uri: string;
       constructor(dir: string | { uri: string }, name?: string) { this.uri = typeof dir === 'string' ? dir : dir.uri + '/' + name; }
-      get name() { return this.uri.split('/').pop(); }
+      get name() { return this.uri.split('/').pop()!; }
+      get parentDirectory() { return new fixture.Directory(this.uri.slice(0, this.uri.lastIndexOf('/'))); }
+      moveSync(target: { uri: string }) { files.set(target.uri, files.get(this.uri)!); texts.set(target.uri, texts.get(this.uri) ?? ''); files.delete(this.uri); texts.delete(this.uri); }
       get exists() { return files.has(this.uri); }
       get size() { return files.get(this.uri) ?? 0; }
       create() { files.set(this.uri, 0); }
-      delete() { files.delete(this.uri); }
+      delete() { files.delete(this.uri); texts.delete(this.uri); }
+      write(content: string) { files.set(this.uri, content.length); texts.set(this.uri, content); }
+      async text() { return texts.get(this.uri) ?? ''; }
       open() {
         const file = this;
         return { offset: 0, close() {}, writeBytes(bytes: Uint8Array) {
@@ -79,7 +85,10 @@ function setup(entries = new Map<string, string>(), files = new Map<string, numb
   };
   const modules: Record<string, unknown> = {
     '../../../../packages/core/client/smart-plan.js': smartPlan,
-    expo: { requireOptionalNativeModule: () => ({ isUnmeteredWifi: () => transport === 'WIFI' && !metered }) },
+    expo: { requireOptionalNativeModule: () => ({
+      isUnmeteredWifi: () => transport === 'WIFI' && !metered,
+      readStorageRow: (key: string) => fixture.native ? fixture.native.readStorageRow(key) : Promise.reject(new Error('No native reader')),
+    }) },
     'expo-network': {
       addNetworkStateListener(listener: typeof onNetworkChange) {
         onNetworkChange = listener;
@@ -118,7 +127,7 @@ function setup(entries = new Map<string, string>(), files = new Map<string, numb
   const offline = load<typeof import('./offline.ts')>(offlineCode);
   const buffer = () => load<typeof import('../player/diskBuffer.ts')>(bufferCode);
   const records = () => offline.savedTitles(base, user);
-  return { fixture, entries, files, offline, buffer, records };
+  return { fixture, entries, files, texts, offline, buffer, records };
 }
 
 async function until(condition: () => boolean | Promise<boolean>) {
@@ -465,8 +474,9 @@ test('a stalled caption and a 502 or stalled range retry before completing', asy
   assert.ok(signals[4].aborted);
   t.mock.timers.tick(3000);
   await until(async () => (await records())[0]?.complete === true);
-  const saved = await offline.savedTitle(base, user, 'one');
-  assert.deepEqual({ ...saved?.text }, { 1: 'WEBVTT' });
+  const saved = (await offline.savedTitle(base, user, 'one'))!;
+  assert.deepEqual(plain(saved.info.embedded.map(track => track.index)), [1]);
+  assert.equal(await offline.savedCaption(saved, 1), 'WEBVTT');
   assert.equal(ranges, 3);
 });
 
@@ -489,7 +499,9 @@ test('a caption the server cannot read is left out, while a sign-in failure stop
   }
   await until(async () => (await records())[0]?.complete === true);
   assert.equal(broken, 7);
-  assert.deepEqual({ ...(await offline.savedTitle(base, user, 'one'))?.text }, { 1: 'WEBVTT' });
+  const saved = (await offline.savedTitle(base, user, 'one'))!;
+  assert.deepEqual(plain(saved.info.embedded.map(track => track.index)), [1]);
+  assert.equal(await offline.savedCaption(saved, 1), 'WEBVTT');
 
   const signedOut = setup();
   signedOut.fixture.info.embedded = [{ index: 1, text: true }];
@@ -536,6 +548,413 @@ test('after a connection outage and relaunch, a download resumes at its last com
   t.mock.timers.tick(30000);
   await next.offline.retryInterrupted(base, user);
   await until(async () => (await next.records())[0]?.complete === true);
+  assert.equal((await next.offline.savedTitle(base, user, 'one'))?.size, size);
+});
+
+const plain = (value: unknown) => JSON.parse(JSON.stringify(value));
+
+test('each caption and the full track info are kept in files beside the video, and the row keeps only what 0.8.0 plays', async () => {
+  const { offline, fixture, entries, files, texts } = setup();
+  fixture.info.embedded = [{ index: 1, text: true }, { index: 2, text: true }];
+  Object.assign(fixture.info, { chapters: [{ start: 0, title: 'Opening' }] });
+  fixture.fetch = async url => url.endsWith('/subtitles/e1') ? new Response('WEBVTT one') : url.endsWith('/subtitles/e2') ? new Response('WEBVTT two') : media();
+  await offline.saveOffline(base, user, items('one')[0], 'One');
+  await until(() => !fixture.holds);
+  const [raw] = entries.values(), row = JSON.parse(raw);
+  assert.ok(!raw.includes('WEBVTT') && !raw.includes('Opening'));
+  assert.deepEqual([row.complete, row.text, row.info.embedded, row.info.uploaded, row.info.duration], [true, {}, [], [], 5]);
+
+  const saved = (await offline.savedTitle(base, user, 'one'))!;
+  assert.deepEqual(plain(saved.info.chapters), [{ start: 0, title: 'Opening' }]);
+  assert.deepEqual(plain(saved.info.embedded.map(track => track.index)), [1, 2]);
+  assert.deepEqual({ ...saved.text }, {});
+  assert.equal(await offline.savedCaption(saved, 2), 'WEBVTT two');
+  assert.equal(texts.get(saved.uri + '.caption-1.vtt'), 'WEBVTT one');
+  assert.ok(![...files.keys()].some(uri => uri.endsWith('.tmp')));
+});
+
+test('a 0.8.0 save with inline captions moves them to files and gets a small row, and keeps playing its captions', async () => {
+  const { offline, fixture, entries, files } = setup();
+  await offline.saveOffline(base, user, items('one')[0], 'One');
+  await until(() => !fixture.holds);
+  const [key] = entries.keys(), row = JSON.parse(entries.get(key)!);
+  for (const uri of [...files.keys()]) if (uri !== row.uri) files.delete(uri);
+  // The row as 0.8.0 wrote it: the full info and every caption inline, nothing beside the video.
+  entries.set(key, JSON.stringify({ ...row, sidecar: undefined, text: { 1: 'WEBVTT old' },
+    info: { ...row.info, embedded: [{ index: 1, text: true }], chapters: [{ start: 5, title: 'Intro' }] } }));
+  assert.equal(await offline.savedCaption((await offline.savedTitle(base, user, 'one'))!, 1), 'WEBVTT old');
+
+  await offline.resumeInterrupted(base, user);
+  const small = JSON.parse(entries.get(key)!);
+  assert.deepEqual([small.sidecar, small.text, small.info.embedded, small.info.chapters], [true, {}, [], undefined]);
+  const saved = (await offline.savedTitle(base, user, 'one'))!;
+  assert.equal(await offline.savedCaption(saved, 1), 'WEBVTT old');
+  assert.deepEqual(plain(saved.info.chapters), [{ start: 5, title: 'Intro' }]);
+  assert.ok(files.has(row.uri));
+});
+
+/** Two saved titles, then the first row grown past Android's 2 MB CursorWindow, as 0.8.0 could leave it. */
+async function oversizedRow() {
+  const context = setup(), { offline, fixture, entries, records } = context;
+  await offline.saveOfflineBatch(base, user, items('big', 'small'), nameOf);
+  await until(async () => (await records()).filter(record => record.complete).length === 2 && !fixture.holds);
+  const key = [...entries.keys()].find(entry => entry.endsWith('big'))!, video: string = JSON.parse(entries.get(key)!).uri;
+  entries.set(key, JSON.stringify({ ...JSON.parse(entries.get(key)!), sidecar: undefined, text: { 1: 'x'.repeat(2.5 * 1024 * 1024) } }));
+  const tooBig = (entry: string) => (entries.get(entry)?.length ?? 0) > 2 * 1024 * 1024;
+  const refuse = () => new Error('Row too big to fit into CursorWindow requiredPos=0, totalRows=1');
+  fixture.storage.multiGet = async keys => { if (keys.some(tooBig)) throw refuse(); return keys.map(entry => [entry, entries.get(entry)]); };
+  fixture.storage.getItem = async entry => { if (tooBig(entry)) throw refuse(); return entries.get(entry) ?? null; };
+  return { ...context, key, video };
+}
+
+test('a row too big for Android to read hides no other save, stays listed with its video, and resuming rebuilds it from that file', async () => {
+  const { offline, fixture, entries, files, records, key, video } = await oversizedRow();
+  const listed = await records(), broken = listed.find(record => record.id === 'big')!;
+  assert.ok(await offline.savedTitle(base, user, 'small'));
+  assert.deepEqual([broken.paused, broken.complete, broken.uri, broken.size], [true, false, video, 3]);
+  assert.match(broken.error!, /could not be read/);
+  assert.equal(offline.savedBytes(broken), 3);
+  assert.equal(await offline.savedTitle(base, user, 'big'), undefined);
+
+  await offline.saveOffline(base, user, items('next')[0], 'Next');
+  await until(async () => (await records()).find(record => record.id === 'next')?.complete === true);
+
+  let ranges = 0;
+  fixture.fetch = async () => { ranges++; return media(); };
+  await offline.saveOffline(base, user, items('big')[0], 'Big');
+  await until(async () => (await records()).find(record => record.id === 'big')?.complete === true);
+  assert.equal(ranges, 0); // Nothing downloaded again: the video on disk is reused as it is.
+  assert.ok(files.has(video) && entries.get(key)!.length < 4096);
+  assert.equal((await offline.savedTitle(base, user, 'big'))?.uri, video);
+});
+
+test('a row that cannot be read is never rebuilt over a changed server copy, and only Remove deletes its video', async () => {
+  const { offline, fixture, entries, files, records, key, video } = await oversizedRow();
+  fixture.request = async () => ({ ...prepared, version: 'b'.repeat(64) });
+  const original = entries.get(key);
+  await offline.saveOffline(base, user, items('big')[0], 'Big');
+  await until(async () => /can’t be checked/.test((await records()).find(record => record.id === 'big')?.error ?? ''));
+  const [stopped] = (await records()).filter(record => record.id === 'big');
+  assert.deepEqual([stopped.paused, stopped.uri, files.get(video)], [true, video, 3]);
+  assert.doesNotMatch(stopped.error!, /Remove/);
+  assert.equal(entries.get(key), original); // The real row is never replaced by the placeholder.
+  assert.ok(![...files.keys()].some(uri => uri.includes('b'.repeat(64))));
+  await offline.resumeInterrupted(base, user);
+  assert.equal(offline.activeDownloads(base, user).length, 0);
+
+  await offline.removeOffline(base, user, 'big');
+  assert.ok(!files.has(video) && !entries.has(key));
+  assert.ok(await offline.savedTitle(base, user, 'small'));
+});
+
+test('an oversized row read by the native reader keeps its choice and size, and its captions move to files', async () => {
+  const { offline, fixture, entries, records, key } = await oversizedRow();
+  const choice = { audio: 2, burn: null, quality: '720p' };
+  entries.set(key, JSON.stringify({ ...JSON.parse(entries.get(key)!), choice, text: { 1: 'WEBVTT ' + 'x'.repeat(2.5 * 1024 * 1024) } }));
+  let reads = 0;
+  fixture.native = { readStorageRow: async entry => { reads++; return entries.get(entry) ?? null; } };
+  let prepares = 0;
+  fixture.request = async () => { prepares++; return prepared; };
+  const listed = (await records()).find(record => record.id === 'big')!;
+  assert.deepEqual([listed.complete, listed.repair, listed.error, plain(listed.choice)], [true, undefined, undefined, choice]);
+
+  await offline.resumeInterrupted(base, user);
+  const small = JSON.parse(entries.get(key)!);
+  assert.ok(entries.get(key)!.length < 4096 && reads > 0 && prepares === 0);
+  assert.deepEqual([small.sidecar, small.complete, small.size, small.choice], [true, true, 3, choice]);
+  const saved = (await offline.savedTitle(base, user, 'big'))!;
+  assert.match(await offline.savedCaption(saved, 1), /^WEBVTT x/);
+});
+
+test('an unreadable row stays untouched when its rebuild fails, is paused or its server copy is missing', async () => {
+  const { offline, fixture, entries, files, records, key, video } = await oversizedRow();
+  const original = entries.get(key);
+  await offline.pauseOffline(base, user, 'big');
+  fixture.request = async () => { throw Object.assign(new Error('Sign in again'), { status: 401 }); };
+  await offline.saveOffline(base, user, items('big')[0], 'Big');
+  await until(async () => /Sign in again/.test((await records()).find(record => record.id === 'big')?.error ?? ''));
+  assert.equal(entries.get(key), original);
+
+  // A larger leftover from an older version is listed, but the rebuild uses the server version's file and deletes neither.
+  const older = video.replace(/-a+\.mp4$/, '-' + 'c'.repeat(64) + '.mp4');
+  files.set(older, 7);
+  fixture.request = async () => prepared;
+  await offline.saveOffline(base, user, items('big')[0], 'Big');
+  await until(async () => (await records()).find(record => record.id === 'big')?.complete === true);
+  assert.deepEqual([files.get(video), files.get(older), (await offline.savedTitle(base, user, 'big'))?.uri], [3, 7, video]);
+});
+
+test('batching, pausing, resuming and cancelling a batch with an unreadable row never write over that row or delete its video', async () => {
+  const { offline, fixture, entries, files, records, key, video } = await oversizedRow();
+  const original = entries.get(key);
+  fixture.request = (_, { signal } = {}) => new Promise((_, reject) => {
+    signal!.addEventListener('abort', () => reject(new Error('Cancelled.')));
+  });
+  await offline.saveOfflineBatch(base, user, items('big', 'other'), nameOf);
+  await until(() => offline.activeDownloads(base, user).length === 2);
+  const batch = (await records()).find(record => record.id === 'big')!.batch!;
+  assert.ok(batch && entries.get(key) === original);
+
+  await offline.pauseBatch(base, user, batch);
+  const paused = (await records()).find(record => record.id === 'big')!;
+  assert.deepEqual([paused.paused, paused.batch, entries.get(key) === original], [true, batch, true]);
+  assert.match(paused.error!, /could not be read/);
+
+  await offline.resumeBatch(base, user, batch);
+  await until(() => offline.activeDownloads(base, user).length === 2);
+  assert.equal(entries.get(key), original);
+
+  await offline.cancelBatch(base, user, batch);
+  const kept = (await records()).find(record => record.id === 'big')!;
+  assert.deepEqual([entries.get(key) === original, files.get(video), kept.paused, kept.batch], [true, 3, true, undefined]);
+  assert.ok(!(await records()).some(record => record.id === 'other'));
+  assert.ok(await offline.savedTitle(base, user, 'small'));
+});
+
+test('a rebuild of an unreadable row waits for Wi-Fi without writing over that row, then rebuilds from the video on disk', async () => {
+  const { offline, fixture, entries, files, records, key, video } = await oversizedRow();
+  const original = entries.get(key);
+  let prepares = 0, ranges = 0;
+  fixture.request = async () => { prepares++; return prepared; };
+  fixture.fetch = async () => { ranges++; return media(); };
+  fixture.network('CELLULAR');
+  await offline.setWifiOnly(base, user, true);
+  await offline.saveOffline(base, user, items('big')[0], 'Big');
+  assert.deepEqual([offline.waitingForWifi(base, user), offline.activeDownloads(base, user).length, prepares, fixture.holds], [true, 0, 0, 0]);
+  assert.equal(entries.get(key), original);
+  const waiting = (await records()).find(record => record.id === 'big')!;
+  assert.deepEqual([waiting.paused, waiting.repair, files.get(video)], [false, true, 3]);
+
+  fixture.network('WIFI');
+  await until(async () => (await records()).find(record => record.id === 'big')?.complete === true && !fixture.holds);
+  assert.equal(ranges, 0);
+  assert.ok(entries.get(key)!.length < 4096);
+  assert.equal((await offline.savedTitle(base, user, 'big'))?.uri, video);
+});
+
+test('removing watched smart saves never removes an unreadable save or its video', async () => {
+  const context = setup(), { offline, fixture, entries, files, records } = context;
+  await offline.saveOfflineBatch(base, user, items('big', 'small'), nameOf, { batch: { id: 'smart:show', label: 'Show' } });
+  await until(async () => (await records()).filter(record => record.complete).length === 2 && !fixture.holds);
+  const key = [...entries.keys()].find(entry => entry.endsWith('big'))!, row = JSON.parse(entries.get(key)!);
+  entries.set(key, JSON.stringify({ ...row, sidecar: undefined, text: { 1: 'x'.repeat(2.5 * 1024 * 1024) } }));
+  const original = entries.get(key);
+  const refuse = (entry: string) => (entries.get(entry)?.length ?? 0) > 2 * 1024 * 1024;
+  fixture.storage.multiGet = async keys => { if (keys.some(refuse)) throw new Error('Row too big to fit into CursorWindow'); return keys.map(entry => [entry, entries.get(entry)]); };
+  fixture.storage.getItem = async entry => { if (refuse(entry)) throw new Error('Row too big to fit into CursorWindow'); return entries.get(entry) ?? null; };
+
+  await offline.removeOffline(base, user, 'big', { smartOnly: true });
+  await offline.removeOffline(base, user, 'small', { smartOnly: true });
+  assert.deepEqual([entries.get(key) === original, files.get(row.uri)], [true, 3]);
+  assert.equal((await records()).map(record => `${record.id}:${record.placeholder}`).join(), 'big:true');
+});
+
+test('cancelling a Wi-Fi-blocked batch keeps an unreadable save paused outside the batch and deletes only the other titles', async () => {
+  const { offline, fixture, entries, files, records, key, video } = await oversizedRow();
+  const original = entries.get(key);
+  fixture.network('CELLULAR');
+  await offline.setWifiOnly(base, user, true);
+  await offline.saveOfflineBatch(base, user, items('big', 'other'), nameOf);
+  assert.equal(offline.waitingForWifi(base, user), true);
+  const batch = (await records()).find(record => record.id === 'big')!.batch!;
+  assert.ok(batch);
+
+  await offline.cancelBatch(base, user, batch);
+  const kept = (await records()).find(record => record.id === 'big')!;
+  assert.deepEqual([entries.get(key) === original, files.get(video), kept.paused, kept.batch, kept.placeholder], [true, 3, true, undefined, true]);
+  assert.ok(!(await records()).some(record => record.id === 'other'));
+  assert.deepEqual([offline.waitingForWifi(base, user), fixture.holds], [false, 0]);
+  fixture.network('WIFI');
+  await setImmediate();
+  assert.equal(offline.activeDownloads(base, user).length, 0);
+});
+
+test('an unfinished oversized row is slimmed once, so it is not read natively on every refresh', async () => {
+  const { offline, fixture, entries, records, key } = await oversizedRow();
+  entries.set(key, JSON.stringify({ ...JSON.parse(entries.get(key)!), complete: false, paused: true, have: 1 }));
+  let reads = 0;
+  fixture.native = { readStorageRow: async entry => { reads++; return entries.get(entry) ?? null; } };
+  await offline.resumeInterrupted(base, user);
+  const small = JSON.parse(entries.get(key)!);
+  assert.ok(entries.get(key)!.length < 4096);
+  assert.deepEqual([small.complete, small.paused, small.have, small.sidecar], [false, true, 1, true]);
+  const before = reads;
+  await records();
+  assert.equal(reads, before);
+});
+
+test('a storage error other than an oversized row is not mistaken for one', async () => {
+  const { offline, fixture } = await oversizedRow();
+  fixture.storage.getItem = async () => { throw new Error('disk I/O error (code 10)'); };
+  await assert.rejects(offline.savedTitle(base, user, 'big'), /disk I\/O/);
+  await assert.rejects(offline.removeOffline(base, user, 'big'), /disk I\/O/);
+});
+
+test('a kill during an overwrite leaves only the temporary file, which is still read', async () => {
+  const { offline, fixture, files, texts } = setup();
+  fixture.info.embedded = [{ index: 1, text: true }];
+  Object.assign(fixture.info, { chapters: [{ start: 0, title: 'Opening' }] });
+  fixture.fetch = async url => url.endsWith('/subtitles/e1') ? new Response('WEBVTT') : media();
+  await offline.saveOffline(base, user, items('one')[0], 'One');
+  await until(() => !fixture.holds);
+  const { uri } = (await offline.savedTitle(base, user, 'one'))!;
+  for (const name of [uri + '.info.json', uri + '.caption-1.vtt']) {
+    files.set(name + '.tmp', 1); texts.set(name + '.tmp', texts.get(name)!); files.delete(name); texts.delete(name);
+  }
+  const saved = (await offline.savedTitle(base, user, 'one'))!;
+  assert.deepEqual(plain(saved.info.chapters), [{ start: 0, title: 'Opening' }]);
+  assert.equal(await offline.savedCaption(saved, 1), 'WEBVTT');
+  texts.set(uri + '.info.json.tmp', '{"duration":5,"aud');
+  assert.equal((await offline.savedTitle(base, user, 'one'))!.info.chapters, undefined);
+});
+
+/** A save as an ec50858 build wrote it: full info in the row, no sidecar flag, every caption in `<video>.captions.json`. */
+async function ec50858Save() {
+  const context = setup(), { offline, fixture, entries, files, texts } = context;
+  await offline.saveOffline(base, user, items('one')[0], 'One');
+  await until(() => !fixture.holds);
+  const [key] = entries.keys(), row = JSON.parse(entries.get(key)!);
+  for (const uri of [...files.keys()]) if (uri !== row.uri) { files.delete(uri); texts.delete(uri); }
+  entries.set(key, JSON.stringify({ ...row, sidecar: undefined, text: {}, info: { ...row.info, embedded: [{ index: 1, text: true }], uploaded: [{ id: 4 }] } }));
+  files.set(row.uri + '.captions.json', 1);
+  texts.set(row.uri + '.captions.json', JSON.stringify({ 1: 'WEBVTT one', 10004: 'WEBVTT upload' }));
+  return { ...context, key, row };
+}
+
+test('an ec50858 save has its captions file split into one file per track', async () => {
+  const { offline, entries, files, key, row } = await ec50858Save();
+  await offline.resumeInterrupted(base, user);
+  assert.equal(JSON.parse(entries.get(key)!).sidecar, true);
+  const saved = (await offline.savedTitle(base, user, 'one'))!;
+  assert.deepEqual([await offline.savedCaption(saved, 1), await offline.savedCaption(saved, 10004)], ['WEBVTT one', 'WEBVTT upload']);
+  assert.ok(files.has(row.uri + '.captions.json'));
+});
+
+test('a legacy row is slimmed only after its files read back as written', async () => {
+  const { offline, fixture, entries, key } = await ec50858Save();
+  const text = fixture.File.prototype.text;
+  fixture.File.prototype.text = async function (this: { uri: string }) { return this.uri.endsWith('.vtt') ? '' : text.call(this); };
+  await offline.resumeInterrupted(base, user);
+  assert.equal(JSON.parse(entries.get(key)!).sidecar, undefined);
+  fixture.File.prototype.text = text;
+  await offline.resumeInterrupted(base, user);
+  assert.equal(JSON.parse(entries.get(key)!).sidecar, true);
+});
+
+test('a half-written or foreign info file only loses captions, and temporary files go with the save', async () => {
+  const { offline, fixture, files, texts } = setup();
+  fixture.info.embedded = [{ index: 1, text: true }];
+  fixture.fetch = async url => url.endsWith('/subtitles/e1') ? new Response('WEBVTT') : media();
+  await offline.saveOffline(base, user, items('one')[0], 'One');
+  await until(() => !fixture.holds);
+  const { uri } = (await offline.savedTitle(base, user, 'one'))!;
+  for (const broken of ['{"duration":5,"audio":[{"ind', '{"captions":"x"}', '[]', 'null', '']) {
+    texts.set(uri + '.info.json', broken);
+    const saved = (await offline.savedTitle(base, user, 'one'))!;
+    assert.deepEqual([saved.info.duration, saved.info.embedded.length], [5, 0]);
+  }
+  const other = uri.replace(/\.mp4$/, '-other.mp4');
+  for (const name of [uri + '.info.json.tmp', uri + '.caption-1.vtt.tmp', other]) files.set(name, 1);
+  await offline.removeOffline(base, user, 'one');
+  assert.deepEqual([...files.keys()], [other]);
+});
+
+test('a failure whose record cannot be written waits for the retry delay instead of restarting at once', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 1000 });
+  const { offline, fixture, entries } = setup();
+  let writes = 0;
+  // Queuing the save still writes; every write once it runs fails.
+  fixture.storage.multiSet = async pairs => {
+    if (pairs.some(([, value]) => JSON.parse(value).state !== 'queued')) { writes++; throw new Error('database or disk is full (code 13 SQLITE_FULL)'); }
+    for (const [key, value] of pairs) entries.set(key, value);
+  };
+  await offline.saveOffline(base, user, items('one')[0], 'One');
+  await until(() => writes === 2);
+  for (let turn = 0; turn < 20; turn++) await setImmediate();
+  assert.equal(writes, 2);
+  assert.equal(fixture.holds, 1);
+  t.mock.timers.tick(30000);
+  await until(() => writes === 4);
+});
+
+test('a stored retry time that has passed does not cut short the wait after a write fails, until the save is resumed', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 100000 });
+  const key = offlineStorage.offlineMediaPrefix(offlineStorage.offlineAccount(base, user)) + 'one';
+  const entries = new Map([[key, JSON.stringify({ id: 'one', title: 'One', size: 0, have: 0, complete: false, retryAt: 1000 })]]);
+  const { offline, fixture } = setup(entries);
+  let writes = 0;
+  // Queuing the save still writes; every write once it runs fails.
+  fixture.storage.multiSet = async pairs => {
+    if (pairs.some(([, value]) => JSON.parse(value).state !== 'queued')) { writes++; throw new Error('database or disk is full (code 13 SQLITE_FULL)'); }
+    for (const [key, value] of pairs) entries.set(key, value);
+  };
+  await offline.resumeInterrupted(base, user);
+  await until(() => writes === 2);
+  for (let turn = 0; turn < 20; turn++) await setImmediate();
+  assert.equal(writes, 2);
+  t.mock.timers.tick(30000);
+  await until(() => writes === 4);
+  for (let turn = 0; turn < 20; turn++) await setImmediate();
+  assert.equal(writes, 4);
+  await offline.saveOffline(base, user, items('one')[0], 'One'); // An explicit resume starts at once.
+  await until(() => writes === 6);
+});
+
+test('a resume needs room only for what is missing past the partial tail, plus room for its captions', async () => {
+  const piece = 8 * 1024 * 1024, size = piece + 3;
+  const first = setup();
+  first.fixture.request = async () => ({ ...prepared, size });
+  first.fixture.fetch = async (_, init) => (init.headers as Record<string, string>).range === `bytes=0-${piece - 1}`
+    ? new Response(new Uint8Array(piece), { status: 206, headers: { 'content-range': `bytes 0-${piece - 1}/${size}` } })
+    : never();
+  await first.offline.saveOffline(base, user, items('one')[0], 'One');
+  await until(async () => (await first.records())[0]?.have === piece);
+  await first.offline.pauseOffline(base, user, 'one');
+  const [paused] = await first.records();
+  first.files.set(paused.uri!, piece + 2);
+
+  const resume = (embedded: { index: number; text: boolean }[]) => {
+    const next = setup(new Map(first.entries), new Map(first.files), new Map(first.texts));
+    Object.assign(next.fixture, { free: 1, request: async () => ({ ...prepared, size }) });
+    next.fixture.info.embedded = embedded;
+    next.fixture.fetch = async url => url.includes('/subtitles/') ? new Response('WEBVTT')
+      : new Response(new Uint8Array(3), { status: 206, headers: { 'content-range': `bytes ${piece}-${size - 1}/${size}` } });
+    return next;
+  };
+  const withCaption = resume([{ index: 1, text: true }]);
+  await withCaption.offline.saveOffline(base, user, items('one')[0], 'One');
+  await until(async () => /Not enough storage/.test((await withCaption.records())[0]?.error ?? ''));
+  assert.equal(withCaption.files.get(paused.uri!), piece + 2);
+
+  const plainResume = resume([]);
+  await plainResume.offline.saveOffline(base, user, items('one')[0], 'One');
+  await until(async () => (await plainResume.records())[0]?.complete === true);
+  assert.equal((await plainResume.offline.savedTitle(base, user, 'one'))?.size, size);
+});
+
+test('a partial piece left by a kill or a full disk resumes from the last whole piece', async () => {
+  const piece = 8 * 1024 * 1024, size = piece + 3;
+  const first = setup();
+  first.fixture.request = async () => ({ ...prepared, size });
+  first.fixture.fetch = async (_, init) => (init.headers as Record<string, string>).range === `bytes=0-${piece - 1}`
+    ? new Response(new Uint8Array(piece), { status: 206, headers: { 'content-range': `bytes 0-${piece - 1}/${size}` } })
+    : never();
+  await first.offline.saveOffline(base, user, items('one')[0], 'One');
+  await until(async () => (await first.records())[0]?.have === piece);
+  await first.offline.pauseOffline(base, user, 'one');
+  const [paused] = await first.records();
+  first.files.set(paused.uri!, piece + 2);
+
+  const next = setup(new Map(first.entries), new Map(first.files), new Map(first.texts));
+  next.fixture.request = async () => ({ ...prepared, size });
+  const ranges: string[] = [];
+  next.fixture.fetch = async (_, init) => {
+    ranges.push((init.headers as Record<string, string>).range);
+    return new Response(new Uint8Array(3), { status: 206, headers: { 'content-range': `bytes ${piece}-${size - 1}/${size}` } });
+  };
+  await next.offline.saveOffline(base, user, items('one')[0], 'One');
+  await until(async () => (await next.records())[0]?.complete === true);
+  assert.deepEqual(ranges, [`bytes=${piece}-${size - 1}`]);
   assert.equal((await next.offline.savedTitle(base, user, 'one'))?.size, size);
 });
 
