@@ -8,6 +8,7 @@ import { request, type MovieRequest } from '../lib/server';
 import { releaseName, transferLabel } from '../lib/release-name';
 import { alternateTitles, discover as discoverReleases, previewTitles, type Discovery } from '../lib/admin';
 import { groupReleases, seedText, type ReleaseGroup } from '../lib/release-groups';
+import { mergeTitlePosters } from '../lib/title-posters';
 import ReleaseCards from '../components/ReleaseCards';
 import { Icon, IconButton, MediaArt, Pill, ProgressBar, styles as t } from '../components/Matro';
 import type { ArtProps } from '../components/LibraryParts';
@@ -16,7 +17,7 @@ import { colors, fonts, radius, overArt, themed } from '../theme';
 type Job = { id: string; hash: string; title: string; phase: string; season?: number; episode?: number; error?: string; banner?: string; finalRoot?: string };
 type Transfer = { hash: string; name: string; progress: number; state: string; speed: number; banner?: string; savePath: string };
 type Release = { hash: string | null; selectionId?: string; title?: string; quality: string; size: string; seeds?: number; codec?: string; season?: number; episode?: number; absoluteEpisode?: number; releaseTitle?: string; downloadKind?: string };
-type Title = { id: string; title: string; year: string; overview?: string; status?: string; poster?: string; torrents?: Release[]; indexed?: boolean; /** Opened from a release group: the releases are already known, so there is no catalog id to look up. */ discovered?: boolean };
+type Title = { id: string; title: string; year: string; tmdbId?: string | number; imdbId?: string; overview?: string; status?: string; poster?: string; torrents?: Release[]; indexed?: boolean; /** Opened from a release group: the releases are already known, so there is no catalog id to look up. */ discovered?: boolean };
 type Config = { server?: { username: string; passwordSaved?: boolean; storage?: { movieRoot?: string; showRoot?: string } } };
 type SeasonDownload = { season: number; from: number | null; expected: number; coverage: number; nextPage: number | null; pack: Release | null; batch: { id: string; group: string; quality: string; count: number } | null };
 type Confirm = { title: string; detail: string; body: Record<string, unknown>; seasonKey: string };
@@ -105,6 +106,13 @@ export default function DownloadsScreen({ base, headers, initialRequest }: ArtPr
     if (current !== searchRun.current) return;
     const found = kind === 'anime' ? animeTitles(result.results) : kind === 'movie' ? result.movies : result.shows;
     setTitles(found); setPage(at); setTotal(result.total ?? found.length);
+    if (kind === 'movie' && found.length && !previewsOff.current) {
+      void previewTitles(base, found.map((title: Title, index: number) => ({ key: String(index), kind: 'movie', title: title.title, year: title.year, tmdbId: title.tmdbId, imdbId: title.imdbId })))
+        .then(preview => {
+          if (preview.enabled === false) previewsOff.current = true;
+          if (mounted.current) setTitles(previous => previous && mergeTitlePosters(previous, preview.results || [], current, searchRun.current));
+        }).catch(() => {});
+    }
   });
   const findReleases = async (title: Title, at = 1) => {
     if (at === 1) { setSeasonDownload(null); setSeasonNotice(''); setAddedSeason(''); }
@@ -194,7 +202,7 @@ export default function DownloadsScreen({ base, headers, initialRequest }: ArtPr
   return <KeyboardAvoidingView style={{ flex: 1 }} behavior="padding">
     <FlatList removeClippedSubviews={isAndroidTv ? false : undefined} key={`${kind}:${columns}`} data={titles || []} numColumns={columns} keyExtractor={title => title.id} keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingHorizontal: 18, paddingBottom: insets.bottom + 104 }} columnWrapperStyle={{ gap: 12 }} ListHeaderComponent={header} ListFooterComponent={<View>{titles && kind === 'movie' ? <View style={[t.row, { marginVertical: 18 }]}><Pill label="Previous page" compact disabled={page <= 1 || busy} onPress={() => search(page - 1)} /><Pill label="Next page" compact disabled={page * 20 >= total || busy} onPress={() => search(page + 1)} /></View> : null}{kind === 'show' && titles?.length ? <Text style={[t.dim, { marginBottom: 24 }]} onPress={() => void Linking.openURL('https://creativecommons.org/licenses/by-sa/4.0/')}>Metadata from TVmaze · CC BY-SA 4.0</Text> : null}{kind === 'anime' && titles && query.trim() ? <Pill label="Try alternate titles" compact disabled={busy} onPress={alternates} style={{ alignSelf: 'flex-start', marginBottom: 18 }} /> : null}{found && kind !== 'anime' && (found.mode === 'browse' || found.pending || groups.length || found.error || found.response?.warnings?.length || found.response?.prowlarrEnabled) ? <ReleaseCards base={base} headers={headers} cardWidth={cardWidth} onOpen={openGroup} onRetry={() => void discover(found.mode === 'browse' ? '' : query.trim())} onMore={() => setFound(previous => previous && { ...previous, limit: previous.limit + 24 })}
       view={{ heading: found.mode === 'browse' ? 'Most seeded' : 'Additional releases', groups, pending: found.pending, searched: !!found.response, warnings: found.response?.warnings || [], error: found.error, limit: found.limit, posters }} /> : null}{activity}</View>}
-      renderItem={({ item: title }) => <Pressable onPress={() => { setReleases([]); void run(() => findReleases(title)); }} accessibilityLabel={`Open ${title.title}`} style={{ width: cardWidth, marginBottom: 22 }}><MediaArt base={base} headers={headers} path={title.poster} title={title.title} style={{ width: cardWidth, height: cardWidth * 1.5, borderRadius: 8 }} />{title.poster ? <Text numberOfLines={1} style={s.cardTitle}>{title.title}</Text> : null}<Text numberOfLines={1} style={[t.dim, { fontSize: 11, marginTop: title.poster ? 3 : 8 }]}>{[title.year, title.torrents ? `${title.torrents.length} releases` : title.status].filter(Boolean).join(' · ')}</Text></Pressable>} />
+      renderItem={({ item: title }) => <Pressable onPress={() => { setReleases([]); void run(() => findReleases(title)); }} accessibilityLabel={`Open ${title.title}`} style={{ width: cardWidth, marginBottom: 22 }}><MediaArt base={base} headers={headers} path={title.poster} title={title.poster ? undefined : title.title} style={{ width: cardWidth, height: cardWidth * 1.5, borderRadius: 8 }} />{title.poster ? <Text numberOfLines={1} style={s.cardTitle}>{title.title}</Text> : null}<Text numberOfLines={1} style={[t.dim, { fontSize: 11, marginTop: title.poster ? 3 : 8 }]}>{[title.year, title.torrents ? `${title.torrents.length} releases` : title.status].filter(Boolean).join(' · ')}</Text></Pressable>} />
     <Modal visible={!!selected || settings || magnetOpen} transparent animationType={isAndroidTv ? "none" : "slide"} presentationStyle="overFullScreen" onRequestClose={closeSheet}><KeyboardAvoidingView style={s.modalRoot} behavior="padding"><Pressable focusable={isAndroidTv ? false : undefined} accessibilityLabel="Close download details" style={s.scrim} onPress={closeSheet} /><View style={[s.sheet, { paddingBottom: insets.bottom + 20 }]}><View style={t.sectionHeading}><Text accessibilityRole="header" style={[t.sectionTitle, { flex: 1 }]}>{sheetTitle}</Text><IconButton name="close" preferredFocus={isAndroidTv} label="Close download details" onPress={closeSheet} /></View><ScrollView keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
       {error ? <Text accessibilityRole="alert" style={[t.muted, { color: colors.warn, marginBottom: 14 }]}>{error}</Text> : null}
       {confirm ? <View style={{ gap: 14 }}>
