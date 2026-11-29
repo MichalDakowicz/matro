@@ -145,6 +145,7 @@ export default function ViewerScreen({ base, onSignedOut, onChangeServer }: Prop
   const continues = useMemo(() => data ? continueItems(data, allGroups) : [], [data, allGroups]);
   // Titles opened from the Saved tab show only the episodes that are on this device.
   const [savedIds, setSavedIds] = useState<Set<string>>(new Set()), [savingIds, setSavingIds] = useState<Set<string>>(new Set()), [savedOnly, setSavedOnly] = useState(false), [saving, setSaving] = useState(0);
+  const [unavailableIds, setUnavailableIds] = useState<Set<string>>(new Set());
   const offlineUser = data?.user;
   useEffect(() => {
     setSavedIds(new Set());
@@ -159,7 +160,8 @@ export default function ViewerScreen({ base, onSignedOut, onChangeServer }: Prop
         setSavedIds(new Set(list.filter(isSaved).map(record => record.id)));
         // Downloads that are running, waiting or paused: their pills read "Saving…".
         const jobs = activeDownloads(base, data.user);
-        setSavingIds(new Set([...list.filter(record => !record.complete).map(record => record.id), ...jobs.map(job => job.id)]));
+        setSavingIds(new Set([...list.filter(record => !record.complete && !record.unreadable).map(record => record.id), ...jobs.map(job => job.id)]));
+        setUnavailableIds(new Set(list.filter(record => record.unreadable).map(record => record.id)));
         setSaving(savesNeedingAttention(list, jobs));
       }).catch(() => {});
     };
@@ -475,12 +477,12 @@ export default function ViewerScreen({ base, onSignedOut, onChangeServer }: Prop
       <Dock active={dockTab} onChange={jump} saving={saving} hidden={keyboard} />
     </View>
     {/* The title page is an overlay, so the list underneath stays mounted and keeps its scroll position. */}
-    {detail && data && <View style={s.overlay}><TitleScreen key={selected} {...art} data={data} items={detail} onBack={() => setSelected(null)} onPlay={play} onDevices={offline || savedOnly ? undefined : openDevices} smart={offline || savedOnly || !smartReady ? undefined : { rule: smart.rules[titleKey(detail[0])], onChange: rule => keepRule(detail, rule) }} onFollow={!offline && !savedOnly && data.metadataEnabled && data.followed && metadataFor(data, detail[0]).tmdbId ? followShow : undefined} onSearchEpisode={admin ? searchEpisode : undefined} onEditLists={!offline && !savedOnly && data.lists ? editLists : undefined} onEnqueue={enqueue} onMark={(list, done) => void markMany(list, done)} online={offline || savedOnly ? undefined : { admin, tmdb: data.metadataEnabled === true, notify, onMetadata: metadata => setData(latest => latest && { ...latest, metadata }) }} onSave={offline || savedOnly ? undefined : item => openOfflineChoices([item])} onSaveMany={offline || savedOnly ? undefined : openOfflineChoices} onRemoveSaved={savedOnly ? removeSaved : undefined} savedIds={savedIds} savingIds={savingIds} /></View>}
+    {detail && data && <View style={s.overlay}><TitleScreen key={selected} {...art} data={data} items={detail} onBack={() => setSelected(null)} onPlay={play} onDevices={offline || savedOnly ? undefined : openDevices} smart={offline || savedOnly || !smartReady ? undefined : { rule: smart.rules[titleKey(detail[0])], onChange: rule => keepRule(detail, rule) }} onFollow={!offline && !savedOnly && data.metadataEnabled && data.followed && metadataFor(data, detail[0]).tmdbId ? followShow : undefined} onSearchEpisode={admin ? searchEpisode : undefined} onEditLists={!offline && !savedOnly && data.lists ? editLists : undefined} onEnqueue={enqueue} onMark={(list, done) => void markMany(list, done)} online={offline || savedOnly ? undefined : { admin, tmdb: data.metadataEnabled === true, notify, onMetadata: metadata => setData(latest => latest && { ...latest, metadata }) }} onSave={offline || savedOnly ? undefined : item => openOfflineChoices([item])} onSaveMany={offline || savedOnly ? undefined : openOfflineChoices} onRemoveSaved={savedOnly ? removeSaved : undefined} savedIds={savedIds} savingIds={savingIds} unavailableIds={unavailableIds} /></View>}
     {!offline && data && offlineChoices && <OfflineChoices base={base} items={offlineChoices} preferences={data.preferences} legacy={legacyServer(data)} close={() => setOfflineChoices(null)} onTracks={rememberSavedTracks}
       save={async choices => {
-        await saveOfflineBatch(base, data.user, offlineChoices, saveName, { choices });
+        const skipped = (await saveOfflineBatch(base, data.user, offlineChoices, saveName, { choices })).length, started = offlineChoices.length - skipped;
         setOfflineChoices(null);
-        notify(`Saving ${plural(offlineChoices.length, 'title')}. Follow progress under Saved.`, savedLink);
+        notify([started ? `Saving ${plural(started, 'title')}. Follow progress under Saved.` : '', skipped ? `${plural(skipped, 'title')} can’t be saved on this version.` : ''].filter(Boolean).join(' '), savedLink);
       }} />}
     <Grain />
     <Toast notice={notice} bottom={toastBottom} onDismiss={dismiss} />

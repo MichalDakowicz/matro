@@ -6,7 +6,7 @@ import { fetch } from 'expo/fetch';
 import { inspect, mediaHeaders, request, type Info, type Item, type Library, type MatroUser } from './server';
 import { cachedLibrary, progressRecovery, recoveryScope } from './storage';
 export { forgetOfflineAccount } from './storage';
-import { offlineAccount as account, offlineMediaPrefix as prefix, oversizedRow as oversized, smartKey, wifiOnlyKey } from './offline-storage';
+import { offlineAccount as account, offlineFileKey as fileKey, offlineKeepKey as keepKey, offlineMediaPrefix as prefix, oversizedRow as oversized, smartKey, wifiOnlyKey } from './offline-storage';
 import { holdService, offlineNotice, watchServiceTimeout } from './offline-notifications';
 import { WIFI_WAIT, onUnmeteredWifi, watchWifi } from './offline-network';
 
@@ -106,7 +106,13 @@ async function writeRecords(entries: [string, OfflineRecord][]) {
   if (rows.length) await AsyncStorage.multiSet(rows);
 }
 const pausedRecord = (record: OfflineRecord): OfflineRecord => ({ ...record, paused: true, error: undefined, retryAt: undefined });
+/** A Save pressed while the row was unreadable makes the recovered row a manual save, so smart cleanup and requeue leave it. */
+const kept = (record: OfflineRecord, keep: boolean): OfflineRecord => keep && isSmartBatch(record.batch) ? { ...record, batch: undefined, batchLabel: undefined } : record;
 async function readRecord(scope: string, key: string): Promise<OfflineRecord | null> {
+  const record = await readRow(scope, key);
+  return record && kept(record, isSmartBatch(record.batch) && !!await AsyncStorage.getItem(keepKey(scope, record.id)));
+}
+async function readRow(scope: string, key: string): Promise<OfflineRecord | null> {
   try { return decode<OfflineRecord>(await AsyncStorage.getItem(key)); } catch (error) {
     if (!oversized(error)) throw error;
     const id = key.slice(prefix(scope).length);
@@ -139,15 +145,14 @@ export const loadWifiOnly = (base: string, user: MatroUser) => wifiOnly(account(
 export const waitingForWifi = (base: string, user: MatroUser) => wifiQueues.get(account(base, user))?.blocked === true;
 
 async function recordsFor(scope: string): Promise<OfflineRecord[]> {
-  const keys = (await AsyncStorage.getAllKeys()).filter(key => key.startsWith(prefix(scope)));
+  const all = await AsyncStorage.getAllKeys(), keys = all.filter(key => key.startsWith(prefix(scope))), stored = new Set(all);
   if (!keys.length) return [];
   // Android fails the whole multiGet when one row is too big to read, so then read rows one at a time.
   const rows = await AsyncStorage.multiGet(keys).catch(() => null);
-  if (rows) return rows.flatMap(([, raw]) => decode<OfflineRecord>(raw) ?? []);
-  const records: OfflineRecord[] = [];
+  const records: OfflineRecord[] = rows ? rows.flatMap(([, raw]) => decode<OfflineRecord>(raw) ?? []) : [];
   // One at a time, so at most one oversized row is held in memory by the native reader.
-  for (const key of keys) { const record = await readRecord(scope, key); if (record) records.push(record); }
-  return records;
+  if (!rows) for (const key of keys) { const record = await readRow(scope, key); if (record) records.push(record); }
+  return records.map(record => kept(record, stored.has(keepKey(scope, record.id))));
 }
 /**
  * Moves a 0.8.0 row's inline captions and full info to files beside the video, then rewrites the row small. Unfinished rows
@@ -304,17 +309,18 @@ export function retryInterrupted(base: string, user: MatroUser) {
 }
 
 export type Batch = { id: string; label: string };
+/** Resolves to the ids it skipped because their row can't be read on this version. */
 export function saveOfflineBatch(base: string, user: MatroUser, items: Item[], nameOf: (item: Item) => string, { batch, choices }: { batch?: Batch; choices?: ReadonlyMap<string, OfflineChoice> } = {}) {
   const scope = account(base, user);
   const batchInfo = batch ?? (items.length > 1 ? { id: `b${Date.now().toString(36)}`, label: items[0].group } : undefined);
   const smart = isSmartBatch(batchInfo?.id), release = holdService();
   return editQueue(async () => {
     const records = new Map((await recordsFor(scope)).map(record => [record.id, record]));
-    const entries: [string, OfflineRecord][] = [];
+    const entries: [string, OfflineRecord][] = [], unreadable: string[] = [];
     const activeUpdates: Promise<void>[] = [];
     for (const item of items) {
       const key = recordKey(scope, item.id), previous = records.get(item.id), job = jobs.get(key);
-      if (previous?.unreadable) continue;
+      if (previous?.unreadable) { unreadable.push(item.id); continue; }
       if (job) {
         if (!smart) activeUpdates.push(job.makeManual(batchInfo));
         continue;
@@ -337,9 +343,12 @@ export function saveOfflineBatch(base: string, user: MatroUser, items: Item[], n
       entries.push([key, record]);
       unsavedRetry.delete(key);
     }
+    // The unreadable row can't be written, so the user's Save is kept in a key of its own.
+    if (!smart && unreadable.length) await AsyncStorage.multiSet(unreadable.map(id => [keepKey(scope, id), '1']));
     activeUpdates.push(writeRecords(entries));
     await Promise.all(activeUpdates);
     await drain(base, scope);
+    return unreadable;
   }).finally(release);
 }
 export const saveOffline = (base: string, user: MatroUser, item: Item, title: string) =>
@@ -394,8 +403,10 @@ export function removeOffline(base: string, user: MatroUser, id: string, { smart
     const record = await readRecord(scope, key);
     if (smartOnly && (!record || !isSmartBatch(record.batch) || !isSaved(record))) return;
     unsavedRetry.delete(key);
-    if (record?.unreadable) videosOf(scope, id).forEach(video => deleteSaved(video.uri)); else deleteSaved(record?.uri);
-    await AsyncStorage.removeItem(key);
+    // A migrated video stays in its earlier account's folder, which the migration recorded.
+    if (record?.unreadable) [...videosOf(scope, id).map(video => video.uri), await AsyncStorage.getItem(fileKey(scope, id)) ?? undefined].forEach(deleteSaved);
+    else deleteSaved(record?.uri);
+    await AsyncStorage.multiRemove([key, keepKey(scope, id), fileKey(scope, id)]);
     if (holds.has(scope) || wifiQueues.has(scope)) await drain(base, scope); else changed();
   });
 }
