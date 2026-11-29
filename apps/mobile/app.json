@@ -12,6 +12,7 @@
       "package": "com.michaldakowicz.matroreceiver",
       "versionCode": 16,
       "predictiveBackGestureEnabled": false,
+      "blockedPermissions": ["android.permission.WRITE_SETTINGS"],
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon.png",
         "monochromeImage": "./assets/monochrome-icon.png",
