@@ -1,13 +1,16 @@
-import { useEffect, useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { useEffect, useRef, useState } from 'react';
+import { Modal, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Camera, CameraView, type BarcodeScanningResult } from 'expo-camera';
 import { connect, ServerError, type Status } from '../lib/server';
 import { loadServerHistory, removeServerFromHistory } from '../lib/storage';
 import { serverHost } from '../lib/server-history';
+import { parseServerCode } from '../lib/server-code';
 import { IconButton } from '../components/Matro';
-import { ErrorLine, Field, Page, PrimaryPill } from '../ui';
-import { colors, fonts, themed } from '../theme';
+import { isAndroidTv } from '../components/TvFocus';
+import { ErrorLine, Field, Page, PrimaryPill, SecondaryPill } from '../ui';
+import { colors, fonts, overArt, radius, themed } from '../theme';
 
-type Props = { initial?: string; notice?: string; onConnected: (base: string, status: Status) => void };
+type Props = { initial?: string; notice?: string; onConnected: (base: string, status: Status, invite?: string) => void };
 
 /** First screen: where is your Matro server. */
 export default function ServerScreen({ initial = '', notice = '', onConnected }: Props) {
@@ -16,14 +19,16 @@ export default function ServerScreen({ initial = '', notice = '', onConnected }:
   const [hint, setHint] = useState(notice ? 'Check the address below, or pick a server you used before.' : '');
   const [busy, setBusy] = useState(false);
   const [history, setHistory] = useState<string[]>([]);
+  const [scanning, setScanning] = useState(false);
+  const scanned = useRef(false);
   useEffect(() => { void loadServerHistory().then(setHistory); }, []);
 
-  async function go(target = address) {
+  async function go(target = address, invite?: string) {
     setError(''); setHint('');
     setBusy(true);
     try {
       const { base, status } = await connect(target);
-      onConnected(base, status);
+      onConnected(base, status, invite);
     } catch (e) {
       if (e instanceof ServerError && (e.status || /^Enter your server/.test(e.message))) {
         setError(e.message);
@@ -35,6 +40,32 @@ export default function ServerScreen({ initial = '', notice = '', onConnected }:
     } finally {
       setBusy(false);
     }
+  }
+
+  async function scan() {
+    setError(''); setHint('');
+    const { granted } = await Camera.requestCameraPermissionsAsync().catch(() => ({ granted: false }));
+    if (!granted) {
+      setError("Matro can't use the camera.");
+      setHint('Allow camera access for Matro in Android settings, or type the address.');
+      return;
+    }
+    scanned.current = false;
+    setScanning(true);
+  }
+
+  function read({ data }: BarcodeScanningResult) {
+    if (scanned.current) return; // the camera reports the same code many times a second
+    scanned.current = true;
+    setScanning(false);
+    const code = parseServerCode(data);
+    if (!code) {
+      setError("That code doesn't hold a server address.");
+      setHint('Scan the code your Matro server shows, or type its address.');
+      return;
+    }
+    setAddress(code.address);
+    void go(code.address, code.invite);
   }
 
   const forget = (base: string) => { setHistory(list => list.filter(entry => entry !== base)); void removeServerFromHistory(base); };
@@ -55,6 +86,7 @@ export default function ServerScreen({ initial = '', notice = '', onConnected }:
       />
       <ErrorLine text={error} hint={hint} />
       <PrimaryPill label="Connect" onPress={() => void go()} busy={busy} />
+      {!isAndroidTv && <SecondaryPill label="Scan code" onPress={() => void scan()} />}
       {history.length > 0 && <View style={s.history}>
         <Text style={s.label}>Recent servers</Text>
         {history.map(base => <View key={base} style={s.row}>
@@ -64,6 +96,15 @@ export default function ServerScreen({ initial = '', notice = '', onConnected }:
           <IconButton name="close" size={44} label={`Forget ${serverHost(base)}`} onPress={() => forget(base)} />
         </View>)}
       </View>}
+      <Modal visible={scanning} animationType="fade" statusBarTranslucent onRequestClose={() => setScanning(false)}>
+        <View style={s.scanner}>
+          {scanning && <CameraView style={StyleSheet.absoluteFill} facing="back" barcodeScannerSettings={{ barcodeTypes: ['qr'] }} onBarcodeScanned={read} />}
+          <View style={s.scanBar}>
+            <Text style={s.scanText}>Point the camera at your server's code.</Text>
+            <IconButton name="close" size={44} color={overArt.text} label="Stop scanning" onPress={() => setScanning(false)} />
+          </View>
+        </View>
+      </Modal>
     </Page>
   );
 }
@@ -74,4 +115,7 @@ const s = themed(() => StyleSheet.create({
   row: { flexDirection: 'row', alignItems: 'center', borderBottomWidth: 1, borderBottomColor: colors.hairline },
   entry: { flex: 1, minHeight: 44, justifyContent: 'center', paddingHorizontal: 4 },
   host: { fontFamily: fonts.regular, fontSize: 15, color: colors.text },
+  scanner: { flex: 1, backgroundColor: overArt.black },
+  scanBar: { position: 'absolute', left: 16, right: 16, bottom: 48, flexDirection: 'row', alignItems: 'center', gap: 12, padding: 8, paddingLeft: 18, borderRadius: radius.pill, backgroundColor: overArt.chrome },
+  scanText: { flex: 1, fontFamily: fonts.medium, fontSize: 14, color: overArt.text },
 }));

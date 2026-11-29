@@ -3,12 +3,12 @@ import type { TextInput } from 'react-native';
 import { login, ServerError, signup, type MatroUser } from '../lib/server';
 import { ErrorLine, Field, Page, PrimaryPill, SecondaryPill, TextButton } from '../ui';
 
-type Props = { base: string; setup: boolean; onSignedIn: (user: MatroUser) => void; onChangeServer: () => void };
+type Props = { base: string; setup: boolean; invite?: string; onSignedIn: (user: MatroUser) => void; onChangeServer: () => void };
 
 /** Same two forms as the web sign-in page: sign in, or join with a one-time invite code. */
-export default function LoginScreen({ base, setup, onSignedIn, onChangeServer }: Props) {
-  const [joining, setJoining] = useState(false);
-  const [code, setCode] = useState('');
+export default function LoginScreen({ base, setup, invite = '', onSignedIn, onChangeServer }: Props) {
+  const [joining, setJoining] = useState(!!invite); // a scanned code that carried an invite opens the join form, filled in
+  const [code, setCode] = useState(invite);
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState(''), [hint, setHint] = useState('');
