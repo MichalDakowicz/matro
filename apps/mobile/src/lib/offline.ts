@@ -6,7 +6,7 @@ import { fetch } from 'expo/fetch';
 import { inspect, mediaHeaders, request, type Info, type Item, type Library, type MatroUser } from './server';
 import { cachedLibrary, progressRecovery, recoveryScope } from './storage';
 export { forgetOfflineAccount } from './storage';
-import { offlineAccount as account, offlineFileKey as fileKey, offlineKeepKey as keepKey, offlineMediaPrefix as prefix, oversizedRow as oversized } from './offline-storage';
+import { offlineAccount as account, offlineKeepKey as keepKey, offlineMediaPrefix as prefix, offlineScopes, oversizedRow as oversized } from './offline-storage';
 import { holdService, offlineNotice } from './offline-notifications';
 
 import {
@@ -86,13 +86,20 @@ const savedDirectory = (scope: string) => {
   return new Directory(Paths.document, 'matro-saved', ...(name.match(/.{1,100}/g) || []));
 };
 const UNREADABLE = 'This save can’t be read on this version. Its video is kept on the phone.';
-/** Videos of a title in the saved folder, whatever their version. Only Remove of an unreadable save looks for them. */
-function videosOf(scope: string, id: string) {
-  const name = encodeURIComponent(id) + '-';
+/**
+ * True only for the title's own video, under the name startDownload gives it, directly in one of the account's folders,
+ * so a forged or stale path can't reach another title, another account or a folder outside the saved ones.
+ */
+const ownVideo = (scopes: string[], id: string, uri: string | undefined) => {
+  const name = uri?.slice(uri.lastIndexOf('/') + 1) ?? '', start = encodeURIComponent(id) + '-';
+  return name.startsWith(start) && /^[0-9a-f]{64}\.(?:mp4|webm)$/.test(name.slice(start.length)) && scopes.some(scope => new File(savedDirectory(scope), name).uri === uri);
+};
+/** Videos of a title in the account's folders, whatever their version. Only Remove of an unreadable save looks for them. */
+const videosOf = (scopes: string[], id: string) => scopes.flatMap(scope => {
   try {
-    return savedDirectory(scope).list().filter((entry): entry is File => entry instanceof File && entry.name.startsWith(name) && /^[0-9a-f]+\.(?:mp4|webm)$/i.test(entry.name.slice(name.length)));
+    return savedDirectory(scope).list().flatMap(entry => entry instanceof File && ownVideo([scope], id, entry.uri) ? [entry.uri] : []);
   } catch { return []; } // No saved folder yet.
-}
+});
 const rowReader = requireOptionalNativeModule<{ readStorageRow(key: string): Promise<string | null> }>('MatroKeepAlive');
 /** Every record write goes through here. A placeholder for an unreadable row is never written over that row. */
 async function writeRecords(entries: [string, OfflineRecord][]) {
@@ -293,12 +300,13 @@ const stopBatch = (base: string, user: MatroUser, batch: string, change: (scope:
 export const pauseBatch = (base: string, user: MatroUser, batch: string) => stopBatch(base, user, batch, (scope, records) =>
   writeRecords(records.map(record => [recordKey(scope, record.id), pausedRecord(record)])));
 export const cancelBatch = (base: string, user: MatroUser, batch: string) => stopBatch(base, user, batch, async (scope, records) => {
+  const scopes = offlineScopes(base, user);
   // Only a partial file this batch created is deleted: a video saved before the title joined the batch only leaves the batch.
   const kept = records.filter(record => record.uri && record.fileBatch !== batch), dropped = records.filter(record => !kept.includes(record));
   for (const record of records) unsavedRetry.delete(recordKey(scope, record.id));
-  for (const record of dropped) deleteSaved(record.uri);
+  for (const record of dropped) if (ownVideo(scopes, record.id, record.uri)) deleteSaved(record.uri);
   await writeRecords(kept.map(record => [recordKey(scope, record.id), { ...pausedRecord(record), batch: undefined, batchLabel: undefined }]));
-  if (dropped.length) await AsyncStorage.multiRemove(dropped.map(record => recordKey(scope, record.id)));
+  if (dropped.length) await AsyncStorage.multiRemove(dropped.flatMap(record => [recordKey(scope, record.id), keepKey(scope, record.id)]));
 });
 export function resumeBatch(base: string, user: MatroUser, batch: string) {
   const scope = account(base, user), release = holdService();
@@ -319,10 +327,11 @@ export function removeOffline(base: string, user: MatroUser, id: string, { smart
     const record = await readRecord(scope, key);
     if (smartOnly && (!record || !isSmartBatch(record.batch) || !isSaved(record))) return;
     unsavedRetry.delete(key);
-    // A migrated video stays in its earlier account's folder, which the migration recorded.
-    if (record?.unreadable) [...videosOf(scope, id).map(video => video.uri), await AsyncStorage.getItem(fileKey(scope, id)) ?? undefined].forEach(deleteSaved);
-    else deleteSaved(record?.uri);
-    await AsyncStorage.multiRemove([key, keepKey(scope, id), fileKey(scope, id)]);
+    // A migrated video stays in its earlier account's folder, so an unreadable row's video is looked for in each of the account's folders.
+    const scopes = offlineScopes(base, user);
+    if (record?.unreadable) videosOf(scopes, id).forEach(deleteSaved);
+    else if (ownVideo(scopes, id, record?.uri)) deleteSaved(record?.uri);
+    await AsyncStorage.multiRemove([key, keepKey(scope, id)]);
     if (holds.has(scope)) await drain(base, scope); else changed();
   });
 }
