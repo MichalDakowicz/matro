@@ -112,8 +112,9 @@ function setup(entries = new Map<string, string>(), files = new Map<string, numb
       offlineNotice: () => ({ preparing() {}, progress() {}, done() {}, failed() {}, dismiss() {} }),
     },
     './server': {
-      ...client, request: (_: string, path: string, init: { signal?: AbortSignal }) => fixture.request(path, init),
-      inspect: async () => fixture.info,
+      ...client,
+      request: (_: string, path: string, init: { signal?: AbortSignal; beforeFetch?: () => void }) => { init.beforeFetch?.(); return fixture.request(path, init); },
+      inspect: async (_: string, _id: string, _signal?: AbortSignal, _ms?: number, beforeFetch?: () => void) => { beforeFetch?.(); return fixture.info; },
     },
   };
   const load = <T>(code: string) => {
@@ -1122,4 +1123,46 @@ test('temporary playback files are swept and a large chunked transcode is discar
   await until(() => Boolean(signal?.aborted) && files.size === 1);
   assert.equal(ready, false);
   assert.equal(fixture.maxFileSize, chunk.byteLength * 2);
+});
+
+test('a storage error while reconnecting to Wi-Fi is retried instead of leaving the queue waiting', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { offline, fixture, records } = setup();
+  fixture.network('CELLULAR');
+  await offline.setWifiOnly(base, user, true);
+  await offline.saveOffline(base, user, items('one')[0], 'One');
+  assert.equal(offline.waitingForWifi(base, user), true);
+  const { getAllKeys } = fixture.storage;
+  let failures = 0;
+  fixture.storage.getAllKeys = async () => { failures++; throw new Error('database is locked'); };
+  fixture.network('WIFI');
+  await until(() => failures === 1);
+  for (let turn = 0; turn < 10; turn++) await setImmediate();
+  assert.deepEqual([failures, offline.waitingForWifi(base, user)], [1, true]);
+
+  fixture.storage.getAllKeys = getAllKeys;
+  t.mock.timers.tick(5000);
+  await until(async () => (await records())[0]?.complete === true && !fixture.holds);
+  assert.equal(offline.waitingForWifi(base, user), false);
+});
+
+test('a smart save whose prepared size would pass the storage cap waits as capped without fetching, and saves once there is room', async () => {
+  const { offline, fixture, entries, records } = setup();
+  const settings = offlineStorage.smartKey(offlineStorage.offlineAccount(base, user));
+  entries.set(settings, JSON.stringify({ rules: {}, capBytes: 5 }));
+  await offline.saveOffline(base, user, items('manual')[0], 'Manual');
+  await until(async () => (await records())[0]?.complete === true && !fixture.holds);
+  let ranges = 0;
+  fixture.fetch = async () => { ranges++; return media(); };
+  const batch = { id: 'smart:show', label: 'Show' };
+  await offline.saveOfflineBatch(base, user, items('next'), nameOf, { batch });
+  await until(async () => (await records()).find(record => record.id === 'next')?.capped === true && !fixture.holds);
+  const capped = (await records()).find(record => record.id === 'next')!;
+  assert.deepEqual([capped.paused, capped.complete, capped.size, capped.uri, ranges], [true, false, 3, undefined, 0]);
+  assert.match(capped.error!, /storage cap/);
+
+  entries.set(settings, JSON.stringify({ rules: {}, capBytes: 10 }));
+  await offline.saveOfflineBatch(base, user, items('next'), nameOf, { batch });
+  await until(async () => (await records()).find(record => record.id === 'next')?.complete === true);
+  assert.equal((await records()).find(record => record.id === 'next')!.capped, undefined);
 });

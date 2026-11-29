@@ -6,7 +6,7 @@ import { fetch } from 'expo/fetch';
 import { inspect, mediaHeaders, request, type Info, type Item, type Library, type MatroUser } from './server';
 import { cachedLibrary, progressRecovery, recoveryScope } from './storage';
 export { forgetOfflineAccount } from './storage';
-import { offlineAccount as account, offlineMediaPrefix as prefix, oversizedRow as oversized, wifiOnlyKey } from './offline-storage';
+import { offlineAccount as account, offlineMediaPrefix as prefix, oversizedRow as oversized, smartKey, wifiOnlyKey } from './offline-storage';
 import { holdService, offlineNotice, watchServiceTimeout } from './offline-notifications';
 import { WIFI_WAIT, onUnmeteredWifi, watchWifi } from './offline-network';
 
@@ -32,6 +32,8 @@ type RecordState = {
   repair?: boolean;
   /** The batch whose save created the file at `uri`. Cancelling a batch deletes only files it created, never an older video. */
   fileBatch?: string;
+  /** A smart save whose prepared size would pass the storage cap. It waits, paused, until smart saves find room for it. */
+  capped?: boolean;
   /** Stands in, in memory only, for a row Android could not read. It is never written over that row. */
   placeholder?: boolean;
 };
@@ -248,10 +250,17 @@ function watchQueueWifi(base: string, scope: string) {
     for (const [scope, queue] of wifiQueues) {
       if (blocked && queue.blocked) continue;
       if (blocked) blockWifi(scope, queue);
-      void editQueue(() => drain(queue.base, scope)).catch(() => {});
+      reconnect(queue.base, scope);
     }
   });
   return queue;
+}
+const RECONNECT_TRIES = 5, RECONNECT_DELAY_MS = 5000;
+/** A storage error while reconnecting would leave the queue waiting for Wi-Fi it already has, so it is tried again while Wi-Fi lasts. */
+function reconnect(base: string, scope: string, tries = RECONNECT_TRIES) {
+  void editQueue(() => drain(base, scope)).catch(() => {
+    if (tries > 1 && wifiQueues.has(scope) && onUnmeteredWifi()) setTimeout(() => reconnect(base, scope, tries - 1), RECONNECT_DELAY_MS);
+  });
 }
 function clearWifiWait(scope: string) {
   wifiQueues.delete(scope);
@@ -330,7 +339,7 @@ export function saveOfflineBatch(base: string, user: MatroUser, items: Item[], n
         if (!smart) activeUpdates.push(job.makeManual(batchInfo));
         continue;
       }
-      if (previous && smart) continue;
+      if (previous && smart && !previous.capped) continue;
       const wasSmart = isSmartBatch(previous?.batch);
       const inherited = wasSmart ? undefined : previous;
       const batchFields = { batch: batchInfo?.id ?? inherited?.batch, batchLabel: batchInfo?.label ?? inherited?.batchLabel };
@@ -341,7 +350,7 @@ export function saveOfflineBatch(base: string, user: MatroUser, items: Item[], n
       const record: OfflineRecord = {
         have: 0, size: 0, ...previous, id: item.id, title: nameOf(item), complete: false,
         choice: choices?.get(item.id) ?? previous?.choice,
-        state: 'queued', paused: false, error: undefined, retryAt: undefined, prepared: undefined, progressAt: undefined,
+        state: 'queued', paused: false, error: undefined, retryAt: undefined, prepared: undefined, progressAt: undefined, capped: undefined,
         ...batchFields,
       };
       entries.push([key, record]);
@@ -411,6 +420,19 @@ export function removeOffline(base: string, user: MatroUser, id: string, { smart
   });
 }
 
+const SMART_CAPPED = 'Waiting for space under the storage cap';
+/** Smart saves are admitted on an estimate, so the prepared size is checked before any transfer to keep them under the cap. */
+async function overSmartCap(scope: string, key: string, size: number) {
+  const cap = decode<{ capBytes?: unknown }>(await AsyncStorage.getItem(smartKey(scope)))?.capBytes;
+  if (typeof cap !== 'number') return false;
+  let used = size;
+  for (const other of await recordsFor(scope)) {
+    const otherKey = recordKey(scope, other.id);
+    if (otherKey !== key) used += Math.max(savedBytes(other), other.complete || !other.paused ? other.size : 0, jobs.get(otherKey)?.size ?? 0);
+  }
+  return used > cap;
+}
+
 function startDownload(base: string, scope: string, record: OfflineRecord) {
   const key = recordKey(scope, record.id), controller = new AbortController(), { signal } = controller;
   const notice = offlineNotice(key, record.title);
@@ -441,10 +463,7 @@ function startDownload(base: string, scope: string, record: OfflineRecord) {
     if (record.info) Object.assign(record, { info: rowInfo(record.info), text: {} });
     await persist();
     notice.preparing(job.prepared);
-    const preparation = await prepareDownload(signal, () => {
-      checkNetwork();
-      return request(base, withChoice(route, record.choice), { signal });
-    }, async (progress, advancedAt) => {
+    const preparation = await prepareDownload(signal, () => request(base, withChoice(route, record.choice), { signal, beforeFetch: checkNetwork }), async (progress, advancedAt) => {
       if (progress !== undefined && (progress !== record.prepared || advancedAt !== record.progressAt)) {
         record.prepared = progress;
         record.progressAt = advancedAt;
@@ -454,6 +473,12 @@ function startDownload(base: string, scope: string, record: OfflineRecord) {
       notice.preparing(job.prepared); changed();
     }, { lastProgress: record.prepared, advancedAt: record.progressAt });
     const { size, version, type } = preparation;
+    if (isSmartBatch(record.batch) && await overSmartCap(scope, key, size)) {
+      Object.assign(record, { state: 'queued', paused: true, capped: true, size, prepared: undefined, progressAt: undefined, error: SMART_CAPPED });
+      await persist();
+      return;
+    }
+    job.size = size; // Counted by smart saves preparing at the same time.
     Object.assign(record, { state: 'downloading', prepared: undefined, progressAt: undefined });
     const dir = savedDirectory(scope);
     const file = new File(dir, `${encodeURIComponent(record.id)}-${version}.${type === 'video/webm' ? 'webm' : 'mp4'}`);
@@ -465,16 +490,13 @@ function startDownload(base: string, scope: string, record: OfflineRecord) {
     const have = existing === size ? size : existing < size ? existing - existing % CHUNK : 0;
 
     const headers = await mediaHeaders(base);
-    const info = await retrying(signal, () => {
-      checkNetwork();
-      return inspect(base, record.id, signal);
-    });
+    const info = await retrying(signal, () => inspect(base, record.id, signal, undefined, checkNetwork));
     const textTracks = info.embedded.filter(isTextCaption).length + info.uploaded.length;
     const reserved = [...jobs.values()].reduce((bytes, other) => other === job ? bytes : bytes + other.size - other.have, 0);
     // Writes from `have` overwrite the partial tail, so only growth past the current file counts, plus room for the captions.
     if (have < size && size - existing + textTracks * CAPTION_BUDGET > Paths.availableDiskSpace - reserved) throw new DiskFullError();
     Object.assign(job, { have, size, prepared: null });
-    Object.assign(record, { uri: file.uri, size, have, version, error: undefined, retryAt: undefined, placeholder: undefined,
+    Object.assign(record, { uri: file.uri, size, have, version, error: undefined, retryAt: undefined, placeholder: undefined, capped: undefined,
       fileBatch: !existing ? record.batch : record.uri === file.uri ? record.fileBatch : undefined });
     placeholders.delete(key);
     // Save the path before writing so a kill or disk error leaves removable files.
