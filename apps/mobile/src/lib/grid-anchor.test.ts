@@ -15,6 +15,29 @@ test('a rotation restores the first visible title and holds it until the new hea
   assert.equal(settleAnchor(remounted, { ...portrait, columns: 6, height: 180 }, { ...portrait, columns: 6, start: 160, height: 180 }).restore, 'm');
 });
 
+test('fullscreen rotations defer the saved title until the grid is visible again', () => {
+  const seen = viewedAnchor(freeAnchor, 'm');
+  const hidden = { ...portrait, hidden: true };
+  const covered = settleAnchor(seen, portrait, hidden);
+  assert.deepEqual(covered, { anchor: seen, restore: null });
+  const landscape = { ...hidden, columns: 6, start: 160, height: 180 };
+  const turned = settleAnchor(viewedAnchor(covered.anchor, null, true), hidden, landscape);
+  assert.equal(turned.restore, null);
+  const unturned = settleAnchor(viewedAnchor(turned.anchor, 'a', true), landscape, hidden);
+  assert.equal(unturned.restore, null);
+  const shown = settleAnchor(unturned.anchor, hidden, portrait);
+  assert.deepEqual(shown, { anchor: { key: 'm', held: true }, restore: 'm' });
+  assert.equal(settleAnchor(shown.anchor, portrait, portrait).restore, null);
+  assert.equal(settleAnchor(shown.anchor, portrait, { ...portrait, start: 220 }).restore, 'm');
+});
+
+test('showing the grid without a rotation leaves its scroll position alone', () => {
+  const seen = viewedAnchor(freeAnchor, 'm');
+  const hidden = { ...portrait, hidden: true };
+  const covered = settleAnchor(seen, portrait, hidden);
+  assert.deepEqual(settleAnchor(covered.anchor, hidden, portrait), { anchor: seen, restore: null });
+});
+
 test('a sort or filter change drops the anchor and never scrolls, even when the gutter changes the row height', () => {
   const seen = viewedAnchor(freeAnchor, 'm');
   assert.deepEqual(settleAnchor(seen, portrait, { ...portrait, height: 262, reset: 'all:year' }), { anchor: freeAnchor, restore: null });
