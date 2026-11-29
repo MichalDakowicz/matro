@@ -10,7 +10,7 @@ import { downloadPlayback } from './diskBuffer';
 import { createPictureInPictureLifecycle } from './pictureInPicture';
 import { loadQuality, progressRecovery, recoveryScope, saveQuality } from '../lib/storage';
 import { playbackQualities, streamQuality } from '../../../../packages/core/client/quality.js';
-import { savedTitle, type SavedMedia } from '../lib/offline';
+import { savedCaption, savedTitle, type SavedMedia } from '../lib/offline';
 import { describePlayback, savedPlayback } from '../../../../packages/core/client/playback-info.js';
 import { clampVolume } from './volume';
 import { seekSettled } from './playerTools';
@@ -130,7 +130,7 @@ export function usePlayback({ base, data, item, initialPosition, saved, offline 
   const loadText = useCallback(async (index: number | null) => {
     const run = ++subtitleRun.current; cues.current = []; setCaption('');
     if (index === null || infoRef.current?.embedded.find(t => t.index === index)?.bitmap) return;
-    if (savedCopy) { cues.current = parseVtt(savedCopy.text[index] || ''); return; }
+    if (savedCopy) { const parsed = parseVtt(await savedCaption(savedCopy, index)); if (mounted.current && run === subtitleRun.current) cues.current = parsed; return; }
     const headers = await mediaHeaders(base), route = index >= 20000 ? `f${index - 20000}` : index >= 10000 ? `u${index - 10000}` : `e${index}`;
     const controller = new AbortController(), timer = setTimeout(() => controller.abort(), 15000);
     try {

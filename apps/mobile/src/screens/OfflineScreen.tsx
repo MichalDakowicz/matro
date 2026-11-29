@@ -87,7 +87,7 @@ export default function OfflineScreen({ data, offline, smart, onResume, onOpenTi
       {!!unavailable.length && <View>
         <View style={t.sectionHeading}><Text style={t.sectionTitle}>Unavailable</Text><Text style={t.dim}>{unavailable.length}</Text></View>
         {unavailable.map(record => <View key={record.id} style={{ gap: 8, paddingVertical: 10 }}>
-          <Text style={t.text}>{record.title}</Text>
+          <Text style={t.text}>{record.title || record.id}</Text>
           <Text style={t.dim}>{size(savedBytes(record))} on this device</Text>
           {record.error ? <Text style={t.dim}>{record.error}</Text> : null}
           <View style={t.row}><Pill label="Remove" compact onPress={() => remove(record.id)} /></View>
@@ -104,7 +104,7 @@ export default function OfflineScreen({ data, offline, smart, onResume, onOpenTi
         : record?.state === 'preparing' && !record.paused ? `Preparation pending${record.prepared === undefined ? '' : ` · ${Math.round(record.prepared * 100)}%`}`
         : record?.error ? record.paused ? 'Download stopped' : 'Waiting to retry'
         : record?.paused ? 'Paused' : 'Waiting to resume';
-      const name = job?.title || record?.title || '', item = data.items.find(entry => entry.id === id);
+      const item = data.items.find(entry => entry.id === id), name = job?.title || record?.title || item?.title || '';
       const confirmRemove = () => Alert.alert('Remove this download?', `${name} will be deleted from this phone. You can save it again later.`, [
         { text: 'Cancel', style: 'cancel' }, { text: 'Remove', style: 'destructive', onPress: () => remove(id) },
       ]);
