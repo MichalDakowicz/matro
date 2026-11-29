@@ -1080,3 +1080,42 @@ test('a smart save whose prepared size would pass the storage cap waits as cappe
   await until(async () => (await records()).find(record => record.id === 'next')?.complete === true);
   assert.equal((await records()).find(record => record.id === 'next')!.capped, undefined);
 });
+
+test('two smart saves preparing at once cannot both take the last room under the cap', async () => {
+  const { offline, fixture, entries, records } = setup();
+  entries.set(offlineStorage.smartKey(offlineStorage.offlineAccount(base, user)), JSON.stringify({ rules: {}, capBytes: 5 }));
+  await offline.saveOfflineBatch(base, user, items('one', 'two'), nameOf, { batch: { id: 'smart:show', label: 'Show' } });
+  await until(async () => (await records()).every(record => record.complete || record.capped) && !fixture.holds);
+  assert.deepEqual((await records()).map(record => record.complete ? 'saved' : 'capped').sort(), ['capped', 'saved']);
+});
+
+test('a manual Save made while the cap is checked keeps the title manual, so smart saves never take it back or clean it up', async () => {
+  const { offline, fixture, entries, files, records } = setup();
+  const settings = offlineStorage.smartKey(offlineStorage.offlineAccount(base, user));
+  entries.set(settings, JSON.stringify({ rules: {}, capBytes: 5 }));
+  await offline.saveOffline(base, user, items('manual')[0], 'Manual');
+  await until(async () => (await records())[0]?.complete === true && !fixture.holds);
+
+  // Hold the cap check open, then press Save on the title it is checking.
+  let release = () => {}, checking = false;
+  const { getItem } = fixture.storage;
+  fixture.storage.getItem = async key => {
+    if (key === settings) { checking = true; await new Promise<void>(resolve => { release = resolve; }); }
+    return getItem(key);
+  };
+  const batch = { id: 'smart:show', label: 'Show' };
+  await offline.saveOfflineBatch(base, user, items('next'), nameOf, { batch });
+  await until(() => checking);
+  fixture.storage.getItem = getItem;
+  const manual = offline.saveOffline(base, user, items('next')[0], 'Next');
+  release();
+  await manual;
+  await until(async () => (await records()).find(record => record.id === 'next')?.complete === true && !fixture.holds);
+  const saved = (await records()).find(record => record.id === 'next')!;
+  assert.deepEqual([saved.batch, saved.capped], [undefined, undefined]);
+
+  await offline.saveOfflineBatch(base, user, items('next'), nameOf, { batch });
+  await offline.removeOffline(base, user, 'next', { smartOnly: true });
+  const kept = (await records()).find(record => record.id === 'next')!;
+  assert.deepEqual([kept.complete, kept.batch, files.get(kept.uri!)], [true, undefined, 3]);
+});

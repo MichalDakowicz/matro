@@ -199,9 +199,9 @@ export async function offlineLibrary(base: string): Promise<(Library & { catalog
 
 // Serialize queue edits and slot assignment. Transfer jobs write only their own records.
 let queueEdit = Promise.resolve();
-function editQueue(run: () => Promise<void>) {
+function editQueue<T>(run: () => Promise<T>) {
   const next = queueEdit.then(run);
-  queueEdit = next.catch(() => {});
+  queueEdit = next.then(() => {}, () => {});
   return next;
 }
 
@@ -319,7 +319,8 @@ export function saveOfflineBatch(base: string, user: MatroUser, items: Item[], n
         if (!smart) activeUpdates.push(job.makeManual(batchInfo));
         continue;
       }
-      if (previous && smart && !previous.capped) continue;
+      // Smart saves only take back a row that is still theirs and waiting under the cap.
+      if (previous && smart && !(previous.capped && isSmartBatch(previous.batch))) continue;
       const wasSmart = isSmartBatch(previous?.batch);
       const inherited = wasSmart ? undefined : previous;
       const batchFields = { batch: batchInfo?.id ?? inherited?.batch, batchLabel: batchInfo?.label ?? inherited?.batchLabel };
@@ -423,6 +424,8 @@ function startDownload(base: string, scope: string, record: OfflineRecord) {
     async makeManual(batch) {
       if (!isSmartBatch(record.batch)) return;
       Object.assign(record, { batch: batch?.id, batchLabel: batch?.label });
+      // Capped just before this Save: it is manual now, so it queues again once this job ends.
+      if (record.capped) Object.assign(record, { capped: undefined, paused: false, error: undefined });
       await persist();
     },
   };
@@ -451,12 +454,23 @@ function startDownload(base: string, scope: string, record: OfflineRecord) {
       notice.preparing(job.prepared); changed();
     }, { lastProgress: record.prepared, advancedAt: record.progressAt });
     const { size, version, type } = preparation;
-    if (isSmartBatch(record.batch) && await overSmartCap(scope, key, size)) {
-      Object.assign(record, { state: 'queued', paused: true, capped: true, size, prepared: undefined, progressAt: undefined, error: SMART_CAPPED });
-      await persist();
-      return;
-    }
-    job.size = size; // Counted by smart saves preparing at the same time.
+    // Checked and reserved in the queue lock, so two smart saves can't both take the last room and a manual Save can't land in between.
+    // Waiting on the lock stops at an abort, since pause, cancel and remove hold it while they wait for this job.
+    const capped = isSmartBatch(record.batch) && await new Promise<boolean>((resolve, reject) => {
+      signal.addEventListener('abort', () => reject(new Error('Cancelled.')), { once: true });
+      editQueue(async () => {
+        if (signal.aborted) return false;
+        if (isSmartBatch(record.batch) && await overSmartCap(scope, key, size)) {
+          Object.assign(record, { state: 'queued', paused: true, capped: true, size, prepared: undefined, progressAt: undefined, error: SMART_CAPPED });
+          await persist();
+          return true;
+        }
+        job.size = size; // Counted by smart saves preparing at the same time.
+        return false;
+      }).then(resolve, reject);
+    });
+    if (capped) return;
+    job.size = size;
     Object.assign(record, { state: 'downloading', prepared: undefined, progressAt: undefined });
     const dir = savedDirectory(scope);
     const file = new File(dir, `${encodeURIComponent(record.id)}-${version}.${type === 'video/webm' ? 'webm' : 'mp4'}`);
