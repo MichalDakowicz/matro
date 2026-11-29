@@ -27,7 +27,7 @@ configureTokenStorage({
 type Route =
   | { name: 'boot' }
   | { name: 'server'; initial?: string; notice?: string }
-  | { name: 'login'; base: string; setup: boolean }
+  | { name: 'login'; base: string; setup: boolean; invite?: string }
   | { name: 'viewer'; base: string };
 
 export default function App() {
@@ -61,10 +61,10 @@ export default function App() {
     })();
   }, []);
 
-  const connected = (base: string, s: Status) => {
+  const connected = (base: string, s: Status, invite?: string) => {
     saveServer(base);
     void addServerToHistory(base);
-    setRoute(s.user ? { name: 'viewer', base } : { name: 'login', base, setup: s.setup });
+    setRoute(s.user ? { name: 'viewer', base } : { name: 'login', base, setup: s.setup, invite });
   };
   const changeServer = () => { forgetServer(); setRoute({ name: 'server' }); };
 
@@ -75,7 +75,7 @@ export default function App() {
         screen = <ServerScreen initial={route.initial} notice={route.notice} onConnected={connected} />;
         break;
       case 'login':
-        screen = <LoginScreen base={route.base} setup={route.setup} onSignedIn={() => setRoute({ name: 'viewer', base: route.base })} onChangeServer={changeServer} />;
+        screen = <LoginScreen base={route.base} setup={route.setup} invite={route.invite} onSignedIn={() => setRoute({ name: 'viewer', base: route.base })} onChangeServer={changeServer} />;
         break;
       case 'viewer':
         screen = (

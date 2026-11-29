@@ -32,9 +32,13 @@
       [
         "expo-splash-screen",
         {
-          "backgroundColor": "#0a0a0b",
+          "backgroundColor": "#f4f2ee",
           "image": "./assets/splash-icon.png",
-          "imageWidth": 200
+          "imageWidth": 200,
+          "dark": {
+            "backgroundColor": "#0a0a0b",
+            "image": "./assets/splash-icon.png"
+          }
         }
       ],
       [
@@ -42,6 +46,13 @@
         {
           "supportsPictureInPicture": true,
           "supportsBackgroundPlayback": true
+        }
+      ],
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "Matro uses the camera to scan your server's code.",
+          "recordAudioAndroid": false
         }
       ],
       "expo-secure-store",
