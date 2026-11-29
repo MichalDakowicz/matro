@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { activeOfflineAccountKey, migrateOfflineAccount, offlineAccount, offlineLibraryKey, offlineMediaPrefix, savesNeedingAttention } from './offline-storage.ts';
+import { activeOfflineAccountKey, migrateOfflineAccount, offlineAccount, offlineKeepKey, offlineLibraryKey, offlineMediaPrefix, savesNeedingAttention } from './offline-storage.ts';
 
 const base = 'https://matro.example:8484';
 const identity = { id: 7, username: 'viewer', role: 'viewer' };
@@ -114,6 +114,19 @@ test('a row too big to read is moved only once the native reader reads it, and i
 
   store.getItem = async () => { throw new Error('disk I/O error (code 10)'); };
   await assert.rejects(migrateOfflineAccount(store, base, user), /disk I\/O/);
+});
+
+test('a keep key moves with its row, and stays beside a row that is not moved', async () => {
+  const user = { ...identity, accountKey: 'original', legacyScope: true } as const, to = offlineAccount(base, user);
+  const store = memory([
+    [offlineMediaPrefix(unkeyed) + 'moved', 'row'], [offlineKeepKey(unkeyed, 'moved'), '1'],
+    [offlineMediaPrefix(unkeyed) + 'clash', 'old row'], [offlineKeepKey(unkeyed, 'clash'), '1'], [offlineMediaPrefix(to) + 'clash', 'new row'],
+  ]);
+  await migrateOfflineAccount(store, base, user);
+  assert.deepEqual([...store.disk].sort(), [
+    [offlineMediaPrefix(to) + 'moved', 'row'], [offlineKeepKey(to, 'moved'), '1'],
+    [offlineMediaPrefix(unkeyed) + 'clash', 'old row'], [offlineKeepKey(unkeyed, 'clash'), '1'], [offlineMediaPrefix(to) + 'clash', 'new row'],
+  ].sort());
 });
 
 test('the Saved badge counts running, waiting and failed saves once, and leaves out finished and paused ones', () => {
