@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Alert, AppState, BackHandler, Platform, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Alert, AppState, BackHandler, Keyboard, Platform, StyleSheet, Text, View } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { accountChanged, changeProgress, changeProgressMany, inspect, legacyServer, library, mediaHeaders, request, ServerError, syncDismissal, updateWatchOptions, type Item, type Library, type ListChange, type TitleList, type ScheduledEpisode, type TrackDefaults, type TrackPreference } from '../lib/server';
@@ -309,7 +309,7 @@ export default function ViewerScreen({ base, onSignedOut, onChangeServer }: Prop
     const current = dataRef.current, item = current?.items.find(item => item.id === itemId);
     if (offline || !current || !item) throw new Error('That title is unavailable on this device.');
     const queue = playbackQueue(item, current), run = ++playRun.current;
-    setSelected(null);
+    if (isAndroidTv) setSelected(null); // phones keep the open title under the player
     await new Promise<void>((resolve, reject) => {
       const confirm = (ok: boolean) => {
         clearTimeout(timer);
@@ -390,6 +390,8 @@ export default function ViewerScreen({ base, onSignedOut, onChangeServer }: Prop
     push('movie-requests');
   }, [alerts.opened, alerts.supported, playing]);
   useEffect(() => () => setSceneOverride(null), []);
+  // A remote start can arrive mid-typing: the hidden search field would keep the keyboard over the player and take Back.
+  useEffect(() => { if (playing) Keyboard.dismiss(); }, [!!playing]);
   setSceneOverride(playing && data ? 'dark' : null); // the player draws over video, dark in both themes
   const openDevices = remote && !offline && data && !legacyServer(data) ? (item?: Item) => { setRemoteState(remote.state()); setRemoteSheet({ item }); } : undefined;
   const remoteSheetItem = remoteSheet?.item;

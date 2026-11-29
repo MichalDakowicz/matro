@@ -1,8 +1,13 @@
 export * from '../../../../packages/core/client/server';
-import { accountChanged, changeProgress, legacyServer, library as loadLibrary, ServerError, writeWatchState, type Library, type MatroUser, type Preferences, type Progress } from '../../../../packages/core/client/server';
+import { accountChanged, changeProgress as sendProgress, changeProgressMany as sendProgressMany, legacyServer, library as loadLibrary, ServerError, writeWatchState, type Library, type MatroUser, type Preferences, type Progress } from '../../../../packages/core/client/server';
 import { mergePreferences } from '../../../../packages/core/client/track-preferences.js';
 import type { Dismissal } from '../../../../packages/core/client/recovery';
 import { migrateLegacyScope, progressRecovery, recoveryScope, rememberLibrary, rememberProgress } from './storage';
+import { createPendingWrites } from './pending-writes';
+
+const writes = createPendingWrites();
+export const changeProgress: typeof sendProgress = (...args) => writes.track(sendProgress(...args));
+export const changeProgressMany: typeof sendProgressMany = (...args) => writes.track(sendProgressMany(...args));
 
 const updates = new Map<string, Promise<unknown>>(), legacyPreferences = new Map<string, Preferences>();
 export function updateWatchOptions(base: string, data: Pick<Library, 'user' | 'preferences' | 'api'>, patch: Pick<Parameters<typeof writeWatchState>[2], 'queueChange' | 'queue' | 'preferences'>) {
@@ -15,12 +20,12 @@ export function updateWatchOptions(base: string, data: Pick<Library, 'user' | 'p
   }
   const update = (updates.get(scope) || Promise.resolve()).catch(() => {}).then(() => writeWatchState(base, user.id, patch));
   updates.set(scope, update);
-  return update.finally(() => { if (updates.get(scope) === update) updates.delete(scope); });
+  return writes.track(update.finally(() => { if (updates.get(scope) === update) updates.delete(scope); }));
 }
 
 async function syncProgress(base: string, user: MatroUser, progress: Record<string, Progress>) {
   // An older server answers without the merged entries; it keeps the newer checkpoint, so take what was sent as saved.
-  const confirmed = (await writeWatchState(base, user.id, { progress })).progress ?? progress;
+  const confirmed = (await writes.track(writeWatchState(base, user.id, { progress }))).progress ?? progress;
   await rememberProgress(base, user, confirmed);
   await progressRecovery.confirm(recoveryScope(base, user), progress, confirmed);
   return confirmed;
@@ -35,7 +40,7 @@ export async function syncDismissal(base: string, user: MatroUser, dismissal: Di
 }
 
 export async function library(base: string, accountId?: number) {
-  const data = await loadLibrary(base, accountId), scope = recoveryScope(base, data.user);
+  const data = await writes.after(() => loadLibrary(base, accountId)), scope = recoveryScope(base, data.user);
   legacyPreferences.delete(scope);
   await migrateLegacyScope(base, data.user).catch(error => console.warn('Offline account migration failed:', error));
   const cached = await rememberLibrary(base, data).then(() => true, () => false);
