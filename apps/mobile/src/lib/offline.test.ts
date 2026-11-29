@@ -477,6 +477,40 @@ test('a row neither reader can read is listed read-only, and nothing but Remove 
   assert.ok(await restarted.offline.savedTitle(base, user, 'small'));
 });
 
+test('Save on an unreadable row reports it skipped, and the row is a manual save once the native reader reads it', async () => {
+  const { offline, entries, files, texts, video } = await oversizedRow({ id: 'smart:show', label: 'Show' });
+  assert.deepEqual(plain(await offline.saveOfflineBatch(base, user, items('big', 'other'), nameOf)), ['big']);
+  assert.deepEqual(plain(await offline.saveOfflineBatch(base, user, items('small'), nameOf)), []);
+
+  const restarted = setup(entries, files, texts);
+  refuseOversized(restarted);
+  restarted.fixture.native = { readStorageRow: async entry => entries.get(entry) ?? null };
+  const recovered = (await restarted.records()).find(record => record.id === 'big')!;
+  assert.deepEqual([recovered.unreadable, recovered.complete, recovered.batch], [undefined, true, undefined]);
+  // Watched cleanup removes only smart saves, so it keeps the video the user asked to save.
+  await restarted.offline.removeOffline(base, user, 'big', { smartOnly: true });
+  assert.ok(files.has(video) && await restarted.offline.savedTitle(base, user, 'big'));
+  await restarted.offline.removeOffline(base, user, 'big');
+  assert.ok(!files.has(video) && ![...entries.keys()].some(entry => entry.endsWith(':big')));
+});
+
+test('Remove of a migrated row that later can’t be read deletes its video from the earlier account’s folder', async () => {
+  const context = setup(), { offline, fixture, entries, files, texts } = context;
+  const legacy = encodeURIComponent(`${base}:account-v2:legacy:${user.id}:${user.username}`), folder = '/documents/matro-saved/legacy';
+  const video = `${folder}/big-${'a'.repeat(64)}.mp4`, other = `${folder}/small-${'a'.repeat(64)}.mp4`;
+  for (const uri of [video, video + '.info.json', other]) files.set(uri, 3);
+  const row = { id: 'big', title: 'Big', size: 3, have: 3, complete: true, uri: video, version: 'a'.repeat(64), info: fixture.info, text: { 1: 'x'.repeat(2.5 * 1024 * 1024) } };
+  entries.set(offlineStorage.offlineMediaPrefix(legacy) + 'big', JSON.stringify(row));
+  refuseOversized(context);
+  await offlineStorage.migrateOfflineAccount(fixture.storage, base, user, async key => entries.get(key) ?? null);
+  assert.equal((await context.records()).find(record => record.id === 'big')?.unreadable, true);
+
+  await offline.removeOffline(base, user, 'big');
+  assert.deepEqual([...files.keys()], [other]);
+  assert.deepEqual([...entries.keys()], []);
+  assert.equal(texts.size, 0);
+});
+
 test('an oversized row read by the native reader keeps its choice and size, and its captions move to files', async () => {
   const { offline, fixture, entries, records, key } = await oversizedRow();
   const choice = { audio: 2, burn: null, quality: '720p' };
