@@ -76,10 +76,15 @@ class OfflineService : Service() {
   }
 
   override fun onTimeout(startId: Int, fgsType: Int) {
-    synchronized(Companion) {
-      if (running === this) hide()
-      else stopSelf()
+    val listener = synchronized(Companion) {
+      if (running !== this) {
+        stopSelf()
+        return
+      }
+      hide()
+      timeoutListener
     }
+    listener?.invoke()
   }
 
   override fun onDestroy() {
@@ -103,6 +108,12 @@ class OfflineService : Service() {
     private var requested: Progress? = null
     private var starting = false
     private var running: OfflineService? = null
+    private var timeoutListener: (() -> Unit)? = null
+
+    @Synchronized
+    fun setTimeoutListener(listener: (() -> Unit)?) {
+      timeoutListener = listener
+    }
 
     private fun build(context: Context, progress: Progress): Notification {
       val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager

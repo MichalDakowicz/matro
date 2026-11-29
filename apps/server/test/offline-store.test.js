@@ -53,6 +53,27 @@ test('prepared sizes are checked against the cap atomically and blocked saves ca
   assert.deepEqual(await store.usage(), { bytes: 18, titles: 3 });
 });
 
+test('manual saves take ownership of queued and capped smart episodes', async () => {
+  const { createStore, memoryBackend } = await load();
+  const store = createStore(memoryBackend()), library = { items: show(1, 2), progress: {} };
+  await store.updateSmart({ key: 'show', rule: { keep: 2, removeWatched: true }, capBytes: 10 });
+  const { records: [one, two] } = await store.reconcileSmart(library);
+  assert.equal((await finish(store, two, 11)).state, 'capped');
+
+  const [manualOne, manualTwo] = await store.enqueue(library.items);
+  assert.equal(manualOne.requestId, one.requestId);
+  assert.notEqual(manualTwo.requestId, two.requestId);
+  for (const manual of [manualOne, manualTwo]) {
+    assert.equal(manual.batch, undefined);
+    assert.equal(manual.batchLabel, undefined);
+    assert.equal((await finish(store, manual, 11)).complete, true);
+  }
+  const plan = await store.reconcileSmart({ ...library, progress: watched(one.id, two.id) });
+  assert.deepEqual(plan.removed, []);
+  assert.equal((await store.file(one.id)).size, 11);
+  assert.equal((await store.file(two.id)).size, 11);
+});
+
 test('batch pause invalidates transfers and cancel preserves completed titles and the smart rule', async () => {
   const { createStore, memoryBackend } = await load();
   const backend = memoryBackend(), store = createStore(backend), library = { items: show(1, 2, 3), progress: {} };
@@ -72,6 +93,7 @@ test('batch pause invalidates transfers and cancel preserves completed titles an
   const resumed = await reloaded.changeBatch(two.batch, 'resume');
   assert.equal(resumed.length, 2);
   assert.ok(resumed.every(record => record.state === 'queued' && ![two.requestId, three.requestId].includes(record.requestId)));
+  assert.ok(resumed.every(record => record.batch === two.batch));
   await reloaded.changeBatch(two.batch, 'cancel');
   assert.deepEqual((await reloaded.list()).map(record => record.id), [one.id]);
   assert.equal((await reloaded.file(one.id)).size, 5);

@@ -27,15 +27,18 @@ const never = () => new Promise<never>(() => {});
 function setup(entries = new Map<string, string>(), files = new Map<string, number>()) {
   type NetworkState = { type: string; isConnected: boolean };
   let onNetworkChange: ((state: NetworkState) => void) | undefined;
-  let networkState: NetworkState = { type: 'WIFI', isConnected: true }, metered = false;
+  let networkState: NetworkState = { type: 'WIFI', isConnected: true }, transport = 'WIFI', metered = false;
+  let onTimeout: (() => void) | undefined;
+  const holds = new Set<symbol>();
   const fixture = {
-    holds: 0, free: Infinity, failWrite: false, maxFileSize: 0,
-    waits: new Map<string, string>(),
-    network(type: string, isMetered = false, notify = true) {
+    get holds() { return holds.size; }, free: Infinity, failWrite: false, maxFileSize: 0,
+    network(type: string, isMetered = false, notify = true, underlying = type) {
+      transport = underlying;
       metered = isMetered;
       networkState = { type, isConnected: type !== 'NONE' };
       if (notify) onNetworkChange?.(networkState);
     },
+    timeout() { holds.clear(); onTimeout?.(); },
     info: { duration: 5, directPlay: true, audio: [], uploaded: [], embedded: [] as { index: number; text: boolean }[] },
     fetch: async (_: string, _init: RequestInit) => media(),
     request: async (_: string, _init?: { signal?: AbortSignal }) => prepared as { state: string; progress?: number },
@@ -76,10 +79,8 @@ function setup(entries = new Map<string, string>(), files = new Map<string, numb
   };
   const modules: Record<string, unknown> = {
     '../../../../packages/core/client/smart-plan.js': smartPlan,
-    expo: { requireOptionalNativeModule: () => ({ isUnmeteredWifi: () => networkState.type === 'WIFI' && !metered }) },
+    expo: { requireOptionalNativeModule: () => ({ isUnmeteredWifi: () => transport === 'WIFI' && !metered }) },
     'expo-network': {
-      NetworkStateType: { WIFI: 'WIFI' },
-      getNetworkStateAsync: async () => networkState,
       addNetworkStateListener(listener: typeof onNetworkChange) {
         onNetworkChange = listener;
         return { remove() { onNetworkChange = undefined; } };
@@ -93,11 +94,12 @@ function setup(entries = new Map<string, string>(), files = new Map<string, numb
     './offline-storage': offlineStorage,
     './storage': { recoveryScope: offlineStorage.recoveryScope, progressRecovery: { snapshot: async (_: string, _items: unknown, progress: unknown) => ({ progress }) } },
     './offline-notifications': {
-      holdService() { fixture.holds++; return () => { fixture.holds--; }; },
-      showOfflineWait(scope: string, reason?: string) {
-        if (reason) fixture.waits.set(scope, reason);
-        else fixture.waits.delete(scope);
+      holdService() {
+        const token = Symbol();
+        holds.add(token);
+        return () => holds.delete(token);
       },
+      watchServiceTimeout(listener: () => void) { onTimeout = listener; },
       offlineNotice: () => ({ preparing() {}, progress() {}, done() {}, failed() {}, dismiss() {} }),
     },
     './server': {
@@ -131,6 +133,7 @@ function notificationFixture(storage = new Map<string, string>()) {
   const starts: string[] = [], intents: string[] = [], alerts: { text: string; onPress?: () => void }[][] = [];
   const fixture = { canStart: false, hides: 0, permissionRequests: 0, results: 0 };
   let onStateChange: (state: string) => void = () => {};
+  let onTimeout: () => void = () => {};
   const AppState = {
     currentState: 'background',
     addEventListener: (_event: string, callback: typeof onStateChange) => { onStateChange = callback; },
@@ -147,6 +150,10 @@ function notificationFixture(storage = new Map<string, string>()) {
     expo: { requireOptionalNativeModule: () => ({
       show(title: string) { starts.push(title); return fixture.canStart; },
       hide() { fixture.hides++; },
+      addListener(event: string, callback: () => void) {
+        assert.equal(event, 'onServiceTimeout');
+        onTimeout = callback;
+      },
       isIgnoringBatteryOptimizations: () => false,
     }) },
     'expo-notifications': {
@@ -161,6 +168,7 @@ function notificationFixture(storage = new Map<string, string>()) {
   vm.runInNewContext(notificationsCode, context);
   return { ...context.exports as typeof import('./offline-notifications.ts'), fixture, starts, intents, alerts,
     activate() { AppState.currentState = 'active'; onStateChange('active'); },
+    timeout() { onTimeout(); },
   };
 }
 
@@ -203,6 +211,27 @@ test('the battery settings offer waits until the app is active and is remembered
   assert.equal(next.alerts.length, 0);
 });
 
+test('a native service timeout invalidates old holds and waits for activation before restarting', () => {
+  const { holdService, offlineNotice, watchServiceTimeout, starts, timeout, activate, fixture } = notificationFixture();
+  fixture.canStart = true;
+  const releaseOld = holdService(), notice = offlineNotice('one', 'One');
+  notice.preparing(null);
+  let timeouts = 0;
+  watchServiceTimeout(() => { timeouts++; });
+  timeout();
+  assert.equal(timeouts, 1);
+  notice.preparing(0.5);
+  assert.deepEqual(starts, ['Saving offline', 'Saving One']);
+  activate();
+  assert.deepEqual(starts, ['Saving offline', 'Saving One', 'Saving One']);
+  const releaseNew = holdService();
+  notice.dismiss();
+  releaseOld();
+  assert.equal(fixture.hides, 0);
+  releaseNew();
+  assert.equal(fixture.hides, 1);
+});
+
 test('relaunch restores queued and preparing records and respects a pause', async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const first = setup(), { offline, fixture, records } = first;
@@ -229,7 +258,7 @@ test('relaunch restores queued and preparing records and respects a pause', asyn
   assert.equal(await next.offline.savedTitle(base, user, 'one'), undefined);
 });
 
-test('Wi-Fi only suspends active and queued saves headlessly and keeps manual pauses after reconnect', async () => {
+test('Wi-Fi only releases the service while blocked and keeps manual pauses after reconnect', async () => {
   const { offline, fixture, records } = setup();
   const requests: AbortSignal[] = [];
   fixture.request = (_, { signal } = {}) => new Promise((_, reject) => {
@@ -242,8 +271,7 @@ test('Wi-Fi only suspends active and queued saves headlessly and keeps manual pa
   fixture.network('CELLULAR');
   await until(() => offline.waitingForWifi(base, user) && offline.activeDownloads(base, user).length === 0);
   assert.ok(requests.every(signal => signal.aborted));
-  assert.equal(fixture.waits.values().next().value, 'Waiting for unmetered Wi-Fi');
-  assert.equal(fixture.holds, 1);
+  assert.equal(fixture.holds, 0);
   assert.deepEqual((await records()).map(record => record.state), ['preparing', 'preparing', 'queued', 'queued']);
   await offline.pauseOffline(base, user, 'three');
   fixture.network('WIFI', true);
@@ -255,7 +283,50 @@ test('Wi-Fi only suspends active and queued saves headlessly and keeps manual pa
   fixture.network('WIFI');
   await until(async () => (await records()).filter(record => record.complete).length === 3 && !fixture.holds);
   assert.equal((await records()).find(record => record.id === 'three')?.paused, true);
-  assert.equal(fixture.waits.size, 0);
+  assert.equal(offline.waitingForWifi(base, user), false);
+});
+
+test('a VPN over cellular blocks a save and a VPN over unmetered Wi-Fi resumes it', async () => {
+  const { offline, fixture, records } = setup();
+  fixture.network('VPN', false, true, 'CELLULAR');
+  await offline.setWifiOnly(base, user, true);
+  await offline.saveOffline(base, user, items('one')[0], 'One');
+  assert.equal(offline.waitingForWifi(base, user), true);
+  assert.equal(fixture.holds, 0);
+  assert.equal(offline.activeDownloads(base, user).length, 0);
+  fixture.network('VPN', false, true, 'WIFI');
+  await until(async () => (await records())[0]?.complete === true && !fixture.holds);
+});
+
+test('foreground resume rechecks Wi-Fi after the last blocked save is paused or removed', async () => {
+  const { offline, fixture, records } = setup();
+  fixture.network('CELLULAR');
+  await offline.setWifiOnly(base, user, true);
+  const [item] = items('one');
+  await offline.saveOffline(base, user, item, 'One');
+  await offline.pauseOffline(base, user, item.id);
+  assert.equal(offline.waitingForWifi(base, user), false);
+  await offline.saveOffline(base, user, item, 'One');
+  await offline.removeOffline(base, user, item.id);
+  assert.equal(offline.waitingForWifi(base, user), false);
+  await offline.saveOffline(base, user, item, 'One');
+  fixture.network('WIFI', false, false);
+  await offline.resumeInterrupted(base, user);
+  await until(async () => (await records())[0]?.complete === true);
+});
+
+test('the queue reacquires its hold on activation after a native timeout', async () => {
+  const { offline, fixture } = setup();
+  fixture.request = (_, { signal } = {}) => new Promise((_, reject) => {
+    signal!.addEventListener('abort', () => reject(new Error('Cancelled.')));
+  });
+  await offline.saveOffline(base, user, items('one')[0], 'One');
+  assert.equal(fixture.holds, 1);
+  fixture.timeout();
+  assert.equal(fixture.holds, 0);
+  await offline.resumeInterrupted(base, user);
+  assert.equal(fixture.holds, 1);
+  await offline.removeOffline(base, user, 'one');
 });
 
 test('an interrupted Wi-Fi-only save waits after a relaunch and disabling the setting resumes it', async () => {
@@ -272,7 +343,7 @@ test('an interrupted Wi-Fi-only save waits after a relaunch and disabling the se
   assert.equal(next.offline.activeDownloads(base, user).length, 0);
   await next.offline.setWifiOnly(base, user, false);
   await until(async () => (await next.records())[0]?.complete === true);
-  assert.equal(next.fixture.waits.size, 0);
+  assert.equal(next.offline.waitingForWifi(base, user), false);
 });
 
 test('a transfer checks metering before sending more requests even before the network event arrives', async () => {
@@ -311,6 +382,31 @@ test('smart cleanup keeps manual saves and does not stop an active smart downloa
   assert.equal(offline.activeDownloads(base, user)[0]?.id, active.id);
   assert.equal(await offline.savedTitle(base, user, smart.id), undefined);
   await offline.removeOffline(base, user, active.id);
+});
+
+test('manual saves remove smart ownership from active and Wi-Fi-blocked Android saves', async () => {
+  const { offline, fixture, records } = setup();
+  const [one, two] = items('one', 'two');
+  const batch = { id: 'smart:show', label: 'Show' };
+  const { promise, resolve } = Promise.withResolvers<typeof prepared>();
+  fixture.request = () => promise;
+  await offline.setWifiOnly(base, user, true);
+  await offline.saveOfflineBatch(base, user, [one], nameOf, { batch });
+  const job = offline.activeDownloads(base, user)[0];
+  await offline.saveOffline(base, user, one, 'One');
+  assert.equal(offline.activeDownloads(base, user)[0], job);
+  resolve(prepared);
+  await until(async () => (await records())[0]?.complete === true && !fixture.holds);
+
+  fixture.network('CELLULAR');
+  await offline.saveOfflineBatch(base, user, [two], nameOf, { batch });
+  await offline.saveOffline(base, user, two, 'Two');
+  assert.ok((await records()).every(record => record.batch === undefined && record.batchLabel === undefined));
+  fixture.network('WIFI');
+  await until(async () => (await records()).every(record => record.complete));
+  await offline.removeOffline(base, user, one.id, { smartOnly: true });
+  await offline.removeOffline(base, user, two.id, { smartOnly: true });
+  assert.equal((await records()).length, 2);
 });
 
 test('the chosen offline variant survives a pause and is used for preparation and media ranges', async () => {
