@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { setImmediate } from 'node:timers/promises';
-import { accountChanged, candidates, connect, fetchWithDeadline, playbackPath, ServerError } from '../../../../packages/core/client/server.ts';
+import { accountChanged, candidates, configureTokenStorage, connect, fetchWithDeadline, playbackPath, request, ServerError } from '../../../../packages/core/client/server.ts';
 
 test('public hostnames try https first', () => {
   assert.deepEqual(candidates('matro.dakowicz.xyz/'), ['https://matro.dakowicz.xyz', 'http://matro.dakowicz.xyz']);
@@ -53,4 +53,15 @@ test('connect keeps the server own message but reports a network failure generic
   await assert.rejects(connect('matro.example.com'), { message: 'Too many requests. Try again later.', status: 429 });
   globalThis.fetch = (async () => { throw new TypeError('Network request failed'); }) as typeof fetch;
   await assert.rejects(connect('matro.example.com'), { message: "Couldn't reach a Matro server at that address." });
+});
+
+test('a request guard runs after the awaited token lookup, right before the request is sent', async t => {
+  const original = globalThis.fetch;
+  t.after(() => { globalThis.fetch = original; configureTokenStorage({ get: async () => null, set: async () => {} }); });
+  let wifi = true, sent = 0;
+  globalThis.fetch = (async () => { sent++; return new Response('{}'); }) as typeof fetch;
+  configureTokenStorage({ get: async () => { wifi = false; return 'token'; }, set: async () => {} }); // Wi-Fi drops during the lookup.
+  const guard = () => { if (!wifi) throw new Error('Waiting for unmetered Wi-Fi'); };
+  await assert.rejects(request('http://test.invalid', '/api/items/one/info', { beforeFetch: guard }), /unmetered/);
+  assert.equal(sent, 0);
 });

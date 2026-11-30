@@ -1,13 +1,14 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { requireOptionalNativeModule } from 'expo';
-import { isSmartBatch } from './smart-plan';
+import { isSmartBatch } from '../../../../packages/core/client/smart-plan.js';
 import { Directory, File, Paths } from 'expo-file-system';
 import { fetch } from 'expo/fetch';
 import { inspect, mediaHeaders, request, type Info, type Item, type Library, type MatroUser } from './server';
 import { cachedLibrary, progressRecovery, recoveryScope } from './storage';
 export { forgetOfflineAccount } from './storage';
-import { offlineAccount as account, offlineKeepKey as keepKey, offlineMediaPrefix as prefix, offlineScopes, oversizedRow as oversized, serializeOfflineWrites } from './offline-storage';
-import { holdService, offlineNotice } from './offline-notifications';
+import { offlineAccount as account, offlineKeepKey as keepKey, offlineMediaPrefix as prefix, offlineScopes, oversizedRow as oversized, serializeOfflineWrites, smartKey, wifiOnlyKey } from './offline-storage';
+import { holdService, offlineNotice, watchServiceTimeout } from './offline-notifications';
+import { WIFI_WAIT, onUnmeteredWifi, watchWifi } from './offline-network';
 
 import {
   CHUNK, DOWNLOAD_SLOTS, PREFETCH_PIECES, RETRY_DELAY_MS, RetryableDownloadError, chunkRange,
@@ -29,6 +30,8 @@ type RecordState = {
   batch?: string; batchLabel?: string;
   /** The batch whose save created the file at `uri`. Cancelling a batch deletes only files it created, never an older video. */
   fileBatch?: string;
+  /** A smart save whose prepared size would pass the storage cap. It waits, paused, until smart saves find room for it. */
+  capped?: boolean;
   /** Stands in, in memory only, for a row neither reader could read. It is listed read-only and never written, resumed or batched. */
   unreadable?: boolean;
 };
@@ -40,7 +43,10 @@ export const pendingDownload = (record: OfflineRecord): DownloadRecord | undefin
   record.replacement ?? (record.complete ? undefined : record);
 const withDownload = (record: OfflineRecord, download: DownloadRecord): OfflineRecord =>
   record.complete ? { ...record, replacement: download } : download;
-type OfflineJob = { id: string; title: string; have: number; size: number; prepared: number | null; controller: AbortController; task: Promise<void> };
+type OfflineJob = {
+  id: string; title: string; have: number; size: number; prepared: number | null; controller: AbortController;
+  task: Promise<void>; wifiInterrupted?: boolean; dismissNotice(): void; makeManual(batch?: Batch): Promise<void>;
+};
 class DiskFullError extends Error {
   constructor() { super('Not enough storage to save this title. Free up space, then resume.'); }
 }
@@ -137,8 +143,11 @@ const jobs = new Map<string, OfflineJob>();
 // Retry times of failures whose record could not be written, so the queue does not restart them in a tight loop.
 const unsavedRetry = new Map<string, number>();
 const holds = new Map<string, () => void>();
+watchServiceTimeout(() => holds.clear());
 const retryDue = new Map<string, number>();
 const retryTimers = new Map<string, ReturnType<typeof setTimeout>>();
+const wifiQueues = new Map<string, { base: string; user: MatroUser; blocked: boolean }>();
+let unwatchWifi: (() => void) | undefined;
 const observers = new Set<() => void>();
 const changed = () => { observers.forEach(listener => listener()); };
 export function watchOffline(listener: () => void) { observers.add(listener); return () => { observers.delete(listener); }; }
@@ -147,6 +156,9 @@ function scopedJobs(scope: string) {
   return [...jobs.entries()].filter(([key]) => key.startsWith(prefix(scope))).map(([, job]) => job);
 }
 export const activeDownloads = (base: string, user: MatroUser) => scopedJobs(account(base, user));
+const wifiOnly = async (scope: string) => await AsyncStorage.getItem(wifiOnlyKey(scope)) === '1';
+export const loadWifiOnly = (base: string, user: MatroUser) => wifiOnly(account(base, user));
+export const waitingForWifi = (base: string, user: MatroUser) => wifiQueues.get(account(base, user))?.blocked === true;
 
 async function recordsFor(scope: string): Promise<OfflineRecord[]> {
   const all = await AsyncStorage.getAllKeys(), keys = all.filter(key => key.startsWith(prefix(scope))), stored = new Set(all);
@@ -228,6 +240,48 @@ function editQueue<T>(run: () => Promise<T>) {
   return next;
 }
 
+function releaseHold(scope: string) {
+  holds.get(scope)?.();
+  holds.delete(scope);
+}
+function blockWifi(scope: string, queue: { blocked: boolean }) {
+  queue.blocked = true;
+  clearTimeout(retryTimers.get(scope)); retryTimers.delete(scope);
+  retryDue.delete(scope);
+  for (const job of scopedJobs(scope)) {
+    if (!job.controller.signal.aborted) {
+      job.wifiInterrupted = true;
+      job.controller.abort();
+    }
+    job.dismissNotice();
+  }
+  releaseHold(scope);
+}
+function watchQueueWifi(base: string, user: MatroUser) {
+  const scope = account(base, user), queue = wifiQueues.get(scope) ?? { base, user, blocked: false };
+  wifiQueues.set(scope, queue);
+  unwatchWifi ??= watchWifi(available => {
+    const blocked = !available;
+    for (const [scope, queue] of wifiQueues) {
+      if (blocked && queue.blocked) continue;
+      if (blocked) blockWifi(scope, queue);
+      reconnect(queue.base, queue.user);
+    }
+  });
+  return queue;
+}
+const RECONNECT_TRIES = 5, RECONNECT_DELAY_MS = 5000;
+/** A storage error while reconnecting would leave the queue waiting for Wi-Fi it already has, so it is tried again while Wi-Fi lasts. */
+function reconnect(base: string, user: MatroUser, tries = RECONNECT_TRIES) {
+  void editQueue(() => drain(base, user)).catch(() => {
+    if (tries > 1 && wifiQueues.has(account(base, user)) && onUnmeteredWifi()) setTimeout(() => reconnect(base, user, tries - 1), RECONNECT_DELAY_MS);
+  });
+}
+function clearWifiWait(scope: string) {
+  wifiQueues.delete(scope);
+  if (!wifiQueues.size) { unwatchWifi?.(); unwatchWifi = undefined; }
+}
+
 async function drain(base: string, user: MatroUser) {
   const scope = account(base, user);
   try {
@@ -238,15 +292,23 @@ async function drain(base: string, user: MatroUser) {
       const record = pendingDownload(saved), key = recordKey(scope, saved.id);
       return record && !record.paused && !jobs.has(key) ? [{ saved, retryAt: unsavedRetry.get(key) ?? record.retryAt }] : [];
     });
+    clearTimeout(retryTimers.get(scope)); retryTimers.delete(scope);
+    if ((pending.length || scopedJobs(scope).length) && await wifiOnly(scope)) {
+      const queue = watchQueueWifi(base, user);
+      if (!onUnmeteredWifi()) {
+        blockWifi(scope, queue);
+        return;
+      }
+      queue.blocked = false;
+    } else clearWifiWait(scope);
     const now = Date.now();
     const ready = pending.filter(record => !record.retryAt || record.retryAt <= now);
     const available = DOWNLOAD_SLOTS - scopedJobs(scope).length;
-    for (const { saved } of ready.slice(0, available)) {
-      if (!holds.has(scope)) holds.set(scope, holdService()); // Android must keep the service alive between titles.
-      startDownload(base, user, saved);
-    }
+    const starting = ready.slice(0, available);
+    // Keep the service alive between titles and reacquire the hold for active jobs after a native timeout.
+    if ((starting.length || available < DOWNLOAD_SLOTS) && !holds.has(scope)) holds.set(scope, holdService());
+    for (const { saved } of starting) startDownload(base, user, saved);
     const nextRetry = pending.reduce((next, { saved, retryAt }) => retryAt && !jobs.has(recordKey(scope, saved.id)) ? Math.min(next, retryAt) : next, Infinity);
-    clearTimeout(retryTimers.get(scope)); retryTimers.delete(scope);
     if (nextRetry < Infinity) {
       retryDue.set(scope, nextRetry);
       // A full queue will drain again when a slot frees up. A due retry timer would just spin.
@@ -256,13 +318,21 @@ async function drain(base: string, user: MatroUser) {
       }
     } else retryDue.delete(scope);
   } finally {
-    if (!scopedJobs(scope).length && !retryTimers.has(scope)) { holds.get(scope)?.(); holds.delete(scope); }
+    if (!scopedJobs(scope).length && !retryTimers.has(scope)) releaseHold(scope);
     changed();
   }
 }
 
-export function resumeInterrupted(base: string, user: MatroUser) {
-  return editQueue(() => drain(base, user));
+export function resumeInterrupted(base: string, user: MatroUser, { online = true } = {}) {
+  const scope = account(base, user);
+  return editQueue(async () => { if (online || await wifiOnly(scope)) await drain(base, user); });
+}
+export function setWifiOnly(base: string, user: MatroUser, enabled: boolean) {
+  const scope = account(base, user);
+  return editQueue(async () => {
+    await AsyncStorage.setItem(wifiOnlyKey(scope), enabled ? '1' : '0');
+    await drain(base, user);
+  });
 }
 export function retryInterrupted(base: string, user: MatroUser) {
   const scope = account(base, user);
@@ -282,29 +352,39 @@ export function saveOfflineBatch(base: string, user: MatroUser, items: Item[], n
   return editQueue(async () => {
     const records = new Map((await recoverFinished(scope, await recordsFor(scope))).map(record => [record.id, record]));
     const entries: [string, OfflineRecord][] = [], unreadable: string[] = [];
+    const activeUpdates: Promise<void>[] = [];
     for (const item of items) {
-      const key = recordKey(scope, item.id), previous = records.get(item.id);
+      const key = recordKey(scope, item.id), previous = records.get(item.id), job = jobs.get(key);
       if (previous?.unreadable) { unreadable.push(item.id); continue; }
-      if (jobs.has(key) || (previous && smart)) continue;
+      if (job) {
+        if (!smart) activeUpdates.push(job.makeManual(batchInfo));
+        continue;
+      }
+      // Smart saves only take back a row that is still theirs and waiting under the cap.
+      if (previous && smart && !(previous.capped && isSmartBatch(previous.batch))) continue;
+      const wasSmart = isSmartBatch(previous?.batch);
       const saved = previous && isSaved(previous) ? kept(previous, true) : undefined;
       const choice = choices?.get(item.id);
       const pending = saved ? saved.replacement : previous;
+      const inherited = isSmartBatch(pending?.batch) ? undefined : pending;
+      const batchFields = { batch: batchInfo?.id ?? inherited?.batch, batchLabel: batchInfo?.label ?? inherited?.batchLabel };
       if (saved && !pending && (!choice || !choiceChanged(saved.choice, choice))) {
-        if (saved !== previous) entries.push([key, saved]);
+        if (wasSmart) entries.push([key, { ...saved, ...batchFields }]);
         continue;
       }
       const record: DownloadRecord = {
         have: 0, size: 0, ...pending, id: item.id, title: nameOf(item), complete: false,
         choice: choice ?? pending?.choice ?? saved?.choice,
-        state: 'queued', paused: false, error: undefined, retryAt: undefined, prepared: undefined, progressAt: undefined,
-        batch: batchInfo?.id ?? pending?.batch, batchLabel: batchInfo?.label ?? pending?.batchLabel,
+        state: 'queued', paused: false, error: undefined, retryAt: undefined, prepared: undefined, progressAt: undefined, capped: undefined,
+        ...batchFields,
       };
       entries.push([key, saved ? withDownload(saved, record) : record]);
       unsavedRetry.delete(key);
     }
     // The unreadable row can't be written, so the user's Save is kept in a key of its own.
     if (!smart && unreadable.length) await AsyncStorage.multiSet(unreadable.map(id => [keepKey(scope, id), '1']));
-    await writeRecords(entries);
+    activeUpdates.push(writeRecords(entries));
+    await Promise.all(activeUpdates);
     await drain(base, user);
     return unreadable;
   }).finally(release);
@@ -321,7 +401,7 @@ export function pauseOffline(base: string, user: MatroUser, id: string) {
     const record = await readRecord(scope, key);
     const pending = record && pendingDownload(record);
     if (record && pending) await writeRecords([[key, withDownload(record, pausedRecord(pending))]]);
-    if (holds.has(scope)) await drain(base, user); else changed();
+    if (holds.has(scope) || wifiQueues.has(scope)) await drain(base, user); else changed();
   });
 }
 const unfinished = async (scope: string, batch: string) => (await recordsFor(scope)).flatMap(saved => {
@@ -334,7 +414,7 @@ const stopBatch = (base: string, user: MatroUser, batch: string, change: (scope:
   running.forEach(job => job.controller.abort());
   await Promise.all(running.map(job => job.task));
   await change(scope, (await unfinished(scope, batch)));
-  if (holds.has(scope)) await drain(base, user); else changed();
+  if (holds.has(scope) || wifiQueues.has(scope)) await drain(base, user); else changed();
 });
 export const pauseBatch = (base: string, user: MatroUser, batch: string) => stopBatch(base, user, batch, (scope, records) =>
   writeRecords(records.map(({ saved, record }) => [recordKey(scope, record.id), withDownload(saved, pausedRecord(record))])));
@@ -389,14 +469,37 @@ export function removeOffline(base: string, user: MatroUser, id: string, { smart
       }
       await AsyncStorage.multiRemove([key, keepKey(scope, id)]);
     }
-    if (holds.has(scope)) await drain(base, user); else changed();
+    if (holds.has(scope) || wifiQueues.has(scope)) await drain(base, user); else changed();
   });
+}
+
+const SMART_CAPPED = 'Waiting for space under the storage cap';
+/** Bytes each running save will take, held from its size check until its job has ended, so a stale row never hides them. */
+const capReserved = new Map<string, number>();
+/** Bytes a title holds on disk. A replacement adds its own file to the playable copy that stays until the replacement commits. */
+function heldBytes(record: OfflineRecord, key: string) {
+  const running = jobs.get(key)?.size ?? 0, reserved = capReserved.get(key) ?? 0;
+  if (!record.replacement) return Math.max(savedBytes(record), record.complete || !record.paused ? record.size : 0, running, reserved);
+  const { replacement } = record;
+  return savedBytes(record) + (replacement.uri === record.uri ? 0 : Math.max(savedBytes(replacement), replacement.paused ? 0 : replacement.size, running, reserved));
+}
+/** Smart saves are admitted on an estimate, so the prepared size is checked before any transfer to keep them under the cap. */
+async function overSmartCap(scope: string, key: string, size: number) {
+  const cap = decode<{ capBytes?: unknown }>(await AsyncStorage.getItem(smartKey(scope)))?.capBytes;
+  if (typeof cap !== 'number') return false;
+  let used = size;
+  for (const other of await recordsFor(scope)) {
+    const otherKey = recordKey(scope, other.id);
+    // The save's own playable copy stays on disk beside a replacement; its new bytes are `size`.
+    if (otherKey !== key) used += heldBytes(other, otherKey);
+    else if (other.replacement) used += savedBytes(other);
+  }
+  return used > cap;
 }
 
 function startDownload(base: string, user: MatroUser, saved: OfflineRecord) {
   const scopes = offlineScopes(base, user), scope = scopes[0], record = saved.replacement ?? saved;
   const key = recordKey(scope, record.id), controller = new AbortController(), { signal } = controller;
-  const job: OfflineJob = { id: record.id, title: record.title, have: 0, size: 0, prepared: record.prepared ?? null, controller, task: Promise.resolve() };
   const notice = offlineNotice(key, record.title);
   const route = offlinePath(record.id);
   const replacing = saved.replacement !== undefined;
@@ -415,19 +518,44 @@ function startDownload(base: string, user: MatroUser, saved: OfflineRecord) {
     ? writeReplacement(() => writeRecords([[key, withDownload(saved, record)]]))
     : writeRecords([[key, record]]);
   async function finish(next: DownloadRecord) {
-    const commit = () => writeRecords([[key, completedDownload(next)]]);
     if (replacing) await writeReplacement(async () => {
       if (signal.aborted) return;
-      await commit();
-      // A cleanup error must never put the previous row back.
+      await writeRecords([[key, completedDownload(next)]]);
+      // A cleanup error must never put the previous row back. The old video goes only now that the new row is committed.
       for (const uri of new Set([saved.uri, record.uri])) {
         if (uri === next.uri) continue;
         try { deleteOwnVideo(scopes, saved.id, uri); } catch { /* The new copy is already playable. */ }
       }
     });
-    else await commit();
+    else {
+      // Marked on the record itself, so a later makeManual write keeps it complete.
+      Object.assign(record, completedDownload(next));
+      try { await persist(); } catch (error) {
+        Object.assign(record, { complete: false, state: 'downloading' });
+        throw error;
+      }
+    }
     if (signal.aborted) return;
     try { notice.done(); } catch { /* Notification failures cannot undo the completed row. */ }
+  }
+  const job: OfflineJob = {
+    id: record.id, title: record.title, have: 0, size: 0, prepared: record.prepared ?? null, controller, task: Promise.resolve(),
+    dismissNotice: notice.dismiss,
+    async makeManual(batch) {
+      if (!isSmartBatch(record.batch)) return;
+      Object.assign(record, { batch: batch?.id, batchLabel: batch?.label });
+      // Capped just before this Save: it is manual now, so it queues again once this job ends.
+      if (record.capped) Object.assign(record, { capped: undefined, paused: false, error: undefined });
+      await persist();
+    },
+  };
+  // Recheck before traffic in case the default network changed before Expo delivered its event.
+  function checkNetwork() {
+    const queue = wifiQueues.get(scope);
+    if (!queue || onUnmeteredWifi()) return;
+    blockWifi(scope, queue);
+    changed();
+    throw new Error(WIFI_WAIT);
   }
   async function download() {
     record.state = 'preparing';
@@ -436,7 +564,7 @@ function startDownload(base: string, user: MatroUser, saved: OfflineRecord) {
     if (record.info) Object.assign(record, { info: rowInfo(record.info), text: {} });
     await persist();
     notice.preparing(job.prepared);
-    const preparation = await prepareDownload(signal, () => request(base, withChoice(route, record.choice), { signal }), async (progress, advancedAt) => {
+    const preparation = await prepareDownload(signal, () => request(base, withChoice(route, record.choice), { signal, beforeFetch: checkNetwork }), async (progress, advancedAt) => {
       if (progress !== undefined && (progress !== record.prepared || advancedAt !== record.progressAt)) {
         record.prepared = progress;
         record.progressAt = advancedAt;
@@ -446,9 +574,32 @@ function startDownload(base: string, user: MatroUser, saved: OfflineRecord) {
       notice.preparing(job.prepared); changed();
     }, { lastProgress: record.prepared, advancedAt: record.progressAt });
     const { size, version, type } = preparation;
-    Object.assign(record, { state: 'downloading', prepared: undefined, progressAt: undefined });
     const dir = savedDirectory(scope);
     const file = new File(dir, `${encodeURIComponent(record.id)}-${version}.${type === 'video/webm' ? 'webm' : 'mp4'}`);
+    // A replacement that resolves to the playable copy's own file adds no bytes; otherwise its file sits beside the playable copy until it commits.
+    const added = replacing && saved.uri === file.uri ? 0 : size;
+    // Checked and reserved in the queue lock, so two smart saves can't both take the last room and a manual Save can't land in between.
+    // Waiting on the lock stops at an abort, since pause, cancel and remove hold it while they wait for this job.
+    const capped = isSmartBatch(record.batch) && await new Promise<boolean>((resolve, reject) => {
+      const abort = () => reject(new Error('Cancelled.'));
+      if (signal.aborted) return abort(); // An abort that came before the listener never fires it.
+      signal.addEventListener('abort', abort, { once: true });
+      editQueue(async () => {
+        if (signal.aborted) return false;
+        if (isSmartBatch(record.batch) && await overSmartCap(scope, key, added)) {
+          Object.assign(record, { state: 'queued', paused: true, capped: true, size, prepared: undefined, progressAt: undefined, error: SMART_CAPPED });
+          await persist();
+          return true;
+        }
+        job.size = added; // Counted by smart saves preparing at the same time.
+        capReserved.set(key, added);
+        return false;
+      }).then(resolve, reject).finally(() => signal.removeEventListener('abort', abort));
+    });
+    if (capped) return;
+    job.size = added;
+    capReserved.set(key, added);
+    Object.assign(record, { state: 'downloading', prepared: undefined, progressAt: undefined });
     if (replacing && saved.uri === file.uri) {
       // Different choices can resolve to the same direct-play file. Keep its video and captions untouched.
       if (saved.size !== size || !isSaved(saved)) throw new Error('The saved file no longer matches its version.');
@@ -467,22 +618,24 @@ function startDownload(base: string, user: MatroUser, saved: OfflineRecord) {
     const have = existing === size ? size : existing < size ? existing - existing % CHUNK : 0;
 
     const headers = await mediaHeaders(base);
-    const info = await retrying(signal, () => inspect(base, record.id, signal));
+    const info = await retrying(signal, () => inspect(base, record.id, signal, undefined, checkNetwork));
     const textTracks = info.embedded.filter(isTextCaption).length + info.uploaded.length;
     const reserved = [...jobs.values()].reduce((bytes, other) => other === job ? bytes : bytes + other.size - other.have, 0);
     // Writes from `have` overwrite the partial tail, so only growth past the current file counts, plus room for the captions.
     if (have < size && size - existing + textTracks * CAPTION_BUDGET > Paths.availableDiskSpace - reserved) throw new DiskFullError();
     Object.assign(job, { have, size, prepared: null });
     // The batch owns the file only if it created it; an existing file, even an empty one, keeps its earlier owner.
-    Object.assign(record, { uri: file.uri, size, have, version, error: undefined, retryAt: undefined,
+    Object.assign(record, { uri: file.uri, size, have, version, error: undefined, retryAt: undefined, capped: undefined,
       fileBatch: !existed ? record.batch : record.uri === file.uri ? record.fileBatch : undefined });
     // Save the path before writing so a kill or disk error leaves removable files.
     await persist();
     dir.create({ idempotent: true, intermediates: true });
 
     const captions: Info['embedded'] = [], uploads: Info['uploaded'] = [];
-    const send = (path: string, extraHeaders: Record<string, string>, requestSignal: AbortSignal) =>
-      fetch(base + path, { headers: { ...headers, ...extraHeaders }, signal: requestSignal });
+    const send = (path: string, extraHeaders: Record<string, string>, requestSignal: AbortSignal) => {
+      checkNetwork();
+      return fetch(base + path, { headers: { ...headers, ...extraHeaders }, signal: requestSignal });
+    };
     // Each caption goes to its own file as it arrives, so only one track is held in memory.
     const caption = async (track: string, index: number) => {
       const vtt = await optionalCaption(requestSignal => send(`/api/items/${encodeURIComponent(record.id)}/subtitles/${track}`, {}, requestSignal), signal);
@@ -534,10 +687,15 @@ function startDownload(base: string, user: MatroUser, saved: OfflineRecord) {
     record.retryAt = retry ? Date.now() + RETRY_DELAY_MS : undefined;
     if (record.paused) notice.failed(record.error);
     await persist().catch(() => { unsavedRetry.set(key, record.retryAt ?? Date.now() + RETRY_DELAY_MS); });
-  }).catch(() => {}).finally(() => {
+  }).catch(() => {}).finally(async () => {
     controller.abort(); // Cancel prefetched work if any piece failed.
-    notice.dismiss();
+    if (job.wifiInterrupted && record.state === 'preparing') {
+      record.progressAt = undefined;
+      await persist().catch(() => {});
+    }
+    try { notice.dismiss(); } catch { /* A notification error must not strand the job, its cap reservation or the service hold. */ }
     jobs.delete(key);
-    void editQueue(() => drain(base, user)).catch(() => {});
+    // Released in the queue lock, after the final row write, so a cap check always sees the reservation or the written row.
+    void editQueue(() => { capReserved.delete(key); return drain(base, user); }).catch(() => {});
   });
 }
