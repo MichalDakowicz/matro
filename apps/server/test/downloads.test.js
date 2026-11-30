@@ -123,3 +123,23 @@ test('Docker path mappings check existing files through the library mount', asyn
     assert.equal(checked, true);
   } finally { downloads.close(); fs.rmSync(root, { recursive: true, force: true }); }
 });
+
+test('movie search responds without waiting for TMDB', async t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'matro-search-art-'));
+  const json = data => new Response(JSON.stringify(data), { headers: { 'content-type': 'application/json' } });
+  const catalog = async () => json({ status: 'ok', data: { movie_count: 1, movies: [{ id: 1, title: 'Example', year: 2024, torrents: [] }] } });
+  let tmdbCalls = 0;
+  const tmdbFetch = () => { tmdbCalls++; return new Promise(() => {}); };
+  const { app, server, db, library } = createApp({ dataDir: root, downloads: { fetch: catalog, catalog: 'http://127.0.0.1/catalog/' }, tmdb: { env: { TMDB_API_KEY: 'test-key' }, fetchImpl: tmdbFetch } });
+  t.after(async () => { app.downloads.close(); await new Promise(resolve => server.close(resolve)); while (library.state.probing) await new Promise(resolve => setTimeout(resolve, 20)); db.close(); fs.rmSync(root, { recursive: true, force: true }); });
+  await app.createUser('head', 'head password', 'admin');
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const post = (route, body, cookie = '', signal) => fetch(base + route, { method: 'POST', headers: { 'x-matro': '1', cookie, 'content-type': 'application/json' }, body: JSON.stringify(body), signal });
+  const login = await post('/api/login', { username: 'head', password: 'head password' });
+  const cookie = login.headers.get('set-cookie').split(';')[0];
+  const response = await post('/api/admin/downloads/search', { query: 'Example' }, cookie, AbortSignal.timeout(2000));
+  assert.equal(response.status, 200);
+  assert.equal((await response.json()).result.movies[0].title, 'Example');
+  assert.equal(tmdbCalls, 0);
+});

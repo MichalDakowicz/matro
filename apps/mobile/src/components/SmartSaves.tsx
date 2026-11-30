@@ -1,5 +1,5 @@
 import { Text, View } from 'react-native';
-import { KEEP_CHOICES, CAP_CHOICES, type Batch, type SmartRule, type SmartSettings } from '../lib/smart-plan';
+import { KEEP_CHOICES, CAP_CHOICES, type Batch, type SmartRule, type SmartSettings } from '../../../../packages/core/client/smart-plan.js';
 import { Pill, styles as t } from './Matro';
 
 const choice = { height: 44, paddingHorizontal: 16, minWidth: 56 } as const;

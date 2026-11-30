@@ -1,4 +1,5 @@
 import { DOWNLOAD_SLOTS, RetryableDownloadError, fetchPiece, isTextCaption, keptAudio, offlinePath, optionalCaption, prepareDownload, retrying, withChoice } from '../../../packages/core/client/offline-rules.js';
+import { isSmartBatch } from '../../../packages/core/client/smart-plan.js';
 import { createStore, newRequestId, resumable } from './offline-store.js';
 import { ApiError, api } from './http.js';
 import { copyRecoveryScope, copyStoredScope, scopeRange } from '../../../packages/browser-ui/recovery.js';
@@ -82,7 +83,7 @@ export async function lastOfflineUser() {
 }
 export const forgetOfflineSession = () => db.delete(activeKey);
 
-function mergeProgress(previous, incoming) {
+export function mergeProgress(previous, incoming) {
   const merged = { ...previous };
   for (const [id, entry] of Object.entries(incoming || {})) {
     if (!entry) continue;
@@ -94,7 +95,7 @@ function mergeProgress(previous, incoming) {
   return merged;
 }
 
-export function createOffline(user, { inspect, subtitlePath, sendSubtitle } = {}) {
+export function createOffline(user, { inspect, subtitlePath, sendSubtitle, onSmartSaved } = {}) {
   const scope = `${accountScope(user)}:`;
   const backend = {
     get: key => db.get(scope + key), set: (key, value) => db.set(scope + key, value), delete: key => db.delete(scope + key),
@@ -103,13 +104,15 @@ export function createOffline(user, { inspect, subtitlePath, sendSubtitle } = {}
   };
   const store = createStore(backend), jobs = new Map(), listeners = new Set();
   const emit = () => { for (const notify of listeners) notify(); };
+  const channel = typeof BroadcastChannel === 'function' ? new BroadcastChannel(`matro-offline:${scope}`) : null;
+  if (channel) channel.onmessage = ({ data }) => { if (Array.isArray(data)) void abortRecords(data); emit(); };
   const urls = new Map();
   const withLock = (key, options, run) => navigator.locks
     ? navigator.locks.request(scope + key, options, run) : run();
   const updateJob = (record, edit) => store.update(record.id, current =>
     current?.requestId === record.requestId && resumable(current) ? edit(current) : null);
   const paused = () => new DOMException('Download paused.', 'AbortError');
-  let running = 0, stopped = false;
+  let running = 0, stopped = false, capped = 0;
 
   async function runJob(job) {
     const { item, controller: { signal } } = job, { id, requestId, choice } = item;
@@ -138,11 +141,13 @@ export function createOffline(user, { inspect, subtitlePath, sendSubtitle } = {}
       info = { ...info, audio: keptAudio(info.audio, choice), subtitles: tracks, burnedSubtitle, offlineQuality: choice?.quality || 'original', qualities: [] };
       let first = true;
       const fetchRange = async (start, end) => new Blob([await fetchPiece(send, root, status, { start, end }, signal, choice)]);
-      await store.download({ id, ...status, info, subtitles: texts, title: item.title, requestId, fetchRange, signal,
+      const saved = await store.download({ id, ...status, info, subtitles: texts, title: item.title, requestId, fetchRange, signal,
         onProgress(have, size) {
           if (first) { first = false; job.started = Date.now(); job.initial = have; }
           Object.assign(job, { have, size }); emit();
         } });
+      if (saved.state === 'capped') throw new Error('Storage cap reached. Free space or raise the cap to save this episode.');
+      if (isSmartBatch(saved.batch)) onSmartSaved?.();
     } catch (error) {
       if (!signal.aborted && error.name !== 'AbortError') {
         await updateJob(item, record => ({ ...record, state: error instanceof RetryableDownloadError || networkLost(error) ? record.state : 'failed', error: error.message }));
@@ -166,13 +171,17 @@ export function createOffline(user, { inspect, subtitlePath, sendSubtitle } = {}
     }
   }
   function schedule(record) {
-    if (jobs.has(record.id)) return jobs.get(record.id).done;
+    if (stopped) return Promise.reject(paused());
+    const previous = jobs.get(record.id);
+    if (previous) return previous.item.requestId === record.requestId ? previous.done
+      : previous.done.catch(() => {}).then(() => schedule(record));
     const job = { item: record, controller: new AbortController(), have: 0, size: 0, prepared: null };
     job.done = new Promise((resolve, reject) => Object.assign(job, { resolve, reject }));
     jobs.set(record.id, job);
     emit(); pump();
     return job.done;
   }
+  const scheduleQueued = records => { for (const record of records) void schedule(record).catch(() => {}); };
   async function enqueue(items) {
     const records = await store.enqueue(items);
     const outcomes = await Promise.allSettled(records.map(schedule));
@@ -183,15 +192,39 @@ export function createOffline(user, { inspect, subtitlePath, sendSubtitle } = {}
   async function resume() {
     const records = (await store.list()).filter(record => resumable(record) && !jobs.has(record.id))
       .sort((a, b) => a.queuedAt - b.queuedAt || a.order - b.order);
-    for (const record of records) void schedule(record).catch(() => {});
+    scheduleQueued(records);
   }
-  async function cancel(id) {
-    await store.update(id, record => resumable(record) ? { ...record, state: 'paused', error: null } : null);
-    const job = jobs.get(id);
-    if (job) {
+  async function abortRecords(records) {
+    const stopping = [];
+    for (const { id, requestId } of records) {
+      const job = jobs.get(id);
+      if (!job || job.item.requestId !== requestId) continue;
       job.controller.abort();
       if (!job.running) { jobs.delete(id); job.reject(paused()); }
+      stopping.push(job.done.catch(() => {}));
     }
+    await Promise.all(stopping);
+  }
+  async function stopRecords(records) {
+    channel?.postMessage(records.map(({ id, requestId }) => ({ id, requestId })));
+    await abortRecords(records);
+  }
+  async function cancel(id) {
+    const record = await store.update(id, current => resumable(current) ? { ...current, state: 'paused', error: null } : null);
+    if (record) await stopRecords([record]);
+    emit();
+  }
+  async function changeBatch(batch, action) {
+    const records = await store.changeBatch(batch, action);
+    if (action === 'resume') scheduleQueued(records);
+    else await stopRecords(records);
+    emit();
+  }
+  async function reconcileSmart(data) {
+    if (stopped) return;
+    const plan = await store.reconcileSmart(data);
+    capped = plan.capped;
+    scheduleQueued(plan.records);
     emit();
   }
   let pending = Promise.resolve();
@@ -204,9 +237,12 @@ export function createOffline(user, { inspect, subtitlePath, sendSubtitle } = {}
     return { ...saved, progress: mergeProgress(saved.progress, queued?.progress), items: saved.items.filter(item => ids.has(item.id)), folders: [], metadataEnabled: false };
   }
   return {
-    store, enqueue, resume, library, cancel, jobs,
+    store, enqueue, resume, library, cancel, jobs, changeBatch, reconcileSmart,
+    get capped() { return capped; },
+    async updateSmart(change) { await store.updateSmart(change); emit(); },
     shutdown() {
       stopped = true;
+      channel?.close();
       for (const job of jobs.values()) {
         job.controller.abort();
         if (!job.running) { jobs.delete(job.item.id); job.reject(paused()); }
@@ -251,7 +287,7 @@ export function createOffline(user, { inspect, subtitlePath, sendSubtitle } = {}
     },
     async remove(id) {
       await cancel(id); await jobs.get(id)?.done.catch(() => {});
-      await store.remove(id); emit();
+      await store.remove(id, { skip: true }); emit();
     },
     onChange(listener) { listeners.add(listener); return () => listeners.delete(listener); },
     async queueSubtitle(id, track, text, body, query) {
