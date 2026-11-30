@@ -35,9 +35,9 @@ export function PrimaryPill({ label, onPress, busy }: { label: string; onPress: 
 }
 
 /** Outlined pill for the second-best action on a page, so the primary pill stays the only filled control. */
-export function SecondaryPill({ label, onPress }: { label: string; onPress: () => void }) {
+export function SecondaryPill({ label, onPress, disabled }: { label: string; onPress: () => void; disabled?: boolean }) {
   return (
-    <Pressable onPress={onPress} style={({ pressed }) => [s.secondary, pressed && s.pressed]} accessibilityRole="button">
+    <Pressable onPress={onPress} disabled={disabled} style={({ pressed }) => [s.secondary, pressed && s.pressed, disabled && s.busy]} accessibilityRole="button" accessibilityState={{ disabled }}>
       <Text style={s.secondaryText}>{label}</Text>
     </Pressable>
   );

@@ -370,6 +370,17 @@ async function playAndPauseAfterAdvance(page) {
   await expect.poll(() => page.locator('video').evaluate(v => v.paused && v.currentTime > .2 && v.currentTime < 3)).toBe(true);
 }
 
+/** Wake auto-hidden player controls if needed and click the Pause button. */
+async function pauseFromControls(page) {
+  await page.locator('.stage').hover();
+  const pause = page.getByRole('button', { name: 'Pause', exact: true });
+  await pause.scrollIntoViewIfNeeded();
+  await expect(pause).toBeVisible();
+  await expect(pause).toBeEnabled();
+  await pause.click();
+  await expect.poll(() => page.locator('video').evaluate(video => video.paused)).toBe(true);
+}
+
 for (const scenario of ['new movie', 'resumed movie', 'rewatching', 'missing media events']) test(`passive playback saves and recovers after a crash: ${scenario}`, async () => {
   const f = await fixtures(), root = await fs.mkdtemp(path.join(f.dir, 'crash-ui-'));
   const media = path.join(root, 'media'); await fs.mkdir(media); await fs.copyFile(f.mkv, path.join(media, 'Northbound.mkv'));
@@ -590,6 +601,7 @@ test('the latest playback selection wins and a stale receiver cannot write into 
     delete env.ELECTRON_RUN_AS_NODE;
     browser = await electron.launch({ args: [path.resolve(__dirname, 'web-host.cjs')], env });
     const page = await browser.firstWindow();
+    await browser.evaluate(({ BrowserWindow }) => { BrowserWindow.getAllWindows()[0].show(); });
     await page.getByRole('textbox', { name: 'Username', exact: true }).fill('head');
     await page.getByLabel('Password', { exact: true }).fill('watch-sync-test');
     await page.getByRole('button', { name: 'Sign in', exact: true }).click();
@@ -621,9 +633,7 @@ test('the latest playback selection wins and a stale receiver cannot write into 
     await expect(page.getByRole('heading', { name: 'Beta', exact: true })).toHaveCount(0);
     const player = page.locator('video');
     await expect.poll(() => player.evaluate(video => video.currentTime)).toBeGreaterThan(.2);
-    // Keep the receiver idle during the account switch even if its controls auto-hide.
-    await player.evaluate(video => video.pause());
-    await expect.poll(() => player.evaluate(video => video.paused)).toBe(true);
+    await pauseFromControls(page);
 
     const switched = browser.waitForEvent('window');
     await browser.evaluate(async ({ BrowserWindow }, url) => {
@@ -663,6 +673,7 @@ test('Vite production UI signs in, plays through the HTTP adapter and saves prog
     const env = { ...process.env, MATRO_USER_DATA: path.join(root, 'profile'), MATRO_WEB_URL: `http://127.0.0.1:${server.address().port}`, MATRO_METADATA: 'off' }; delete env.ELECTRON_RUN_AS_NODE;
     browser = await electron.launch({ args: [path.resolve(__dirname, 'web-host.cjs')], env });
     const page = await browser.firstWindow(), errors = [];
+    await browser.evaluate(({ BrowserWindow }) => { BrowserWindow.getAllWindows()[0].show(); });
     page.on('pageerror', e => errors.push(e.message));
     await page.getByRole('textbox', { name: 'Username', exact: true }).fill('head');
     await page.getByLabel('Password', { exact: true }).fill('native-and-web-test');
@@ -670,9 +681,7 @@ test('Vite production UI signs in, plays through the HTTP adapter and saves prog
     await page.getByRole('button', { name: 'Open Northbound', exact: true }).click();
     await page.getByRole('button', { name: /^(Play now|Resume)$/ }).click();
     await expect.poll(() => page.locator('video').evaluate(v => v.currentTime)).toBeGreaterThan(.2);
-    // The controls auto-hide after 3.2 s of playback and the hidden test window renders about one frame a second,
-    // so a pointer click can wait until the 12 s clip ends. Press the Pause control directly instead.
-    await page.getByRole('button', { name: 'Pause', exact: true }).dispatchEvent('click');
+    await pauseFromControls(page);
     // Pausing the decoder must not stop downloading the rest of the movie.
     await expect(page.locator('video')).toHaveAttribute('data-buffer-complete', 'true');
     expect(await page.locator('video').evaluate(v => v.src.startsWith('blob:'))).toBe(true);
@@ -1247,11 +1256,16 @@ test('movie editions share a TMDB match and default to the unlabelled file', asy
       await page.setViewportSize({ width, height: 800 });
       await expect(rows.first()).toBeVisible();
     }
-    await rows.filter({ hasText: "Director's Cut" }).focus();
-    const inspected = page.waitForRequest(request => new URL(request.url()).pathname === '/api/items/' + cut.id + '/info');
-    await page.keyboard.press('Enter');
-    await inspected;
-    await expect(page.locator('video')).toBeVisible();
+    const [inspected] = await Promise.all([
+      page.waitForResponse(response => new URL(response.url()).pathname === '/api/items/' + cut.id + '/info'),
+      rows.filter({ hasText: "Director's Cut" }).press('Enter')
+    ]);
+    expect(inspected.ok()).toBe(true);
+    // The video element exists while the stream is still starting. Verify playback and leave the player before quitting Electron.
+    const player = page.locator('video');
+    await expect.poll(() => player.evaluate(video => video.currentTime)).toBeGreaterThan(0);
+    await page.keyboard.press('Escape');
+    await expect(card).toBeVisible();
   } finally {
     await browser?.close();
     server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); db.close();

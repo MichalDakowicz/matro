@@ -112,12 +112,13 @@ export function createDownloadBrowser(api, { play = () => {} } = {}) {
     } catch { if (request === detailId && detail?.open) announceDetail('TMDB details are unavailable.'); }
   }
   function hydratePosters() {
-    if (!api.downloadPreview || previewsDisabled) return;
     const byKey = new Map(), needed = [];
     for (const card of container.querySelectorAll('[data-open-movie], [data-open-show], [data-open-discovery]')) {
       const { openMovie, openShow, openDiscovery } = card.dataset;
       const source = openMovie ? results?.movies.find(movie => String(movie.id) === openMovie) : openShow ? seriesShows?.find(show => String(show.id) === openShow) : groups.find(group => group.key === openDiscovery);
       if (!source) continue;
+      if (source.poster) { setCardPreview(card, source); continue; }
+      if (!api.downloadPreview || previewsDisabled) continue;
       const title = previewTitle(source, openMovie ? 'movie' : openShow ? 'show' : source.kind), key = JSON.stringify(title);
       if (!byKey.has(key)) {
         byKey.set(key, []);
