@@ -1,12 +1,14 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { Animated, FlatList, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import { Animated, FlatList, PanResponder, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { FocusPressable as Pressable, isAndroidTv } from './TvFocus';
 import { LinearGradient } from 'expo-linear-gradient';
 import type { Item, Library } from '../lib/server';
 import { formatTime, metadataFor, nameFor, resumeItem, statusOf } from '../../../../packages/core/client/library';
 import { randomReelStart } from '../../../../packages/core/client/reel-start';
 import { titleMeta } from '../lib/text';
+import { letterAt } from '../lib/letters';
+import { Glass } from './Glass';
 import { colors, fonts, overArt, radius, themed } from '../theme';
 import { Icon, MediaArt, Pill, ProgressBar, styles as t } from './Matro';
 import { Lift, useReduceMotion } from './Motion';
@@ -15,30 +17,33 @@ export type ArtProps = { base: string; headers: Record<string, string> };
 /** Phones under 380 dp get two columns; wider ones three or more. */
 export const gridColumns = (width: number) => width < 380 ? 2 : Math.max(3, Math.floor((width - 24) / (isAndroidTv ? 158 : 108)));
 export const gridCardWidth = (width: number, columns: number) => (width - 36 - (columns - 1) * 12) / columns;
+/** Card text boxes are fixed (two name lines, one meta line, both growing with the font scale), so every grid row is one height and A–Z jumps can compute offsets. */
+const cardText = (fontScale: number) => ({ name: { height: 34 * fontScale }, meta: { height: 16 * fontScale } });
+export const gridRowHeight = (cardWidth: number, fontScale: number) => cardWidth * 1.5 + 8 + 3 + 22 + 50 * fontScale;
 
 export const PosterCard = memo(function PosterCard({ data, items, width, onPress, ...art }: ArtProps & { data: Library; items: Item[]; width: number; onPress: () => void }) {
   const item = items[0], m = metadataFor(data, item), status = statusOf(data, items), target = resumeItem(data, items), progress = data.progress[target.id];
-  const meta = titleMeta(item.kind, m.year, new Set(items.map(i => i.season)).size, items.length);
+  const meta = titleMeta(item.kind, m.year, new Set(items.map(i => i.season)).size, items.length), text = cardText(useWindowDimensions().fontScale);
   return <Lift accessibilityRole="button" accessibilityLabel={`Open ${nameFor(data, item)}`} onPress={onPress} style={{ width, marginBottom: 22 }}>
     <MediaArt {...art} sheen path={m.poster} title={nameFor(data, item)} style={{ width, height: width * 1.5, borderRadius: radius.poster }}>
       {status === 'done' && <View style={s.watched}><Icon name="check" size={13} color={overArt.text} /></View>}
       {status === 'progress' && progress?.duration > 0 && <View style={s.posterProgress}><ProgressBar onArt value={progress.position / progress.duration} /></View>}
     </MediaArt>
-    <Text numberOfLines={2} style={s.cardName}>{nameFor(data, item)}</Text>
-    {meta ? <Text numberOfLines={1} style={s.cardMeta}>{meta}</Text> : null}
+    <Text numberOfLines={2} style={[s.cardName, text.name]}>{nameFor(data, item)}</Text>
+    <Text numberOfLines={1} style={[s.cardMeta, text.meta]}>{meta}</Text>
   </Lift>;
 });
 
 /** A TMDB collection packed into one Movies tile: its first poster with two sheets peeking out behind. */
 export function CollectionCard({ data, name, groups, width, onPress, ...art }: ArtProps & { data: Library; name: string; groups: Item[][]; width: number; onPress: () => void }) {
-  const height = width * 1.5, sheet = (shift: number, scale: number, opacity: number) => <View style={[s.sheet, { width, height, opacity, transform: [{ translateX: shift }, { translateY: -shift }, { scale }] }]} />;
+  const height = width * 1.5, text = cardText(useWindowDimensions().fontScale), sheet =(shift: number, scale: number, opacity: number) => <View style={[s.sheet, { width, height, opacity, transform: [{ translateX: shift }, { translateY: -shift }, { scale }] }]} />;
   return <Lift accessibilityRole="button" accessibilityLabel={`Open ${name}, ${groups.length} films`} onPress={onPress} style={{ width, marginBottom: 22 }}>
     <View>
       {sheet(10, .9, .5)}{sheet(5, .95, 1)}
       <MediaArt {...art} sheen path={metadataFor(data, groups[0][0]).poster} title={name} style={{ width, height, borderRadius: radius.poster }} />
     </View>
-    <Text numberOfLines={2} style={s.cardName}>{name}</Text>
-    <Text numberOfLines={1} style={s.cardMeta}>{groups.length} films</Text>
+    <Text numberOfLines={2} style={[s.cardName, text.name]}>{name}</Text>
+    <Text numberOfLines={1} style={[s.cardMeta, text.meta]}>{groups.length} films</Text>
   </Lift>;
 }
 
@@ -58,6 +63,49 @@ export function Shelf({ title, count, noun, onSeeAll, children }: { title: strin
     <View style={t.sectionHeading}><Text accessibilityRole="header" style={t.sectionTitle}>{title}</Text>
       <Pressable onPress={onSeeAll} accessibilityRole="button" accessibilityLabel={`See all ${count} ${noun}`} hitSlop={{ top: 8, bottom: 8, left: 8, right: 0 }} style={s.seeAll}><Text style={t.dim}>See all {count}</Text><Icon name="chevron" size={14} color={colors.dim} /></Pressable></View>
     <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginHorizontal: -18 }} contentContainerStyle={{ paddingHorizontal: 18, gap: 12 }}>{children}</ScrollView>
+  </View>;
+}
+
+// shortcut: React Native does not expose Android's system gesture insets, so the strip keeps clear of the default
+// 24 dp back-gesture edge; read WindowInsets.systemGestures from a native module if users with wide edges miss drags.
+const scrubEdge = 24, scrubWidth = 32;
+/** Right padding a grid keeps free for the strip, so it never covers a poster. */
+export const scrubGutter = scrubEdge + scrubWidth;
+/** Letters get up to 18 dp each; below 11 dp (a landscape phone) they would overlap, so the strip stays away. */
+export const scrubSlot = (space: number, count: number) => { const slot = Math.min(18, space / count); return slot >= 11 ? slot : 0; };
+
+/**
+ * A–Z jump strip in the right gutter of a title-sorted grid: tap or drag picks a letter, a glass bubble names it while
+ * the finger is down. Screen readers get one adjustable control (swipe up/down steps a letter). Phones only.
+ */
+export function LetterScrubber({ letters, top, bottom, slot, onPick }: { letters: string[]; top: number; bottom: number; slot: number; onPick: (letter: string) => void }) {
+  const [picked, setPicked] = useState(letters[0]), [dragging, setDragging] = useState(false);
+  // The selection follows a letter, not a position, and falls back to the first letter once a filter drops it.
+  const current = letters.includes(picked) ? picked : letters[0];
+  useEffect(() => { if (current !== picked) setPicked(current); }, [current, picked]);
+  const strip = useRef<View>(null), frame = useRef({ y: 0, height: 1 }), latest = useRef({ letters, onPick, current: current as string | null });
+  latest.current = { letters, onPick, current };
+  const go = (index: number) => {
+    const letter = latest.current.letters[index];
+    if (letter === undefined || letter === latest.current.current) return;
+    latest.current.current = letter; setPicked(letter); latest.current.onPick(letter);
+  };
+  const responder = useRef(PanResponder.create({
+    onStartShouldSetPanResponder: () => true, onMoveShouldSetPanResponder: () => true, onPanResponderTerminationRequest: () => false,
+    onPanResponderGrant: event => { setDragging(true); latest.current.current = null; go(letterAt(latest.current.letters.length, event.nativeEvent.pageY - frame.current.y, frame.current.height)); },
+    onPanResponderMove: event => go(letterAt(latest.current.letters.length, event.nativeEvent.pageY - frame.current.y, frame.current.height)),
+    onPanResponderRelease: () => setDragging(false), onPanResponderTerminate: () => setDragging(false),
+  })).current;
+  const step = (by: number) => go(Math.max(0, Math.min(letters.length - 1, letters.indexOf(current) + by)));
+  return <View pointerEvents="box-none" style={[s.scrubArea, { top, bottom }]}>
+    <View ref={strip} {...responder.panHandlers} style={[s.scrubber, { height: slot * letters.length }]}
+      onLayout={() => strip.current?.measure((_x, _y, _width, height, _pageX, pageY) => { frame.current = { y: pageY, height }; })}
+      accessible accessibilityRole="adjustable" accessibilityLabel="Jump to letter" accessibilityValue={{ text: current }}
+      accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }]}
+      onAccessibilityAction={({ nativeEvent }) => step(nativeEvent.actionName === 'increment' ? 1 : -1)}>
+      {letters.map(letter => <Text key={letter} style={[s.scrubLetter, dragging && letter === current && s.scrubCurrent]}>{letter}</Text>)}
+    </View>
+    {dragging && <Glass pointerEvents="none" importantForAccessibility="no-hide-descendants" style={s.bubble}><Text style={s.bubbleLetter}>{current}</Text></Glass>}
   </View>;
 }
 
@@ -140,5 +188,9 @@ const s = themed(() => StyleSheet.create({
   cardName: { color: colors.text, fontFamily: fonts.medium, fontSize: 13, marginTop: 8, lineHeight: 17 }, cardMeta: { color: colors.dim, fontFamily: fonts.regular, fontSize: 12, marginTop: 3, lineHeight: 16 },
   seeAll: { minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 2, justifyContent: 'flex-end', marginVertical: -12 },
   dots: { position: 'absolute', alignSelf: 'center', flexDirection: 'row', gap: 7, alignItems: 'center' }, dot: { width: 5, height: 5, borderRadius: 9, backgroundColor: colors.track }, kicker: { color: colors.dim, fontSize: 13, fontFamily: fonts.medium, marginBottom: 12 },
+  scrubArea: { position: 'absolute', left: 0, right: 0, paddingRight: scrubEdge, justifyContent: 'center', alignItems: 'flex-end' },
+  scrubber: { width: scrubWidth, alignItems: 'center' }, scrubLetter: { flex: 1, color: colors.dim, fontFamily: fonts.medium, fontSize: 11, textAlignVertical: 'center' }, scrubCurrent: { color: colors.text, fontFamily: fonts.semibold },
+  bubble: { position: 'absolute', right: 64, width: 64, height: 64, borderRadius: radius.panel, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.glassStrong, borderWidth: 1, borderColor: colors.hairlineStrong },
+  bubbleLetter: { color: colors.text, fontFamily: fonts.semibold, fontSize: 30 },
   cwPlay: { position: 'absolute', top: 48, left: 108 }, cwText: { position: 'absolute', left: 12, right: 12, bottom: 12, gap: 5 }, remove: { position: 'absolute', top: 7, right: 7, backgroundColor: colors.veil, borderRadius: radius.pill, width: 28, height: 28, alignItems: 'center', justifyContent: 'center' },
 }));
