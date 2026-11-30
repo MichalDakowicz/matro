@@ -557,22 +557,32 @@ test('idle scanning prioritizes Continue watching, saves markers and resumes aft
   } finally { await app.close(); }
 });
 
-test('scanner remains active in gentle mode while video keeps playing', async () => {
+test('scanner remains active in gentle mode while video keeps playing', async ({}, testInfo) => {
   const f = await fixtures(), second = path.join(f.dir, 'Northbound.S01E04.Gentle.mkv'); await fs.copyFile(f.mkv, second);
-  const items = [f.mkv, second].map(file => describe(file)), profile = path.join(f.dir, `gentle-profile-${Date.now()}`); await fs.mkdir(profile);
-  // Page animations are off: the short fixtures scan so fast that a half-second title-page animation lets the scan finish before playback starts.
+  const items = [f.mkv, second].map(file => describe(file)), profile = testInfo.outputPath('profile'); await fs.mkdir(profile, { recursive: true });
   await fs.writeFile(path.join(profile, 'library.json'), JSON.stringify({ libraryVersion: 2, items, folders: [], queue: [], progress: {}, preferences: { autoplay: false, volume: .3, motion: 'off' } }));
   const app = await electron.launch(launchOptions(profile)), page = await app.firstWindow();
   try {
+    // Drain startup work before requesting a new scan during playback.
+    await expect.poll(() => page.evaluate(() => window.matro.scannerStatus()).then(s => s.complete), { timeout: 15000 }).toBe(true);
     await page.getByRole('button', { name: 'Open Northbound', exact: true }).click();
     await page.getByRole('button', { name: 'Play now', exact: true }).click();
     await expect.poll(() => page.locator('video').evaluate(v => v.currentTime)).toBeGreaterThan(.1);
     await expect.poll(() => page.evaluate(() => window.matro.scannerStatus()).then(s => s.playback)).toBe(true);
-    await expect.poll(() => page.evaluate(() => window.matro.scannerStatus()).then(s => s.running)).toBe(true);
     const before = await page.locator('video').evaluate(v => v.currentTime);
-    await page.waitForTimeout(4000);
-    const after = await page.locator('video').evaluate(v => ({ time: v.currentTime, paused: v.paused }));
-    expect(after.paused).toBe(false); expect(after.time - before).toBeGreaterThan(3);
+    // Force fresh work after playback starts and capture even short-lived scans.
+    const events = await page.evaluate(async id => {
+      const events = [];
+      const unsubscribe = window.matro.onSegments(update => {
+        if (update.id === id && ['started', 'done'].includes(update.stage)) events.push(update);
+      });
+      try { await window.matro.segments({ id, force: true }); return events; }
+      finally { unsubscribe(); }
+    }, items[0].id);
+    expect(events.some(e => e.stage === 'started' && e.scanner.playback && e.scanner.running), JSON.stringify(events)).toBe(true);
+    expect(events.some(e => e.stage === 'done' && e.scanner.playback)).toBe(true);
+    await expect.poll(() => page.locator('video').evaluate(v => v.currentTime)).toBeGreaterThan(before + .5);
+    expect(await page.locator('video').evaluate(v => v.paused)).toBe(false);
     await page.locator('.stage').hover();
     await page.getByRole('button', { name: 'Pause', exact: true }).click();
     await expect.poll(() => page.locator('video').evaluate(v => v.paused)).toBe(true);

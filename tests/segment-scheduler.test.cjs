@@ -127,6 +127,43 @@ test('scanner keeps processing during playback with gentle resource settings', a
   } finally { scanner.close(); }
 });
 
+test('requests during and after an idle check wake the scanner during playback', async () => {
+  const state = await sampleState(), calls = [];
+  let scanner, requested = false, request;
+  scanner = createSegmentScheduler({ getState: () => state, engine: { close() {}, async detect(item, siblings, update, options) { calls.push({ id: item.id, playback: options.playback }); return []; } }, persist: async () => {}, delay: 1, onUpdate: update => {
+    if (update.scanner.complete && !requested) {
+      requested = true;
+      scanner.setPlayback(true);
+      request = scanner.request('B2', true);
+    }
+  } });
+  scanner.refresh();
+  try {
+    await until(() => requested);
+    await until(() => calls.some(call => call.id === 'B2' && call.playback));
+    await request;
+    await until(() => scanner.snapshot().complete);
+    const before = calls.length;
+    await scanner.request('B2', true);
+    assert.ok(calls.slice(before).some(call => call.id === 'B2' && call.playback));
+  } finally { scanner.close(); }
+});
+
+test('a plain refresh during the idle wait does not start an extra pass', async () => {
+  const state = await sampleState();
+  let reads = 0;
+  const scanner = createSegmentScheduler({ getState: () => { reads++; return state; }, engine: { close() {}, async detect() { return []; } }, persist: async () => {}, delay: 1 });
+  scanner.refresh();
+  try {
+    await until(() => scanner.snapshot().complete);
+    await new Promise(resolve => setTimeout(resolve, 20));
+    const idle = reads;
+    for (let i = 0; i < 5; i++) scanner.refresh();
+    await new Promise(resolve => setTimeout(resolve, 50));
+    assert.equal(reads, idle);
+  } finally { scanner.close(); }
+});
+
 test('buffering slows scan input further while scanner continues working', async () => {
   const state = await sampleState(), calls = [];
   const scanner = createSegmentScheduler({ getState: () => state, engine: { close() {}, async detect(item, siblings, update, options) { calls.push(options); return []; } }, persist: async () => {}, delay: 1 });
