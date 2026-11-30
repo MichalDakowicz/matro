@@ -1,16 +1,16 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { FlatList, RefreshControl, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { FocusInput as TextInput, FocusPressable as Pressable, isAndroidTv } from '../components/TvFocus';
 import { request, type Item, type Library, type ScannerStatus } from '../lib/server';
 import { loadRecents, saveRecents } from '../lib/storage';
 import { plural, rememberQuery } from '../lib/text';
-import { jumpRow, letterRows } from '../lib/letters';
+import { jumpIndex, letterStarts } from '../lib/letters';
 import { compareTitles } from '../../../../packages/core/client/library-browse.js';
 import { packCollections, titleShelves } from '../../../../packages/core/client/title-shelves.js';
 import { metadataFor, nameFor, statusOf, titleKey } from '../../../../packages/core/client/library';
-import { colors, dock, fonts, radius, themed } from '../theme';
+import { colors, dock, fonts, radius, themed, useSceneActive } from '../theme';
 import { Chip, Icon, MediaArt, Pill, styles as t } from '../components/Matro';
-import { CollectionCard, ContinueRow, FeaturedReel, FeaturedShelf, LetterScrubber, PosterCard, Shelf, gridCardWidth, gridColumns, gridRowHeight, scrubGutter, scrubSlot, type ArtProps } from '../components/LibraryParts';
+import { CollectionCard, ContinueRow, FeaturedReel, FeaturedShelf, LetterScrubber, PosterCard, Shelf, gridCardWidth, gridColumns, gridRowHeight, scrubGutter, scrubSlot, useGridAnchor, type ArtProps } from '../components/LibraryParts';
 
 type Layout = { top: number; bottom: number };
 const content = (insets: Layout) => ({ paddingTop: insets.top + 76, paddingBottom: insets.bottom + 120, paddingHorizontal: 18 });
@@ -65,21 +65,21 @@ export function BrowseView({ data, groups, kind, title, layout, chips, refreshin
     const sorted = groups.filter(items => filter === 'all' || statusOf(data, items) === filter).sort(order[sort]);
     return pack ? packCollections(sorted, item => metadataFor(data, item)) : sorted;
   }, [groups, data, filter, sort, pack]);
-  const noun = kind === 'show' ? 'show' : 'title', list = useRef<FlatList<typeof shown[number]>>(null), top = layout.top + 76;
+  const noun = kind === 'show' ? 'show' : 'title', keyOf = (entry: typeof shown[number]) => Array.isArray(entry) ? titleKey(entry[0]) : entry.id, top = layout.top + 76;
   // A collection tile sits where its first film sorts, so it files under that film's letter.
-  const letters = useMemo(() => sort === 'az' && !isAndroidTv && shown.length >= 30 ? letterRows(shown.map(entry => nameFor(data, Array.isArray(entry) ? entry[0] : entry.groups[0][0])), columns) : [], [shown, sort, columns, data]);
+  const letters = useMemo(() => sort === 'az' && !isAndroidTv && shown.length >= 30 ? letterStarts(shown.map(entry => nameFor(data, Array.isArray(entry) ? entry[0] : entry.groups[0][0]))) : [], [shown, sort, data]);
   const scrubBottom = layout.bottom + dock.bottom + dock.height + 12, slot = letters.length > 1 ? scrubSlot(height - top - scrubBottom, letters.length) : 0;
   const gutter = slot ? scrubGutter - 18 : 0, cardWidth = gridCardWidth(width - gutter, columns), rowHeight = gridRowHeight(cardWidth, fontScale);
-  // Reads the current letters and row count, so a jump never aims at a row a filter, refresh or rotation removed.
+  // Rows are one fixed height (see gridRowHeight), so offsets are exact below the top padding and the measured header.
+  const { jumpTo, ...anchor } = useGridAnchor(shown, columns, keyOf, { start: top + header, height: rowHeight }, `${filter}:${sort}`);
+  // Reads the current letters and titles, so a jump never aims at a title a filter or refresh removed. It anchors the
+  // letter's first title, not its row's first tile, which can belong to the previous letter.
   const jump = (letter: string) => {
-    const row = jumpRow(letters, letter, Math.ceil(shown.length / columns));
-    if (row) list.current?.scrollToIndex({ index: row, animated: false, viewOffset: top });
-    else if (row === 0) list.current?.scrollToOffset({ offset: 0, animated: false });
+    const index = jumpIndex(letters, letter, shown.length);
+    if (index !== null) jumpTo(index, top);
   };
-  return <View style={{ flex: 1 }} onLayout={event => setHeight(event.nativeEvent.layout.height)}><FlatList ref={list} removeClippedSubviews={isAndroidTv ? false : undefined} key={columns} data={shown} numColumns={columns} keyExtractor={entry => Array.isArray(entry) ? titleKey(entry[0]) : entry.id} contentContainerStyle={content(layout)} columnWrapperStyle={{ gap: 12, paddingRight: gutter }} showsVerticalScrollIndicator={false}
+  return <View style={{ flex: 1 }} onLayout={event => setHeight(event.nativeEvent.layout.height)}><FlatList {...anchor} removeClippedSubviews={isAndroidTv ? false : undefined} key={columns} data={shown} numColumns={columns} keyExtractor={keyOf} contentContainerStyle={content(layout)} columnWrapperStyle={{ gap: 12, paddingRight: gutter }} showsVerticalScrollIndicator={false}
     refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.text} progressViewOffset={layout.top + 70} />}
-    // Rows are one fixed height (see gridRowHeight), so offsets are exact below the top padding and the measured header.
-    getItemLayout={(_, index) => ({ length: rowHeight, offset: top + header + index * rowHeight, index })}
     ListHeaderComponent={<View style={{ marginBottom: 18 }} onLayout={event => setHeader(event.nativeEvent.layout.height + 18)}>
       {chips}
       {title ? <Text accessibilityRole="header" style={[t.heading, { marginTop: 20 }]} numberOfLines={2}>{title}</Text> : null}
@@ -99,8 +99,9 @@ export function BrowseView({ data, groups, kind, title, layout, chips, refreshin
 
 /** Admin-only, one line: how far the intro and outro scan has got. */
 function ShowScanStatus({ base, initial }: { base: string; initial?: ScannerStatus }) {
-  const [scan, setScan] = useState(initial);
+  const [scan, setScan] = useState(initial), playerUp = useSceneActive();
   useEffect(() => {
+    if (playerUp) return; // no polling under the player
     let active = true, timer: ReturnType<typeof setTimeout>;
     const poll = async () => {
       try { const { scanner } = await request(base, '/api/segments'); if (active) setScan(scanner); }
@@ -109,7 +110,7 @@ function ShowScanStatus({ base, initial }: { base: string; initial?: ScannerStat
     };
     void poll();
     return () => { active = false; clearTimeout(timer); };
-  }, [base]);
+  }, [base, playerUp]);
   if (!scan || (scan.complete ?? (scan.message === 'Background scan complete'))) return null;
   const { ready, total } = scan;
   return <View style={s.scan} accessible accessibilityLabel={total > 0 ? `Checking intros and outros, ${ready} of ${total} episodes` : 'Checking intros and outros'}>

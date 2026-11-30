@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { compareTitles, sortKey, titleLetter } from '../../../../packages/core/client/library-browse.js';
-import { jumpRow, letterAt, letterRows } from './letters.ts';
+import { jumpIndex, letterAt, letterStarts } from './letters.ts';
 
 test('title order ignores a leading article, case and accents, with "#" titles first as one block', () => {
   const names = ['The Matrix', 'alien', '12 Angry Men', 'An Education', 'Élite', 'A Quiet Place', 'Batman', 'Theodore', '千と千尋', '', '9 Songs'];
@@ -27,18 +27,18 @@ test('one folded key drives both the sort and the letter', () => {
   assert.equal(titleLetter('A'), 'A');
 });
 
-test('each present letter points at the row of its first title, and "#" stays one run', () => {
+test('each present letter points at its first title, and "#" stays one run', () => {
   const names = ['Batman', '10 Things', 'Dune', 'Alien', 'Aliens', 'Война и мир', 'The Birds', 'Casablanca', ''].sort(compareTitles);
-  assert.deepEqual(letterRows(names, 3), [{ letter: '#', row: 0 }, { letter: 'A', row: 1 }, { letter: 'B', row: 1 }, { letter: 'C', row: 2 }, { letter: 'D', row: 2 }]);
-  assert.deepEqual(letterRows([], 3), []);
+  assert.deepEqual(letterStarts(names), [{ letter: '#', index: 0 }, { letter: 'A', index: 3 }, { letter: 'B', index: 5 }, { letter: 'C', index: 7 }, { letter: 'D', index: 8 }]);
+  assert.deepEqual(letterStarts([]), []);
 });
 
-test('a jump only goes to a letter still in the grid and a row inside it', () => {
-  const rows = [{ letter: 'A', row: 0 }, { letter: 'M', row: 9 }];
-  assert.equal(jumpRow(rows, 'M', 10), 9);
-  assert.equal(jumpRow(rows, 'M', 9), null);
-  assert.equal(jumpRow(rows, 'Z', 10), null);
-  assert.equal(jumpRow([], 'A', 0), null);
+test('a jump only goes to a letter still in the grid and a title inside it', () => {
+  const starts = [{ letter: 'A', index: 0 }, { letter: 'M', index: 9 }];
+  assert.equal(jumpIndex(starts, 'M', 10), 9);
+  assert.equal(jumpIndex(starts, 'M', 9), null);
+  assert.equal(jumpIndex(starts, 'Z', 10), null);
+  assert.equal(jumpIndex([], 'A', 0), null);
 });
 
 test('a finger position maps to a letter and clamps past either end', () => {

@@ -10,6 +10,7 @@ import { IconButton, MediaArt, Pill, ProgressBar, styles as t } from '../compone
 import { batchesOf, type SmartSettings } from '../../../../packages/core/client/smart-plan.js';
 import { SmartSaves } from '../components/SmartSaves';
 import { PosterCard, type ArtProps } from '../components/LibraryParts';
+import { useSceneActive } from '../theme';
 import { SwitchRow } from '../player/sheetParts';
 
 const size = (bytes: number) => bytes >= 1024 ** 3 ? `${(bytes / 1024 ** 3).toFixed(1)} GB` : `${(bytes / 1024 ** 2).toFixed(1)} MB`;
@@ -23,9 +24,10 @@ export default function OfflineScreen({ data, offline, smart, onResume, onOpenTi
   const insets = useSafeAreaInsets(), { width } = useWindowDimensions(), columns = Math.max(3, Math.floor((width - 24) / 108)), cardWidth = (width - 36 - (columns - 1) * 12) / columns;
   const [records, setRecords] = useState<OfflineRecord[]>([]);
   const [jobs, setJobs] = useState(() => activeDownloads(base, user));
-  const [error, setError] = useState('');
+  const [error, setError] = useState(''), playerUp = useSceneActive();
   const [wifiOnly, setWifiPreference] = useState<boolean | null>(null);
   useEffect(() => {
+    if (playerUp) return; // download progress would re-render this hidden screen under the player; it refreshes on return
     let run = 0;
     const refresh = () => {
       const current = ++run;
@@ -35,7 +37,7 @@ export default function OfflineScreen({ data, offline, smart, onResume, onOpenTi
     refresh();
     const unsubscribe = watchOffline(refresh);
     return () => { run++; unsubscribe(); };
-  }, [base, user.accountKey, user.id, user.username]);
+  }, [base, user.accountKey, user.id, user.username, playerUp]);
   useEffect(() => {
     if (Platform.OS !== 'android') return;
     let active = true;
@@ -88,6 +90,7 @@ export default function OfflineScreen({ data, offline, smart, onResume, onOpenTi
     ListFooterComponent={<View style={{ gap: 26, marginTop: 14 }}>
       {shelves.map(shelf => <View key={shelf.kind}>
         <View style={t.sectionHeading}><Text style={t.sectionTitle}>{shelf.title}</Text><Text style={t.dim}>{shelf.groups.length}</Text></View>
+        {/* shortcut: every saved poster is mounted (no virtualization), fine for a phone's worth of saves; move to a grid FlatList if saves reach hundreds. */}
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 12 }}>{shelf.groups.map(items => <PosterCard key={items[0].groupId || items[0].id} {...art} data={data} items={items} width={cardWidth} onPress={() => onOpenTitle(items)} />)}</View>
       </View>)}
       {!!unavailable.length && <View>
