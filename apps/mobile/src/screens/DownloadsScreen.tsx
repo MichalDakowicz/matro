@@ -8,6 +8,7 @@ import { request, type MovieRequest } from '../lib/server';
 import { releaseName, transferLabel } from '../lib/release-name';
 import { alternateTitles, discover as discoverReleases, previewTitles, type Discovery } from '../lib/admin';
 import { groupReleases, seedText, type ReleaseGroup } from '../lib/release-groups';
+import { mergeTitlePosters } from '../lib/title-posters';
 import ReleaseCards from '../components/ReleaseCards';
 import { Icon, IconButton, MediaArt, Pill, ProgressBar, styles as t } from '../components/Matro';
 import type { ArtProps } from '../components/LibraryParts';
@@ -16,7 +17,7 @@ import { colors, fonts, radius, overArt, themed } from '../theme';
 type Job = { id: string; hash: string; title: string; phase: string; season?: number; episode?: number; error?: string; banner?: string; finalRoot?: string };
 type Transfer = { hash: string; name: string; progress: number; state: string; speed: number; banner?: string; savePath: string };
 type Release = { hash: string | null; selectionId?: string; title?: string; quality: string; size: string; seeds?: number; codec?: string; season?: number; episode?: number; absoluteEpisode?: number; releaseTitle?: string; downloadKind?: string };
-type Title = { id: string; title: string; year: string; overview?: string; status?: string; poster?: string; torrents?: Release[]; indexed?: boolean; /** Opened from a release group: the releases are already known, so there is no catalog id to look up. */ discovered?: boolean };
+type Title = { id: string; title: string; year: string; tmdbId?: string | number; imdbId?: string; overview?: string; status?: string; poster?: string; torrents?: Release[]; indexed?: boolean; /** Opened from a release group: the releases are already known, so there is no catalog id to look up. */ discovered?: boolean };
 type Config = { server?: { username: string; passwordSaved?: boolean; storage?: { movieRoot?: string; showRoot?: string } } };
 type SeasonDownload = { season: number; from: number | null; expected: number; coverage: number; nextPage: number | null; pack: Release | null; batch: { id: string; group: string; quality: string; count: number } | null };
 type Confirm = { title: string; detail: string; body: Record<string, unknown>; seasonKey: string };
@@ -105,6 +106,13 @@ export default function DownloadsScreen({ base, headers, initialRequest }: ArtPr
     if (current !== searchRun.current) return;
     const found = kind === 'anime' ? animeTitles(result.results) : kind === 'movie' ? result.movies : result.shows;
     setTitles(found); setPage(at); setTotal(result.total ?? found.length);
+    if (kind === 'movie' && found.length && !previewsOff.current) {
+      void previewTitles(base, found.map((title: Title, index: number) => ({ key: String(index), kind: 'movie', title: title.title, year: title.year, tmdbId: title.tmdbId, imdbId: title.imdbId })))
+        .then(preview => {
+          if (preview.enabled === false) previewsOff.current = true;
+          if (mounted.current) setTitles(previous => previous && mergeTitlePosters(previous, preview.results || [], current, searchRun.current));
+        }).catch(() => {});
+    }
   });
   const findReleases = async (title: Title, at = 1) => {
     if (at === 1) { setSeasonDownload(null); setSeasonNotice(''); setAddedSeason(''); }
