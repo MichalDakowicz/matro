@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Alert, FlatList, Platform, Text, View, useWindowDimensions } from 'react-native';
 import { Paths } from 'expo-file-system';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { activeDownloads, cancelBatch, isSaved, loadWifiOnly, pauseBatch, pauseOffline, removeOffline, resumeBatch, savedBytes, savedTitles, setWifiOnly, waitingForWifi, watchOffline, type OfflineRecord } from '../lib/offline';
+import { activeDownloads, cancelBatch, isSaved, loadWifiOnly, pauseBatch, pauseOffline, pendingDownload, removeOffline, resumeBatch, savedBytes, savedTitles, setWifiOnly, waitingForWifi, watchOffline, type OfflineRecord } from '../lib/offline';
 import { WIFI_WAIT } from '../lib/offline-network';
 import type { Item, Library } from '../lib/server';
 import { groupLibrary, metadataFor, nameFor, titleKey } from '../../../../packages/core/client/library';
@@ -46,7 +46,8 @@ export default function OfflineScreen({ data, offline, smart, onResume, onOpenTi
     return () => { active = false; };
   }, [base, user.accountKey, user.id, user.username]);
   const free = (() => { try { return Paths.availableDiskSpace; } catch { return 0; } })();
-  const active = new Map(jobs.map(job => [job.id, job])), stored = new Map(records.map(record => [record.id, record]));
+  const downloads = records.flatMap(record => pendingDownload(record) ?? []);
+  const active = new Map(jobs.map(job => [job.id, job])), stored = new Map(downloads.map(record => [record.id, record]));
   const { done, saved, unavailable, bytes } = useMemo(() => {
     const catalog = new Set(data.catalogIds ?? data.items.map(item => item.id));
     const done = new Set(records.filter(isSaved).map(record => record.id));
@@ -56,11 +57,12 @@ export default function OfflineScreen({ data, offline, smart, onResume, onOpenTi
       unavailable: records.filter(record => (
         !catalog.has(record.id) || record.unreadable || (record.complete && !done.has(record.id))
       )),
-      bytes: records.reduce((total, record) => total + savedBytes(record), 0),
+      bytes: records.reduce((total, record) => total + savedBytes(record)
+        + (record.replacement && record.replacement.uri !== record.uri ? savedBytes(record.replacement) : 0), 0),
     };
   }, [records, data.items, data.catalogIds]);
   const unavailableIds = new Set(unavailable.map(record => record.id));
-  const rows = [...new Set([...active.keys(), ...records.filter(record => !record.complete).map(record => record.id)])]
+  const rows = [...new Set([...active.keys(), ...stored.keys()])]
     .filter(id => !unavailableIds.has(id));
   const names = useMemo(() => Object.fromEntries(groupLibrary(data.items).filter(group => group[0].kind === 'show').map(group => [titleKey(group[0]), nameFor(data, group[0])])), [data.items, data.metadata]);
   const fail = (e: unknown) => setError(e instanceof Error ? e.message : 'Could not change this batch.');
@@ -76,6 +78,7 @@ export default function OfflineScreen({ data, offline, smart, onResume, onOpenTi
     { text: 'Keep going', style: 'cancel' }, { text: 'Cancel all', style: 'destructive', onPress: () => void cancelBatch(base, user, id).then(onRemoved).catch(fail) },
   ]);
   const remove = (id: string) => void removeOffline(base, user, id).then(onRemoved).catch(e => setError(e.message));
+  const cancelDownload = (id: string) => void removeOffline(base, user, id, { cancel: true }).then(onRemoved).catch(fail);
   const confirmRemove = (id: string, name: string) => Alert.alert('Remove this download?', `${name} will be deleted from this phone. You can save it again later.`, [
     { text: 'Cancel', style: 'cancel' }, { text: 'Remove', style: 'destructive', onPress: () => remove(id) },
   ]);
@@ -83,7 +86,7 @@ export default function OfflineScreen({ data, offline, smart, onResume, onOpenTi
   return <FlatList data={rows} keyExtractor={id => id} contentContainerStyle={{ paddingTop: insets.top + 74, paddingBottom: insets.bottom + 100, paddingHorizontal: 18, gap: 14 }}
     ListHeaderComponent={<View style={{ gap: 8 }}><Text style={t.heading}>Saved for offline</Text><Text style={t.dim}>{done.size} saved · {size(bytes)} on this device</Text>{free > 0 ? <View accessible accessibilityLabel={`Saved titles use ${size(bytes)}. ${size(free)} free on this phone.`} style={{ gap: 6, marginTop: 2 }}><ProgressBar value={bytes / (bytes + free)} /><Text style={t.dim}>{size(free)} free on this phone</Text></View> : null}
       {Platform.OS === 'android' && <SwitchRow label="Only download on Wi-Fi" value={wifiOnly === true} disabled={wifiOnly === null} onChange={changeWifi} />}
-      {error ? <Text style={t.text}>{error}</Text> : null}{smart.capped > 0 && !offline ? <Text style={t.dim}>Storage cap reached: {smart.capped} {smart.capped === 1 ? 'episode was' : 'episodes were'} not saved. Free space or raise the cap.</Text> : null}<SmartSaves settings={smart.settings} names={names} batches={batchesOf(records)} offline={offline} onCap={smart.onCap} onStop={smart.onStop} onPause={id => void pauseBatch(base, user, id).catch(fail)} onResume={id => void resumeBatch(base, user, id).catch(fail)} onCancel={cancel} /></View>}
+      {error ? <Text style={t.text}>{error}</Text> : null}{smart.capped > 0 && !offline ? <Text style={t.dim}>Storage cap reached: {smart.capped} {smart.capped === 1 ? 'episode was' : 'episodes were'} not saved. Free space or raise the cap.</Text> : null}<SmartSaves settings={smart.settings} names={names} batches={batchesOf(downloads)} offline={offline} onCap={smart.onCap} onStop={smart.onStop} onPause={id => void pauseBatch(base, user, id).catch(fail)} onResume={id => void resumeBatch(base, user, id).catch(fail)} onCancel={cancel} /></View>}
     ListFooterComponent={<View style={{ gap: 26, marginTop: 14 }}>
       {shelves.map(shelf => <View key={shelf.kind}>
         <View style={t.sectionHeading}><Text style={t.sectionTitle}>{shelf.title}</Text><Text style={t.dim}>{shelf.groups.length}</Text></View>
@@ -118,9 +121,9 @@ export default function OfflineScreen({ data, offline, smart, onResume, onOpenTi
         {!job && record?.error ? <Text style={t.dim}>{record.error}</Text> : null}
         {!!job && (!!job.size || job.prepared !== null) && <ProgressBar value={percent} />}
         <View style={[t.row, { gap: 8 }]}>
-          {job || networkPaused ? <Pill label="Pause" compact onPress={() => void pauseOffline(base, user, id).catch(e => setError(e.message))} /> : queued ? <Pill label="Cancel" compact onPress={() => remove(id)} /> : <>
+          {job || networkPaused ? <Pill label="Pause" compact onPress={() => void pauseOffline(base, user, id).catch(e => setError(e.message))} /> : queued ? <Pill label="Cancel" compact onPress={() => cancelDownload(id)} /> : <>
             <Pill label="Resume" compact primary disabled={offline} onPress={() => onResume(id)} />
-            <IconButton name="trash" label={`Remove ${name}`} onPress={() => confirmRemove(id, name)} />
+            {done.has(id) ? <Pill label="Cancel" compact onPress={() => cancelDownload(id)} /> : <IconButton name="trash" label={`Remove ${name}`} onPress={() => confirmRemove(id, name)} />}
           </>}
         </View></View></View>;
     }} />;
