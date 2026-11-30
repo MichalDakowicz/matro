@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { activeOfflineAccountKey, migrateOfflineAccount, offlineAccount, offlineLibraryKey, offlineMediaPrefix, savesNeedingAttention } from './offline-storage.ts';
+import { activeOfflineAccountKey, migrateOfflineAccount, offlineAccount, offlineKeepKey, offlineLibraryKey, offlineMediaPrefix, savesNeedingAttention } from './offline-storage.ts';
 
 const base = 'https://matro.example:8484';
 const identity = { id: 7, username: 'viewer', role: 'viewer' };
@@ -12,6 +12,7 @@ const memory = (entries: readonly (readonly [string, string])[]) => {
   return {
     disk, fail: (value: boolean) => { writingFails = value; },
     getAllKeys: async () => [...disk.keys()],
+    getItem: async (key: string) => disk.get(key) ?? null,
     multiGet: async (keys: string[]) => keys.map(key => [key, disk.get(key) ?? null] as const),
     multiSet: async (entries: [string, string][]) => {
       const partial = writingFails ? entries.slice(0, 1) : entries;
@@ -87,6 +88,45 @@ test('native migrates legacy offline metadata and recovery only after the server
   assert.equal(disk.get(offlineMediaPrefix(from) + 'newer'), 'old record', 'a conflicting record is never dropped');
   assert.equal(disk.get(`matro:recovery:v1:${to}:clip`), progress);
   assert.deepEqual([...disk.keys()].filter(key => key.includes(from) || key.includes(testBuild)), [offlineMediaPrefix(from) + 'newer']);
+});
+
+test('a row too big to read is moved only once the native reader reads it, and is never dropped or written over', async () => {
+  const user = { ...identity, accountKey: 'original', legacyScope: true } as const, to = offlineAccount(base, user);
+  const big = JSON.stringify({ id: 'big', text: 'x'.repeat(64) }), stuck = offlineMediaPrefix(to) + 'stuck';
+  const store = memory([
+    [offlineMediaPrefix(unkeyed) + 'big', big], [offlineMediaPrefix(unkeyed) + 'small', 'small record'],
+    [offlineMediaPrefix(unkeyed) + 'stuck', 'old stuck'], [stuck, big],
+  ]);
+  const tooBig = (key: string) => (store.disk.get(key)?.length ?? 0) > 32;
+  store.getItem = async key => { if (tooBig(key)) throw new Error('Row too big to fit into CursorWindow'); return store.disk.get(key) ?? null; };
+  store.multiGet = async () => { throw new Error('Row too big to fit into CursorWindow'); };
+
+  await migrateOfflineAccount(store, base, user);
+  assert.equal(store.disk.get(offlineMediaPrefix(unkeyed) + 'big'), big);
+  assert.equal(store.disk.has(offlineMediaPrefix(to) + 'big'), false);
+  assert.equal(store.disk.get(offlineMediaPrefix(to) + 'small'), 'small record');
+  assert.deepEqual([store.disk.get(stuck), store.disk.get(offlineMediaPrefix(unkeyed) + 'stuck')], [big, 'old stuck']);
+
+  await migrateOfflineAccount(store, base, user, async key => store.disk.get(key) ?? null);
+  assert.equal(store.disk.get(offlineMediaPrefix(to) + 'big'), big);
+  assert.equal(store.disk.has(offlineMediaPrefix(unkeyed) + 'big'), false);
+  assert.equal(store.disk.get(stuck), big);
+
+  store.getItem = async () => { throw new Error('disk I/O error (code 10)'); };
+  await assert.rejects(migrateOfflineAccount(store, base, user), /disk I\/O/);
+});
+
+test('a keep key moves with its row, and stays beside a row that is not moved', async () => {
+  const user = { ...identity, accountKey: 'original', legacyScope: true } as const, to = offlineAccount(base, user);
+  const store = memory([
+    [offlineMediaPrefix(unkeyed) + 'moved', 'row'], [offlineKeepKey(unkeyed, 'moved'), '1'],
+    [offlineMediaPrefix(unkeyed) + 'clash', 'old row'], [offlineKeepKey(unkeyed, 'clash'), '1'], [offlineMediaPrefix(to) + 'clash', 'new row'],
+  ]);
+  await migrateOfflineAccount(store, base, user);
+  assert.deepEqual([...store.disk].sort(), [
+    [offlineMediaPrefix(to) + 'moved', 'row'], [offlineKeepKey(to, 'moved'), '1'],
+    [offlineMediaPrefix(unkeyed) + 'clash', 'old row'], [offlineKeepKey(unkeyed, 'clash'), '1'], [offlineMediaPrefix(to) + 'clash', 'new row'],
+  ].sort());
 });
 
 test('the Saved badge counts running, waiting and failed saves once, and leaves out finished and paused ones', () => {
