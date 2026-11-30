@@ -24,7 +24,7 @@ test('Android TV prebuild retains the phone launcher and installs one TV launche
     { action: [name('android.intent.action.MAIN')], category: [name('android.intent.category.LEANBACK_LAUNCHER')] },
   ]);
   assert.deepEqual(activity.$, { 'android:name': '.MainActivity', 'android:banner': '@drawable/matro_tv_banner' });
-  assert.deepEqual(manifest['uses-feature'], ['android.hardware.touchscreen', 'android.software.leanback']
+  assert.deepEqual(manifest['uses-feature'], ['android.hardware.touchscreen', 'android.software.leanback', 'android.hardware.camera', 'android.hardware.camera.autofocus']
     .map(value => ({ $: { 'android:name': value, 'android:required': 'false' } })));
 
   const projectRoot = fileURLToPath(new URL('../../', import.meta.url));
