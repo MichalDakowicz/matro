@@ -1,4 +1,20 @@
 const nameOrder = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
+// Letters NFKD does not take apart, folded by hand so they sort and file under the plain Latin letter.
+const folds = { ł: 'l', ß: 'ss', ø: 'o', đ: 'd', æ: 'ae', œ: 'oe', þ: 'th', ð: 'd', ı: 'i', ħ: 'h', ŀ: 'l' };
+
+/** One key for sorting and filing a title: a leading "The", "A" or "An" dropped, accents stripped, lower case, plain Latin. */
+export const sortKey = name => String(name ?? '').trim().replace(/^(?:the|an?)\s+/i, '').normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase()
+  .replace(/[łßøđæœþðıħŀ]/g, letter => folds[letter]);
+
+/** A single A–Z letter, or "#" for digits, symbols, empty and non-Latin titles. */
+export const keyLetter = key => /^[a-z]/.test(key) ? key[0].toUpperCase() : '#';
+export const titleLetter = name => keyLetter(sortKey(name));
+
+/** Title order shared by every client: the "#" titles first as one block, then A–Z by the folded key. */
+export function compareTitles(a, b) {
+  const left = sortKey(a), right = sortKey(b);
+  return (keyLetter(left) === '#' ? 0 : 1) - (keyLetter(right) === '#' ? 0 : 1) || nameOrder.compare(left, right);
+}
 
 export function browseTitles(groups, { sort, genre, short }, metadata, name, progress) {
   const rows = groups.flatMap(items => {
@@ -13,5 +29,5 @@ export function browseTitles(groups, { sort, genre, short }, metadata, name, pro
       : sort === 'rating' ? Number(meta?.rating) || 0 : 0;
     return [{ items, value, name: name(title) }];
   });
-  return rows.sort((a, b) => b.value - a.value || nameOrder.compare(a.name, b.name)).map(row => row.items);
+  return rows.sort((a, b) => b.value - a.value || compareTitles(a.name, b.name)).map(row => row.items);
 }

@@ -370,6 +370,17 @@ async function playAndPauseAfterAdvance(page) {
   await expect.poll(() => page.locator('video').evaluate(v => v.paused && v.currentTime > .2 && v.currentTime < 3)).toBe(true);
 }
 
+/** Wake auto-hidden player controls if needed and click the Pause button. */
+async function pauseFromControls(page) {
+  await page.locator('.stage').hover();
+  const pause = page.getByRole('button', { name: 'Pause', exact: true });
+  await pause.scrollIntoViewIfNeeded();
+  await expect(pause).toBeVisible();
+  await expect(pause).toBeEnabled();
+  await pause.click();
+  await expect.poll(() => page.locator('video').evaluate(video => video.paused)).toBe(true);
+}
+
 for (const scenario of ['new movie', 'resumed movie', 'rewatching', 'missing media events']) test(`passive playback saves and recovers after a crash: ${scenario}`, async () => {
   const f = await fixtures(), root = await fs.mkdtemp(path.join(f.dir, 'crash-ui-'));
   const media = path.join(root, 'media'); await fs.mkdir(media); await fs.copyFile(f.mkv, path.join(media, 'Northbound.mkv'));
@@ -590,6 +601,7 @@ test('the latest playback selection wins and a stale receiver cannot write into 
     delete env.ELECTRON_RUN_AS_NODE;
     browser = await electron.launch({ args: [path.resolve(__dirname, 'web-host.cjs')], env });
     const page = await browser.firstWindow();
+    await browser.evaluate(({ BrowserWindow }) => { BrowserWindow.getAllWindows()[0].show(); });
     await page.getByRole('textbox', { name: 'Username', exact: true }).fill('head');
     await page.getByLabel('Password', { exact: true }).fill('watch-sync-test');
     await page.getByRole('button', { name: 'Sign in', exact: true }).click();
@@ -621,9 +633,7 @@ test('the latest playback selection wins and a stale receiver cannot write into 
     await expect(page.getByRole('heading', { name: 'Beta', exact: true })).toHaveCount(0);
     const player = page.locator('video');
     await expect.poll(() => player.evaluate(video => video.currentTime)).toBeGreaterThan(.2);
-    // Keep the receiver idle during the account switch even if its controls auto-hide.
-    await player.evaluate(video => video.pause());
-    await expect.poll(() => player.evaluate(video => video.paused)).toBe(true);
+    await pauseFromControls(page);
 
     const switched = browser.waitForEvent('window');
     await browser.evaluate(async ({ BrowserWindow }, url) => {
@@ -663,6 +673,7 @@ test('Vite production UI signs in, plays through the HTTP adapter and saves prog
     const env = { ...process.env, MATRO_USER_DATA: path.join(root, 'profile'), MATRO_WEB_URL: `http://127.0.0.1:${server.address().port}`, MATRO_METADATA: 'off' }; delete env.ELECTRON_RUN_AS_NODE;
     browser = await electron.launch({ args: [path.resolve(__dirname, 'web-host.cjs')], env });
     const page = await browser.firstWindow(), errors = [];
+    await browser.evaluate(({ BrowserWindow }) => { BrowserWindow.getAllWindows()[0].show(); });
     page.on('pageerror', e => errors.push(e.message));
     await page.getByRole('textbox', { name: 'Username', exact: true }).fill('head');
     await page.getByLabel('Password', { exact: true }).fill('native-and-web-test');
@@ -670,9 +681,7 @@ test('Vite production UI signs in, plays through the HTTP adapter and saves prog
     await page.getByRole('button', { name: 'Open Northbound', exact: true }).click();
     await page.getByRole('button', { name: /^(Play now|Resume)$/ }).click();
     await expect.poll(() => page.locator('video').evaluate(v => v.currentTime)).toBeGreaterThan(.2);
-    // The controls auto-hide after 3.2 s of playback and the hidden test window renders about one frame a second,
-    // so a pointer click can wait until the 12 s clip ends. Press the Pause control directly instead.
-    await page.getByRole('button', { name: 'Pause', exact: true }).dispatchEvent('click');
+    await pauseFromControls(page);
     // Pausing the decoder must not stop downloading the rest of the movie.
     await expect(page.locator('video')).toHaveAttribute('data-buffer-complete', 'true');
     expect(await page.locator('video').evaluate(v => v.src.startsWith('blob:'))).toBe(true);
@@ -1124,6 +1133,77 @@ test('on a phone the show page keeps every action labelled and reachable, with m
   }
 });
 
+test('smart offline settings and batch controls work from the keyboard and survive a reload', async () => {
+  const f = await fixtures(), root = await fs.mkdtemp(path.join(f.dir, 'smart-saves-'));
+  const media = path.join(root, 'media'); await fs.mkdir(media);
+  for (const episode of [1, 2, 3]) await fs.copyFile(f.mkv, path.join(media, `Lighthouse Keepers S01E0${episode}.mkv`));
+  const { app, server, db, library } = createApp({ dataDir: path.join(root, 'data'), tmdb: { env: {} } });
+  let browser;
+  try {
+    await app.createUser('head', 'smart-saves-test', 'admin'); await library.addFolder(media);
+    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+    const env = { ...process.env, MATRO_USER_DATA: path.join(root, 'profile'), MATRO_WEB_URL: `http://127.0.0.1:${server.address().port}` };
+    delete env.ELECTRON_RUN_AS_NODE;
+    browser = await electron.launch({ args: [path.resolve(__dirname, 'web-host.cjs')], env });
+    const page = await browser.firstWindow(), preparing = new Set();
+    await page.route('**/api/items/*/offline', route => {
+      preparing.add(route.request().url());
+      return route.fulfill({ json: { state: 'preparing', progress: .2 } });
+    });
+    await page.setViewportSize({ width: 1280, height: 840 });
+    await page.getByRole('textbox', { name: 'Username', exact: true }).fill('head');
+    await page.getByLabel('Password', { exact: true }).fill('smart-saves-test');
+    await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+    await page.getByRole('button', { name: 'Open Lighthouse Keepers' }).press('Enter');
+    await page.evaluate(() => window.matroTheme.set('dark'));
+    await page.getByRole('button', { name: 'Smart saves', exact: true }).press('Enter');
+    const smart = page.getByRole('dialog', { name: 'Smart saves for Lighthouse Keepers' });
+    await smart.getByLabel('Keep next unwatched episodes').selectOption('3');
+    await smart.getByRole('checkbox', { name: 'Remove watched episodes' }).press('Space');
+    await smart.getByRole('button', { name: 'Save settings' }).press('Enter');
+    await expect.poll(() => preparing.size).toBe(2);
+    await page.keyboard.press('Escape');
+    const saved = page.getByRole('dialog', { name: 'Saved for offline' });
+    const openSaved = async () => {
+      await page.getByRole('button', { name: 'Profile: head' }).press('Enter');
+      await page.getByRole('button', { name: 'View offline downloads' }).press('Enter');
+      await expect(saved.getByText('Keep next 3 unwatched · Removes watched episodes')).toBeVisible();
+    };
+    await openSaved();
+    await saved.getByLabel('Storage cap').selectOption({ label: '5 GB' });
+    await saved.getByRole('button', { name: /^Pause batch/ }).press('Enter');
+    await expect(saved.getByText('3 paused')).toBeVisible();
+    await expect(saved.getByRole('button', { name: /^Resume batch/ })).toBeFocused();
+    await page.reload();
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.getByRole('button', { name: 'Profile: head' }).waitFor();
+    await page.evaluate(() => window.matroTheme.set('light'));
+    await openSaved();
+    await expect(saved.getByLabel('Storage cap')).toHaveValue('1');
+    expect(await saved.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+    await expect(saved.getByText('3 paused')).toBeVisible();
+    await saved.getByRole('button', { name: /^Resume batch/ }).press('Enter');
+    await expect(saved.getByText('3 saving or waiting')).toBeVisible();
+    page.once('dialog', dialog => dialog.accept());
+    await saved.getByRole('button', { name: /^Cancel batch/ }).press('Enter');
+    await expect(saved.getByRole('button', { name: /^Cancel batch/ })).toHaveCount(0);
+    await expect(saved.getByText('0 saved · 0.0 MB on this device')).toBeVisible();
+    await saved.getByRole('button', { name: 'Close', exact: true }).press('Enter');
+    await page.getByRole('button', { name: 'Open Lighthouse Keepers' }).press('Enter');
+    await page.getByRole('button', { name: 'Save offline', exact: true }).press('Enter');
+    await page.getByRole('button', { name: 'Smart saves', exact: true }).press('Enter');
+    await expect(smart.getByLabel('Keep next unwatched episodes')).toHaveValue('3');
+    expect(await smart.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+    await smart.getByLabel('Keep next unwatched episodes').selectOption('0');
+    await smart.getByRole('button', { name: 'Save settings' }).press('Enter');
+    await expect(page.getByRole('button', { name: 'Save offline', exact: true })).toBeFocused();
+  } finally {
+    await browser?.close(); app.scanner.close(); app.downloads.close(); app.closePlayback();
+    server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); db.close();
+    await fs.rm(root, { recursive: true, force: true, maxRetries: 8, retryDelay: 100 });
+  }
+});
+
 test('movie editions share a TMDB match and default to the unlabelled file', async () => {
   const f = await fixtures(), root = await fs.mkdtemp(path.join(f.dir, 'editions-'));
   const media = path.join(root, 'media'), folder = path.join(media, 'Twin Cuts (2021)'); await fs.mkdir(folder, { recursive: true });
@@ -1176,11 +1256,16 @@ test('movie editions share a TMDB match and default to the unlabelled file', asy
       await page.setViewportSize({ width, height: 800 });
       await expect(rows.first()).toBeVisible();
     }
-    await rows.filter({ hasText: "Director's Cut" }).focus();
-    const inspected = page.waitForRequest(request => new URL(request.url()).pathname === '/api/items/' + cut.id + '/info');
-    await page.keyboard.press('Enter');
-    await inspected;
-    await expect(page.locator('video')).toBeVisible();
+    const [inspected] = await Promise.all([
+      page.waitForResponse(response => new URL(response.url()).pathname === '/api/items/' + cut.id + '/info'),
+      rows.filter({ hasText: "Director's Cut" }).press('Enter')
+    ]);
+    expect(inspected.ok()).toBe(true);
+    // The video element exists while the stream is still starting. Verify playback and leave the player before quitting Electron.
+    const player = page.locator('video');
+    await expect.poll(() => player.evaluate(video => video.currentTime)).toBeGreaterThan(0);
+    await page.keyboard.press('Escape');
+    await expect(card).toBeVisible();
   } finally {
     await browser?.close();
     server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); db.close();
