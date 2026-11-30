@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, AppState, BackHandler, Platform, StyleSheet, Text, View } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { accountChanged, changeProgress, changeProgressMany, inspect, legacyServer, library, mediaHeaders, request, ServerError, syncDismissal, updateWatchOptions, type Item, type Library, type ListChange, type TitleList, type ScheduledEpisode, type TrackDefaults, type TrackPreference } from '../lib/server';
+import { accountChanged, changeProgress, changeProgressMany, inspect, legacyServer, library, mediaHeaders, request, ServerError, syncDismissal, updateWatchOptions, type Item, type Library, type ListChange, type TitleList, type MovieRequest, type TrackDefaults, type TrackPreference } from '../lib/server';
 import { progressRecovery, recoveryScope, rememberProgress } from '../lib/storage';
 import { savesNeedingAttention } from '../lib/offline-storage';
 import { continueItems, groupLibrary, metadataFor, nameFor, savedServes, titleKey, trackKey } from '../../../../packages/core/client/library';
@@ -16,7 +16,7 @@ import { Backdrop, GlassScope } from '../components/Glass';
 import { plural } from '../lib/text';
 import NativePlayer, { type RemotePlayer } from './NativePlayer';
 import TitleScreen from './TitleScreen';
-import DownloadsScreen, { type DownloadSearch } from './DownloadsScreen';
+import DownloadsScreen from './DownloadsScreen';
 import { RemoteDevices } from '../components/RemoteDevices';
 import { createRemote, type RemoteCommand, type RemotePlayback, type RemoteState } from '../../../../packages/core/client/remote';
 import FoldersScreen from './FoldersScreen';
@@ -44,7 +44,7 @@ export default function ViewerScreen({ base, onSignedOut, onChangeServer }: Prop
   // Dock tabs and chips replace each other; screens opened from them (Saved, Downloads, a folder) push onto `trail` so Back returns.
   const [nav, setNav] = useState<Nav>({ tab: 'home', folder: null }), [trail, setTrail] = useState<Nav[]>([]), { tab, folder } = nav;
   const { notice, show: notify, dismiss } = useNotice(), keyboard = useKeyboardOpen(), [about, setAbout] = useState(false);
-  const [requestSearch, setRequestSearch] = useState<DownloadSearch | null>(null);
+  const [requestSearch, setRequestSearch] = useState<MovieRequest | null>(null);
   const [selected, setSelected] = useState<string | null>(null), [playing, setPlaying] = useState<{ item: Item; start?: number; queue: Item[]; saved?: SavedMedia; remoteStart?: RemoteStart } | null>(null);
   const [offline, setOffline] = useState(false), playRun = useRef(0);
   const [offlineChoices, setOfflineChoices] = useState<Item[] | null>(null);
@@ -417,16 +417,6 @@ export default function ViewerScreen({ base, onSignedOut, onChangeServer }: Prop
     const { lists }: { lists: TitleList[] } = await request(base, '/api/lists', { method: 'POST', body, accountId: data?.user.id });
     setData(current => current && { ...current, lists });
   };
-  const following = data?.metadataEnabled ? allGroups.filter(([item]) => item.kind === 'show' && data.followed?.includes(titleKey(item))) : [];
-  const followShow = async (groupId: string, follow: boolean) => {
-    const { followed }: { followed: string[] } = await request(base, '/api/follows', { method: 'POST', body: { groupId, follow }, accountId: data?.user.id });
-    setData(current => current && { ...current, followed });
-  };
-  const searchEpisode = (item: Item, episode: ScheduledEpisode) => {
-    if (!data || !admin) return;
-    push('downloads');
-    setRequestSearch({ title: nameFor(data, item), season: episode.season, episode: episode.episode });
-  };
   const libraryTab = ['home', 'movie', 'show', 'folders'].includes(tab);
   const requestsLabel = !offline && data?.movieRequestsEnabled ? (data.user.role === 'admin' ? 'Movie requests' : 'Request a movie') : undefined;
   // The queue opens from the profile sheet and the "View queue" toast; it sits under Library.
@@ -461,10 +451,9 @@ export default function ViewerScreen({ base, onSignedOut, onChangeServer }: Prop
     : tab === 'queue' ? <QueueScreen {...art} data={data} layout={layout} onPlay={playFromQueue} onQueue={setQueue} onAutoplay={setAutoplay} onBrowse={() => jump('home')} />
     : tab === 'server' ? <ServerPage base={base} data={data} offline={offline} layout={layout} requests={requestsLabel} onGo={go} onBrowseFolder={path => push('home', path)} onRefresh={load} onChangeServer={onChangeServer} notify={notify} />
     : tab.startsWith('list:') ? <BrowseView {...common} data={data} groups={list?.groups || []} title={list?.name || 'List'} chips={null} />
-    : tab === 'following' ? <BrowseView {...common} data={data} groups={following} title="Following" chips={null} />
     : folder ? <BrowseView {...common} data={data} groups={folderGroups} title={folder.split(/[\\/]/).filter(Boolean).pop()} chips={null} />
     : ['movie', 'show'].includes(tab) ? <BrowseView {...common} data={data} kind={tab} groups={allGroups.filter(items => items[0].kind === tab)} chips={chips} onCollection={tab === 'movie' ? id => push('list:' + id) : undefined} />
-    : <HomeView {...common} data={data} groups={allGroups} featured={featured} continues={continues} chips={chips} onPlay={play} onRemoveContinue={removeContinue} onSeeAll={value => value === 'following' ? push(value) : jump(value)} onAddFolder={() => jump('folders')} />;
+    : <HomeView {...common} data={data} groups={allGroups} featured={featured} continues={continues} chips={chips} onPlay={play} onRemoveContinue={removeContinue} onSeeAll={jump} onAddFolder={() => jump('folders')} />;
   const overlay = !!(detail && data), toastBottom = overlay || keyboard ? insets.bottom + 24 : insets.bottom + dock.bottom + dock.height + 18;
   return <GlassScope><View style={s.fill}>
     <View style={s.fill} importantForAccessibility={overlay ? 'no-hide-descendants' : 'auto'} accessibilityElementsHidden={overlay}>
@@ -475,7 +464,7 @@ export default function ViewerScreen({ base, onSignedOut, onChangeServer }: Prop
       <Dock active={dockTab} onChange={jump} saving={saving} hidden={keyboard} />
     </View>
     {/* The title page is an overlay, so the list underneath stays mounted and keeps its scroll position. */}
-    {detail && data && <View style={s.overlay}><TitleScreen key={selected} {...art} data={data} items={detail} onBack={() => setSelected(null)} onPlay={play} onDevices={offline || savedOnly ? undefined : openDevices} smart={offline || savedOnly || !smartReady ? undefined : { rule: smart.rules[titleKey(detail[0])], onChange: rule => keepRule(detail, rule) }} onFollow={!offline && !savedOnly && data.metadataEnabled && data.followed && metadataFor(data, detail[0]).tmdbId ? followShow : undefined} onSearchEpisode={admin ? searchEpisode : undefined} onEditLists={!offline && !savedOnly && data.lists ? editLists : undefined} onEnqueue={enqueue} onMark={(list, done) => void markMany(list, done)} online={offline || savedOnly ? undefined : { admin, tmdb: data.metadataEnabled === true, notify, onMetadata: metadata => setData(latest => latest && { ...latest, metadata }) }} onSave={offline || savedOnly ? undefined : item => openOfflineChoices([item])} onSaveMany={offline || savedOnly ? undefined : openOfflineChoices} onRemoveSaved={savedOnly ? removeSaved : undefined} savedIds={savedIds} savingIds={savingIds} /></View>}
+    {detail && data && <View style={s.overlay}><TitleScreen key={selected} {...art} data={data} items={detail} onBack={() => setSelected(null)} onPlay={play} onDevices={offline || savedOnly ? undefined : openDevices} smart={offline || savedOnly || !smartReady ? undefined : { rule: smart.rules[titleKey(detail[0])], onChange: rule => keepRule(detail, rule) }} onEditLists={!offline && !savedOnly && data.lists ? editLists : undefined} onEnqueue={enqueue} onMark={(list, done) => void markMany(list, done)} online={offline || savedOnly ? undefined : { admin, tmdb: data.metadataEnabled === true, notify, onMetadata: metadata => setData(latest => latest && { ...latest, metadata }) }} onSave={offline || savedOnly ? undefined : item => openOfflineChoices([item])} onSaveMany={offline || savedOnly ? undefined : openOfflineChoices} onRemoveSaved={savedOnly ? removeSaved : undefined} savedIds={savedIds} savingIds={savingIds} /></View>}
     {!offline && data && offlineChoices && <OfflineChoices base={base} items={offlineChoices} preferences={data.preferences} legacy={legacyServer(data)} close={() => setOfflineChoices(null)} onTracks={rememberSavedTracks}
       save={async choices => {
         await saveOfflineBatch(base, data.user, offlineChoices, saveName, { choices });

@@ -37,6 +37,7 @@ CREATE TABLE IF NOT EXISTS user_state (user_id INTEGER PRIMARY KEY REFERENCES us
 CREATE TABLE IF NOT EXISTS title_lists (
   user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE, data TEXT NOT NULL
 );
+-- Kept so existing databases stay valid.
 CREATE TABLE IF NOT EXISTS followed_shows (
   user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, group_id TEXT NOT NULL, created INTEGER NOT NULL,
   PRIMARY KEY (user_id, group_id)
