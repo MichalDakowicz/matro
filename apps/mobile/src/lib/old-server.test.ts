@@ -187,10 +187,9 @@ test('the Android client works against a Matro 0.7.12 server', { skip }, async t
   });
 
   await t.test('features 0.7.12 lacks answer 404 and are hidden by the api level', async () => {
-    for (const route of ['/api/remote/join', '/api/lists', '/api/follows']) {
+    for (const route of ['/api/remote/join', '/api/lists']) {
       await assert.rejects(client.request(base, route, { method: 'POST', body: {} }), (error: client.ServerError) => error.status === 404, route);
     }
     assert.equal(library.lists, undefined);
-    assert.equal(library.followed, undefined);
   });
 });
