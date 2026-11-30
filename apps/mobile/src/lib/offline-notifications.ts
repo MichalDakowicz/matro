@@ -6,11 +6,18 @@ import { requestAlertKind } from './movie-request-alerts';
 
 const channelId = 'offline-downloads';
 const batteryPromptKey = 'matro:offline:battery-prompt';
-type KeepAlive = { show(title: string, text: string, percent: number): boolean; hide(): void; isIgnoringBatteryOptimizations?(): boolean };
+type KeepAlive = {
+  show(title: string, text: string, percent: number): boolean;
+  hide(): void;
+  addListener?(event: 'onServiceTimeout', listener: () => void): { remove(): void };
+  isIgnoringBatteryOptimizations?(): boolean;
+};
 const keepAlive = Platform.OS === 'android' ? requireOptionalNativeModule<KeepAlive>('MatroKeepAlive') : null;
 type Row = { title: string; text: string; percent: number };
 const rows = new Map<string, Row>();
-let shown = '', holds = 0;
+const holds = new Set<symbol>();
+const timeoutListeners = new Set<() => void>();
+let shown = '', timedOut = false;
 let permission: Promise<boolean> | undefined;
 let checkingBattery = false, offeredBatterySettings = false;
 
@@ -61,7 +68,8 @@ async function offerBatterySettings() {
   }
 }
 function render(force = false) {
-  if (!rows.size && !holds) { shown = ''; keepAlive?.hide(); return; }
+  if (!rows.size && !holds.size) { shown = ''; keepAlive?.hide(); return; }
+  if (timedOut) return;
   const list = [...rows.values()], [first] = list;
   const [title, text, percent] = !first ? ['Saving offline', 'Waiting for the next download attempt…', -1]
     : list.length === 1 ? [`Saving ${first.title}`, first.text, first.percent]
@@ -71,8 +79,16 @@ function render(force = false) {
   // Android can reject a start after Home is pressed or stop a service during a long batch.
   shown = keepAlive?.show(title, text, percent) ? next : '';
 }
+keepAlive?.addListener?.('onServiceTimeout', () => {
+  timedOut = AppState.currentState !== 'active';
+  shown = '';
+  holds.clear();
+  timeoutListeners.forEach(listener => listener());
+});
 if (keepAlive) AppState.addEventListener('change', state => {
-  if (state !== 'active' || (!rows.size && !holds)) return;
+  if (state !== 'active') return;
+  timedOut = false;
+  if (!rows.size && !holds.size) return;
   render(true);
   if (rows.size) void allowed().then(offerBatterySettings).catch(() => {});
 });
@@ -81,15 +97,27 @@ const result = (identifier: string, title: string, body: string) => void allowed
 }).catch(() => {});
 
 // A queue of downloads holds the service open so it survives the gap between one title and the next.
-export function holdService() { holds++; render(); return () => { holds = Math.max(0, holds - 1); render(); }; }
+export function holdService() {
+  const hold = Symbol();
+  holds.add(hold);
+  render();
+  return () => { if (holds.delete(hold)) render(); };
+}
+
+export function watchServiceTimeout(listener: () => void) { timeoutListeners.add(listener); }
 
 export function offlineNotice(key: string, title: string) {
+  let dismissed = false;
   const update = (text: string, percent: number) => {
+    if (dismissed) return;
     rows.set(key, { title, text, percent });
     render();
     void allowed().then(offerBatterySettings).catch(() => {});
   };
-  const clear = () => { rows.delete(key); render(); };
+  const clear = () => {
+    dismissed = true;
+    if (rows.delete(key)) render();
+  };
   return {
     // `fraction` is the server's transcode progress (0-1), or null when it is not known.
     preparing(fraction: number | null) { update(fraction === null ? 'Preparing on the server…' : `Preparing on the server · ${Math.round(fraction * 100)}%`, fraction === null ? -1 : Math.round(fraction * 100)); },

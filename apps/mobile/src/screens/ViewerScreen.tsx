@@ -30,7 +30,7 @@ import AccountScreen from './AccountScreen';
 import { BrowseView, HomeView, LibraryChips, SearchView } from './LibraryScreens';
 import { useMovieRequestAlerts } from '../lib/movie-request-alerts';
 import { loadSmart, reconcileSmart, saveSmart } from '../lib/smart-offline';
-import { NO_SMART, type SmartRule, type SmartSettings } from '../lib/smart-plan';
+import { NO_SMART, type SmartRule, type SmartSettings } from '../../../../packages/core/client/smart-plan.js';
 import { activeDownloads, isSaved, offlineLibrary, removeOffline, resumeInterrupted, retryInterrupted, savedTitle, savedTitles, saveOffline, saveOfflineBatch, watchOffline, type SavedMedia } from '../lib/offline';
 
 type Props = { base: string; onSignedOut: () => void; onChangeServer: () => void };
@@ -334,8 +334,8 @@ export default function ViewerScreen({ base, onSignedOut, onChangeServer }: Prop
   };
   const saveName = (item: Item) => data && item.kind !== 'show' ? nameFor(data, item) : item.title;
   useEffect(() => {
-    if (!offlineUser || offline) return;
-    const resume = () => void resumeInterrupted(base, offlineUser).catch(() => {});
+    if (!offlineUser) return;
+    const resume = () => void resumeInterrupted(base, offlineUser, { online: !offline }).catch(() => {});
     resume();
     const subscription = AppState.addEventListener('change', state => { if (state === 'active') resume(); });
     return () => subscription.remove();

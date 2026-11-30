@@ -7,6 +7,8 @@ export const offlineAccount = (base: string, user: MatroUser) => encodeURICompon
 export const activeOfflineAccountKey = (base: string) => `matro:offline:active:${encodeURIComponent(base)}`;
 export const offlineLibraryKey = (scope: string) => `matro:offline:library:${scope}`;
 export const offlineMediaPrefix = (scope: string) => `matro:offline:media:${scope}:`;
+export const wifiOnlyKey = (scope: string) => `matro:offline:wifi-only:${scope}`;
+export const smartKey = (scope: string) => `matro:offline:smart:${scope}`;
 /** Set when Save is pressed on a row that can't be read, so the row counts as a manual save once it reads again. */
 export const offlineKeepKey = (scope: string, id: string) => `matro:offline:keep:${scope}:${id}`;
 /** Saves the dock's Saved badge counts: running jobs plus records still waiting or stopped by an error. Paused saves are left out. */
@@ -61,7 +63,8 @@ async function migrateAccount(storage: ScopeStorage, base: string, user: MatroUs
     const exact = new Map([
       [offlineLibraryKey(from), offlineLibraryKey(to)],
       [`matro:recovery:v2:${from}`, `matro:recovery:v2:${to}`],
-      [`matro:offline:smart:${from}`, `matro:offline:smart:${to}`],
+      [smartKey(from), smartKey(to)],
+      [wifiOnlyKey(from), wifiOnlyKey(to)],
     ]);
     const prefixes = [[offlineMediaPrefix(from), offlineMediaPrefix(to)], [`matro:recovery:v1:${from}:`, `matro:recovery:v1:${to}:`]];
     for (const key of keys) {
