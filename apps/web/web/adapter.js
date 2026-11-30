@@ -379,13 +379,6 @@ export function createAdapter(session, remote = null) {
       if (latest) latest.lists = lists;
       return lists;
     },
-    get canFollowShows() { return !session.offline && Array.isArray(latest?.followed); },
-    async followShow(change) {
-      const { followed } = await stateRequest('POST', '/api/follows', change);
-      if (latest) latest.followed = followed;
-      return followed;
-    },
-    async showSchedule(key) { return (await get('/api/follows/' + encodeURIComponent(key) + '/episodes')).episodes; },
     quality: () => quality, setQuality: id => { quality = qualityPreference(id); try { localStorage.setItem('matro-quality', quality); } catch { /* The choice only lasts for this visit. */ } },
     get subtitleSearchStatus() { return session.offline ? null : () => get('/api/subtitle-search'); },
     searchSubtitles: async ({ id, language }) => (await get(`/api/items/${id}/subtitle-search?${new URLSearchParams({ language })}`)).results,
