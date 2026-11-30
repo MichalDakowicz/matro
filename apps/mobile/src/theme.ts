@@ -27,7 +27,8 @@ export const setSceneOverride = (scheme: Scheme | null) => {
 };
 const sceneListeners = new Set<() => void>();
 /** True while the player is up, so the app can hold a re-theme until it closes. */
-export const useSceneActive = () => useSyncExternalStore(listener => { sceneListeners.add(listener); return () => { sceneListeners.delete(listener); }; }, () => override !== null);
+export const isSceneActive = () => override !== null;
+export const useSceneActive = () => useSyncExternalStore(listener => { sceneListeners.add(listener); return () => { sceneListeners.delete(listener); }; }, isSceneActive);
 
 export const colors: Palette = new Proxy(palettes.dark, { get: (_, key: string) => palettes[activeScheme()][key as keyof Palette] });
 

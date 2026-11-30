@@ -6,7 +6,7 @@ import Svg, { Path, Text as SvgText, SvgXml } from 'react-native-svg';
 import { LinearGradient } from 'expo-linear-gradient';
 import icons from '../../../../packages/browser-ui/icons.json';
 import brand from '../../../../packages/browser-ui/brand.json';
-import { colors, coverTint, fonts, overArt, radius, type, themed } from '../theme';
+import { colors, coverTint, fonts, overArt, radius, type, themed, useSceneActive } from '../theme';
 import { useReduceMotion } from './Motion';
 import { Glass } from './Glass';
 
@@ -49,8 +49,8 @@ export const ProgressBar = ({ value, onArt }: { value: number; onArt?: boolean }
 
 /** Bottom sheet on a scrim. Android Back and a tap outside both close it. Glass over the screen's Backdrop where blur is on, the solid ground otherwise. */
 export function Sheet({ visible, onClose, title, children }: { visible: boolean; onClose: () => void; title: string; children: ReactNode }) {
-  const insets = useSafeAreaInsets();
-  return <Modal transparent visible={visible} animationType={isAndroidTv ? "none" : "fade"} statusBarTranslucent onRequestClose={onClose}>
+  const insets = useSafeAreaInsets(), playerUp = useSceneActive(); // a sheet left open under the player must not cover it
+  return <Modal transparent visible={visible && !playerUp} animationType={isAndroidTv ? "none" : "fade"} statusBarTranslucent onRequestClose={onClose}>
     <Pressable focusable={isAndroidTv ? false : undefined} style={styles.scrim} onPress={onClose} accessibilityLabel={`Close ${title}`} />
     <Glass modal fill={colors.glassStrong} style={[styles.sheet, { paddingBottom: insets.bottom + 20 }]}>
       <View style={styles.handle} />

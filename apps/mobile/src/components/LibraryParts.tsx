@@ -1,6 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { Animated, FlatList, PanResponder, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { Animated, FlatList, PanResponder, ScrollView, StyleSheet, Text, View, useWindowDimensions, type ViewToken } from 'react-native';
 import { FocusPressable as Pressable, isAndroidTv } from './TvFocus';
 import { LinearGradient } from 'expo-linear-gradient';
 import type { Item, Library } from '../lib/server';
@@ -8,14 +8,60 @@ import { formatTime, metadataFor, nameFor, resumeItem, statusOf } from '../../..
 import { randomReelStart } from '../../../../packages/core/client/reel-start';
 import { titleMeta } from '../lib/text';
 import { letterAt } from '../lib/letters';
+import { freeAnchor, settleAnchor, viewedAnchor, type Anchor, type GridLayout } from '../lib/grid-anchor';
 import { Glass } from './Glass';
-import { colors, fonts, overArt, radius, themed } from '../theme';
+import { colors, fonts, isSceneActive, overArt, radius, themed, useSceneActive } from '../theme';
 import { Icon, MediaArt, Pill, ProgressBar, styles as t } from './Matro';
 import { Lift, useReduceMotion } from './Motion';
 export type ArtProps = { base: string; headers: Record<string, string> };
 
 /** Phones under 380 dp get two columns; wider ones three or more. */
 export const gridColumns = (width: number) => width < 380 ? 2 : Math.max(3, Math.floor((width - 24) / (isAndroidTv ? 158 : 108)));
+/** A grid keyed on its column count remounts when the window turns (as under the fullscreen player). This keeps its
+ * first visible title on screen across that remount (see settleAnchor). Spread the result (less jumpTo) onto the FlatList.
+ * With `rows` (one fixed row height below a fixed start) it supplies getItemLayout, so every scroll is exact and needs no
+ * retry. A new `reset` (the filter and sort) drops the anchor, so re-sorting never scrolls the user away. */
+export function useGridAnchor<T>(data: readonly T[], columns: number, keyOf: (item: T) => string, rows?: { start: number; height: number }, reset?: string) {
+  const hidden = useSceneActive();
+  const ref = useRef<FlatList<T>>(null), anchor = useRef<Anchor>(freeAnchor), tries = useRef(0), timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const rowCount = useRef(0); rowCount.current = Math.ceil(data.length / columns);
+  const layout: GridLayout = { columns, start: rows?.start, height: rows?.height, reset, hidden }, seen = useRef(layout);
+  const onViewableItemsChanged = useRef(({ viewableItems }: { viewableItems: ViewToken<T>[] }) => {
+    anchor.current = viewedAnchor(anchor.current, viewableItems[0]?.key ?? null, isSceneActive());
+  }).current;
+  const onScrollBeginDrag = () => { if (!isSceneActive()) anchor.current = { ...anchor.current, held: false }; };
+  useLayoutEffect(() => {
+    const next = settleAnchor(anchor.current, seen.current, layout);
+    seen.current = layout; anchor.current = next.anchor;
+    if (!next.restore) return;
+    clearTimeout(timer.current); tries.current = 0;
+    const row = Math.floor(data.findIndex(item => keyOf(item) === next.restore) / columns);
+    if (row === 0 && next.anchor.viewOffset !== undefined) ref.current?.scrollToOffset({ offset: 0, animated: false });
+    else if (row >= 0) ref.current?.scrollToIndex({ index: row, animated: false, viewOffset: next.anchor.viewOffset });
+  }, [columns, rows?.start, rows?.height, reset, hidden]);
+  useEffect(() => () => clearTimeout(timer.current), []);
+  // Rows not laid out yet: jump near the estimate, then retry onto the row a few times; skip if the grid shrank meanwhile.
+  const onScrollToIndexFailed = ({ index, averageItemLength }: { index: number; averageItemLength: number }) => {
+    ref.current?.scrollToOffset({ offset: index * averageItemLength, animated: false });
+    if (++tries.current > 3) return;
+    timer.current = setTimeout(() => {
+      if (isSceneActive()) {
+        if (anchor.current.key) anchor.current = { ...anchor.current, pendingRestore: true };
+      } else if (index < rowCount.current) ref.current?.scrollToIndex({ index, animated: false });
+    }, 60);
+  };
+  const getItemLayout = rows && ((_: unknown, index: number) => ({ length: rows.height, offset: rows.start + index * rows.height, index }));
+  /** Scroll to a title's row (e.g. an A–Z jump) and hold that title as the anchor until the user drags. */
+  const jumpTo = (index: number, viewOffset?: number) => {
+    if (isSceneActive()) return;
+    clearTimeout(timer.current);
+    const row = Math.floor(index / columns);
+    anchor.current = data[index] === undefined ? freeAnchor : { key: keyOf(data[index]), held: true, viewOffset };
+    if (row > 0) ref.current?.scrollToIndex({ index: row, animated: false, viewOffset });
+    else ref.current?.scrollToOffset({ offset: 0, animated: false });
+  };
+  return { ref, onViewableItemsChanged, onScrollBeginDrag, ...(getItemLayout ? { getItemLayout } : { onScrollToIndexFailed }), jumpTo };
+}
 export const gridCardWidth = (width: number, columns: number) => (width - 36 - (columns - 1) * 12) / columns;
 /** Card text boxes are fixed (two name lines, one meta line, both growing with the font scale), so every grid row is one height and A–Z jumps can compute offsets. */
 const cardText = (fontScale: number) => ({ name: { height: 34 * fontScale }, meta: { height: 16 * fontScale } });

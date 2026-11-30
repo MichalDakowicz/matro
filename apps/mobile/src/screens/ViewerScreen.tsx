@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Alert, AppState, BackHandler, Platform, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Alert, AppState, BackHandler, Keyboard, Platform, StyleSheet, Text, View } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { accountChanged, changeProgress, changeProgressMany, inspect, legacyServer, library, mediaHeaders, request, ServerError, syncDismissal, updateWatchOptions, type Item, type Library, type ListChange, type TitleList, type ScheduledEpisode, type TrackDefaults, type TrackPreference } from '../lib/server';
@@ -18,6 +18,7 @@ import NativePlayer, { type RemotePlayer } from './NativePlayer';
 import TitleScreen from './TitleScreen';
 import DownloadsScreen, { type DownloadSearch } from './DownloadsScreen';
 import { RemoteDevices } from '../components/RemoteDevices';
+import { isAndroidTv } from '../components/TvFocus';
 import { createRemote, type RemoteCommand, type RemotePlayback, type RemoteState } from '../../../../packages/core/client/remote';
 import FoldersScreen from './FoldersScreen';
 import OfflineScreen from './OfflineScreen';
@@ -69,7 +70,7 @@ export default function ViewerScreen({ base, onSignedOut, onChangeServer }: Prop
     const subscription = AppState.addEventListener('change', active);
     return () => { subscription.remove(); remote.setActive(false); };
   }, [offline, remote]);
-  const openedAlerts = useRef(0);
+  const openedAlerts = useRef(0), kept = useRef<React.ReactNode>(null);
   const insets = useSafeAreaInsets();
   const load = useCallback(async () => {
     if (loading.current) return;
@@ -310,7 +311,7 @@ export default function ViewerScreen({ base, onSignedOut, onChangeServer }: Prop
     const current = dataRef.current, item = current?.items.find(item => item.id === itemId);
     if (offline || !current || !item) throw new Error('That title is unavailable on this device.');
     const queue = playbackQueue(item, current), run = ++playRun.current;
-    setSelected(null);
+    if (isAndroidTv) setSelected(null); // phones keep the open title under the player
     await new Promise<void>((resolve, reject) => {
       const confirm = (ok: boolean) => {
         clearTimeout(timer);
@@ -391,6 +392,8 @@ export default function ViewerScreen({ base, onSignedOut, onChangeServer }: Prop
     push('movie-requests');
   }, [alerts.opened, alerts.supported, playing]);
   useEffect(() => () => setSceneOverride(null), []);
+  // A remote start can arrive mid-typing: the hidden search field would keep the keyboard over the player and take Back.
+  useEffect(() => { if (playing) Keyboard.dismiss(); }, [!!playing]);
   setSceneOverride(playing && data ? 'dark' : null); // the player draws over video, dark in both themes
   const openDevices = remote && !offline && data && !legacyServer(data) ? (item?: Item) => { setRemoteState(remote.state()); setRemoteSheet({ item }); } : undefined;
   const remoteSheetItem = remoteSheet?.item;
@@ -406,13 +409,13 @@ export default function ViewerScreen({ base, onSignedOut, onChangeServer }: Prop
         return player && playback ? { ...playback, pause: async () => { if (remotePlayer.current === player) await player.pause(); } } : null;
       },
     } : undefined} /> : null;
-  if (playing && data) return <><StatusBar style="light" /><NativePlayer key={`${playing.item.id}:${playing.start ?? 'resume'}:${playing.remoteStart?.run ?? 'local'}`} {...art} item={playing.item} data={data} initialPosition={playing.start} queue={playing.queue}
+  const player = playing && data ? <View style={StyleSheet.absoluteFill}><StatusBar style="light" /><NativePlayer key={`${playing.item.id}:${playing.start ?? 'resume'}:${playing.remoteStart?.run ?? 'local'}`} {...art} item={playing.item} data={data} initialPosition={playing.start} queue={playing.queue}
     onDevices={openDevices ? () => openDevices() : undefined} registerRemote={remote ? registerRemote : undefined} confirmRemoteStart={playing.remoteStart?.confirm}
     saved={playing.saved} offline={offline} onQueue={changeQueue} onComplete={item => void updateProgress(item, false)} onPreferences={patch => setData(current => current && { ...current, preferences: { ...current.preferences, ...patch } })} onBack={() => { playRun.current++; setPlaying(null); void load(); }} onSelect={item => void startPlayback(item, playing.queue)} onNext={() => {
       const next = playing.queue[playing.queue.findIndex(i => i.id === playing.item.id) + 1];
       if (next && data.preferences.autoplay !== false) void startPlayback(next, playing.queue);
       else { setPlaying(null); void load(); }
-    }} />{remoteDialog}</>;
+    }} /></View> : null;
   const admin = !offline && data?.user.role === 'admin', layout = { top: insets.top + (offline ? 44 : 0), bottom: insets.bottom };
   const list = data && tab.startsWith('list:') ? [...titleShelves(allGroups, data.lists, titleKey), ...collectionShelves(allGroups, item => metadataFor(data, item))].find(shelf => 'list:' + shelf.id === tab) : null;
   const editLists = async (body: ListChange) => {
@@ -468,7 +471,7 @@ export default function ViewerScreen({ base, onSignedOut, onChangeServer }: Prop
     : ['movie', 'show'].includes(tab) ? <BrowseView {...common} data={data} kind={tab} groups={allGroups.filter(items => items[0].kind === tab)} chips={chips} onCollection={tab === 'movie' ? id => push('list:' + id) : undefined} />
     : <HomeView {...common} data={data} groups={allGroups} featured={featured} continues={continues} chips={chips} onPlay={play} onRemoveContinue={removeContinue} onSeeAll={value => value === 'following' ? push(value) : jump(value)} onAddFolder={() => jump('folders')} />;
   const overlay = !!(detail && data), toastBottom = overlay || keyboard ? insets.bottom + 24 : insets.bottom + dock.bottom + dock.height + 18;
-  return <GlassScope><View style={s.fill}>
+  const shell = <View style={s.fill}>
     <View style={s.fill} importantForAccessibility={overlay ? 'no-hide-descendants' : 'auto'} accessibilityElementsHidden={overlay}>
       {/* What the corner, dock and sheets blur. The fades belong to the content, so the glass blurs them too. */}
       <Backdrop style={s.fill}>{screen}<TopFade />{!keyboard && <BottomFade />}</Backdrop>
@@ -478,17 +481,28 @@ export default function ViewerScreen({ base, onSignedOut, onChangeServer }: Prop
     </View>
     {/* The title page is an overlay, so the list underneath stays mounted and keeps its scroll position. */}
     {detail && data && <View style={s.overlay}><TitleScreen key={selected} {...art} data={data} items={detail} onBack={() => setSelected(null)} onPlay={play} onDevices={offline || savedOnly ? undefined : openDevices} smart={offline || savedOnly || !smartReady ? undefined : { rule: smart.rules[titleKey(detail[0])], onChange: rule => keepRule(detail, rule) }} onFollow={!offline && !savedOnly && data.metadataEnabled && data.followed && metadataFor(data, detail[0]).tmdbId ? followShow : undefined} onSearchEpisode={admin ? searchEpisode : undefined} onEditLists={!offline && !savedOnly && data.lists ? editLists : undefined} onEnqueue={enqueue} onMark={(list, done) => void markMany(list, done)} online={offline || savedOnly ? undefined : { admin, tmdb: data.metadataEnabled === true, notify, onMetadata: metadata => setData(latest => latest && { ...latest, metadata }) }} onSave={offline || savedOnly ? undefined : item => openOfflineChoices([item])} onSaveMany={offline || savedOnly ? undefined : openOfflineChoices} onRemoveSaved={savedOnly ? removeSaved : undefined} savedIds={savedIds} savingIds={savingIds} unavailableIds={unavailableIds} /></View>}
-    {!offline && data && offlineChoices && <OfflineChoices base={base} items={offlineChoices} preferences={data.preferences} legacy={legacyServer(data)} close={() => setOfflineChoices(null)} onTracks={rememberSavedTracks}
-      save={async choices => {
-        const skipped = (await saveOfflineBatch(base, data.user, offlineChoices, saveName, { choices })).length, started = offlineChoices.length - skipped;
-        setOfflineChoices(null);
-        notify([started ? `Saving ${plural(started, 'title')}. Follow progress under Saved.` : '', skipped ? `${plural(skipped, 'title')} can’t be saved on this version.` : ''].filter(Boolean).join(' '), savedLink);
-      }} />}
     <Grain />
     <Toast notice={notice} bottom={toastBottom} onDismiss={dismiss} />
-    <AccountSheet visible={account} onClose={() => setAccount(false)} data={data} base={base} offline={offline} requests={requestsLabel} onGo={go} onRefresh={() => void load()} onAbout={() => setAbout(true)} onServer={onChangeServer} onSignOut={onSignedOut} onTrackDefaults={changeTrackDefaults} onDevices={openDevices} />
+  </View>;
+  // The player covers the library instead of replacing it, so scroll, tab, season and filters survive. The library is not
+  // re-rendered meanwhile: nothing under the player needs updating, and it would pick up the player's dark palette.
+  if (!player) kept.current = shell;
+  return <><GlassScope>
+    <View style={player ? s.hidden : s.fill} pointerEvents={player ? 'none' : 'auto'} importantForAccessibility={player ? 'no-hide-descendants' : 'auto'} accessibilityElementsHidden={!!player}>
+      {/* Android TV still swaps screens: React Native cannot keep D-pad focus out of views under the player. */}
+      {player && isAndroidTv ? null : kept.current}
+    </View>
+    {!player && <>
+      {!offline && data && offlineChoices && <OfflineChoices base={base} items={offlineChoices} preferences={data.preferences} legacy={legacyServer(data)} close={() => setOfflineChoices(null)} onTracks={rememberSavedTracks}
+        save={async choices => {
+          const skipped = (await saveOfflineBatch(base, data.user, offlineChoices, saveName, { choices })).length, started = offlineChoices.length - skipped;
+          setOfflineChoices(null);
+          notify([started ? `Saving ${plural(started, 'title')}. Follow progress under Saved.` : '', skipped ? `${plural(skipped, 'title')} can’t be saved on this version.` : ''].filter(Boolean).join(' '), savedLink);
+        }} />}
+      <AccountSheet visible={account} onClose={() => setAccount(false)} data={data} base={base} offline={offline} requests={requestsLabel} onGo={go} onRefresh={() => void load()} onAbout={() => setAbout(true)} onServer={onChangeServer} onSignOut={onSignedOut} onTrackDefaults={changeTrackDefaults} onDevices={openDevices} />
+      <AboutSheet visible={about} onClose={() => setAbout(false)} files={data?.items.length || 0} />
+    </>}
     {remoteDialog}
-    <AboutSheet visible={about} onClose={() => setAbout(false)} files={data?.items.length || 0} />
-  </View></GlassScope>;
+  </GlassScope>{player}</>;
 }
-const s = themed(() => StyleSheet.create({ fill: { flex: 1, backgroundColor: colors.ground }, center: { flex: 1, justifyContent: 'center' }, overlay: { ...StyleSheet.absoluteFill, zIndex: 50, elevation: 24, backgroundColor: colors.ground } }));
+const s = themed(() => StyleSheet.create({ fill: { flex: 1, backgroundColor: colors.ground }, center: { flex: 1, justifyContent: 'center' }, overlay: { ...StyleSheet.absoluteFill, zIndex: 50, elevation: 24, backgroundColor: colors.ground }, hidden: { flex: 1, opacity: 0 } }));
