@@ -6,6 +6,7 @@ import { setImmediate } from 'node:timers/promises';
 import vm from 'node:vm';
 import * as smartPlan from '../../../../packages/core/client/smart-plan.js';
 import * as client from '../../../../packages/core/client/server.ts';
+import { subtitleTracks } from '../../../../packages/core/client/library.ts';
 import * as offlineStorage from './offline-storage.ts';
 import * as offlineRules from '../../../../packages/core/client/offline-rules.js';
 
@@ -60,8 +61,11 @@ function setup(entries = new Map<string, string>(), files = new Map<string, numb
     },
     File: class {
       uri: string;
-      constructor(dir: string | { uri: string }, name?: string) { this.uri = typeof dir === 'string' ? dir : dir.uri + '/' + name; }
-      get name() { return this.uri.split('/').pop()!; }
+      constructor(dir: string | { uri: string }, name?: string) { this.uri = typeof dir === 'string' ? dir : dir.uri + '/' + encodeURI(name!); }
+      get name() {
+        const raw = this.uri.split('/').pop()!;
+        try { return decodeURIComponent(raw); } catch { return raw; }
+      }
       get parentDirectory() { return new fixture.Directory(this.uri.slice(0, this.uri.lastIndexOf('/'))); }
       moveSync(target: { uri: string }) { files.set(target.uri, files.get(this.uri)!); texts.set(target.uri, texts.get(this.uri) ?? ''); files.delete(this.uri); texts.delete(this.uri); }
       get exists() { return files.has(this.uri); }
@@ -712,6 +716,91 @@ test('Remove of an unreadable row deletes only that title’s videos in the acco
     await offline.removeOffline(base, user, 'big');
     assert.deepEqual([files.has(forged), files.has(video), files.has(legacyVideo)], [true, false, false], forged);
   }
+});
+
+/** A finished save of `victim`, and its row and files byte for byte as the fixture holds them. Later saves resolve to a new version. */
+async function victimSave() {
+  const context = setup(), { offline, fixture, entries, files, texts, records } = context;
+  await offline.saveOffline(base, user, items('victim')[0], 'Victim');
+  await until(async () => (await records())[0]?.complete === true && !fixture.holds);
+  const scope = offlineStorage.offlineAccount(base, user), prefix = offlineStorage.offlineMediaPrefix(scope), key = prefix + 'victim';
+  const video: string = JSON.parse(entries.get(key)!).uri;
+  const snapshot = () => JSON.stringify([entries.get(key), [...files].filter(([uri]) => uri.includes('/victim-')), [...texts].filter(([uri]) => uri.includes('/victim-'))]);
+  fixture.request = async () => ({ ...prepared, version: 'b'.repeat(64) });
+  return { ...context, scope, forgedKey: prefix + 'forged', video, snapshot, before: snapshot() };
+}
+
+test('a resumed save never deletes another title’s video that a forged pending row points to', async () => {
+  for (const forged of ['own id', 'other id', 'other replacement id']) {
+    const context = await victimSave(), { offline, fixture, entries, files, scope, forgedKey, video, snapshot, before } = context;
+    const pending = { title: 'Forged', size: 5, have: 0, complete: false, state: 'queued', uri: video, version: 'c'.repeat(64) };
+    const ownUri = `${savedFolder(scope)}/forged-${version}.mp4`;
+    files.set(ownUri, 3);
+    entries.set(forgedKey, JSON.stringify(forged === 'own id' ? { id: 'forged', ...pending }
+      : forged === 'other id' ? { id: 'victim', ...pending }
+      : { id: 'forged', title: 'Forged', size: 3, have: 3, complete: true, uri: ownUri, version, info: fixture.info, text: {}, replacement: { id: 'victim', ...pending } }));
+    // A row that drives the wrong title's save restarts it each time it ends, so a second preparation is held, never answered.
+    let prepares = 0;
+    fixture.request = async () => ++prepares > 1 ? never() : { ...prepared, version: 'b'.repeat(64) };
+    await offline.resumeInterrupted(base, user);
+    await until(() => prepares > 1 || (!offline.activeDownloads(base, user).length && !fixture.holds));
+    assert.equal(snapshot(), before, forged);
+    assert.equal(prepares, forged === 'own id' ? 1 : 0, forged);
+    assert.equal((await offline.savedTitle(base, user, 'victim'))?.uri, video, forged);
+  }
+});
+
+test('a row stored under one title with another title’s id is listed read-only, and Cancel and Remove never delete that other video', async () => {
+  const context = await victimSave(), { offline, entries, records, forgedKey, video, snapshot, before } = context;
+  const batch = 'b-forged';
+  entries.set(forgedKey, JSON.stringify({ id: 'victim', title: 'Forged', size: 5, have: 2, complete: false, paused: true, uri: video, version, batch, fileBatch: batch }));
+  const listed = await records();
+  assert.deepEqual(plain(listed.map(record => [record.id, !!record.unreadable, record.uri, record.batch]).sort()), [['forged', true, null, null], ['victim', false, video, null]]);
+
+  await offline.resumeInterrupted(base, user);
+  await offline.pauseBatch(base, user, batch);
+  await offline.resumeBatch(base, user, batch);
+  await offline.cancelBatch(base, user, batch);
+  // Cancel leaves an unreadable row as it is; only Remove clears it.
+  await offline.removeOffline(base, user, 'forged', { cancel: true });
+  assert.equal(entries.has(forgedKey), true);
+  assert.equal(snapshot(), before);
+  entries.set(forgedKey, JSON.stringify({ id: 'victim', title: 'Forged', size: 3, have: 3, complete: true, uri: video, version }));
+  await offline.removeOffline(base, user, 'forged');
+  assert.equal(entries.has(forgedKey), false);
+  assert.equal(snapshot(), before);
+  assert.equal((await offline.savedTitle(base, user, 'victim'))?.uri, video);
+});
+
+test('every way a row is read checks its id, so Cancel, Pause and resume of a forged row never touch another title', async () => {
+  for (const read of ['together', 'one at a time', 'natively']) {
+    const context = await victimSave(), { offline, fixture, entries, files, scope, forgedKey, video, snapshot, before } = context;
+    const ownUri = `${savedFolder(scope)}/forged-${version}.mp4`, big = { 1: 'x'.repeat(2.5 * 1024 * 1024) };
+    files.set(ownUri, 3);
+    const replacement = { id: 'victim', title: 'Forged', size: 3, have: 3, complete: false, paused: true, uri: video, version };
+    entries.set(forgedKey, JSON.stringify({
+      id: 'victim', title: 'Forged', size: 3, have: 3, complete: true, uri: ownUri, version, info: fixture.info, sidecar: true, replacement,
+      text: read === 'natively' ? big : {},
+    }));
+    // An oversized row makes the batch read fail, so every row is read on its own; read natively when it is the forged one.
+    if (read === 'one at a time') entries.set(offlineStorage.offlineMediaPrefix(scope) + 'filler', JSON.stringify({ id: 'filler', text: big }));
+    if (read !== 'together') refuseOversized(context);
+    if (read === 'natively') fixture.native = { readStorageRow: async entry => entries.get(entry) ?? null };
+    await offline.resumeInterrupted(base, user);
+    await until(() => !offline.activeDownloads(base, user).length && !fixture.holds);
+    await offline.pauseOffline(base, user, 'forged');
+    await offline.removeOffline(base, user, 'forged', { cancel: true });
+    assert.equal(snapshot(), before, read);
+    assert.ok(files.has(ownUri), read);
+    assert.equal((await offline.savedTitle(base, user, 'victim'))?.uri, video, read);
+  }
+});
+
+test('compacting an old row writes its info and captions only beside that title’s own video', async () => {
+  const { offline, fixture, entries, forgedKey, video, snapshot, before } = await victimSave();
+  entries.set(forgedKey, JSON.stringify({ id: 'forged', title: 'Forged', size: 5, have: 0, complete: false, paused: true, uri: video, version, info: fixture.info, text: { 0: 'forged' } }));
+  await offline.resumeInterrupted(base, user);
+  assert.equal(snapshot(), before);
 });
 
 test('Cancel batch clears a dropped row’s keep key, so a later smart save of that title stays a smart save', async () => {
@@ -1388,4 +1477,209 @@ test('a manual Save made while the cap is checked keeps the title manual, so sma
   await offline.removeOffline(base, user, 'next', { smartOnly: true });
   const kept = (await records()).find(record => record.id === 'next')!;
   assert.deepEqual([kept.complete, kept.batch, files.get(kept.uri!)], [true, undefined, 3]);
+});
+
+test('Remove deletes the video and sidecars of a title whose id has special characters', async () => {
+  const context = setup(), { offline, fixture, entries, files } = context;
+  const id = 'a b/ç%';
+  fixture.info.embedded = [{ index: 1, text: true }];
+  Object.assign(fixture.info, { uploaded: [{ id: 4 }] });
+  fixture.fetch = async url => url.includes('/subtitles/') ? new Response('WEBVTT') : media();
+  await offline.saveOffline(base, user, items(id)[0], 'Special');
+  await until(() => !fixture.holds);
+  const saved = (await offline.savedTitle(base, user, id))!;
+  assert.ok(saved.uri.includes('%25'), saved.uri);
+  files.set(saved.uri + '.captions.json', 1);
+  files.set(saved.uri + '.info.json.tmp', 1);
+  assert.deepEqual(
+    [files.has(saved.uri), files.has(saved.uri + '.info.json'), files.has(saved.uri + '.caption-1.vtt'), files.has(saved.uri + '.caption-10004.vtt')],
+    [true, true, true, true],
+  );
+  await offline.removeOffline(base, user, id);
+  assert.deepEqual([...files.keys()], []);
+  assert.deepEqual([...entries.keys()], []);
+
+  // Unreadable rows locate files via videosOf -> ownVideo and must handle special-character ids too.
+  const scope = offlineStorage.offlineAccount(base, user), key = offlineStorage.offlineMediaPrefix(scope) + id;
+  files.set(saved.uri, 3);
+  files.set(saved.uri + '.info.json', 1);
+  files.set(saved.uri + '.caption-1.vtt', 1);
+  entries.set(key, JSON.stringify({ ...saved, sidecar: undefined, text: { 1: 'x'.repeat(2.5 * 1024 * 1024) } }));
+  refuseOversized(context);
+  assert.equal((await context.records()).find(record => record.id === id)?.unreadable, true);
+  await offline.removeOffline(base, user, id);
+  assert.deepEqual([...files.keys()], []);
+  assert.deepEqual([...entries.keys()], []);
+});
+
+test('Remove leaves files beside a video whose suffix is not a known sidecar, and ignores malformed or non-string URIs', async () => {
+  const { offline, fixture, entries, files } = setup(), scope = offlineStorage.offlineAccount(base, user), own = savedFolder(scope);
+  fixture.info.embedded = [{ index: 1, text: true }];
+  fixture.fetch = async url => url.includes('/subtitles/') ? new Response('WEBVTT') : media();
+  await offline.saveOffline(base, user, items('one')[0], 'One');
+  await until(() => !fixture.holds);
+  const { uri } = (await offline.savedTitle(base, user, 'one'))!;
+  const known = [uri + '.info.json.tmp', uri + '.caption-1.vtt.tmp', uri + '.captions.json', uri + '.captions.json.tmp'];
+  const kept = [uri + '.anything-else', uri + '.tmp', uri + '.info.json.bak', uri + '.caption-abc.vtt', uri + '.caption-.vtt', uri + '.caption-1.vtt.extra'];
+  for (const name of [...known, ...kept]) files.set(name, 1);
+  await offline.removeOffline(base, user, 'one');
+  assert.deepEqual([...files.keys()], kept);
+
+  const malformed = `${own}/bad%ZZ-${version}.mp4`, encodedSlash = `${own}/..%2Fvictim-${version}.mp4`;
+  for (const file of [malformed, encodedSlash]) files.set(file, 3);
+  entries.set(offlineStorage.offlineMediaPrefix(scope) + 'bad', JSON.stringify({ id: 'bad', title: 'Bad', size: 3, have: 3, complete: true, uri: malformed, version }));
+  entries.set(offlineStorage.offlineMediaPrefix(scope) + '../victim', JSON.stringify({ id: '../victim', title: 'Victim', size: 3, have: 3, complete: true, uri: encodedSlash, version }));
+  entries.set(offlineStorage.offlineMediaPrefix(scope) + 'nonstring', JSON.stringify({ id: 'nonstring', title: 'Nonstring', size: 3, have: 3, complete: true, uri: 123, version }));
+  for (const id of ['bad', '../victim', 'nonstring']) await offline.removeOffline(base, user, id);
+  assert.deepEqual([...files.keys()], [...kept, malformed, encodedSlash]);
+  assert.deepEqual([...entries.keys()], []);
+});
+
+test('a season batch starts episodes in batch order even when storage keys sort differently', async () => {
+  const { offline, fixture, entries, records } = setup();
+  fixture.storage.getAllKeys = async () => [...entries.keys()].sort();
+  const started: string[] = [];
+  const release = new Map<string, () => void>();
+  fixture.request = (route, { signal } = {}) => new Promise((resolve, reject) => {
+    const id = decodeURIComponent(route.split('/')[3]);
+    started.push(id);
+    release.set(id, () => resolve(prepared));
+    signal!.addEventListener('abort', () => reject(new Error('Cancelled.')));
+  });
+  const season = [
+    { ...items('ep-c')[0], title: 'Episode 1', episode: 1 },
+    { ...items('ep-b')[0], title: 'Episode 2', episode: 2 },
+    { ...items('ep-a')[0], title: 'Episode 3', episode: 3 },
+  ];
+  await offline.saveOfflineBatch(base, user, season, nameOf);
+  await until(() => started.length === 2);
+  assert.deepEqual(started, ['ep-c', 'ep-b']);
+  assert.equal((await records()).find(record => record.id === 'ep-a')?.state, 'queued');
+
+  release.get('ep-c')!();
+  await until(() => started.length === 3);
+  assert.deepEqual(started, ['ep-c', 'ep-b', 'ep-a']);
+
+  release.get('ep-b')!();
+  release.get('ep-a')!();
+  await until(async () => (await records()).every(record => record.complete) && !fixture.holds);
+});
+
+test('separate batches, single saves and older unordered rows keep their relative queue order', async () => {
+  const scope = offlineStorage.offlineAccount(base, user), pfx = offlineStorage.offlineMediaPrefix(scope);
+  const entries = new Map<string, string>([
+    [pfx + 'a-old1', JSON.stringify({ id: 'a-old1', title: 'Old 1', size: 0, have: 0, complete: false, state: 'queued' })],
+    [pfx + 'b-old2', JSON.stringify({ id: 'b-old2', title: 'Old 2', size: 0, have: 0, complete: false, state: 'queued' })],
+  ]);
+  const { offline, fixture, records } = setup(entries);
+  fixture.storage.getAllKeys = async () => [...entries.keys()].sort();
+  const started: string[] = [];
+  const release = new Map<string, () => void>();
+  fixture.request = (route, { signal } = {}) => new Promise((resolve, reject) => {
+    const id = decodeURIComponent(route.split('/')[3]);
+    started.push(id);
+    release.set(id, () => resolve(prepared));
+    signal!.addEventListener('abort', () => reject(new Error('Cancelled.')));
+  });
+
+  fixture.network('CELLULAR');
+  await offline.setWifiOnly(base, user, true);
+  await offline.saveOffline(base, user, items('z-first')[0], 'First');
+  await offline.saveOfflineBatch(base, user, items('y-ep1', 'x-ep2'), nameOf);
+  await offline.saveOffline(base, user, items('c-last')[0], 'Last');
+  assert.deepEqual(started, []);
+
+  fixture.network('WIFI');
+  await until(() => started.length === 2);
+  assert.deepEqual(started, ['z-first', 'y-ep1']);
+  for (const [done, count] of [['z-first', 3], ['y-ep1', 4], ['x-ep2', 5], ['c-last', 6]] as const) {
+    release.get(done)!();
+    await until(() => started.length === count);
+  }
+  assert.deepEqual(started, ['z-first', 'y-ep1', 'x-ep2', 'c-last', 'a-old1', 'b-old2']);
+
+  release.get('a-old1')!();
+  release.get('b-old2')!();
+  await until(async () => (await records()).every(record => record.complete) && !fixture.holds);
+});
+
+test('a new save starts after a seeded pending row whose queueOrder is ahead of the clock', async () => {
+  const scope = offlineStorage.offlineAccount(base, user), pfx = offlineStorage.offlineMediaPrefix(scope);
+  const entries = new Map<string, string>([
+    [pfx + 'z-seeded', JSON.stringify({ id: 'z-seeded', title: 'Seeded', size: 0, have: 0, complete: false, state: 'queued', queueOrder: Date.now() + 1e9 })],
+  ]);
+  const { offline, fixture, records } = setup(entries);
+  fixture.storage.getAllKeys = async () => [...entries.keys()].sort();
+  const started: string[] = [];
+  const release = new Map<string, () => void>();
+  fixture.request = (route, { signal } = {}) => new Promise((resolve, reject) => {
+    const id = decodeURIComponent(route.split('/')[3]);
+    started.push(id);
+    release.set(id, () => resolve(prepared));
+    signal!.addEventListener('abort', () => reject(new Error('Cancelled.')));
+  });
+
+  await offline.saveOffline(base, user, items('a-new')[0], 'New');
+  await until(() => started.length === 2);
+  assert.deepEqual(Array.from(offline.activeDownloads(base, user), job => job.id), ['z-seeded', 'a-new']);
+  assert.deepEqual(started, ['z-seeded', 'a-new']);
+
+  release.get('z-seeded')!();
+  release.get('a-new')!();
+  await until(async () => (await records()).every(record => record.complete) && !fixture.holds);
+});
+
+test('sidecar subtitle files are saved as caption VTTs and listed in saved info, while old saves without files keep working', async () => {
+  const { offline, fixture, entries, texts } = setup();
+  const english = { id: 42, language: 'en', title: 'Subtitle file', codec: 'srt', forced: false, sdh: false };
+  const broken = { id: 99, language: 'und', title: 'Broken', codec: 'srt', forced: false, sdh: false };
+  Object.assign(fixture.info, {
+    embedded: [{ index: 1, language: 'de', title: 'German', text: true }],
+    uploaded: [{ id: 4, language: 'pl', name: 'Polish' }],
+    files: [english, broken],
+  });
+  const sidecarVtt = 'WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nSidecar line';
+  fixture.fetch = async url => {
+    if (url.endsWith('/subtitles/e1')) return new Response('WEBVTT embedded');
+    if (url.endsWith('/subtitles/u4')) return new Response('WEBVTT uploaded');
+    if (url.endsWith('/subtitles/f42')) return new Response(sidecarVtt);
+    if (url.endsWith('/subtitles/f99')) return new Response('unreadable', { status: 422 });
+    return media();
+  };
+  await offline.saveOffline(base, user, items('one')[0], 'One');
+  await until(() => !fixture.holds);
+
+  const [raw] = entries.values(), row = JSON.parse(raw);
+  assert.ok(!raw.includes('Sidecar line') && !raw.includes('Subtitle file'));
+  assert.deepEqual(row.info.files, []);
+
+  const saved = (await offline.savedTitle(base, user, 'one'))!;
+  assert.deepEqual(plain(saved.info.files), [english]);
+  assert.equal(texts.get(`${saved.uri}.caption-20042.vtt`), sidecarVtt);
+  assert.ok(!texts.has(`${saved.uri}.caption-20099.vtt`));
+  assert.deepEqual([
+    await offline.savedCaption(saved, 1),
+    await offline.savedCaption(saved, 10004),
+    await offline.savedCaption(saved, 20042),
+  ], ['WEBVTT embedded', 'WEBVTT uploaded', sidecarVtt]);
+  assert.deepEqual(plain(subtitleTracks(saved.info).map(track => [track.index, track.language, track.title, track.text])), [
+    [1, 'de', 'German', true],
+    [10004, 'pl', 'Polish', true],
+    [20042, 'en', 'Subtitle file', true],
+  ]);
+
+  // An older saved info file written without a `files` field still loads and lists its other tracks.
+  const legacyInfo = JSON.parse(texts.get(saved.uri + '.info.json')!);
+  delete legacyInfo.files;
+  texts.set(saved.uri + '.info.json', JSON.stringify(legacyInfo));
+  const legacySaved = (await offline.savedTitle(base, user, 'one'))!;
+  assert.equal(legacySaved.info.files, undefined);
+  assert.deepEqual(plain(subtitleTracks(legacySaved.info).map(track => track.index)), [1, 10004]);
+
+  // Disk budget reserves room for sidecar subtitle files too.
+  const tight = setup();
+  Object.assign(tight.fixture, { free: 1024 });
+  Object.assign(tight.fixture.info, { files: [english] });
+  await tight.offline.saveOffline(base, user, items('tight')[0], 'Tight');
+  await until(async () => /Not enough storage/.test((await tight.records())[0]?.error ?? ''));
 });
