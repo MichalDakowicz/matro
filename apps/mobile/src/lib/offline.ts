@@ -32,7 +32,7 @@ type RecordState = {
   fileBatch?: string;
   /** A smart save whose prepared size would pass the storage cap. It waits, paused, until smart saves find room for it. */
   capped?: boolean;
-  /** Stands in, in memory only, for a row neither reader could read. It is listed read-only and never written, resumed or batched. */
+  /** Stands in, in memory only, for a row neither reader could read or whose id is not its key's. It is listed read-only and never written, resumed or batched. */
   unreadable?: boolean;
 };
 type DownloadRecord = RecordState & Partial<Media>;
