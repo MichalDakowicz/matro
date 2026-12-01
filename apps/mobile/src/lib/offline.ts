@@ -28,6 +28,8 @@ type RecordState = {
   state?: 'queued' | 'preparing' | 'downloading'; prepared?: number; progressAt?: number; error?: string; retryAt?: number;
   /** Saves started together share a batch, so the whole group can be paused, resumed or cancelled. */
   batch?: string; batchLabel?: string;
+  /** Position assigned when queued, so pending saves start in batch and arrival order rather than storage key order. */
+  queueOrder?: number;
   /** The batch whose save created the file at `uri`. Cancelling a batch deletes only files it created, never an older video. */
   fileBatch?: string;
   /** A smart save whose prepared size would pass the storage cap. It waits, paused, until smart saves find room for it. */
@@ -199,7 +201,7 @@ export function savedBytes(record: OfflineRecord) {
 export const isSaved = (record: OfflineRecord): record is SavedMedia =>
   !!(record.complete && record.size > 0 && record.info && record.text && record.uri && record.version && savedBytes(record) === record.size);
 const completedDownload = (record: DownloadRecord): DownloadRecord => ({
-  ...record, complete: true, state: undefined, paused: undefined, error: undefined, retryAt: undefined,
+  ...record, complete: true, state: undefined, paused: undefined, error: undefined, retryAt: undefined, queueOrder: undefined,
 });
 async function recoverFinished(scope: string, records: OfflineRecord[]) {
   const recovered = new Map<string, OfflineRecord>();
@@ -234,6 +236,12 @@ export async function offlineLibrary(base: string): Promise<(Library & { catalog
 
 // Serialize queue edits and slot assignment. Transfer jobs write only their own records.
 let queueEdit = Promise.resolve();
+let lastQueueOrder = 0;
+function compareQueueOrder(a: DownloadRecord, b: DownloadRecord) {
+  const aOrder = typeof a.queueOrder === 'number' && Number.isFinite(a.queueOrder) ? a.queueOrder : Infinity;
+  const bOrder = typeof b.queueOrder === 'number' && Number.isFinite(b.queueOrder) ? b.queueOrder : Infinity;
+  return aOrder === bOrder ? 0 : aOrder < bOrder ? -1 : 1;
+}
 function editQueue<T>(run: () => Promise<T>) {
   const next = queueEdit.then(run);
   queueEdit = next.then(() => {}, () => {});
@@ -290,8 +298,8 @@ async function drain(base: string, user: MatroUser) {
     // A failure whose record could not be written keeps its in-memory deadline over an older stored one.
     const pending = records.flatMap(saved => {
       const record = pendingDownload(saved), key = recordKey(scope, saved.id);
-      return record && !record.paused && !jobs.has(key) ? [{ saved, retryAt: unsavedRetry.get(key) ?? record.retryAt }] : [];
-    });
+      return record && !record.paused && !jobs.has(key) ? [{ saved, record, retryAt: unsavedRetry.get(key) ?? record.retryAt }] : [];
+    }).sort((a, b) => compareQueueOrder(a.record, b.record));
     clearTimeout(retryTimers.get(scope)); retryTimers.delete(scope);
     if ((pending.length || scopedJobs(scope).length) && await wifiOnly(scope)) {
       const queue = watchQueueWifi(base, user);
@@ -351,6 +359,16 @@ export function saveOfflineBatch(base: string, user: MatroUser, items: Item[], n
   const smart = isSmartBatch(batchInfo?.id), release = holdService();
   return editQueue(async () => {
     const records = new Map((await recoverFinished(scope, await recordsFor(scope))).map(record => [record.id, record]));
+    let nextOrder = Math.max(Date.now(), lastQueueOrder + 1);
+    for (const existing of records.values()) {
+      const order = pendingDownload(existing)?.queueOrder;
+      if (typeof order === 'number' && Number.isFinite(order) && order < Number.MAX_SAFE_INTEGER && order >= nextOrder) nextOrder = order + 1;
+    }
+    const assignOrder = () => {
+      const order = nextOrder++;
+      lastQueueOrder = Math.max(lastQueueOrder, order);
+      return order;
+    };
     const entries: [string, OfflineRecord][] = [], unreadable: string[] = [];
     const activeUpdates: Promise<void>[] = [];
     for (const item of items) {
@@ -377,6 +395,7 @@ export function saveOfflineBatch(base: string, user: MatroUser, items: Item[], n
         choice: choice ?? pending?.choice ?? saved?.choice,
         state: 'queued', paused: false, error: undefined, retryAt: undefined, prepared: undefined, progressAt: undefined, capped: undefined,
         ...batchFields,
+        queueOrder: batchInfo ? assignOrder() : inherited?.queueOrder ?? assignOrder(),
       };
       entries.push([key, saved ? withDownload(saved, record) : record]);
       unsavedRetry.delete(key);
