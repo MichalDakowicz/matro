@@ -137,7 +137,10 @@ const unreadableRow = (id: string): OfflineRecord => ({ id, title: '', size: 0, 
 function checkedRow(scope: string, key: string, record: OfflineRecord | null) {
   const id = key.slice(prefix(scope).length);
   if (!record) return null;
-  return record.id === id && (record.replacement == null || record.replacement.id === id) ? record : unreadableRow(id);
+  // The app never stores a row marked unreadable or a null replacement, so either is treated like a foreign id.
+  const { replacement } = record;
+  const trusted = record.id === id && !record.unreadable && (replacement === undefined || (replacement?.id === id && !replacement.unreadable));
+  return trusted ? record : unreadableRow(id);
 }
 async function readRow(scope: string, key: string): Promise<OfflineRecord | null> {
   try { return checkedRow(scope, key, decode<OfflineRecord>(await AsyncStorage.getItem(key))); } catch (error) {
@@ -183,16 +186,18 @@ async function recordsFor(scope: string): Promise<OfflineRecord[]> {
  * Moves a 0.8.0 row's inline captions and full info to files beside the video, then rewrites the row small. Unfinished rows
  * that still hold captions are slimmed too, so an oversized one is not read natively again on every refresh.
  */
-async function compactLegacy(scope: string, records: OfflineRecord[]) {
+async function compactLegacy(scope: string, scopes: string[], records: OfflineRecord[]) {
   for (const record of records) {
     if (jobs.has(recordKey(scope, record.id))) continue;
     const unfinishedInline = !record.complete && Object.keys(record.text ?? {}).length > 0;
     if (record.sidecar || !record.uri || !record.info || !(isSaved(record) || unfinishedInline)) continue;
+    // Files are written only beside the title's own video, so a forged uri can't overwrite another title's info or captions.
+    if (!ownVideo(scopes, record.id, record.uri)) continue;
     try {
       await writeChecked(infoFile(record.uri), JSON.stringify(record.info));
       // The ec50858 captions file stays where it is; Remove deletes it with the video.
       const text = { ...await captionsJson(record.uri), ...record.text };
-      for (const [index, vtt] of Object.entries(text)) if (typeof vtt === 'string') await writeChecked(captionFile(record.uri, index), vtt);
+      for (const [index, vtt] of Object.entries(text)) if (typeof vtt === 'string' && /^\d+$/.test(index)) await writeChecked(captionFile(record.uri, index), vtt);
       const small = { ...record, info: rowInfo(record.info), text: {}, sidecar: true };
       await writeRecords([[recordKey(scope, record.id), small]]);
       Object.assign(record, small);
@@ -295,7 +300,7 @@ async function drain(base: string, user: MatroUser) {
   const scope = account(base, user);
   try {
     const records = await recoverFinished(scope, await recordsFor(scope));
-    await compactLegacy(scope, records);
+    await compactLegacy(scope, offlineScopes(base, user), records);
     // A failure whose record could not be written keeps its in-memory deadline over an older stored one.
     const pending = records.flatMap(saved => {
       const record = pendingDownload(saved), key = recordKey(scope, saved.id);
@@ -468,7 +473,8 @@ export function removeOffline(base: string, user: MatroUser, id: string, { smart
     unsavedRetry.delete(key);
     // A migrated video stays in its earlier account's folder, so an unreadable row's video is looked for in each of the account's folders.
     const scopes = offlineScopes(base, user);
-    if (cancel && record?.complete) {
+    // Cancel keeps a finished video, and an unreadable row's videos too: only Remove deletes them.
+    if (cancel && record && (record.complete || record.unreadable)) {
       if (record.replacement) await discardReplacement(scope, scopes, record);
     } else {
       if (record?.unreadable) videosOf(scopes, id).forEach(deleteSaved);

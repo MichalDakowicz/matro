@@ -757,14 +757,46 @@ test('a row stored under one title with another title’s id is listed read-only
   await offline.pauseBatch(base, user, batch);
   await offline.resumeBatch(base, user, batch);
   await offline.cancelBatch(base, user, batch);
+  // Cancel leaves an unreadable row as it is; only Remove clears it.
   await offline.removeOffline(base, user, 'forged', { cancel: true });
-  assert.equal(entries.has(forgedKey), false);
+  assert.equal(entries.has(forgedKey), true);
   assert.equal(snapshot(), before);
   entries.set(forgedKey, JSON.stringify({ id: 'victim', title: 'Forged', size: 3, have: 3, complete: true, uri: video, version }));
   await offline.removeOffline(base, user, 'forged');
   assert.equal(entries.has(forgedKey), false);
   assert.equal(snapshot(), before);
   assert.equal((await offline.savedTitle(base, user, 'victim'))?.uri, video);
+});
+
+test('every way a row is read checks its id, so Cancel, Pause and resume of a forged row never touch another title', async () => {
+  for (const read of ['together', 'one at a time', 'natively']) {
+    const context = await victimSave(), { offline, fixture, entries, files, scope, forgedKey, video, snapshot, before } = context;
+    const ownUri = `${savedFolder(scope)}/forged-${version}.mp4`, big = { 1: 'x'.repeat(2.5 * 1024 * 1024) };
+    files.set(ownUri, 3);
+    const replacement = { id: 'victim', title: 'Forged', size: 3, have: 3, complete: false, paused: true, uri: video, version };
+    entries.set(forgedKey, JSON.stringify({
+      id: 'victim', title: 'Forged', size: 3, have: 3, complete: true, uri: ownUri, version, info: fixture.info, sidecar: true, replacement,
+      text: read === 'natively' ? big : {},
+    }));
+    // An oversized row makes the batch read fail, so every row is read on its own; read natively when it is the forged one.
+    if (read === 'one at a time') entries.set(offlineStorage.offlineMediaPrefix(scope) + 'filler', JSON.stringify({ id: 'filler', text: big }));
+    if (read !== 'together') refuseOversized(context);
+    if (read === 'natively') fixture.native = { readStorageRow: async entry => entries.get(entry) ?? null };
+    await offline.resumeInterrupted(base, user);
+    await until(() => !offline.activeDownloads(base, user).length && !fixture.holds);
+    await offline.pauseOffline(base, user, 'forged');
+    await offline.removeOffline(base, user, 'forged', { cancel: true });
+    assert.equal(snapshot(), before, read);
+    assert.ok(files.has(ownUri), read);
+    assert.equal((await offline.savedTitle(base, user, 'victim'))?.uri, video, read);
+  }
+});
+
+test('compacting an old row writes its info and captions only beside that title’s own video', async () => {
+  const { offline, fixture, entries, forgedKey, video, snapshot, before } = await victimSave();
+  entries.set(forgedKey, JSON.stringify({ id: 'forged', title: 'Forged', size: 5, have: 0, complete: false, paused: true, uri: video, version, info: fixture.info, text: { 0: 'forged' } }));
+  await offline.resumeInterrupted(base, user);
+  assert.equal(snapshot(), before);
 });
 
 test('Cancel batch clears a dropped row’s keep key, so a later smart save of that title stays a smart save', async () => {
