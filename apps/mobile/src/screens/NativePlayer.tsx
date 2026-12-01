@@ -4,6 +4,7 @@ import { FocusPressable as Pressable, isAndroidTv } from '../components/TvFocus'
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { isPictureInPictureSupported, VideoView } from 'expo-video';
 import { LinearGradient } from 'expo-linear-gradient';
+import { requireOptionalNativeModule } from 'expo';
 import * as ScreenOrientation from 'expo-screen-orientation';
 import { setStatusBarHidden } from 'expo-status-bar';
 import { NavigationBar } from 'expo-navigation-bar';
@@ -27,7 +28,7 @@ import { UpNextSheet } from '../player/UpNextSheet';
 import { showCreditsNext } from '../player/playerTools';
 import { parseSubtitleStyle, subtitleTextStyle } from '../player/subtitleStyle';
 import { useBackgroundAudio } from '../player/useBackgroundAudio';
-import { createPlayerOrientationController, type EntryOrientation, type OrientationLockTarget } from '../player/orientation';
+import { createPlayerOrientationController, type EntryOrientation, type OrientationLockTarget, type PhysicalOrientation } from '../player/orientation';
 import { usePlayerGestures } from '../player/usePlayerGestures';
 import { useSkipEditing } from '../player/useSkipEditing';
 import { useSleepTimer } from '../player/useSleepTimer';
@@ -56,10 +57,31 @@ const readEntryOrientation = async (): Promise<EntryOrientation> => {
   return 'portrait';
 };
 
+type PhysicalOrientationModule = {
+  canObservePhysicalOrientation?(): boolean;
+  addListener?(
+    event: 'onPhysicalOrientation',
+    listener: (event: { orientation?: PhysicalOrientation }) => void,
+  ): { remove(): void };
+};
+
+const physicalOrientationModule = Platform.OS === 'android'
+  ? requireOptionalNativeModule<PhysicalOrientationModule>('MatroKeepAlive')
+  : null;
+
+const observePhysicalOrientation = (listener: (orientation: PhysicalOrientation) => void): (() => void) | null => {
+  if (!physicalOrientationModule?.canObservePhysicalOrientation?.() || !physicalOrientationModule.addListener) return null;
+  const subscription = physicalOrientationModule.addListener('onPhysicalOrientation', event => {
+    if (event?.orientation === 'portrait' || event?.orientation === 'landscape') listener(event.orientation);
+  });
+  return () => subscription.remove();
+};
+
 const orientation = createPlayerOrientationController({
   isTv: isAndroidTv,
   readOrientation: readEntryOrientation,
   apply: target => target === 'default' ? ScreenOrientation.unlockAsync() : ScreenOrientation.lockAsync(orientationLocks[target]),
+  observePhysicalOrientation,
 });
 
 export default function NativePlayer({ base, headers, item, data, initialPosition, saved, offline, queue, onBack, onSelect, onNext, onPreferences, onQueue, onComplete, onDevices, registerRemote, confirmRemoteStart }: Props) {
@@ -121,6 +143,9 @@ export default function NativePlayer({ base, headers, item, data, initialPositio
     orientation.enter();
     return () => orientation.leave();
   }, []);
+  useEffect(() => {
+    orientation.syncWindow(landscape);
+  }, [landscape]);
   useEffect(() => {
     const sub = BackHandler.addEventListener('hardwareBackPress', () => { if (landscape && !isAndroidTv) toggleFullscreen(); else void leave(); return true; });
     return () => sub.remove();
