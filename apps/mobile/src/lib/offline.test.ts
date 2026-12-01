@@ -1833,22 +1833,23 @@ test('resumeWaitingForWifi resumes a blocked queue in the background and resolve
   assert.equal(interrupted.fixture.wifiScheduled, true);
 });
 
-test('resumeWaitingForWifi skips unmetered non-Wi-Fi networks without rescheduling, reschedules on errors, and skips signed-out accounts', async () => {
+test('resumeWaitingForWifi reschedules without starting on non-Wi-Fi networks or errors, and skips signed-out accounts', async () => {
   const seed = setup();
   await seedAccount(seed.storage);
   seed.fixture.network('CELLULAR');
   await seed.offline.setWifiOnly(base, user, true);
   await seed.offline.saveOffline(base, user, items('one')[0], 'One');
 
-  // Ethernet or unmetered cellular satisfies WorkManager's UNMETERED constraint but is not Wi-Fi: resolve without starting or rescheduling.
-  for (const type of ['ETHERNET', 'CELLULAR']) {
+  // If Wi-Fi dropped before the headless task ran (or on API 24-27 unmetered non-Wi-Fi), re-enqueue without starting transfers.
+  for (const [type, isMetered] of [['ETHERNET', false], ['CELLULAR', false], ['WIFI', true], ['NONE', false]] as const) {
     const nonWifi = setup(new Map(seed.entries));
     let requests = 0;
     nonWifi.fixture.request = async () => { requests++; return prepared; };
-    nonWifi.fixture.network(type, false, false);
+    nonWifi.fixture.network(type, isMetered, false);
     await nonWifi.offline.resumeWaitingForWifi();
     assert.equal(requests, 0);
-    assert.deepEqual(nonWifi.fixture.wifiWork, []);
+    assert.deepEqual(nonWifi.fixture.wifiWork, ['schedule']);
+    assert.equal(nonWifi.fixture.wifiScheduled, true);
     assert.equal(nonWifi.offline.activeDownloads(base, user).length, 0);
   }
 

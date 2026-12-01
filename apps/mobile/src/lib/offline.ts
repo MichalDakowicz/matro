@@ -367,8 +367,8 @@ export function resumeInterrupted(base: string, user: MatroUser, { online = true
 }
 export async function resumeWaitingForWifi() {
   try {
-    // WorkManager's UNMETERED constraint also fires on Ethernet or unmetered cellular; return without rescheduling to avoid a retry loop.
-    if (!onUnmeteredWifi()) return;
+    // Re-enqueue if Wi-Fi dropped before the headless task ran (or on API 24-27, where WorkManager falls back to UNMETERED).
+    if (!onUnmeteredWifi()) { scheduleWifiResume(); return; }
     const base = await loadServer();
     const cached = base ? await cachedLibrary(base) : null;
     if (!base || !cached) { cancelWifiResume(); return; }

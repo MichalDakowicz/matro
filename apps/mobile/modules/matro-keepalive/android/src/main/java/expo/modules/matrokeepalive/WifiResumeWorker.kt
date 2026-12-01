@@ -1,6 +1,9 @@
 package expo.modules.matrokeepalive
 
 import android.content.Context
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
+import android.os.Build
 import android.util.Log
 import androidx.work.BackoffPolicy
 import androidx.work.Constraints
@@ -35,27 +38,53 @@ import kotlinx.coroutines.withTimeoutOrNull
 class WifiResumeWorker(appContext: Context, params: WorkerParameters) : CoroutineWorker(appContext, params) {
   override suspend fun doWork(): Result {
     val reactHost = (applicationContext as? ReactApplication)?.reactHost ?: return Result.failure()
+    if (!isUnmeteredWifi(applicationContext)) {
+      if (runAttemptCount >= MAX_RETRY_ATTEMPTS) {
+        Log.w(TAG, "Giving up background Wi-Fi resume after $runAttemptCount retries without unmetered Wi-Fi")
+        return Result.success()
+      }
+      return Result.retry()
+    }
     synchronized(lock) {
       running = true
       rescheduleRequested = false
     }
-    var shouldRetry = false
+    var failed = false
+    var timedOut = false
+    var reschedule = false
     try {
       val reactContext = ensureReactContext(reactHost)
-      shouldRetry = reactContext == null || !runHeadlessTask(reactContext)
+      if (reactContext == null) {
+        failed = true
+      } else {
+        timedOut = !runHeadlessTask(reactContext)
+      }
     } catch (error: CancellationException) {
       throw error
     } catch (error: RuntimeException) {
       Log.w(TAG, "Background Wi-Fi resume failed", error)
-      shouldRetry = true
+      failed = true
     } finally {
       synchronized(lock) {
         running = false
-        if (rescheduleRequested) shouldRetry = true
+        reschedule = rescheduleRequested
         rescheduleRequested = false
       }
     }
-    return if (shouldRetry) Result.retry() else Result.success()
+    if (failed && runAttemptCount >= MAX_RETRY_ATTEMPTS) {
+      Log.w(TAG, "Giving up background Wi-Fi resume after $runAttemptCount failed retries")
+      return Result.success()
+    }
+    if (
+      reschedule &&
+      !timedOut &&
+      runAttemptCount >= MAX_RETRY_ATTEMPTS &&
+      (Build.VERSION.SDK_INT < Build.VERSION_CODES.P || isUnmeteredWifi(applicationContext))
+    ) {
+      Log.w(TAG, "Giving up background Wi-Fi resume after $runAttemptCount retries")
+      return Result.success()
+    }
+    return if (failed || timedOut || reschedule) Result.retry() else Result.success()
   }
 
   private suspend fun ensureReactContext(reactHost: ReactHost): ReactContext? {
@@ -152,6 +181,8 @@ class WifiResumeWorker(appContext: Context, params: WorkerParameters) : Coroutin
     private const val CONTEXT_TIMEOUT_MS = 30_000L
     // Stay below WorkManager's 10-minute JobScheduler execution limit so long batches hand off via retry().
     private const val TASK_TIMEOUT_MS = 9 * 60 * 1000L
+    // Bound retries when ReactHost cannot start or when API 24-27 falls back to NetworkType.UNMETERED.
+    private const val MAX_RETRY_ATTEMPTS = 5
 
     private val lock = Any()
     private var running = false
@@ -168,8 +199,17 @@ class WifiResumeWorker(appContext: Context, params: WorkerParameters) : Coroutin
       }
       if (!shouldEnqueue) return
       try {
+        val constraints = Constraints.Builder()
+          .setRequiredNetworkRequest(
+            NetworkRequest.Builder()
+              .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
+              .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
+              .build(),
+            NetworkType.UNMETERED,
+          )
+          .build()
         val request = OneTimeWorkRequestBuilder<WifiResumeWorker>()
-          .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.UNMETERED).build())
+          .setConstraints(constraints)
           .setBackoffCriteria(BackoffPolicy.LINEAR, 10, TimeUnit.SECONDS)
           .build()
         WorkManager.getInstance(context.applicationContext)
