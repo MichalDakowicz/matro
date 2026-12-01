@@ -27,6 +27,7 @@ import { UpNextSheet } from '../player/UpNextSheet';
 import { showCreditsNext } from '../player/playerTools';
 import { parseSubtitleStyle, subtitleTextStyle } from '../player/subtitleStyle';
 import { useBackgroundAudio } from '../player/useBackgroundAudio';
+import { createPlayerOrientationController, type EntryOrientation, type OrientationLockTarget } from '../player/orientation';
 import { usePlayerGestures } from '../player/usePlayerGestures';
 import { useSkipEditing } from '../player/useSkipEditing';
 import { useSleepTimer } from '../player/useSleepTimer';
@@ -39,6 +40,27 @@ import type { RemoteCommand, RemotePlayback } from '../../../../packages/core/cl
 export type RemotePlayer = { playback: () => RemotePlayback | null; receive: (command: RemoteCommand) => void; pause: () => Promise<void> };
 type Props = ArtProps & { item: Item; data: Library; initialPosition?: number; saved?: SavedMedia; offline?: boolean; queue: Item[]; onBack: () => void; onSelect: (item: Item) => void; onNext: () => void; onPreferences: (patch: Partial<Preferences>) => void; onQueue: (queue: Item[]) => void; onComplete: (item: Item) => void;
   onDevices?: () => void; registerRemote?: (player: RemotePlayer | null) => void; confirmRemoteStart?: (ok: boolean) => void };
+
+const orientationLocks: Record<OrientationLockTarget, ScreenOrientation.OrientationLock> = {
+  default: ScreenOrientation.OrientationLock.DEFAULT,
+  landscape: ScreenOrientation.OrientationLock.LANDSCAPE,
+  portrait: ScreenOrientation.OrientationLock.PORTRAIT_UP,
+  'landscape-left': ScreenOrientation.OrientationLock.LANDSCAPE_LEFT,
+  'landscape-right': ScreenOrientation.OrientationLock.LANDSCAPE_RIGHT,
+};
+
+const readEntryOrientation = async (): Promise<EntryOrientation> => {
+  const value = await ScreenOrientation.getOrientationAsync();
+  if (value === ScreenOrientation.Orientation.LANDSCAPE_LEFT) return 'landscape-left';
+  if (value === ScreenOrientation.Orientation.LANDSCAPE_RIGHT) return 'landscape-right';
+  return 'portrait';
+};
+
+const orientation = createPlayerOrientationController({
+  isTv: isAndroidTv,
+  readOrientation: readEntryOrientation,
+  apply: target => target === 'default' ? ScreenOrientation.unlockAsync() : ScreenOrientation.lockAsync(orientationLocks[target]),
+});
 
 export default function NativePlayer({ base, headers, item, data, initialPosition, saved, offline, queue, onBack, onSelect, onNext, onPreferences, onQueue, onComplete, onDevices, registerRemote, confirmRemoteStart }: Props) {
   // The timer ends playback at the end of the episode or after a set time. It reads the player lazily because the player is created after it.
@@ -87,8 +109,7 @@ export default function NativePlayer({ base, headers, item, data, initialPositio
   const leave = async () => { await p.persist().catch(() => {}); p.player.pause(); onBack(); };
   const toggleFullscreen = () => {
     setControls(true);
-    if (landscape) void ScreenOrientation.lockAsync(ScreenOrientation.OrientationLock.PORTRAIT_UP).catch(() => {});
-    else void ScreenOrientation.lockAsync(ScreenOrientation.OrientationLock.LANDSCAPE).catch(() => {});
+    orientation.toggle(landscape);
   };
   useEffect(() => {
     const update = () => { setStatusBarHidden(landscape, 'fade'); if (Platform.OS === 'android') NavigationBar.setHidden(landscape); };
@@ -97,20 +118,8 @@ export default function NativePlayer({ base, headers, item, data, initialPositio
     return () => { subscription.remove(); setStatusBarHidden(false, 'fade'); if (Platform.OS === 'android') NavigationBar.setHidden(false); };
   }, [landscape]);
   useEffect(() => {
-    if (isAndroidTv) return;
-    // Unlocking alone leaves Android in the last forced orientation when the
-    // user's system rotation lock is enabled. Restore the entry orientation first.
-    const entry = Promise.all([ScreenOrientation.getOrientationAsync(), ScreenOrientation.getOrientationLockAsync()]);
-    return () => {
-      void entry.then(async ([orientation, lock]) => {
-        if (lock !== ScreenOrientation.OrientationLock.DEFAULT && lock !== ScreenOrientation.OrientationLock.ALL) { await ScreenOrientation.lockAsync(lock); return; }
-        const previous = orientation === ScreenOrientation.Orientation.LANDSCAPE_LEFT ? ScreenOrientation.OrientationLock.LANDSCAPE_LEFT
-          : orientation === ScreenOrientation.Orientation.LANDSCAPE_RIGHT ? ScreenOrientation.OrientationLock.LANDSCAPE_RIGHT
-          : ScreenOrientation.OrientationLock.PORTRAIT_UP;
-        await ScreenOrientation.lockAsync(previous);
-        setTimeout(() => { void ScreenOrientation.lockAsync(lock).catch(() => {}); }, 400);
-      }).catch(() => {});
-    };
+    orientation.enter();
+    return () => orientation.leave();
   }, []);
   useEffect(() => {
     const sub = BackHandler.addEventListener('hardwareBackPress', () => { if (landscape && !isAndroidTv) toggleFullscreen(); else void leave(); return true; });
