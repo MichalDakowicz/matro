@@ -5,8 +5,8 @@ import { IconButton, Pill, styles as t } from '../components/Matro';
 import { inspect, type Info, type Item, type Preferences, type TrackPreference } from '../lib/server';
 import type { OfflineChoice } from '../lib/offline';
 import { colors } from '../theme';
-import { languageName, offlineStart, offlineTrackPatch, trackKey } from '../../../../packages/core/client/library';
-import { matchOfflineTrack } from '../../../../packages/core/client/offline-rules.js';
+import { languageName, offlineStart, offlineTrackPatch, subtitleTracks, trackKey } from '../../../../packages/core/client/library';
+import { isTextCaption, matchOfflineTrack } from '../../../../packages/core/client/offline-rules.js';
 import { qualityOptions } from '../../../../packages/core/client/quality.js';
 
 const name = (track: { language: string; title?: string }) => [languageName(track.language), track.title].filter(Boolean).join(' · ');
@@ -37,7 +37,7 @@ export default function OfflineChoices({ base, items, preferences, legacy = fals
     return () => run.abort();
   }, [base, firstId, key, legacy]);
   const bitmaps = legacy ? [] : first?.embedded.filter(track => track.bitmap) ?? [];
-  const text = first ? [...first.embedded.filter(track => track.text && !track.bitmap).map(name), ...first.uploaded.map(track => name({ ...track, title: track.name }))] : [];
+  const text = first ? subtitleTracks(first).filter(isTextCaption).map(name) : [];
   async function confirm() {
     if (!first || saving) return;
     setSaving(true); setError('');

@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { compareEpisodes, dayLabel, markedProgress, sameRun, seasonKey, seasonKeys, seasonLabel, watchHistory } from '../../../../packages/core/client/watch-progress.js';
-import { continueItems, groupLibrary, matchTrack, metadataFor, offlineStart, offlineTrackPatch, resumeItem, savedServes, statusOf, trackKey } from '../../../../packages/core/client/library.ts';
+import { continueItems, groupLibrary, matchTrack, metadataFor, offlineStart, offlineTrackPatch, resumeItem, savedServes, statusOf, subtitleTracks, trackKey } from '../../../../packages/core/client/library.ts';
+import { isTextCaption } from '../../../../packages/core/client/offline-rules.js';
 import { parseVtt } from '../../../../packages/core/client/subtitles.ts';
 import { randomReelStart } from '../../../../packages/core/client/reel-start.js';
 import type { Item, Library } from '../../../../packages/core/client/server.ts';
@@ -119,6 +120,27 @@ test('a save starts with the tracks playback would open and remembers only track
   assert.equal(offlineTrackPatch(info, start, { audio: 2, burn: null }), null);
   assert.deepEqual(offlineTrackPatch(info, start, { audio: 1, burn: 4 }), { audio: { language: 'eng', title: '', codec: undefined, channels: undefined }, subtitle: { language: 'pol', title: '', codec: undefined, channels: undefined }, off: false });
   assert.deepEqual(offlineTrackPatch(info, { audio: 2, burn: 4 }, { audio: 2, burn: null }), { off: true });
+});
+
+test('sidecar subtitle files appear in offline text choices, playback track lists and saved-copy matching', () => {
+  const track = (index: number, language: string, extra = {}) => ({ index, language, title: '', ...extra });
+  const sidecar = { id: 42, language: 'en', title: 'Subtitle file', codec: 'srt', forced: false, sdh: false };
+  const full = {
+    duration: 5, directPlay: true, audio: [track(1, 'jpn')],
+    embedded: [track(3, 'de', { text: true, title: 'German' }), track(4, 'pl', { bitmap: true })],
+    uploaded: [{ id: 7, language: 'fr', name: 'French' }],
+    files: [sidecar],
+  };
+  assert.deepEqual(subtitleTracks(full).filter(isTextCaption).map(t => [t.index, t.language, t.title]), [
+    [3, 'de', 'German'],
+    [10007, 'fr', 'French'],
+    [20042, 'en', 'Subtitle file'],
+  ]);
+  assert.deepEqual(offlineStart(full, undefined, { trackDefaults: { subtitles: 'always', subtitleLanguage: 'en' } }), { audio: 1, burn: null });
+  const choice = { subtitle: { language: 'en', title: 'Subtitle file', codec: 'srt' } };
+  assert.equal(savedServes({ ...full, embedded: [full.embedded[0]], files: [sidecar] }, full, choice), true);
+  assert.equal(savedServes({ ...full, embedded: [full.embedded[0]], files: [] }, full, choice), false);
+  assert.deepEqual(subtitleTracks({ duration: 5, directPlay: true, audio: [], embedded: [], uploaded: [] }), []);
 });
 
 test('Season 0 stays its own season called Specials, and a missing season counts as season 1', () => {
