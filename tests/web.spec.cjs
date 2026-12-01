@@ -1110,9 +1110,19 @@ test('on a phone the show page keeps every action labelled and reachable, with m
     await save.focus(); await page.keyboard.press('Enter');
     await expect(save).toHaveAttribute('aria-expanded', 'true');
     await expect(page.getByRole('menuitem', { name: 'Save episode offline' })).toBeVisible();
+    const icons = await page.locator('.split .menu-items [role=menuitem] svg').evaluateAll(nodes => nodes.map(n => {
+      const r = n.getBoundingClientRect();
+      return { width: r.width, height: r.height, left: Math.round(r.left) };
+    }));
+    expect(icons.length).toBe(3);
+    expect(icons.every(i => i.width >= 16 && i.height >= 16 && i.left === icons[0].left)).toBe(true);
     await page.keyboard.press('Escape');
     await expect(page.getByRole('menuitem', { name: 'Save episode offline' })).toBeHidden();
     await expect(save).toBeFocused();
+    await page.keyboard.press('Space');
+    await expect(save).toHaveAttribute('aria-expanded', 'true');
+    await page.keyboard.press('Escape');
+    await expect(save).toHaveAttribute('aria-expanded', 'false');
     await page.keyboard.press('ArrowDown');
     await expect(save).toHaveAttribute('aria-expanded', 'true');
     await expect(page.getByRole('menuitem', { name: 'Save episode offline' })).toBeFocused();
