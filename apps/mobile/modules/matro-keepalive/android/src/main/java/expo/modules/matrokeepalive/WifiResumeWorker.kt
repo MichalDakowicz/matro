@@ -2,6 +2,7 @@ package expo.modules.matrokeepalive
 
 import android.content.Context
 import android.util.Log
+import androidx.work.BackoffPolicy
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingWorkPolicy
@@ -18,10 +19,16 @@ import com.facebook.react.bridge.UiThreadUtil
 import com.facebook.react.jstasks.HeadlessJsTaskConfig
 import com.facebook.react.jstasks.HeadlessJsTaskContext
 import com.facebook.react.jstasks.HeadlessJsTaskEventListener
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -29,19 +36,13 @@ class WifiResumeWorker(appContext: Context, params: WorkerParameters) : Coroutin
   override suspend fun doWork(): Result {
     val reactHost = (applicationContext as? ReactApplication)?.reactHost ?: return Result.failure()
     synchronized(lock) {
-      activeWorkers++
+      running = true
       rescheduleRequested = false
     }
-    var completed = false
     var shouldRetry = false
     try {
       val reactContext = ensureReactContext(reactHost)
-      if (reactContext == null) {
-        shouldRetry = true
-      } else {
-        completed = runHeadlessTask(reactContext)
-        if (!completed) shouldRetry = true
-      }
+      shouldRetry = reactContext == null || !runHeadlessTask(reactContext)
     } catch (error: CancellationException) {
       throw error
     } catch (error: RuntimeException) {
@@ -49,12 +50,12 @@ class WifiResumeWorker(appContext: Context, params: WorkerParameters) : Coroutin
       shouldRetry = true
     } finally {
       synchronized(lock) {
-        activeWorkers = (activeWorkers - 1).coerceAtLeast(0)
+        running = false
         if (rescheduleRequested) shouldRetry = true
-        if (activeWorkers == 0) rescheduleRequested = false
+        rescheduleRequested = false
       }
     }
-    return if (shouldRetry || !completed) Result.retry() else Result.success()
+    return if (shouldRetry) Result.retry() else Result.success()
   }
 
   private suspend fun ensureReactContext(reactHost: ReactHost): ReactContext? {
@@ -62,22 +63,41 @@ class WifiResumeWorker(appContext: Context, params: WorkerParameters) : Coroutin
     var listener: ReactInstanceEventListener? = null
     return try {
       withTimeoutOrNull(CONTEXT_TIMEOUT_MS) {
-        suspendCancellableCoroutine { cont ->
-          val eventListener = object : ReactInstanceEventListener {
-            override fun onReactContextInitialized(context: ReactContext) {
-              reactHost.removeReactInstanceEventListener(this)
-              if (cont.isActive) cont.resume(context)
+        coroutineScope {
+          var startWatcher: Job? = null
+          try {
+            suspendCancellableCoroutine<ReactContext?> { cont ->
+              val eventListener = object : ReactInstanceEventListener {
+                override fun onReactContextInitialized(context: ReactContext) {
+                  if (cont.isActive) cont.resume(context)
+                }
+              }
+              listener = eventListener
+              reactHost.addReactInstanceEventListener(eventListener)
+              val existing = reactHost.currentReactContext?.takeIf { it.hasActiveReactInstance() }
+              if (existing != null) {
+                if (cont.isActive) cont.resume(existing)
+              } else {
+                val startTask = reactHost.start()
+                if (cont.isActive) {
+                  startWatcher = launch {
+                    runInterruptible(Dispatchers.IO) {
+                      startTask.waitForCompletion(CONTEXT_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+                    }
+                    if (startTask.isFaulted() || startTask.isCancelled()) {
+                      Log.w(TAG, "ReactHost failed to start", startTask.getError())
+                      if (cont.isActive) cont.resume(null)
+                    } else if (startTask.isCompleted()) {
+                      reactHost.currentReactContext?.takeIf { it.hasActiveReactInstance() }?.let {
+                        if (cont.isActive) cont.resume(it)
+                      }
+                    }
+                  }
+                }
+              }
             }
-          }
-          listener = eventListener
-          reactHost.addReactInstanceEventListener(eventListener)
-          cont.invokeOnCancellation { reactHost.removeReactInstanceEventListener(eventListener) }
-          val existing = reactHost.currentReactContext?.takeIf { it.hasActiveReactInstance() }
-          if (existing != null) {
-            reactHost.removeReactInstanceEventListener(eventListener)
-            if (cont.isActive) cont.resume(existing)
-          } else {
-            reactHost.start()
+          } finally {
+            startWatcher?.cancel()
           }
         }
       }
@@ -100,27 +120,18 @@ class WifiResumeWorker(appContext: Context, params: WorkerParameters) : Coroutin
             }
           }
           listener = eventListener
-          cont.invokeOnCancellation {
-            tasks.removeTaskEventListener(eventListener)
-            val id = taskId.get()
-            if (id >= 0 && tasks.isTaskRunning(id)) tasks.finishTask(id)
-          }
+          tasks.addTaskEventListener(eventListener)
           UiThreadUtil.runOnUiThread {
             if (!cont.isActive) return@runOnUiThread
             if (!reactContext.hasActiveReactInstance()) {
               cont.resumeWithException(IllegalStateException("React instance is not active"))
               return@runOnUiThread
             }
-            tasks.addTaskEventListener(eventListener)
             try {
               val id = tasks.startTask(HeadlessJsTaskConfig(TASK_NAME, Arguments.createMap(), 0, true))
               taskId.set(id)
-              if (!cont.isActive) {
-                tasks.removeTaskEventListener(eventListener)
-                if (tasks.isTaskRunning(id)) tasks.finishTask(id)
-              }
+              if (!cont.isActive && tasks.isTaskRunning(id)) tasks.finishTask(id)
             } catch (error: RuntimeException) {
-              tasks.removeTaskEventListener(eventListener)
               if (cont.isActive) cont.resumeWithException(error)
             }
           }
@@ -143,12 +154,12 @@ class WifiResumeWorker(appContext: Context, params: WorkerParameters) : Coroutin
     private const val TASK_TIMEOUT_MS = 9 * 60 * 1000L
 
     private val lock = Any()
-    private var activeWorkers = 0
+    private var running = false
     private var rescheduleRequested = false
 
     fun schedule(context: Context) {
       val shouldEnqueue = synchronized(lock) {
-        if (activeWorkers > 0) {
+        if (running) {
           rescheduleRequested = true
           false
         } else {
@@ -159,6 +170,7 @@ class WifiResumeWorker(appContext: Context, params: WorkerParameters) : Coroutin
       try {
         val request = OneTimeWorkRequestBuilder<WifiResumeWorker>()
           .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.UNMETERED).build())
+          .setBackoffCriteria(BackoffPolicy.LINEAR, 10, TimeUnit.SECONDS)
           .build()
         WorkManager.getInstance(context.applicationContext)
           .enqueueUniqueWork(WORK_NAME, ExistingWorkPolicy.KEEP, request)
@@ -170,7 +182,7 @@ class WifiResumeWorker(appContext: Context, params: WorkerParameters) : Coroutin
     fun cancel(context: Context) {
       val shouldCancel = synchronized(lock) {
         rescheduleRequested = false
-        activeWorkers == 0
+        !running
       }
       if (!shouldCancel) return
       try {

@@ -5,7 +5,6 @@ import { createProgressRecovery } from '../../../../packages/core/client/recover
 import type { Library, MatroUser, Progress } from '../../../../packages/core/client/server';
 import { activeOfflineAccountKey as active, migrateOfflineAccount, offlineAccount, offlineLibraryKey as libraryKey } from './offline-storage';
 export { recoveryScope } from './offline-storage';
-import { cancelWifiResume } from './offline-network';
 import { forgetFromHistory, rememberServer } from './server-history';
 
 const KEY = 'matro.server';
@@ -47,10 +46,7 @@ export const rememberProgress = (base: string, user: MatroUser, progress: Record
   for (const [id, entry] of Object.entries(progress)) if ((cached.progress[id]?.updated || 0) <= entry.updated) cached.progress[id] = entry;
   await AsyncStorage.setItem(key, JSON.stringify(cached));
 });
-export const forgetOfflineAccount = (base: string) => writeCache(async () => {
-  await AsyncStorage.removeItem(active(base));
-  cancelWifiResume();
-});
+export const forgetOfflineAccount = (base: string) => writeCache(() => AsyncStorage.removeItem(active(base)));
 export async function cachedLibrary(base: string) {
   await cacheWrites.catch(() => {});
   const scope = await AsyncStorage.getItem(active(base));

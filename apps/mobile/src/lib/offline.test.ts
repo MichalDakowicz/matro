@@ -1717,7 +1717,7 @@ async function seedAccount(storage: ReturnType<typeof setup>['storage'], account
   await storage.rememberLibrary(base, { user: account, items: [], progress: {}, folders: [], queue: [], preferences: {} } as never);
 }
 
-test('blocking on Wi-Fi schedules background resume, and unblocking, pausing, removing, cancelling, disabling Wi-Fi-only or signing out cancels it', async () => {
+test('blocking on Wi-Fi schedules background resume, unblocking keeps it scheduled until idle, and clearing or signing out cancels it', async () => {
   const { offline, storage, fixture, records } = setup();
   await seedAccount(storage);
   fixture.network('CELLULAR');
@@ -1749,15 +1749,23 @@ test('blocking on Wi-Fi schedules background resume, and unblocking, pausing, re
   await until(async () => (await records()).find(record => record.id === 'two')?.complete === true);
   assert.equal(fixture.wifiScheduled, false);
 
-  // Unblocking when Wi-Fi returns cancels it and finishes the save.
+  // Unblocking when Wi-Fi returns keeps WorkManager scheduled while the save runs, then clearWifiWait cancels it once idle.
+  let releaseThree = () => {};
+  const defaultRequest = fixture.request;
+  fixture.request = () => new Promise(resolve => { releaseThree = () => resolve(prepared); });
   await offline.setWifiOnly(base, user, true);
   await offline.saveOffline(base, user, items('three')[0], 'Three');
   assert.equal(fixture.wifiScheduled, true);
   fixture.network('WIFI');
+  await until(() => offline.activeDownloads(base, user).length === 1);
+  assert.equal(offline.waitingForWifi(base, user), false);
+  assert.equal(fixture.wifiScheduled, true);
+  releaseThree();
   await until(async () => (await records()).find(record => record.id === 'three')?.complete === true && !fixture.holds);
   assert.equal(fixture.wifiScheduled, false);
+  fixture.request = defaultRequest;
 
-  // Signing out cancels it (both through offline.forgetOfflineAccount and storage.forgetOfflineAccount directly).
+  // Signing out cancels it (both while blocked and on a cold instance with no in-memory queue).
   fixture.network('CELLULAR');
   await offline.saveOffline(base, user, items('four')[0], 'Four');
   assert.equal(fixture.wifiScheduled, true);
@@ -1765,11 +1773,9 @@ test('blocking on Wi-Fi schedules background resume, and unblocking, pausing, re
   assert.equal(fixture.wifiScheduled, false);
   assert.equal(offline.waitingForWifi(base, user), false);
 
-  await seedAccount(storage);
-  await offline.saveOffline(base, user, items('five')[0], 'Five');
-  assert.equal(fixture.wifiScheduled, true);
-  await storage.forgetOfflineAccount(base);
-  assert.equal(fixture.wifiScheduled, false);
+  const cold = setup();
+  await cold.offline.forgetOfflineAccount(base);
+  assert.deepEqual(cold.fixture.wifiWork, ['cancel']);
 });
 
 test('resumeWaitingForWifi resumes a blocked queue in the background and resolves when idle or blocked again', async () => {
@@ -1793,16 +1799,18 @@ test('resumeWaitingForWifi resumes a blocked queue in the background and resolve
   const task = woken.offline.resumeWaitingForWifi().then(() => { resolved = true; });
   await until(() => release.has('one') && release.has('two'));
   assert.equal(resolved, false);
-  assert.equal(woken.fixture.wifiScheduled, false);
+  assert.deepEqual(woken.fixture.wifiWork, []);
 
-  // Complete all three titles across slots; the headless task resolves only once the whole queue is idle.
+  // Complete all three titles across slots; the headless task resolves and cancels only once the whole queue is idle.
   release.get('one')!();
   await until(() => release.has('three'));
   assert.equal(resolved, false);
+  assert.deepEqual(woken.fixture.wifiWork, []);
   release.get('two')!();
   release.get('three')!();
   await task;
   assert.equal(resolved, true);
+  assert.deepEqual(woken.fixture.wifiWork, ['cancel']);
   assert.deepEqual((await woken.records()).map(record => record.complete), [true, true, true]);
 
   // If Wi-Fi drops mid-download, resumeWaitingForWifi reschedules and resolves once aborted jobs clean up.
@@ -1823,6 +1831,63 @@ test('resumeWaitingForWifi resumes a blocked queue in the background and resolve
   assert.equal(interrupted.offline.activeDownloads(base, user).length, 0);
   assert.equal(interrupted.offline.waitingForWifi(base, user), true);
   assert.equal(interrupted.fixture.wifiScheduled, true);
+});
+
+test('resumeWaitingForWifi skips unmetered non-Wi-Fi networks without rescheduling, reschedules on errors, and skips signed-out accounts', async () => {
+  const seed = setup();
+  await seedAccount(seed.storage);
+  seed.fixture.network('CELLULAR');
+  await seed.offline.setWifiOnly(base, user, true);
+  await seed.offline.saveOffline(base, user, items('one')[0], 'One');
+
+  // Ethernet or unmetered cellular satisfies WorkManager's UNMETERED constraint but is not Wi-Fi: resolve without starting or rescheduling.
+  for (const type of ['ETHERNET', 'CELLULAR']) {
+    const nonWifi = setup(new Map(seed.entries));
+    let requests = 0;
+    nonWifi.fixture.request = async () => { requests++; return prepared; };
+    nonWifi.fixture.network(type, false, false);
+    await nonWifi.offline.resumeWaitingForWifi();
+    assert.equal(requests, 0);
+    assert.deepEqual(nonWifi.fixture.wifiWork, []);
+    assert.equal(nonWifi.offline.activeDownloads(base, user).length, 0);
+  }
+
+  // Storage failure inside resumeWaitingForWifi logs, reschedules, and resolves cleanly.
+  const failing = setup(new Map(seed.entries));
+  failing.fixture.storage.getAllKeys = async () => { throw new Error('Storage unavailable'); };
+  const warn = console.warn;
+  const warnings: unknown[][] = [];
+  console.warn = (...args) => { warnings.push(args); };
+  try {
+    await failing.offline.resumeWaitingForWifi();
+  } finally {
+    console.warn = warn;
+  }
+  assert.equal(failing.fixture.wifiScheduled, true);
+  assert.equal(warnings.length, 1);
+
+  // Signing out mid-run (while resumeWaitingForWifi is loading the saved server) cancels and resumes nothing for the signed-out account.
+  const midSignOut = setup(new Map(seed.entries));
+  let requests = 0;
+  midSignOut.fixture.request = async () => { requests++; return prepared; };
+  const origGetItem = midSignOut.fixture.storage.getItem;
+  let releaseServer = () => {}, readingServer = false;
+  midSignOut.fixture.storage.getItem = async key => {
+    if (key === 'matro.server') {
+      readingServer = true;
+      await new Promise<void>(resolve => { releaseServer = resolve; });
+    }
+    return origGetItem(key);
+  };
+  const run = midSignOut.offline.resumeWaitingForWifi();
+  await until(() => readingServer);
+  await midSignOut.offline.forgetOfflineAccount(base);
+  releaseServer();
+  await run;
+  assert.equal(requests, 0);
+  assert.equal(midSignOut.offline.activeDownloads(base, user).length, 0);
+  assert.equal((await midSignOut.records())[0]?.complete, false);
+  assert.equal(midSignOut.fixture.wifiScheduled, false);
 });
 
 test('resumeWaitingForWifi cancels when there is no account or nothing waiting, and hands off immediately when active', async () => {

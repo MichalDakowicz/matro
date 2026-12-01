@@ -274,7 +274,6 @@ function releaseHold(scope: string) {
   holds.get(scope)?.();
   holds.delete(scope);
 }
-const anyBlockedWifi = () => [...wifiQueues.values()].some(queue => queue.blocked);
 function blockWifi(scope: string, queue: { blocked: boolean }) {
   queue.blocked = true;
   clearTimeout(retryTimers.get(scope)); retryTimers.delete(scope);
@@ -311,12 +310,13 @@ function reconnect(base: string, user: MatroUser, tries = RECONNECT_TRIES) {
 }
 function clearWifiWait(scope: string) {
   wifiQueues.delete(scope);
-  if (!wifiQueues.size) { unwatchWifi?.(); unwatchWifi = undefined; }
-  if (!anyBlockedWifi()) cancelWifiResume();
+  if (!wifiQueues.size) { unwatchWifi?.(); unwatchWifi = undefined; cancelWifiResume(); }
 }
 
 export async function forgetOfflineAccount(base: string) {
+  const had = wifiQueues.size > 0;
   for (const [scope, queue] of [...wifiQueues]) if (queue.base === base) clearWifiWait(scope);
+  if (!had) cancelWifiResume();
   await forgetStoredAccount(base);
 }
 
@@ -338,7 +338,6 @@ async function drain(base: string, user: MatroUser) {
         return;
       }
       queue.blocked = false;
-      if (!anyBlockedWifi()) cancelWifiResume();
     } else clearWifiWait(scope);
     const now = Date.now();
     const ready = pending.filter(record => !record.retryAt || record.retryAt <= now);
@@ -368,6 +367,8 @@ export function resumeInterrupted(base: string, user: MatroUser, { online = true
 }
 export async function resumeWaitingForWifi() {
   try {
+    // WorkManager's UNMETERED constraint also fires on Ethernet or unmetered cellular; return without rescheduling to avoid a retry loop.
+    if (!onUnmeteredWifi()) return;
     const base = await loadServer();
     const cached = base ? await cachedLibrary(base) : null;
     if (!base || !cached) { cancelWifiResume(); return; }
