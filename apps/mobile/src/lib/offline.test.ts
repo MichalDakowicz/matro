@@ -1457,3 +1457,29 @@ test('separate batches, single saves and older unordered rows keep their relativ
   release.get('b-old2')!();
   await until(async () => (await records()).every(record => record.complete) && !fixture.holds);
 });
+
+test('a new save starts after a seeded pending row whose queueOrder is ahead of the clock', async () => {
+  const scope = offlineStorage.offlineAccount(base, user), pfx = offlineStorage.offlineMediaPrefix(scope);
+  const entries = new Map<string, string>([
+    [pfx + 'z-seeded', JSON.stringify({ id: 'z-seeded', title: 'Seeded', size: 0, have: 0, complete: false, state: 'queued', queueOrder: Date.now() + 1e9 })],
+  ]);
+  const { offline, fixture, records } = setup(entries);
+  fixture.storage.getAllKeys = async () => [...entries.keys()].sort();
+  const started: string[] = [];
+  const release = new Map<string, () => void>();
+  fixture.request = (route, { signal } = {}) => new Promise((resolve, reject) => {
+    const id = decodeURIComponent(route.split('/')[3]);
+    started.push(id);
+    release.set(id, () => resolve(prepared));
+    signal!.addEventListener('abort', () => reject(new Error('Cancelled.')));
+  });
+
+  await offline.saveOffline(base, user, items('a-new')[0], 'New');
+  await until(() => started.length === 2);
+  assert.deepEqual(Array.from(offline.activeDownloads(base, user), job => job.id), ['z-seeded', 'a-new']);
+  assert.deepEqual(started, ['z-seeded', 'a-new']);
+
+  release.get('z-seeded')!();
+  release.get('a-new')!();
+  await until(async () => (await records()).every(record => record.complete) && !fixture.holds);
+});

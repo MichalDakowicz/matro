@@ -547,10 +547,11 @@ function startDownload(base: string, user: MatroUser, saved: OfflineRecord) {
       }
     });
     else {
+      const order = record.queueOrder;
       // Marked on the record itself, so a later makeManual write keeps it complete.
       Object.assign(record, completedDownload(next));
       try { await persist(); } catch (error) {
-        Object.assign(record, { complete: false, state: 'downloading' });
+        Object.assign(record, { complete: false, state: 'downloading', queueOrder: order });
         throw error;
       }
     }
