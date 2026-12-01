@@ -2,7 +2,7 @@
   "expo": {
     "name": "Matro",
     "slug": "matro-receiver",
-    "version": "0.8.0",
+    "version": "0.8.1",
     "orientation": "default",
     "scheme": "matro",
     "userInterfaceStyle": "automatic",
@@ -10,7 +10,7 @@
     "icon": "./assets/icon.png",
     "android": {
       "package": "com.michaldakowicz.matroreceiver",
-      "versionCode": 16,
+      "versionCode": 17,
       "predictiveBackGestureEnabled": false,
       "blockedPermissions": ["android.permission.WRITE_SETTINGS"],
       "adaptiveIcon": {
