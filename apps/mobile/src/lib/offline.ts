@@ -1,14 +1,14 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { AppState } from 'react-native';
 import { requireOptionalNativeModule } from 'expo';
 import { isSmartBatch } from '../../../../packages/core/client/smart-plan.js';
 import { Directory, File, Paths } from 'expo-file-system';
 import { fetch } from 'expo/fetch';
 import { inspect, mediaHeaders, request, type Info, type Item, type Library, type MatroUser } from './server';
-import { cachedLibrary, progressRecovery, recoveryScope } from './storage';
-export { forgetOfflineAccount } from './storage';
+import { cachedLibrary, forgetOfflineAccount as forgetStoredAccount, loadServer, progressRecovery, recoveryScope } from './storage';
 import { offlineAccount as account, offlineKeepKey as keepKey, offlineMediaPrefix as prefix, offlineScopes, oversizedRow as oversized, serializeOfflineWrites, smartKey, wifiOnlyKey } from './offline-storage';
 import { holdService, offlineNotice, watchServiceTimeout } from './offline-notifications';
-import { WIFI_WAIT, onUnmeteredWifi, watchWifi } from './offline-network';
+import { WIFI_WAIT, cancelWifiResume, onUnmeteredWifi, scheduleWifiResume, watchWifi } from './offline-network';
 
 import {
   CHUNK, DOWNLOAD_SLOTS, PREFETCH_PIECES, RETRY_DELAY_MS, RetryableDownloadError, chunkRange,
@@ -286,6 +286,7 @@ function blockWifi(scope: string, queue: { blocked: boolean }) {
     job.dismissNotice();
   }
   releaseHold(scope);
+  scheduleWifiResume();
 }
 function watchQueueWifi(base: string, user: MatroUser) {
   const scope = account(base, user), queue = wifiQueues.get(scope) ?? { base, user, blocked: false };
@@ -309,7 +310,14 @@ function reconnect(base: string, user: MatroUser, tries = RECONNECT_TRIES) {
 }
 function clearWifiWait(scope: string) {
   wifiQueues.delete(scope);
-  if (!wifiQueues.size) { unwatchWifi?.(); unwatchWifi = undefined; }
+  if (!wifiQueues.size) { unwatchWifi?.(); unwatchWifi = undefined; cancelWifiResume(); }
+}
+
+export async function forgetOfflineAccount(base: string) {
+  const had = wifiQueues.size > 0;
+  for (const [scope, queue] of [...wifiQueues]) if (queue.base === base) clearWifiWait(scope);
+  if (!had) cancelWifiResume();
+  await forgetStoredAccount(base);
 }
 
 async function drain(base: string, user: MatroUser) {
@@ -356,6 +364,36 @@ async function drain(base: string, user: MatroUser) {
 export function resumeInterrupted(base: string, user: MatroUser, { online = true } = {}) {
   const scope = account(base, user);
   return editQueue(async () => { if (online || await wifiOnly(scope)) await drain(base, user); });
+}
+export async function resumeWaitingForWifi() {
+  try {
+    // Re-enqueue if Wi-Fi dropped before the headless task ran (or on API 24-27, where WorkManager falls back to UNMETERED).
+    if (!onUnmeteredWifi()) { scheduleWifiResume(); return; }
+    const base = await loadServer();
+    const cached = base ? await cachedLibrary(base) : null;
+    if (!base || !cached) { cancelWifiResume(); return; }
+    const { user } = cached, scope = account(base, user);
+    await resumeInterrupted(base, user);
+    const settled = () => AppState.currentState === 'active'
+      || (!scopedJobs(scope).length && (waitingForWifi(base, user) || (!retryTimers.has(scope) && !holds.has(scope))));
+    if (settled()) return;
+    await new Promise<void>(resolve => {
+      let done = false;
+      const finish = () => {
+        if (done || !settled()) return;
+        done = true;
+        stopOffline();
+        appState.remove();
+        resolve();
+      };
+      const stopOffline = watchOffline(finish);
+      const appState = AppState.addEventListener('change', finish);
+      finish();
+    });
+  } catch (error) {
+    console.warn('Background Wi-Fi resume failed:', error);
+    scheduleWifiResume();
+  }
 }
 export function setWifiOnly(base: string, user: MatroUser, enabled: boolean) {
   const scope = account(base, user);

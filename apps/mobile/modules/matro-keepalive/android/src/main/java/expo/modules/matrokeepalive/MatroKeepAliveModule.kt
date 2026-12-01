@@ -132,11 +132,15 @@ class MatroKeepAliveModule : Module() {
     // The active VPN network also exposes the transports and metering of its underlying connections.
     Function("isUnmeteredWifi") {
       val context = appContext.reactContext ?: return@Function false
-      val manager = context.getSystemService(ConnectivityManager::class.java) ?: return@Function false
-      val network = manager.activeNetwork ?: return@Function false
-      val capabilities = manager.getNetworkCapabilities(network) ?: return@Function false
-      capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) &&
-        capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
+      isUnmeteredWifi(context)
+    }
+
+    Function("scheduleWifiResume") {
+      appContext.reactContext?.let { WifiResumeWorker.schedule(it) }
+    }
+
+    Function("cancelWifiResume") {
+      appContext.reactContext?.let { WifiResumeWorker.cancel(it) }
     }
 
     OnDestroy {
@@ -170,6 +174,14 @@ class MatroKeepAliveModule : Module() {
       (context.getSystemService(Context.POWER_SERVICE) as PowerManager).isPowerSaveMode
     }
   }
+}
+
+internal fun isUnmeteredWifi(context: Context): Boolean {
+  val manager = context.getSystemService(ConnectivityManager::class.java) ?: return false
+  val network = manager.activeNetwork ?: return false
+  val capabilities = manager.getNetworkCapabilities(network) ?: return false
+  return capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) &&
+    capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
 }
 
 // Characters per slice: at most 4 UTF-8 bytes each, so a slice stays well under the 2 MB window.
