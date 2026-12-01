@@ -128,14 +128,23 @@ async function readRecord(scope: string, key: string): Promise<OfflineRecord | n
   const record = await readRow(scope, key);
   return record && kept(record, isSmartBatch(record.batch) && !!await AsyncStorage.getItem(keepKey(scope, record.id)));
 }
+// No uri, batch or video: nothing can resume, batch, clean up or open a file for it. Only Remove deletes it.
+const unreadableRow = (id: string): OfflineRecord => ({ id, title: '', size: 0, have: 0, complete: false, paused: true, unreadable: true, error: UNREADABLE });
+/**
+ * Writes, deletes and ownership checks use a row's id, so a row whose id, or its replacement's, is not the id in the key it was read from
+ * is listed like an unreadable row and never drives a write or a delete.
+ */
+function checkedRow(scope: string, key: string, record: OfflineRecord | null) {
+  const id = key.slice(prefix(scope).length);
+  if (!record) return null;
+  return record.id === id && (record.replacement == null || record.replacement.id === id) ? record : unreadableRow(id);
+}
 async function readRow(scope: string, key: string): Promise<OfflineRecord | null> {
-  try { return decode<OfflineRecord>(await AsyncStorage.getItem(key)); } catch (error) {
+  try { return checkedRow(scope, key, decode<OfflineRecord>(await AsyncStorage.getItem(key))); } catch (error) {
     if (!oversized(error)) throw error;
-    const id = key.slice(prefix(scope).length);
     // The native reader reads the row in slices, so the real record keeps its choice and size and compactLegacy rewrites it small.
     const full = decode<OfflineRecord>(await rowReader?.readStorageRow(key).catch(() => null) ?? null);
-    // No uri, batch or video: nothing can resume, batch, clean up or open a file for it. Only Remove deletes it.
-    return full?.id === id ? full : { id, title: '', size: 0, have: 0, complete: false, paused: true, unreadable: true, error: UNREADABLE };
+    return checkedRow(scope, key, full) ?? unreadableRow(key.slice(prefix(scope).length));
   }
 }
 
@@ -165,7 +174,7 @@ async function recordsFor(scope: string): Promise<OfflineRecord[]> {
   if (!keys.length) return [];
   // Android fails the whole multiGet when one row is too big to read, so then read rows one at a time.
   const rows = await AsyncStorage.multiGet(keys).catch(() => null);
-  const records: OfflineRecord[] = rows ? rows.flatMap(([, raw]) => decode<OfflineRecord>(raw) ?? []) : [];
+  const records: OfflineRecord[] = rows ? rows.flatMap(([key, raw]) => checkedRow(scope, key, decode<OfflineRecord>(raw)) ?? []) : [];
   // One at a time, so at most one oversized row is held in memory by the native reader.
   if (!rows) for (const key of keys) { const record = await readRow(scope, key); if (record) records.push(record); }
   return records.map(record => kept(record, stored.has(keepKey(scope, record.id))));
