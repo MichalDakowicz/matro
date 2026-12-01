@@ -1533,3 +1533,97 @@ test('Remove leaves files beside a video whose suffix is not a known sidecar, an
   assert.deepEqual([...files.keys()], [...kept, malformed, encodedSlash]);
   assert.deepEqual([...entries.keys()], []);
 });
+
+test('a season batch starts episodes in batch order even when storage keys sort differently', async () => {
+  const { offline, fixture, entries, records } = setup();
+  fixture.storage.getAllKeys = async () => [...entries.keys()].sort();
+  const started: string[] = [];
+  const release = new Map<string, () => void>();
+  fixture.request = (route, { signal } = {}) => new Promise((resolve, reject) => {
+    const id = decodeURIComponent(route.split('/')[3]);
+    started.push(id);
+    release.set(id, () => resolve(prepared));
+    signal!.addEventListener('abort', () => reject(new Error('Cancelled.')));
+  });
+  const season = [
+    { ...items('ep-c')[0], title: 'Episode 1', episode: 1 },
+    { ...items('ep-b')[0], title: 'Episode 2', episode: 2 },
+    { ...items('ep-a')[0], title: 'Episode 3', episode: 3 },
+  ];
+  await offline.saveOfflineBatch(base, user, season, nameOf);
+  await until(() => started.length === 2);
+  assert.deepEqual(started, ['ep-c', 'ep-b']);
+  assert.equal((await records()).find(record => record.id === 'ep-a')?.state, 'queued');
+
+  release.get('ep-c')!();
+  await until(() => started.length === 3);
+  assert.deepEqual(started, ['ep-c', 'ep-b', 'ep-a']);
+
+  release.get('ep-b')!();
+  release.get('ep-a')!();
+  await until(async () => (await records()).every(record => record.complete) && !fixture.holds);
+});
+
+test('separate batches, single saves and older unordered rows keep their relative queue order', async () => {
+  const scope = offlineStorage.offlineAccount(base, user), pfx = offlineStorage.offlineMediaPrefix(scope);
+  const entries = new Map<string, string>([
+    [pfx + 'a-old1', JSON.stringify({ id: 'a-old1', title: 'Old 1', size: 0, have: 0, complete: false, state: 'queued' })],
+    [pfx + 'b-old2', JSON.stringify({ id: 'b-old2', title: 'Old 2', size: 0, have: 0, complete: false, state: 'queued' })],
+  ]);
+  const { offline, fixture, records } = setup(entries);
+  fixture.storage.getAllKeys = async () => [...entries.keys()].sort();
+  const started: string[] = [];
+  const release = new Map<string, () => void>();
+  fixture.request = (route, { signal } = {}) => new Promise((resolve, reject) => {
+    const id = decodeURIComponent(route.split('/')[3]);
+    started.push(id);
+    release.set(id, () => resolve(prepared));
+    signal!.addEventListener('abort', () => reject(new Error('Cancelled.')));
+  });
+
+  fixture.network('CELLULAR');
+  await offline.setWifiOnly(base, user, true);
+  await offline.saveOffline(base, user, items('z-first')[0], 'First');
+  await offline.saveOfflineBatch(base, user, items('y-ep1', 'x-ep2'), nameOf);
+  await offline.saveOffline(base, user, items('c-last')[0], 'Last');
+  assert.deepEqual(started, []);
+
+  fixture.network('WIFI');
+  await until(() => started.length === 2);
+  assert.deepEqual(started, ['z-first', 'y-ep1']);
+  for (const [done, count] of [['z-first', 3], ['y-ep1', 4], ['x-ep2', 5], ['c-last', 6]] as const) {
+    release.get(done)!();
+    await until(() => started.length === count);
+  }
+  assert.deepEqual(started, ['z-first', 'y-ep1', 'x-ep2', 'c-last', 'a-old1', 'b-old2']);
+
+  release.get('a-old1')!();
+  release.get('b-old2')!();
+  await until(async () => (await records()).every(record => record.complete) && !fixture.holds);
+});
+
+test('a new save starts after a seeded pending row whose queueOrder is ahead of the clock', async () => {
+  const scope = offlineStorage.offlineAccount(base, user), pfx = offlineStorage.offlineMediaPrefix(scope);
+  const entries = new Map<string, string>([
+    [pfx + 'z-seeded', JSON.stringify({ id: 'z-seeded', title: 'Seeded', size: 0, have: 0, complete: false, state: 'queued', queueOrder: Date.now() + 1e9 })],
+  ]);
+  const { offline, fixture, records } = setup(entries);
+  fixture.storage.getAllKeys = async () => [...entries.keys()].sort();
+  const started: string[] = [];
+  const release = new Map<string, () => void>();
+  fixture.request = (route, { signal } = {}) => new Promise((resolve, reject) => {
+    const id = decodeURIComponent(route.split('/')[3]);
+    started.push(id);
+    release.set(id, () => resolve(prepared));
+    signal!.addEventListener('abort', () => reject(new Error('Cancelled.')));
+  });
+
+  await offline.saveOffline(base, user, items('a-new')[0], 'New');
+  await until(() => started.length === 2);
+  assert.deepEqual(Array.from(offline.activeDownloads(base, user), job => job.id), ['z-seeded', 'a-new']);
+  assert.deepEqual(started, ['z-seeded', 'a-new']);
+
+  release.get('z-seeded')!();
+  release.get('a-new')!();
+  await until(async () => (await records()).every(record => record.complete) && !fixture.holds);
+});
