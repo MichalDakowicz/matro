@@ -139,6 +139,14 @@ class MatroKeepAliveModule : Module() {
         capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
     }
 
+    Function("scheduleWifiResume") {
+      appContext.reactContext?.let { WifiResumeWorker.schedule(it) }
+    }
+
+    Function("cancelWifiResume") {
+      appContext.reactContext?.let { WifiResumeWorker.cancel(it) }
+    }
+
     OnDestroy {
       OfflineService.setTimeoutListener(null)
       OfflineService.hide()
