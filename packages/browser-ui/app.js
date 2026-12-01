@@ -746,7 +746,7 @@ function detail(id, focus = true) {
       ${m?.people?.length ? `<p class="detail-sub">${esc(m.peopleLabel)} <strong>${esc(m.people.slice(0, 3).join(', '))}</strong></p>` : ''}
       <p class="detail-sub">${[...facts, selected.kind === 'show' ? 'Series' : selected.kind === 'audio' ? 'Audio' : 'Movie', selected.format].map(esc).join(' <span aria-hidden="true">·</span> ')}</p>
       ${m?.overview ? `<p class="detail-overview">${esc(m.overview)}</p>` : ''}
-      <div class="detail-actions">${selected.kind === 'movie' && api.canCompareEditions !== false ? `<button class="pill" data-upgrade="${selected.id}">Find better quality / compare editions</button>` : ''}<button class="pill primary" data-play="${target.id}">${icon('play')}${resume ? `Resume<span class="resume-time" aria-hidden="true">${resume !== selected && selected.kind === 'show' ? `${code(resume)} · ` : ''}${fmt(p.position)}</span>${p.duration ? `<span class="resume-bar" aria-hidden="true"><span data-progress="${Math.min(100, p.position / p.duration * 100)}"></span></span>` : ''}` : 'Play now'}</button>
+      <div class="detail-actions"><button class="pill primary" data-play="${target.id}">${icon('play')}${resume ? `Resume<span class="resume-time" aria-hidden="true">${resume !== selected && selected.kind === 'show' ? `${code(resume)} · ` : ''}${fmt(p.position)}</span>${p.duration ? `<span class="resume-bar" aria-hidden="true"><span data-progress="${Math.min(100, p.position / p.duration * 100)}"></span></span>` : ''}` : 'Play now'}</button>
       ${api.remote ? `<button class="pill remote-device-button" data-remote-title="${target.id}">Play on device</button>` : ''}${resume ? `<button class="pill" data-restart="${resume.id}">${icon('restart')}Play from start</button>` : ''}${offlineActions(items, target)}${api.editLists && api.canEditLists !== false ? '<button class="pill" data-action="title-lists">' + icon('plus') + 'Add to list</button>' : ''}<button class="pill" data-enqueue="${target.id}">${icon('plus')}Add to queue</button><button class="pill" data-complete="${target.id}">${icon('check')}${completed(target.id) ? 'Mark incomplete' : 'Mark complete'}</button></div>
       ${m?.rating ? `<div class="ratings"><div><p class="rating-label">TMDB</p><strong>${m.rating.toFixed(1)}</strong><small>/10 · ${m.votes.toLocaleString()} votes</small></div></div>` : ''}</div>
     <div class="detail-panels">${selected.kind === 'show' && items.length > 1 ? episodesPanel(selected, items, resume, target) : ''}
@@ -759,19 +759,21 @@ function detail(id, focus = true) {
 // A phone action menu: the toggle shows on phones only, and on wider screens the buttons inside sit in the row as plain buttons (the CSS decides).
 const menu = (toggle, items, cls = '') => `<span class="menu ${cls}">${toggle}<span class="menu-items">${items}</span></span>`;
 const menuToggle = (cls, label, content) => `<button class="${cls} menu-toggle" data-menu aria-haspopup="true" aria-expanded="false" aria-label="${esc(label)}">${content}</button>`;
-// One Save offline button; on a show, a "Save offline" menu holding the episode and season saves.
+// Every download action of a title sits in one split pill: the first action is the button, the rest are in its menu.
 function offlineActions(items, target) {
-  const one = api.offlineSave ? `<button class="pill" data-offline-save="${target.id}">${icon('download')}${selected.kind === 'show' ? 'Save episode offline' : 'Save offline'}</button>` : '';
-  const many = api.offlineSaveMany && selected.kind === 'show' ? offlineSeasonButtons(items, target) : '';
-  const smart = api.offlineSmartOptions && selected.kind === 'show' ? `<button class="pill" data-offline-smart="${esc(selected.id)}">Smart saves</button>` : '';
-  return one && (many || smart) ? menu(menuToggle('pill', 'Save offline', `${icon('download')}Save offline${icon('chevron')}`), one + many + smart, 'save-menu') : one + many + smart;
-}
-// One button for the current season and one for "from the current episode to the season's end" (current = what Play starts).
-function offlineSeasonButtons(items, target) {
-  const season = items.filter(i => seasonKey(i) === seasonKey(target)), rest = season.filter(i => compareEpisodes(i, target) >= 0);
-  const button = (label, list) => `<button class="pill" data-offline-many="${list.map(i => i.id).join(',')}">${icon('download')}${esc(label)}</button>`;
+  const show = selected.kind === 'show', season = items.filter(i => seasonKey(i) === seasonKey(target)), rest = season.filter(i => compareEpisodes(i, target) >= 0);
   const name = target.seasonGroup || (target.season === 0 ? 'specials' : `season ${target.season}`);
-  return button(`Save ${name} offline`, season) + (rest.length > 1 ? button(`Save from ${code(target)} to ${target.seasonGroup ? `the end of ${target.seasonGroup}` : 'season end'}`, rest) : '');
+  const many = (label, list) => [`data-offline-many="${list.map(i => i.id).join(',')}"`, label, 'download'];
+  const actions = [
+    show && api.offlineSaveMany && many(`Save ${name} offline`, season),
+    api.offlineSave && [`data-offline-save="${target.id}"`, show ? 'Save episode offline' : 'Save offline', 'download'],
+    show && api.offlineSaveMany && rest.length > 1 && many(`Save from ${code(target)} to ${target.seasonGroup ? `the end of ${target.seasonGroup}` : 'season end'}`, rest),
+    show && api.offlineSmartOptions && [`data-offline-smart="${esc(selected.id)}"`, 'Smart saves', 'download'],
+    selected.kind === 'movie' && api.canCompareEditions !== false && [`data-upgrade="${selected.id}"`, 'Find better quality / compare editions', 'search'],
+  ].filter(Boolean);
+  const button = ([attribute, label, glyph], role = '') => `<button class="pill" ${attribute}${role}>${glyph ? icon(glyph) : ''}${esc(label)}</button>`;
+  if (actions.length < 2) return actions.map(a => button(a)).join('');
+  return `<span class="menu split" role="group" aria-label="Save offline">${button(actions[0]).replace('class="pill"', 'class="pill split-main"')}${menuToggle('pill', 'More save options', icon('chevron'))}<span class="menu-items" role="menu">${actions.slice(1).map(a => button(a, ' role="menuitem"')).join('')}</span></span>`;
 }
 // Cast and production come from TMDB; a missing portrait gets the generated cover, like missing posters do.
 const castPanel = m => m?.cast?.length ? `<section class="panel flat cast-panel" aria-labelledby="cast-h"><div class="panel-head"><h3 id="cast-h">Cast</h3></div><div class="cast-grid">${m.cast.map(c => `<div class="cast-member"><span class="cast-photo art" data-hue="${hash(c.name) % 360}">${c.photo ? `<img src="${esc(c.photo)}" alt="" loading="lazy" draggable="false">` : icon('person')}</span><strong>${esc(c.name)}</strong>${c.role ? `<small>${esc(c.role)}</small>` : ''}</div>`).join('')}</div></section>` : '';
@@ -970,6 +972,7 @@ async function assignMatch(tmdbId) {
   toast(tmdbId === null ? 'Using the file name for this title.' : `Matched with ${displayName(item)}.`); rerender();
 }
 function closeDetail() {
+  closeMenus();
   const id = selected?.id, card = document.querySelector(`.card[data-detail="${id}"]`), centre = document.querySelector(`.reel-poster[data-slot="${centreSlot()}"]`);
   // Shrink back into the card (or the centre reel poster) the title came from, when it is on screen.
   const back = card?.querySelector('.cover') || (reel.list[reelCentre()]?.some(i => i.id === id) ? centre : null);
@@ -1998,12 +2001,19 @@ document.addEventListener('click', event => {
   });
 });
 document.addEventListener('matro:devices', () => { openDevices(); });
-// Phone menus (Save offline, per-episode ⋯): a tap on the toggle opens or closes it; a tap anywhere else, choosing an item or Escape closes it.
+// Menus (the Save split pill, per-episode ⋯ on phones): a tap on the toggle opens or closes it; a tap anywhere else, choosing an item or Escape closes it.
 const closeMenus = keep => document.querySelectorAll('.menu.open').forEach(open => { if (open !== keep) { open.classList.remove('open'); open.querySelector('[data-menu]').setAttribute('aria-expanded', 'false'); } });
+const setMenu = (owner, open) => { closeMenus(open ? owner : null); owner.querySelector('[data-menu]').setAttribute('aria-expanded', String(open)); owner.classList.toggle('open', open); };
 document.addEventListener('click', event => {
   const toggle = event.target.closest('[data-menu]'), owner = toggle?.closest('.menu');
-  closeMenus(owner);
-  if (owner) toggle.setAttribute('aria-expanded', String(owner.classList.toggle('open')));
+  if (owner) setMenu(owner, !owner.classList.contains('open')); else closeMenus();
+});
+// A split pill's menu: ArrowDown on its toggle opens it on the first item; arrows, Home and End move between items.
+document.addEventListener('keydown', event => {
+  const owner = event.target.closest?.('.split'), items = owner ? [...owner.querySelectorAll('[role=menuitem]')] : [], at = items.indexOf(event.target);
+  if (!owner || !['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key) || (at < 0 && !(event.target.matches('[data-menu]') && event.key === 'ArrowDown'))) return;
+  event.preventDefault(); setMenu(owner, true);
+  items[event.key === 'Home' || at < 0 ? 0 : event.key === 'End' ? items.length - 1 : (at + (event.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length].focus();
 });
 document.addEventListener('change', event => { const select = event.target.closest?.('[data-track-default]'); if (select) setTrackDefaults({ [select.dataset.trackDefault]: select.value }); });
 document.addEventListener('keydown', event => {
