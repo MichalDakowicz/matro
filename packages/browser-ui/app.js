@@ -972,6 +972,7 @@ async function assignMatch(tmdbId) {
   toast(tmdbId === null ? 'Using the file name for this title.' : `Matched with ${displayName(item)}.`); rerender();
 }
 function closeDetail() {
+  closeMenus();
   const id = selected?.id, card = document.querySelector(`.card[data-detail="${id}"]`), centre = document.querySelector(`.reel-poster[data-slot="${centreSlot()}"]`);
   // Shrink back into the card (or the centre reel poster) the title came from, when it is on screen.
   const back = card?.querySelector('.cover') || (reel.list[reelCentre()]?.some(i => i.id === id) ? centre : null);
