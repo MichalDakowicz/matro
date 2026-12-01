@@ -619,7 +619,7 @@ function startDownload(base: string, user: MatroUser, saved: OfflineRecord) {
 
     const headers = await mediaHeaders(base);
     const info = await retrying(signal, () => inspect(base, record.id, signal, undefined, checkNetwork));
-    const textTracks = info.embedded.filter(isTextCaption).length + info.uploaded.length;
+    const textTracks = info.embedded.filter(isTextCaption).length + info.uploaded.length + (info.files?.length ?? 0);
     const reserved = [...jobs.values()].reduce((bytes, other) => other === job ? bytes : bytes + other.size - other.have, 0);
     // Writes from `have` overwrite the partial tail, so only growth past the current file counts, plus room for the captions.
     if (have < size && size - existing + textTracks * CAPTION_BUDGET > Paths.availableDiskSpace - reserved) throw new DiskFullError();
@@ -631,7 +631,7 @@ function startDownload(base: string, user: MatroUser, saved: OfflineRecord) {
     await persist();
     dir.create({ idempotent: true, intermediates: true });
 
-    const captions: Info['embedded'] = [], uploads: Info['uploaded'] = [];
+    const captions: Info['embedded'] = [], uploads: Info['uploaded'] = [], files: NonNullable<Info['files']> = [];
     const send = (path: string, extraHeaders: Record<string, string>, requestSignal: AbortSignal) => {
       checkNetwork();
       return fetch(base + path, { headers: { ...headers, ...extraHeaders }, signal: requestSignal });
@@ -644,8 +644,9 @@ function startDownload(base: string, user: MatroUser, saved: OfflineRecord) {
     };
     for (const track of info.embedded) if (isTextCaption(track) && await caption('e' + track.index, track.index)) captions.push(track);
     for (const track of info.uploaded) if (await caption('u' + track.id, 10000 + track.id)) uploads.push(track);
+    for (const track of info.files ?? []) if (await caption('f' + track.id, 20000 + track.id)) files.push(track);
     if (signal.aborted) return;
-    const kept = { ...info, embedded: captions, uploaded: uploads, files: [], audio: keptAudio(info.audio, record.choice) };
+    const kept = { ...info, embedded: captions, uploaded: uploads, files, audio: keptAudio(info.audio, record.choice) };
     writeWhole(infoFile(file.uri), JSON.stringify(kept));
     Object.assign(record, { info: rowInfo(kept), text: {}, sidecar: true });
     await persist();

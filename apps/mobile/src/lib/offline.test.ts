@@ -6,6 +6,7 @@ import { setImmediate } from 'node:timers/promises';
 import vm from 'node:vm';
 import * as smartPlan from '../../../../packages/core/client/smart-plan.js';
 import * as client from '../../../../packages/core/client/server.ts';
+import { subtitleTracks } from '../../../../packages/core/client/library.ts';
 import * as offlineStorage from './offline-storage.ts';
 import * as offlineRules from '../../../../packages/core/client/offline-rules.js';
 
@@ -1388,4 +1389,59 @@ test('a manual Save made while the cap is checked keeps the title manual, so sma
   await offline.removeOffline(base, user, 'next', { smartOnly: true });
   const kept = (await records()).find(record => record.id === 'next')!;
   assert.deepEqual([kept.complete, kept.batch, files.get(kept.uri!)], [true, undefined, 3]);
+});
+
+test('sidecar subtitle files are saved as caption VTTs and listed in saved info, while old saves without files keep working', async () => {
+  const { offline, fixture, entries, texts } = setup();
+  const english = { id: 42, language: 'en', title: 'Subtitle file', codec: 'srt', forced: false, sdh: false };
+  const broken = { id: 99, language: 'und', title: 'Broken', codec: 'srt', forced: false, sdh: false };
+  Object.assign(fixture.info, {
+    embedded: [{ index: 1, language: 'de', title: 'German', text: true }],
+    uploaded: [{ id: 4, language: 'pl', name: 'Polish' }],
+    files: [english, broken],
+  });
+  const sidecarVtt = 'WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nSidecar line';
+  fixture.fetch = async url => {
+    if (url.endsWith('/subtitles/e1')) return new Response('WEBVTT embedded');
+    if (url.endsWith('/subtitles/u4')) return new Response('WEBVTT uploaded');
+    if (url.endsWith('/subtitles/f42')) return new Response(sidecarVtt);
+    if (url.endsWith('/subtitles/f99')) return new Response('unreadable', { status: 422 });
+    return media();
+  };
+  await offline.saveOffline(base, user, items('one')[0], 'One');
+  await until(() => !fixture.holds);
+
+  const [raw] = entries.values(), row = JSON.parse(raw);
+  assert.ok(!raw.includes('Sidecar line') && !raw.includes('Subtitle file'));
+  assert.deepEqual(row.info.files, []);
+
+  const saved = (await offline.savedTitle(base, user, 'one'))!;
+  assert.deepEqual(plain(saved.info.files), [english]);
+  assert.equal(texts.get(`${saved.uri}.caption-20042.vtt`), sidecarVtt);
+  assert.ok(!texts.has(`${saved.uri}.caption-20099.vtt`));
+  assert.deepEqual([
+    await offline.savedCaption(saved, 1),
+    await offline.savedCaption(saved, 10004),
+    await offline.savedCaption(saved, 20042),
+  ], ['WEBVTT embedded', 'WEBVTT uploaded', sidecarVtt]);
+  assert.deepEqual(plain(subtitleTracks(saved.info).map(track => [track.index, track.language, track.title, track.text])), [
+    [1, 'de', 'German', true],
+    [10004, 'pl', 'Polish', true],
+    [20042, 'en', 'Subtitle file', true],
+  ]);
+
+  // An older saved info file written without a `files` field still loads and lists its other tracks.
+  const legacyInfo = JSON.parse(texts.get(saved.uri + '.info.json')!);
+  delete legacyInfo.files;
+  texts.set(saved.uri + '.info.json', JSON.stringify(legacyInfo));
+  const legacySaved = (await offline.savedTitle(base, user, 'one'))!;
+  assert.equal(legacySaved.info.files, undefined);
+  assert.deepEqual(plain(subtitleTracks(legacySaved.info).map(track => track.index)), [1, 10004]);
+
+  // Disk budget reserves room for sidecar subtitle files too.
+  const tight = setup();
+  Object.assign(tight.fixture, { free: 1024 });
+  Object.assign(tight.fixture.info, { files: [english] });
+  await tight.offline.saveOffline(base, user, items('tight')[0], 'Tight');
+  await until(async () => /Not enough storage/.test((await tight.records())[0]?.error ?? ''));
 });
