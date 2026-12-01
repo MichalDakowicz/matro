@@ -86,11 +86,16 @@ async function captionsJson(uri: string): Promise<Record<string, string>> {
   const captions = decode<Record<string, unknown>>(await readWhole(new File(uri + '.captions.json'), raw => !!decode(raw)) ?? null);
   return Object.fromEntries(Object.entries(captions ?? {}).filter((entry): entry is [string, string] => typeof entry[1] === 'string'));
 }
-/** Removes the video and every file saved beside it, temporary ones included. */
+const sidecarSuffix = /^\.(?:info\.json|captions\.json|caption-\d+\.vtt)(?:\.tmp)?$/;
+/** Removes the video and every sidecar saved beside it, temporary ones included. */
 function deleteSaved(uri: string | undefined) {
   if (!uri) return;
-  const video = new File(uri), sidecar = video.name + '.';
-  try { for (const entry of video.parentDirectory.list()) if (entry instanceof File && entry.name.startsWith(sidecar)) entry.delete(); } catch { /* No folder means no sidecars. */ }
+  const video = new File(uri);
+  try {
+    for (const entry of video.parentDirectory.list()) {
+      if (entry instanceof File && entry.name.startsWith(video.name) && sidecarSuffix.test(entry.name.slice(video.name.length))) entry.delete();
+    }
+  } catch { /* No folder means no sidecars. */ }
   if (video.exists) video.delete();
 }
 const savedDirectory = (scope: string) => {
@@ -103,7 +108,10 @@ const UNREADABLE = 'This save can’t be read on this version. Its video is kept
  * so a forged or stale path can't reach another title, another account or a folder outside the saved ones.
  */
 const ownVideo = (scopes: string[], id: string, uri: string | undefined) => {
-  const name = uri?.slice(uri.lastIndexOf('/') + 1) ?? '', start = encodeURIComponent(id) + '-';
+  if (typeof uri !== 'string') return false;
+  let name: string;
+  try { name = decodeURIComponent(uri.slice(uri.lastIndexOf('/') + 1)); } catch { return false; }
+  const start = encodeURIComponent(id) + '-';
   return name.startsWith(start) && /^[0-9a-f]{64}\.(?:mp4|webm)$/.test(name.slice(start.length)) && scopes.some(scope => new File(savedDirectory(scope), name).uri === uri);
 };
 function deleteOwnVideo(scopes: string[], id: string, uri: string | undefined) {

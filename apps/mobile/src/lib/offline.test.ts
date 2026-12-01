@@ -60,8 +60,11 @@ function setup(entries = new Map<string, string>(), files = new Map<string, numb
     },
     File: class {
       uri: string;
-      constructor(dir: string | { uri: string }, name?: string) { this.uri = typeof dir === 'string' ? dir : dir.uri + '/' + name; }
-      get name() { return this.uri.split('/').pop()!; }
+      constructor(dir: string | { uri: string }, name?: string) { this.uri = typeof dir === 'string' ? dir : dir.uri + '/' + encodeURI(name!); }
+      get name() {
+        const raw = this.uri.split('/').pop()!;
+        try { return decodeURIComponent(raw); } catch { return raw; }
+      }
       get parentDirectory() { return new fixture.Directory(this.uri.slice(0, this.uri.lastIndexOf('/'))); }
       moveSync(target: { uri: string }) { files.set(target.uri, files.get(this.uri)!); texts.set(target.uri, texts.get(this.uri) ?? ''); files.delete(this.uri); texts.delete(this.uri); }
       get exists() { return files.has(this.uri); }
@@ -1473,4 +1476,60 @@ test('a manual Save made while the cap is checked keeps the title manual, so sma
   await offline.removeOffline(base, user, 'next', { smartOnly: true });
   const kept = (await records()).find(record => record.id === 'next')!;
   assert.deepEqual([kept.complete, kept.batch, files.get(kept.uri!)], [true, undefined, 3]);
+});
+
+test('Remove deletes the video and sidecars of a title whose id has special characters', async () => {
+  const context = setup(), { offline, fixture, entries, files } = context;
+  const id = 'a b/ç%';
+  fixture.info.embedded = [{ index: 1, text: true }];
+  Object.assign(fixture.info, { uploaded: [{ id: 4 }] });
+  fixture.fetch = async url => url.includes('/subtitles/') ? new Response('WEBVTT') : media();
+  await offline.saveOffline(base, user, items(id)[0], 'Special');
+  await until(() => !fixture.holds);
+  const saved = (await offline.savedTitle(base, user, id))!;
+  assert.ok(saved.uri.includes('%25'), saved.uri);
+  files.set(saved.uri + '.captions.json', 1);
+  files.set(saved.uri + '.info.json.tmp', 1);
+  assert.deepEqual(
+    [files.has(saved.uri), files.has(saved.uri + '.info.json'), files.has(saved.uri + '.caption-1.vtt'), files.has(saved.uri + '.caption-10004.vtt')],
+    [true, true, true, true],
+  );
+  await offline.removeOffline(base, user, id);
+  assert.deepEqual([...files.keys()], []);
+  assert.deepEqual([...entries.keys()], []);
+
+  // Unreadable rows locate files via videosOf -> ownVideo and must handle special-character ids too.
+  const scope = offlineStorage.offlineAccount(base, user), key = offlineStorage.offlineMediaPrefix(scope) + id;
+  files.set(saved.uri, 3);
+  files.set(saved.uri + '.info.json', 1);
+  files.set(saved.uri + '.caption-1.vtt', 1);
+  entries.set(key, JSON.stringify({ ...saved, sidecar: undefined, text: { 1: 'x'.repeat(2.5 * 1024 * 1024) } }));
+  refuseOversized(context);
+  assert.equal((await context.records()).find(record => record.id === id)?.unreadable, true);
+  await offline.removeOffline(base, user, id);
+  assert.deepEqual([...files.keys()], []);
+  assert.deepEqual([...entries.keys()], []);
+});
+
+test('Remove leaves files beside a video whose suffix is not a known sidecar, and ignores malformed or non-string URIs', async () => {
+  const { offline, fixture, entries, files } = setup(), scope = offlineStorage.offlineAccount(base, user), own = savedFolder(scope);
+  fixture.info.embedded = [{ index: 1, text: true }];
+  fixture.fetch = async url => url.includes('/subtitles/') ? new Response('WEBVTT') : media();
+  await offline.saveOffline(base, user, items('one')[0], 'One');
+  await until(() => !fixture.holds);
+  const { uri } = (await offline.savedTitle(base, user, 'one'))!;
+  const known = [uri + '.info.json.tmp', uri + '.caption-1.vtt.tmp', uri + '.captions.json', uri + '.captions.json.tmp'];
+  const kept = [uri + '.anything-else', uri + '.tmp', uri + '.info.json.bak', uri + '.caption-abc.vtt', uri + '.caption-.vtt', uri + '.caption-1.vtt.extra'];
+  for (const name of [...known, ...kept]) files.set(name, 1);
+  await offline.removeOffline(base, user, 'one');
+  assert.deepEqual([...files.keys()], kept);
+
+  const malformed = `${own}/bad%ZZ-${version}.mp4`, encodedSlash = `${own}/..%2Fvictim-${version}.mp4`;
+  for (const file of [malformed, encodedSlash]) files.set(file, 3);
+  entries.set(offlineStorage.offlineMediaPrefix(scope) + 'bad', JSON.stringify({ id: 'bad', title: 'Bad', size: 3, have: 3, complete: true, uri: malformed, version }));
+  entries.set(offlineStorage.offlineMediaPrefix(scope) + '../victim', JSON.stringify({ id: '../victim', title: 'Victim', size: 3, have: 3, complete: true, uri: encodedSlash, version }));
+  entries.set(offlineStorage.offlineMediaPrefix(scope) + 'nonstring', JSON.stringify({ id: 'nonstring', title: 'Nonstring', size: 3, have: 3, complete: true, uri: 123, version }));
+  for (const id of ['bad', '../victim', 'nonstring']) await offline.removeOffline(base, user, id);
+  assert.deepEqual([...files.keys()], [...kept, malformed, encodedSlash]);
+  assert.deepEqual([...entries.keys()], []);
 });
