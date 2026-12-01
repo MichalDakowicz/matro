@@ -133,6 +133,12 @@ dialog{color:var(--text);background:var(--panel);border:1px solid rgb(var(--ink)
 ::-webkit-scrollbar{width:8px;height:8px}::-webkit-scrollbar-thumb{background:rgb(var(--ink) / 0.12);border-radius:8px}::-webkit-scrollbar-track{background:none}
 button.busy{opacity:.5;pointer-events:none}
 .menu,.menu-items{display:contents}.menu-toggle{display:none}
+/* Split pill: the first action is the button, the others open from its chevron at every width. */
+.menu.split{display:inline-flex;position:relative;flex:none}.split .split-main{border-radius:999px 0 0 999px}
+.detail-actions .split .pill.menu-toggle{display:inline-flex;flex:none;width:44px;min-height:0;height:auto;padding:0;margin-left:-1px;border-radius:0 999px 999px 0}
+.split .menu-toggle svg{transform:rotate(90deg)}.split.open .menu-toggle svg{transform:rotate(-90deg)}
+.split .menu-items{display:none;position:absolute;z-index:30;top:calc(100% + 6px);left:0;min-width:100%;width:max-content;max-width:calc(100vw - 36px);flex-direction:column;gap:2px;padding:6px;border-radius:16px;background:rgb(var(--glass-solid) / .97);border:1px solid var(--line);box-shadow:0 18px 50px #0009;backdrop-filter:blur(24px)}.split.open .menu-items{display:flex}
+.detail-actions .split .menu-items .pill{flex:none;width:100%;height:48px;margin:0;padding:0 14px;justify-content:flex-start;border:0;border-radius:12px;font-size:14px;text-align:left;white-space:nowrap}.detail-actions .split .menu-items .pill:hover{background:rgb(var(--ink) / 0.07)}
 .pill.danger{color:var(--warn)}
 @media(max-width:1100px){.page{padding-left:28px;padding-right:28px}.showcase{margin:0 -28px 30px;padding:0 28px}.show-meta{left:28px;width:260px}.showcase{--reel-start:300px}.show-title{font-size:56px}.detail-head{margin-left:46%}.detail-head h2{font-size:48px}.detail-body{padding-left:28px;padding-right:28px}.player-controls{padding-left:20px;padding-right:20px}.volume{width:60px}}
 @media(max-width:980px){.dock-label{display:none}.dock-item{padding:0 13px}}
