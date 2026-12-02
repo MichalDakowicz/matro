@@ -46,6 +46,19 @@ function createTmdb(db, { dataDir = config.dataDir, fetchImpl = fetch, onLocalCh
   let firstRead;
   // Download matches share the image cache, but are not part of viewers' library metadata.
   const snapshot = () => Object.fromEntries(Object.entries(meta?.snapshot() || {}).filter(([key]) => !key.startsWith('download:')));
+  const recommendationCache = new Map();
+  function recommendations(type, id) {
+    const key = `${type}:${id}`, now = Date.now(), existing = recommendationCache.get(key);
+    if (existing && existing.expires > now) return existing.task;
+    const task = meta.recommendations(type, id).catch(error => {
+      if (recommendationCache.get(key)?.task === task) recommendationCache.delete(key);
+      throw error;
+    });
+    recommendationCache.delete(key);
+    recommendationCache.set(key, { task, expires: now + 24 * 60 * 60_000 });
+    if (recommendationCache.size > 1024) recommendationCache.delete(recommendationCache.keys().next().value);
+    return task;
+  }
   return {
     enabled: meta.enabled,
     loaded: meta.loaded,
@@ -81,7 +94,7 @@ function createTmdb(db, { dataDir = config.dataDir, fetchImpl = fetch, onLocalCh
     },
     artworkFile: name => meta?.artworkFile(name) || null,
     search: (kind, query, year) => meta.enabled ? meta.search(kind, query, year) : Promise.reject(new Error('TMDB is not configured on this server.')),
-    recommendations: meta.recommendations,
+    recommendations,
     async assign(key, tmdbId) {
       if (!meta.enabled) throw new Error('TMDB is not configured on this server.');
       await meta.assign(matchingItems(key), tmdbId ?? null);

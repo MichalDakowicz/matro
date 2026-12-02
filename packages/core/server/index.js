@@ -20,7 +20,7 @@ function createApp({ dataDir = config.dataDir, tmdb: tmdbOptions, downloads: dow
   const library = createLibrary(db, {
     excludedFiles: root => app.downloads.pendingLibraryFiles(root),
     onScan: folderId => app.tmdb.refreshLocal(folderId),
-    onScanned: () => app.mnemo.publishAll(true),
+    onScanned: () => app.mnemo.publishAll(),
     onChange: () => { app.scanner?.invalidate(); catalogChanged(); }
   });
   let closed = false;
@@ -35,17 +35,18 @@ function createApp({ dataDir = config.dataDir, tmdb: tmdbOptions, downloads: dow
   };
   const tmdb = createTmdb(db, { ...tmdbOptions, dataDir, onUpdate: catalogChanged, onLocalChange: () => library.changed() });
   const userState = createUserState(db), catalog = createTitleCatalog(db, tmdb);
-  const mnemo = createMnemo(db, userState, catalog, tmdb, mnemoOptions);
+  const mnemo = createMnemo(db, userState, catalog, tmdb, { ...mnemoOptions, onChanged: (...args) => app.whatToWatch.invalidate(...args) });
   const app = { dataDir, db, auth, library, router, tmdb, userState, catalog, mnemo, invites: createInvites(db) };
   app.scanner = require('./segments').createScanner({ dataDir, db });
   app.downloads = createDownloads({ dataDir, library, tmdb: app.tmdb, afterImport: fulfilRequests, ...downloadOptions });
   app.movieRequests = createMovieRequests(db, requestOptions, () => tmdb.snapshot());
   app.subtitleSearch = createSubtitleSearch({ dir: dataDir, ...subtitleOptions });
-  for (const name of ['account', 'lists', 'library', 'play', 'admin', 'downloads', 'movie-requests', 'remote', 'mnemo']) require(`./routes/${name}`).register(app);
+  for (const name of ['account', 'lists', 'library', 'play', 'admin', 'downloads', 'movie-requests', 'remote']) require(`./routes/${name}`).register(app);
+  require('./routes/mnemo').register(app, mnemoOptions);
   require('./routes/what-to-watch').register(app, ollamaOptions);
   const server = createServer({ router, publicDir: config.publicDir, authenticate: token => auth.session(token), config });
-  server.on('listening', () => { app.movieRequests.start(); mnemo.start(); });
-  server.on('close', () => { closed = true; mnemo.close(); app.scanner.close(); app.downloads.close(); app.movieRequests.close(); app.closePlayback?.(); });
+  server.on('listening', () => { app.movieRequests.start(); app.whatToWatch.start(); mnemo.start(); });
+  server.on('close', () => { closed = true; app.whatToWatch.close(); mnemo.close(); app.scanner.close(); app.downloads.close(); app.movieRequests.close(); app.closePlayback?.(); });
   return { app, server, db, library };
 }
 

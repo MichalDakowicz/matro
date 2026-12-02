@@ -3,10 +3,10 @@ const { compareEditions, compareEpisodes } = require('../client/watch-progress.j
 
 const validId = id => Number.isSafeInteger(id) && id > 0 && id <= 999999999;
 function parseTitleKey(key) {
-  const match = /^(movie|tv):([1-9]\d{0,8})(?::s(0|[1-9]\d{0,9}))?$/.exec(key);
+  const match = /^(movie|tv):([1-9]\d{0,8})(?::s(0|[1-9]\d{0,2}))?$/.exec(key);
   if (!match || match[0] !== key) return null;
   const [, type, id, seasonText] = match, tmdbId = Number(id), season = seasonText === undefined ? null : Number(seasonText);
-  if (!validId(tmdbId) || (season !== null && (type !== 'tv' || season > 2147483647))) return null;
+  if (!validId(tmdbId) || (season !== null && type !== 'tv')) return null;
   return { type, tmdbId, season, titleKey: `${type}:${tmdbId}` };
 }
 

@@ -31,11 +31,13 @@ function register(app) {
   };
   const stateOf = userState.read;
   function saveProgress(userId, state, now, completed) {
-    if (!completed.size || !mnemo.enabled) return userState.write(userId, state, now);
+    if (!completed.size) return userState.write(userId, state, now);
     let queued = false;
-    const metadata = tmdb.snapshot();
+    const metadata = mnemo.enabled ? tmdb.snapshot() : null;
     tx(db, () => {
       userState.write(userId, state, now);
+      app.whatToWatch.invalidate(userId);
+      if (!metadata) return;
       for (const [id, at] of completed) {
         const row = library.item(id);
         if (!row) continue;

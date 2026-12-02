@@ -55,7 +55,10 @@ function register(app) {
     q.setHash.run(await auth.hashPassword(password), user.id);
     auth.destroyAll(user.id);
   });
-  router.add('DELETE', '/api/admin/users/:id', { auth: 'admin' }, ctx => { q.remove.run(target(ctx.params.id).id); });
+  router.add('DELETE', '/api/admin/users/:id', { auth: 'admin' }, ctx => {
+    const { id } = target(ctx.params.id);
+    return app.mnemo.deleteAccount(id, () => q.remove.run(id));
+  });
 
   router.add('GET', '/api/admin/folders', { auth: 'admin' }, () => ({ folders: library.folders(), scanning: library.state.scanning, mediaDir: config.mediaDir }));
   router.add('POST', '/api/admin/folders', { auth: 'admin' }, async ctx => library.addFolder((await readJson(ctx.req)).path));

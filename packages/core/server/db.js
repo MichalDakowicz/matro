@@ -46,6 +46,15 @@ CREATE TABLE IF NOT EXISTS mnemo_outbox (
   state TEXT NOT NULL CHECK (state IN ('pending', 'unknown')), attempts INTEGER NOT NULL, next_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS mnemo_outbox_due ON mnemo_outbox (user_id, state, next_at);
+CREATE TABLE IF NOT EXISTS mnemo_recent_watches (
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  item_id TEXT NOT NULL, recorded_at INTEGER NOT NULL, PRIMARY KEY (user_id, item_id)
+);
+CREATE TABLE IF NOT EXISTS watch_suggestions (
+  user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+  result TEXT, generated_at INTEGER, state_revision INTEGER, due_at INTEGER,
+  version INTEGER NOT NULL DEFAULT 0
+);
 CREATE TABLE IF NOT EXISTS title_lists (
   user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE, data TEXT NOT NULL
 );
@@ -114,6 +123,9 @@ function open(file) {
       CREATE UNIQUE INDEX IF NOT EXISTS users_account_key ON users(account_key);`);
     migrate(db);
     const additions = {
+      user_state: { revision: 'INTEGER NOT NULL DEFAULT 0' },
+      mnemo_links: { pull_cursor: 'TEXT', pending_polled_at: 'INTEGER' },
+      mnemo_outbox: { unknown_since: 'INTEGER' },
       folders: { removed: 'INTEGER NOT NULL DEFAULT 0', canonical_path: 'TEXT' },
       items: { removed: 'INTEGER NOT NULL DEFAULT 0', fingerprint: 'TEXT', probe_failures: 'INTEGER NOT NULL DEFAULT 0',
         probe_error: 'TEXT', probed_at: 'INTEGER', retry_probe_after: 'INTEGER', edition_group: 'TEXT', edition_label: 'TEXT', season_group: 'TEXT' }
@@ -127,6 +139,7 @@ function open(file) {
         db.exec("UPDATE items SET probe = NULL, duration = NULL WHERE json_extract(CASE WHEN json_valid(probe) THEN probe END, '$.broken') = 1");
       }
     }
+    db.exec("UPDATE mnemo_outbox SET unknown_since = next_at WHERE state = 'unknown' AND unknown_since IS NULL");
     // Earlier builds included the device and change time in the fingerprint.
     const previousFingerprints = db.prepare("SELECT id, fingerprint FROM items WHERE fingerprint GLOB '*:*:*:*:*'").all();
     const setFingerprint = db.prepare('UPDATE items SET fingerprint = ? WHERE id = ?');

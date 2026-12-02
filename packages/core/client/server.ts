@@ -153,30 +153,31 @@ export type Info = { duration: number; bitrate?: number; directPlay: boolean; hd
 export const library = async (base: string, accountId?: number): Promise<Library> => { await ensureNativeSession(base); return request(base, '/api/library', { accountId }); };
 
 export type TitleKey = `movie:${number}` | `tv:${number}` | `tv:${number}:s${number}`;
-export type Rating = { value: number | null; updated: number };
+export type RatingScores = { overall: number | null; story: number | null; acting: number | null; ending: number | null; enjoyment: number | null };
+export type Rating = RatingScores & { updated: number };
 export type MnemoStatus = { enabled: boolean; linked: boolean; name: string | null; lastSync: string | null; webUrl: string };
 export type MnemoLinkStart = { code: string; approveUrl: string; expiresAt: string };
 export type MnemoLinkPoll = { status: 'pending' | 'expired' } | ({ status: 'linked' } & MnemoStatus);
 export type MnemoTitle = MnemoStatus & { key: TitleKey; rating: Rating | null };
 export type DiscoverPick = { key: `movie:${number}` | `tv:${number}`; title: string; year: number | null; reason: string };
 export type OwnedPick = Omit<DiscoverPick, 'key'> & { key: DiscoverPick['key'] | `local:${string}`; itemId: string };
-export type WatchSuggestions = { picks: OwnedPick[]; discover: DiscoverPick[]; source: 'ollama' | 'fallback'; canSearchDownloads: boolean; canRequest: boolean };
+export type WatchSuggestions = { picks: OwnedPick[]; discover: DiscoverPick[]; source: 'ollama' | 'fallback'; cached: boolean; generatedAt: string; canSearchDownloads: boolean; canRequest: boolean };
 export const mnemoStatus = (base: string, accountId: number): Promise<MnemoStatus> =>
   request(base, '/api/mnemo', { accountId });
 export const startMnemoLink = (base: string, accountId: number): Promise<MnemoLinkStart> =>
   request(base, '/api/mnemo/link', { method: 'POST', accountId });
 export const pollMnemoLink = (base: string, accountId: number): Promise<MnemoLinkPoll> =>
   request(base, '/api/mnemo/link/poll', { method: 'POST', accountId });
-export const unlinkMnemo = (base: string, accountId: number): Promise<MnemoStatus> =>
+export const unlinkMnemo = (base: string, accountId: number): Promise<MnemoStatus & { remoteRevoked: boolean | null }> =>
   request(base, '/api/mnemo/link', { method: 'DELETE', accountId });
 export const mnemoTitle = (base: string, accountId: number, key: TitleKey): Promise<MnemoTitle> =>
   request(base, `/api/mnemo/title/${encodeURIComponent(key)}`, { accountId });
-export const putRating = (base: string, accountId: number, key: TitleKey, value: number | null, updated?: number): Promise<{ key: TitleKey; rating: Rating }> =>
-  request(base, `/api/ratings/${encodeURIComponent(key)}`, { method: 'PUT', body: { value, updated }, accountId });
+export const putRating = (base: string, accountId: number, key: TitleKey, patch: Partial<Rating>): Promise<{ key: TitleKey; rating: Rating }> =>
+  request(base, `/api/ratings/${encodeURIComponent(key)}`, { method: 'PUT', body: patch, accountId });
 export const resolveTitle = (base: string, accountId: number, key: TitleKey): Promise<{ key: TitleKey; itemIds: string[] }> =>
   request(base, `/api/resolve/${encodeURIComponent(key)}`, { accountId });
-export const whatToWatch = (base: string, accountId: number, exclude?: WatchSuggestions['picks'][number]['key'][]): Promise<WatchSuggestions> =>
-  request(base, '/api/what-to-watch', { method: 'POST', body: { exclude }, accountId }, 25000);
+export const whatToWatch = (base: string, accountId: number, options?: { another?: boolean; exclude?: string[] }): Promise<WatchSuggestions> =>
+  request(base, '/api/what-to-watch', { method: 'POST', body: options, accountId }, 35000);
 
 export const inspect = (base: string, id: string, signal?: AbortSignal, ms?: number, beforeFetch?: () => void): Promise<Info> =>
   request(base, `/api/items/${encodeURIComponent(id)}/info`, { signal, beforeFetch }, ms);
