@@ -5,8 +5,11 @@ export const trackKey = (item: Item) => item.groupId || item.group;
 export const titleKey = (item: Item) => item.kind === 'show' ? item.groupId || item.group : item.editionGroup || item.id;
 export const metadataFor = (data: Library, item: Item): Metadata => data.metadata[titleKey(item)] || (!item.editionGroup && data.metadata[item.id]) || {};
 export const nameFor = (data: Library, item: Item) => metadataFor(data, item).title || item.group;
-// Folder groups ("Director's Cut", files numbered by name) do not match the show's listed episodes.
-export const episodeMeta = (data: Library, item: Item) => item.seasonGroup ? undefined : metadataFor(data, item).episodes?.[String(item.season)]?.[String(item.episode)];
+// Folder groups ("Director's Cut", files numbered by name) and preludes do not match the show's listed episodes.
+export const isPrelude = (item: Pick<Item, 'prelude' | 'episode'>) => Boolean(item.prelude || item.episode === 0);
+export const episodeCode = (item: Pick<Item, 'prelude' | 'season' | 'episode'>) => isPrelude(item) ? 'Prelude' : `S${item.season ?? 1} E${item.episode}`;
+export const episodeHeading = (item: Pick<Item, 'prelude' | 'episode'>, label: string) => isPrelude(item) ? label : `${item.episode}. ${label}`;
+export const episodeMeta = (data: Library, item: Item) => item.seasonGroup || isPrelude(item) ? undefined : metadataFor(data, item).episodes?.[String(item.season)]?.[String(item.episode)];
 export const episodeName = (data: Library, item: Item) => episodeMeta(data, item)?.name || item.title;
 export const formatTime = (value: number) => {
   const n = Math.max(0, Math.floor(value || 0));

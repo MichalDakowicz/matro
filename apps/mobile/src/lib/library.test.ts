@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { compareEpisodes, dayLabel, markedProgress, sameRun, seasonKey, seasonKeys, seasonLabel, watchHistory } from '../../../../packages/core/client/watch-progress.js';
-import { continueItems, groupLibrary, matchTrack, metadataFor, offlineStart, offlineTrackPatch, resumeItem, savedServes, statusOf, subtitleTracks, trackKey } from '../../../../packages/core/client/library.ts';
+import { continueItems, episodeCode, episodeHeading, episodeMeta, groupLibrary, isPrelude, matchTrack, metadataFor, offlineStart, offlineTrackPatch, resumeItem, savedServes, statusOf, subtitleTracks, trackKey } from '../../../../packages/core/client/library.ts';
 import { isTextCaption } from '../../../../packages/core/client/offline-rules.js';
 import { parseVtt } from '../../../../packages/core/client/subtitles.ts';
 import { randomReelStart } from '../../../../packages/core/client/reel-start.js';
@@ -188,4 +188,31 @@ test('watch history lists played titles newest first, skips marked-only ones and
   assert.deepEqual(watchHistory(list, progress, { since: now - 7 * day }).map(row => row.item.id), ['two']);
   assert.deepEqual(watchHistory(list, progress, { limit: 1 }).map(row => row.item.id), ['two']);
   assert.equal(dayLabel(now - 3600e3, now), 'Today'); assert.equal(dayLabel(now - day, now), 'Yesterday');
+});
+
+test('show preludes label as Prelude, skip TMDB episode metadata, sort first and advance to episode 1', () => {
+  const pre: Item = { ...episode('pre', 0), title: 'Tome of the Unknown', prelude: true };
+  const ep0Only: Item = { ...episode('ep0', 0), title: 'Zero' };
+  const one = episode('one', 1), two = episode('two', 2);
+  const data = blank([two, one, pre]);
+  data.metadata.show = { title: 'Over the Garden Wall', episodes: { '1': { '0': { name: 'Wrong TMDB E0' }, '1': { name: 'The Old Grist Mill' } } } };
+
+  assert.equal(isPrelude(pre), true);
+  assert.equal(isPrelude(ep0Only), true);
+  assert.equal(isPrelude(one), false);
+  assert.equal(episodeCode(pre), 'Prelude');
+  assert.equal(episodeCode(ep0Only), 'Prelude');
+  assert.equal(episodeCode(one), 'S1 E1');
+  assert.equal(episodeHeading(pre, 'Tome of the Unknown'), 'Tome of the Unknown');
+  assert.equal(episodeHeading(one, 'The Old Grist Mill'), '1. The Old Grist Mill');
+  assert.equal(episodeMeta(data, pre), undefined);
+  assert.equal(episodeMeta(data, one)?.name, 'The Old Grist Mill');
+
+  const [group] = groupLibrary(data.items);
+  assert.deepEqual(group.map(i => i.id), ['pre', 'one', 'two']);
+  assert.equal(resumeItem(data, group).id, 'pre');
+
+  data.progress.pre = { position: 99, duration: 100, completed: true, updated: 10 };
+  assert.equal(continueItems(data, [group])[0].id, 'one');
+  assert.equal(resumeItem(data, group).id, 'one');
 });

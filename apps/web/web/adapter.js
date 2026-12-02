@@ -1,6 +1,6 @@
 // window.matro for the browser: the desktop renderer calls this object where Electron would call its main process.
 // Everything here turns those calls into requests to the server.
-import { get, post, del, api } from './http.js';
+import { get, post, put, del, api } from './http.js';
 import { h, say, dialog, languageName, languageSelect } from './dom.js';
 import { accountScope, createOffline, mergeProgress, networkLost } from './offline.js';
 import { newRequestId, toVtt } from './offline-store.js';
@@ -286,6 +286,63 @@ export function createAdapter(session, remote = null) {
     box = dialog('Choose a folder on the server', body); open('');
     return box.done;
   }
+  async function choosePrelude(groupId) {
+    const items = latest?.items || [];
+    const showItems = items.filter(i => i.kind === 'show' && i.groupId === groupId);
+    const current = showItems.find(i => i.prelude);
+    const regular = showItems.filter(i => !i.prelude);
+    const onlyId = regular.length <= 1 ? regular[0]?.id : null;
+    const showTitle = latest?.metadata?.[groupId]?.title || regular[0]?.group || showItems[0]?.group || 'show';
+    const labelFor = item => {
+      if (item.kind === 'show') {
+        const name = latest?.metadata?.[item.groupId]?.title || item.group;
+        return `${name} · ${item.prelude ? 'Prelude' : `S${item.season} E${item.episode}`} · ${item.format}`;
+      }
+      return ['Movie', item.editionLabel, item.format].filter(Boolean).join(' · ');
+    };
+    const candidates = items
+      .filter(item => item.kind !== 'audio' && item.id !== onlyId && !(item.prelude && item.groupId !== groupId))
+      .sort((a, b) => Number(b.id === current?.id) - Number(a.id === current?.id)
+        || a.title.localeCompare(b.title, undefined, { numeric: true })
+        || (a.path || '').localeCompare(b.path || '', undefined, { numeric: true }));
+    const search = h('input', { type: 'search', placeholder: 'Filter videos…', 'aria-label': 'Filter videos', autocomplete: 'off' });
+    const list = h('div', { class: 'picker' });
+    let box;
+    const render = () => {
+      const query = search.value.trim().toLowerCase();
+      const matches = query ? candidates.filter(item => {
+        const metaTitle = latest?.metadata?.[item.kind === 'show' ? item.groupId : item.editionGroup || item.id]?.title || '';
+        return `${item.title} ${item.group} ${metaTitle} ${item.path || ''}`.toLowerCase().includes(query);
+      }) : candidates;
+      list.replaceChildren(...(matches.length ? matches.map(item => h('button', {
+        type: 'button', class: 'match-row history-row', onclick: () => box.close(item.id)
+      }, h('span', { class: 'min', style: { flex: '1' } }, h('strong', {}, item.title), h('small', {}, labelFor(item))),
+      item.id === current?.id ? h('span', { class: 'match-current' }, 'Current') : null))
+        : [h('p', { class: 'muted' }, candidates.length ? 'No matching videos in the library.' : 'No other videos are available in the library.')]));
+    };
+    search.addEventListener('input', render);
+    const body = h('div', { class: 'web-picker' },
+      h('p', { class: 'muted' }, 'Pick any video in the library to play before episode 1.'),
+      h('div', { class: 'search-field small' }, search),
+      list,
+      h('div', { class: 'show-actions' }, h('button', { class: 'pill', type: 'button', onclick: () => box.close(null) }, 'Cancel')));
+    render();
+    box = dialog(`Choose a prelude for ${showTitle}`, body);
+    search.focus();
+    return box.done;
+  }
+  async function setPrelude({ key, clear } = {}) {
+    headOnly('Only the head account can set a show prelude.');
+    if (session.offline) throw new Error('Reconnect to change preludes.');
+    if (clear) {
+      await del(`/api/admin/shows/${encodeURIComponent(key)}/prelude`);
+      return load();
+    }
+    const itemId = await choosePrelude(key);
+    if (!itemId) return null;
+    await put(`/api/admin/shows/${encodeURIComponent(key)}/prelude`, { itemId });
+    return load();
+  }
   const send = (file, folder = '') => new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     xhr.open('POST', `/api/admin/upload?path=${encodeURIComponent([folder, file.name].filter(Boolean).join('/'))}`);
@@ -523,7 +580,7 @@ export function createAdapter(session, remote = null) {
       const url = site === 'imdb' && /^tt\d{5,12}$/.test(imdbId || '') ? `https://www.imdb.com/title/${imdbId}/` : site === 'tmdb' && Number.isInteger(Number(tmdbId)) ? `https://www.themoviedb.org/${type === 'tv' ? 'tv' : 'movie'}/${Number(tmdbId)}` : null;
       if (url) window.open(url, '_blank', 'noopener');
     },
-    connectSSH: unsupported('SSH sources'), setPrelude: unsupported('Preludes'),
+    connectSSH: unsupported('SSH sources'), setPrelude,
     downloadHostOnly: true,
     get movieRequests() {
       if (session.offline) return null;
@@ -537,6 +594,7 @@ export function createAdapter(session, remote = null) {
     hiddenTabs: session.user.role === 'admin' && !session.offline ? [] : ['folders', 'downloads'],
     canCompareEditions: false,
     canEditMetadata: session.user.role === 'admin' && !session.offline,
+    get canEditPrelude() { return session.user.role === 'admin' && !session.offline; },
     downloadSeriesSearch: value => download('series-search', value), downloadSeriesReleases: value => download('series-releases', value),
     downloadSeriesSource: async () => { say('Release information is provided by EZTV.'); },
     downloadUpgrade: unsupported('Edition upgrades'), downloadFavorite: unsupported('Edition favorites'),

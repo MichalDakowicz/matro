@@ -32,6 +32,11 @@ CREATE TABLE IF NOT EXISTS items (
   size INTEGER NOT NULL, mtime INTEGER NOT NULL, added INTEGER NOT NULL, duration REAL, probe TEXT
 );
 CREATE INDEX IF NOT EXISTS items_group ON items(group_id);
+CREATE TABLE IF NOT EXISTS show_preludes (
+  group_id TEXT PRIMARY KEY,
+  item_id TEXT NOT NULL REFERENCES items(id) ON DELETE CASCADE,
+  created INTEGER NOT NULL
+);
 -- Everything the desktop renderer keeps per person: watch progress, queue, remembered tracks, subtitle style.
 CREATE TABLE IF NOT EXISTS user_state (user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE, data TEXT NOT NULL, updated INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS title_lists (

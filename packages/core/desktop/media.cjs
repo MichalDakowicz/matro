@@ -1,6 +1,6 @@
 const path = require('node:path');
 const { mediaFS: fs, remote } = require('./ssh-media.cjs');
-const { VIDEO, idFor, describe: describeName, walk, locateTitles, groupVideos } = require('../media-scan.cjs');
+const { VIDEO, idFor, describe: describeName, walk, locateTitles, groupVideos, applyPreludes: applyShowPreludes } = require('../media-scan.cjs');
 const { execFile } = require('node:child_process');
 const os = require('node:os');
 const ffprobe = require('ffprobe-static').path.replace('app.asar', 'app.asar.unpacked');
@@ -52,18 +52,10 @@ async function run(binary, args, options = {}) {
 }
 // A prelude is any file the user picked for a show, whatever its name or location: it plays first, as episode 0 of the
 // first season. Files outside the show's folders are added to the show. `preludes` maps a show's groupId to a file path.
-function applyPreludes(items, preludes = {}) {
-  const picked = new Set(Object.values(preludes));
-  for (const item of items) if (item.prelude && !picked.has(item.path)) delete item.prelude;
-  for (const [groupId, file] of Object.entries(preludes)) {
-    const show = items.filter(i => i.kind === 'show' && i.groupId === groupId && i.path !== file);
-    if (!show.length || typeof file !== 'string') continue;
-    let item = items.find(i => i.path === file);
-    if (!item) { item = describe(file, show[0].root); items.push(item); }
-    Object.assign(item, { groupId, group: show[0].group, kind: 'show', season: Math.min(...show.map(i => i.season)), episode: 0, prelude: true });
-  }
-  return items;
-}
+const applyPreludes = (items, preludes = {}) => applyShowPreludes(items, preludes, {
+  key: 'path',
+  createMissing: (file, first) => describe(file, first.root)
+});
 // Subtitle files next to a video that share its name (Show.S01E01.srt, Show.S01E01.en.srt, Show.S01E01.pl.forced.ass)
 // are offered as tracks. Their indexes start at SIDECAR so they can never collide with stream indexes.
 const SIDECAR = 10000, subtitleExtensions = new Set(['srt', 'vtt', 'ass', 'ssa']);

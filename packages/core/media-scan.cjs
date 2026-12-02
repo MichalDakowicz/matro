@@ -150,4 +150,33 @@ function groupVideos(entries, wasShow = () => false) {
   return rows;
 }
 
-module.exports = { VIDEO, idFor, describe, walk, locateTitles, groupVideos };
+function firstSeasonOf(episodes) {
+  const numbered = episodes.filter(i => !i.seasonGroup && !i.season_group);
+  return Math.min(...(numbered.length ? numbered : episodes).map(i => i.season ?? 1));
+}
+
+// A prelude is any video picked for a show, whatever its name or location: it plays first, as episode 0 of the
+// first season. Desktop keys preludes by file path (adding files outside scanned folders); the server keys by item id.
+function applyPreludes(items, preludes = {}, { key = 'path', createMissing } = {}) {
+  const picked = new Set(Object.values(preludes).filter(value => typeof value === 'string'));
+  for (const item of items) if (item.prelude && !picked.has(item[key])) delete item.prelude;
+  for (const [groupId, target] of Object.entries(preludes)) {
+    if (typeof target !== 'string') continue;
+    const show = items.filter(i => i.kind === 'show' && i.groupId === groupId && !picked.has(i[key]));
+    if (!show.length) continue;
+    let item = items.find(i => i[key] === target);
+    if (!item) {
+      if (!createMissing) continue;
+      item = createMissing(target, show[0]);
+      items.push(item);
+    }
+    Object.assign(item, { groupId, group: show[0].group, kind: 'show', season: firstSeasonOf(show), episode: 0, prelude: true });
+    if ('titlePath' in item) item.titlePath = show[0].titlePath ?? groupId;
+    delete item.editionGroup;
+    delete item.editionLabel;
+    delete item.seasonGroup;
+  }
+  return items;
+}
+
+module.exports = { VIDEO, idFor, describe, walk, locateTitles, groupVideos, firstSeasonOf, applyPreludes };
