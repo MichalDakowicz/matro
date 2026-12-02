@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { average, dirtyBody, imdbUrl, isExpired, mnemoTitleUrls, parseTitleLink, roundCategory, roundOverall, safeWebUrl, scoresOf, stepLink, suggestionsSuperseded, titleKeyFor, tmdbUrl, toggleTick, type LinkState } from './mnemo.ts';
+import { average, ratedSeasons, seasonList, dirtyBody, imdbUrl, isExpired, mnemoTitleUrls, parseTitleLink, roundCategory, roundOverall, safeWebUrl, scoresOf, stepLink, suggestionsSuperseded, titleKeyFor, tmdbUrl, toggleTick, type LinkState } from './mnemo.ts';
 
 const link = { code: 'ABCD-EFGH', approveUrl: 'https://log-mnemo.web.app/link?code=ABCDEFGH', expiresAt: '2099-12-02T12:10:00Z' };
 const waiting: LinkState = { phase: 'waiting', link };
@@ -77,6 +77,14 @@ test('average only counts rated values and never invents a score', () => {
   assert.equal(average([0, 0, 0, 0]), null);
   assert.equal(average([]), null);
   assert.equal(average([5, 4, 4]), 4.3);
+  assert.equal(average([3, 3.1]), 3);
+});
+test('the season list is the most of TMDB, owned and rated seasons with gaps filled', () => {
+  assert.deepEqual(seasonList(null, [1, 3], []), [1, 2, 3]);
+  assert.deepEqual(seasonList(5, [2], [4]), [1, 2, 3, 4, 5]);
+  assert.deepEqual(seasonList(2, [1], [0, 4]), [1, 2, 3, 4]);
+  assert.deepEqual(seasonList(undefined, [], []), []);
+  assert.deepEqual(ratedSeasons('tv:1', { 'tv:1:s2': {}, 'tv:1:s0': {}, 'tv:10:s3': {}, 'tv:1': {} }).sort(), [0, 2]);
 });
 test('tapping the current score clears it', () => {
   assert.equal(toggleTick(3, 3), 0);

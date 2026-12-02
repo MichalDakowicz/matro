@@ -1,7 +1,7 @@
 import { useEffect } from 'react';
 import { Linking, StyleSheet, View } from 'react-native';
 import type { Metadata, MnemoStatus, Rating, TitleKey } from '../lib/server';
-import { imdbUrl, mnemoTitleUrls, safeWebUrl, titleKeyFor, tmdbUrl } from '../lib/mnemo';
+import { imdbUrl, mnemoTitleUrls, ratedSeasons, safeWebUrl, seasonList, titleKeyFor, tmdbUrl } from '../lib/mnemo';
 import { useRatings } from '../lib/useRatings';
 import { themed } from '../theme';
 import { Pill } from './Matro';
@@ -14,7 +14,9 @@ const noop = () => {};
 export function TitleLinks({ base, meta, show, seasons, initialSeason, rate, notify }: { base: string; meta: Metadata; show: boolean; seasons: number[]; initialSeason?: number; rate?: RateProps; notify: (text: string) => void }) {
   const key = titleKeyFor(meta, show), linked = !!rate?.status?.linked && !!key;
   const ratings = useRatings({ base, accountId: rate?.accountId ?? 0, initial: rate?.ratings, linked, onChange: rate?.onRating ?? noop, onStatus: rate?.onStatus ?? noop, notify: rate?.notify ?? notify });
-  const { refresh } = ratings, first = initialSeason ?? seasons[0];
+  // The season list as Mnemo has it: TMDB's count, owned seasons and any season with a synced rating.
+  const rated = key && show ? ratedSeasons(key, rate?.ratings) : [], all = show ? seasonList((meta as { seasonCount?: unknown }).seasonCount, seasons, rated) : seasons;
+  const { refresh } = ratings, first = initialSeason ?? all[0];
   useEffect(() => {
     if (!key || !linked) return;
     void refresh(key);
@@ -36,7 +38,7 @@ export function TitleLinks({ base, meta, show, seasons, initialSeason, rate, not
       <Pill compact label="TMDB" accessibilityLabel="Open on TMDB" onPress={() => open(tmdb)} />
       {linked && <Pill compact label={overall > 0 ? `Mnemo · ${overall.toFixed(1)}` : 'Mnemo'} accessibilityLabel={overall > 0 ? `Open in Mnemo. You rated it ${overall.toFixed(1)}` : 'Open in Mnemo'} onPress={mnemo} />}
     </View>
-    {rate && <MnemoRating k={key} show={show} seasons={seasons} initialSeason={initialSeason} r={ratings} notify={rate.notify} />}
+    {rate && <MnemoRating k={key} show={show} seasons={all} rated={rated} initialSeason={initialSeason} r={ratings} notify={rate.notify} />}
   </>;
 }
 const s = themed(() => StyleSheet.create({ links: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 14 } }));

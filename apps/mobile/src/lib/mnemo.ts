@@ -22,8 +22,12 @@ export function scoresOf(rating?: Partial<Record<Field | 'value', number | null>
 /** The "Average" buttons: mean of the rated values to 0.1, or null when none are rated. Never applied on its own. */
 export function average(values: number[]) {
   const used = values.filter(value => value > 0);
-  return used.length ? Math.round(used.reduce((sum, value) => sum + value, 0) / used.length * 10) / 10 : null;
+  return used.length ? parseFloat((used.reduce((sum, value) => sum + value, 0) / used.length).toFixed(1)) : null; // toFixed like Mnemo's Auto-calc: 3.0 and 3.1 give 3.0
 }
+/** Season numbers with a stored rating under a show key (`tv:1399:s2` gives 2; season 0 counts). */
+export const ratedSeasons = (key: string, ratings?: Record<string, unknown>) => Object.keys(ratings ?? {}).filter(other => other.startsWith(`${key}:s`)).map(other => Number(other.slice(key.length + 2))).filter(Number.isInteger);
+/** Seasons to rate, as Mnemo lists them: 1 up to the last of TMDB's count, the owned seasons and any rated season, gaps filled. */
+export const seasonList = (seasonCount: unknown, owned: number[], rated: number[]) => Array.from({ length: Math.max(0, Number(seasonCount) || 0, ...rated, ...owned) }, (_, i) => i + 1);
 /** Tapping the score already set clears it. */
 export const toggleTick = (current: number, value: number) => current === value ? 0 : value;
 
