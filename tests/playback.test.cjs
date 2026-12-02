@@ -290,7 +290,7 @@ test('a quality tier scales the picture down, caps the bitrate and is part of th
   assert.equal((await probe(original.file)).video.height, info.video.height);
 });
 
-const { canDirectPlay } = require('../packages/core/playback/direct.cjs');
+const { canDirectPlay, canDirectPlayMkv } = require('../packages/core/playback/direct.cjs');
 const { outputChannels, supportsToneMap } = require('../packages/core/playback/encoding.cjs');
 const { hdrColor } = require('../packages/core/playback/color.cjs');
 
@@ -353,4 +353,42 @@ test('an HDR 5.1 file plays as tone-mapped SDR with 5.1 AAC for a surround clien
     assert.equal(video.codec_name, 'h264'); assert.equal(video.pix_fmt, 'yuv420p'); assert.equal(video.color_transfer, 'bt709');
     assert.equal(audio.channels, expected);
   }
+});
+
+test('an MKV is direct-playable for Android only when its video and every audio track are ones the phone decodes', async t => {
+  const f = await fixtures();
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'matro-mkv-direct-'));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  const make = async (name, video, audio) => {
+    const file = path.join(dir, name);
+    await run(ffmpeg, ['-y', '-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=320x180:rate=12', '-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=48000', '-t', '1', '-map', '0:v', '-map', '1:a', ...video, ...audio, file]);
+    return { file, info: await probe(file) };
+  };
+  const h264 = ['-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p'], aac = ['-c:a', 'aac'];
+  const reads = await probe(f.mkv);
+  assert.deepEqual(reads.audio.map(a => a.codec), ['aac', 'aac']);
+  assert.equal(canDirectPlayMkv(f.mkv, reads), true, 'h264 + two aac tracks');
+  const cases = [
+    ['hevc-10bit.mkv', ['-c:v', 'libx265', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p10le'], aac, true],
+    ['vp9-opus.mkv', ['-c:v', 'libvpx-vp9', '-deadline', 'realtime', '-pix_fmt', 'yuv420p'], ['-c:a', 'libopus'], true],
+    ['h264-flac.mkv', h264, ['-c:a', 'flac'], true],
+    ['h264-10bit.mkv', ['-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p10le'], aac, false],
+    ['h264-ac3.mkv', h264, ['-c:a', 'ac3'], false],
+    ['h264-eac3.mkv', h264, ['-c:a', 'eac3'], false]
+  ];
+  for (const [name, video, audio, expected] of cases) {
+    const { file, info } = await make(name, video, audio);
+    assert.equal(canDirectPlayMkv(file, info), expected, name);
+    assert.equal(canDirectPlay(file, info), false, name + ' is never browser direct play');
+  }
+  const { info } = await make('mixed.mkv', h264, aac);
+  const second = { ...info, audio: [...info.audio, { index: 2, codec: 'dts', channels: 6 }] };
+  assert.equal(canDirectPlayMkv('mixed.mkv', second), false, 'one unsupported track the player might pick is enough');
+  assert.equal(canDirectPlayMkv('mixed.mkv', { ...info, audio: [] }), true, 'video only');
+  assert.equal(canDirectPlayMkv('mixed.mkv', { ...info, audio: [{ index: 1, codec: 'truehd', channels: 8 }] }), false);
+  assert.equal(canDirectPlayMkv('mixed.mkv', { ...info, video: { ...info.video, codec: 'av1' } }), false, 'AV1 is left to the transcode');
+  const hdr = { transfer: 'smpte2084', primaries: 'bt2020', matrix: 'bt2020nc', codecTag: 'hvc1', level: 153 };
+  assert.equal(canDirectPlayMkv('mixed.mkv', { ...info, video: { codec: 'hevc', pixelFormat: 'yuv420p10le', hdr } }), false, 'HDR is tone-mapped by the transcode');
+  assert.equal(canDirectPlayMkv('mixed.mp4', info), false, 'only Matroska containers');
+  assert.equal(canDirectPlayMkv('mixed.mkv', { ...info, video: null }), false);
 });

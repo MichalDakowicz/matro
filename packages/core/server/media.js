@@ -27,5 +27,5 @@ async function probe(file) {
   };
 }
 // Browsers play these as-is with range requests; anything else goes through the FFmpeg stream.
-const { canDirectPlay } = require('../playback/direct.cjs');
-module.exports = { run, probe, canDirectPlay, TEXT_SUBS, BITMAP_SUBS };
+const { canDirectPlay, canDirectPlayMkv } = require('../playback/direct.cjs');
+module.exports = { run, probe, canDirectPlay, canDirectPlayMkv, TEXT_SUBS, BITMAP_SUBS };

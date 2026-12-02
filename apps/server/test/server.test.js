@@ -381,6 +381,7 @@ test('track info, direct play ranges, transcode and embedded subtitles', async (
   const movie = groups[0][0];
   const info = (await call('sam', 'GET', `/api/items/${movie.id}/info`)).data;
   assert.equal(info.directPlay, true);
+  assert.equal(info.mkvDirect, false, 'an MP4 is not an MKV direct play');
   assert.ok(info.duration > 3);
   const range = await fetch(`${base}/api/items/${movie.id}/direct`, { headers: { cookie: jar.sam, range: 'bytes=0-99' } });
   assert.equal(range.status, 206);
@@ -390,7 +391,14 @@ test('track info, direct play ranges, transcode and embedded subtitles', async (
 
   const ep = groups[1][0];
   const epInfo = (await call('sam', 'GET', `/api/items/${ep.id}/info`)).data;
-  assert.equal(epInfo.directPlay, false);
+  assert.equal(epInfo.directPlay, false, 'browsers keep transcoding an MKV');
+  assert.equal(epInfo.mkvDirect, true, 'h264 + aac in Matroska is direct-playable for Android');
+  const mkvRange = await fetch(`${base}/api/items/${ep.id}/direct`, { headers: { cookie: jar.sam, range: 'bytes=10-59' } });
+  assert.equal(mkvRange.status, 206);
+  assert.equal(mkvRange.headers.get('content-type'), 'video/x-matroska');
+  assert.match(mkvRange.headers.get('content-range'), /^bytes 10-59\//);
+  assert.equal((await mkvRange.arrayBuffer()).byteLength, 50);
+  assert.equal((await fetch(`${base}/api/items/${ep.id}/direct`, { headers: { cookie: jar.sam, range: 'bytes=99999999-' } })).status, 416);
   assert.deepEqual(epInfo.audio.map(a => a.language), ['en', 'ja']);
   assert.equal(epInfo.embedded[0].text, true);
   const second = await fetch(`${base}/api/items/${ep.id}/transcode?t=1&audio=${epInfo.audio[1].index}`, { headers: { cookie: jar.sam } });

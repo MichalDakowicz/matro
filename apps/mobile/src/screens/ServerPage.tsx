@@ -4,7 +4,7 @@ import { Paths } from 'expo-file-system';
 import { logout, request, type Item, type Library } from '../lib/server';
 import { groupLibrary } from '../../../../packages/core/client/library';
 import { savedBytes, savedTitles, watchOffline } from '../lib/offline';
-import { loadMobileQuality, loadServerHistory, removeServerFromHistory, saveMobileQuality } from '../lib/storage';
+import { loadMkvDirect, loadMobileQuality, loadServerHistory, removeServerFromHistory, saveMkvDirect, saveMobileQuality } from '../lib/storage';
 import { mobileQualityPreference, type MobileQuality } from '../lib/stream-choice';
 import { totalSavedBytes } from '../lib/storage-meter';
 import { savedServers, type SavedServer } from '../lib/server-history';
@@ -13,15 +13,16 @@ import { plural } from '../lib/text';
 import { colors, fonts, radius, themed } from '../theme';
 import { Chip, Icon, Pill, Row, SectionLabel, styles as t } from '../components/Matro';
 import { QualityPicker, SavedServers, StorageMeter } from '../components/ServerParts';
+import { SwitchRow } from '../player/sheetParts';
 
 type Props = { base: string; data: Library; offline: boolean; layout: { top: number; bottom: number }; requests?: string; onGo: (tab: string) => void; onBrowseFolder: (path: string) => void; onRefresh: () => Promise<void> | void; onChangeServer: () => void; onSwitchServer: (base: string) => Promise<void>; notify: (text: string) => void };
 const folderName = (path: string) => path.split(/[\\/]/).filter(Boolean).pop() || path;
 
-/** MobileServer artboard, built from what the app actually knows: the connection and its storage meter, the libraries, quality on mobile data, the saved servers, and the places admin and offline tools live.
- *  Not built: "Play MKV directly" (the server sends MKV only through a transcode today) and a QR link. */
+/** MobileServer artboard, built from what the app actually knows: the connection and its storage meter, the libraries, quality on mobile data, Play MKV directly, the saved servers, and the places admin and offline tools live.
+ *  Not built: a QR link. */
 export default function ServerPage({ base, data, offline, layout, requests, onGo, onBrowseFolder, onRefresh, onChangeServer, onSwitchServer, notify }: Props) {
   const [scanning, setScanning] = useState(false), [switching, setSwitching] = useState<string | null>(null), [once] = useState(exclusive);
-  const [storage, setStorage] = useState({ saved: 0, free: 0 }), [quality, setQuality] = useState<MobileQuality>('auto'), [history, setHistory] = useState<string[]>([]);
+  const [storage, setStorage] = useState({ saved: 0, free: 0 }), [quality, setQuality] = useState<MobileQuality>('auto'), [history, setHistory] = useState<string[]>([]), [mkv, setMkv] = useState(true);
   const { user } = data, admin = !offline && user.role === 'admin', host = base.replace(/^https?:\/\//, '');
   useEffect(() => {
     let run = 0;
@@ -36,8 +37,9 @@ export default function ServerPage({ base, data, offline, layout, requests, onGo
     const unsubscribe = watchOffline(refresh);
     return () => { run++; unsubscribe(); };
   }, [base, user.accountKey, user.id, user.username]);
-  useEffect(() => { void loadMobileQuality().then(id => setQuality(mobileQualityPreference(id))); void loadServerHistory().then(setHistory); }, []);
+  useEffect(() => { void loadMobileQuality().then(id => setQuality(mobileQualityPreference(id))); void loadMkvDirect().then(setMkv); void loadServerHistory().then(setHistory); }, []);
   const pickQuality = (id: MobileQuality) => { setQuality(id); void saveMobileQuality(id); };
+  const pickMkv = (on: boolean) => { setMkv(on); void saveMkvDirect(on); };
   const servers = savedServers(history, base);
   const count = (items: Item[]) => plural(groupLibrary(items).length, 'title');
   const libraries = admin && data.folders?.length ? data.folders.map(path => ({ key: path, name: folderName(path), path, count: count(data.items.filter(item => item.root === path)), open: () => onBrowseFolder(path) }))
@@ -83,6 +85,7 @@ export default function ServerPage({ base, data, offline, layout, requests, onGo
     <Text style={[t.muted, { marginTop: 10, marginBottom: 8 }]}>Quality on mobile data</Text>
     <QualityPicker value={quality} onPick={pickQuality} />
     <Text style={[t.dim, { marginTop: 8, lineHeight: 18 }]}>Used when this phone is on mobile data or a metered network. On Wi-Fi, quality stays as you set it in the player.</Text>
+    <View style={{ marginTop: 16 }}><SwitchRow label="Play MKV directly" hint="Plays an MKV as stored when this phone can decode it, with no re-encoding. Otherwise, or if it fails, the server converts it. Mobile-data quality still applies." value={mkv} onChange={pickMkv} /></View>
     <Text accessibilityRole="header" style={[t.sectionTitle, { marginTop: 24, marginBottom: 8 }]}>Your servers</Text>
     <SavedServers servers={servers} switching={switching} onSwitch={switchTo} onForget={forget} />
     <Pill label="Link a server" icon="plus" disabled={!!switching} onPress={onChangeServer} style={{ marginTop: 10 }} />

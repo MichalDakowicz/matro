@@ -24,6 +24,9 @@ export const saveQuality = (quality: string) => AsyncStorage.setItem('matro.qual
 // On a metered network (mobile data) a stream starts at this quality instead; Wi-Fi keeps the choice above.
 export const loadMobileQuality = (): Promise<string | null> => AsyncStorage.getItem('matro.quality.mobile').catch(() => null);
 export const saveMobileQuality = (quality: string) => AsyncStorage.setItem('matro.quality.mobile', quality).catch(() => {});
+// Play an MKV the server marks direct-playable as stored instead of through a transcode. On unless the user turns it off.
+export const loadMkvDirect = (): Promise<boolean> => AsyncStorage.getItem('matro.mkvDirect').then(value => value !== 'off', () => true);
+export const saveMkvDirect = (on: boolean) => AsyncStorage.setItem('matro.mkvDirect', on ? 'on' : 'off').catch(() => {});
 export const progressRecovery = createProgressRecovery(AsyncStorage);
 export async function readStored<T>(key: string): Promise<T | null> {
   const raw = await AsyncStorage.getItem(key);

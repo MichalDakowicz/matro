@@ -24,6 +24,14 @@ test('native direct play resumes on the original timeline; transcoding uses rela
   assert.deepEqual(playbackPath('id', info, { position: 42, session: 'native', audio: 2, burn: 3, subtitleDelay: 1 }), { path: '/api/items/id/transcode?session=native&t=42&audio=2&burn=3&delay=1', offset: 42, start: 0 });
 });
 
+test('an MKV plays directly only for a client that opts in, on the same terms as any direct play', () => {
+  const mkv = { duration: 100, directPlay: false, mkvDirect: true, video: { codec: 'h264', width: 1920, height: 1080 }, audio: [{ index: 1, language: 'en', title: '' }, { index: 2, language: 'ja', title: '' }], embedded: [], uploaded: [] };
+  assert.match(playbackPath('id', mkv, { position: 5 }).path, /transcode/, 'browsers and older apps never ask for it');
+  assert.deepEqual(playbackPath('id', mkv, { position: 42, session: 'native', mkv: true }), { path: '/api/items/id/direct?session=native', offset: 0, start: 42 });
+  assert.match(playbackPath('id', { ...mkv, mkvDirect: false }, { position: 5, mkv: true }).path, /transcode/);
+  for (const options of [{ quality: '720p' }, { audioDelay: 0.3 }, { burn: 3 }, { audio: 2 }]) assert.match(playbackPath('id', mkv, { position: 5, mkv: true, ...options }).path, /transcode/);
+});
+
 test('the body deadline is an idle limit: steady progress outlives it and a stall does not', async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const pause = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));

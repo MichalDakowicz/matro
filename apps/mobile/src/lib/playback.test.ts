@@ -21,7 +21,7 @@ const flush = async () => { for (let i = 0; i < 8; i++) await new Promise(resolv
 
 // Exercise the real hook with asynchronous native replacements and events. The
 // platform boundary is fake; playback URLs, subtitles and hook logic are real.
-function harness(t: any, directPlay = false, savedAtOpen = false, markers: { type: string; start: number; end: number; source?: string }[] = [], preferences: Record<string, unknown> = {}, api: number | null = 2, bitrate?: number, stream: { metered?: boolean; quality?: string } = {}) {
+function harness(t: any, directPlay = false, savedAtOpen = false, markers: { type: string; start: number; end: number; source?: string }[] = [], preferences: Record<string, unknown> = {}, api: number | null = 2, bitrate?: number, stream: { metered?: boolean; quality?: string; mkv?: boolean } = {}, extra: Record<string, unknown> = {}) {
   const effects: (() => (() => void) | void)[] = [], states: any[] = [], listeners = new Map<string, Function>();
   const pending: { source: any; resolve: () => void; reject: (error: Error) => void }[] = [], downloads: { ready: (uri: string) => void; cancelled: boolean }[] = [];
   const saved: any[] = [], activity: { session: string; playing: boolean }[] = [], boosts: number[] = [], qualitySaves: string[] = [];
@@ -32,7 +32,7 @@ function harness(t: any, directPlay = false, savedAtOpen = false, markers: { typ
     replaceAsync(source: any) { return new Promise<void>((resolve, reject) => pending.push({ source, resolve, reject })); },
     addListener(name: string, callback: Function) { listeners.set(name, callback); return { remove() {} }; },
   };
-  const info = { duration: 200, bitrate, directPlay, video: { codec: 'h264', height: 1080, width: 1920 }, audio: [{ index: 1 }], embedded: [], uploaded: [{ id: 1, name: 'English', language: 'en' }, { id: 10_042, name: 'Polish upload', language: 'pl' }], files: [{ id: 42, title: 'Sidecar', language: 'en', codec: 'srt', forced: false, sdh: false }] };
+  const info = { duration: 200, bitrate, directPlay, video: { codec: 'h264', height: 1080, width: 1920 }, audio: [{ index: 1 }], embedded: [], uploaded: [{ id: 1, name: 'English', language: 'en' }, { id: 10_042, name: 'Polish upload', language: 'pl' }], files: [{ id: 42, title: 'Sidecar', language: 'en', codec: 'srt', forced: false, sdh: false }], ...extra };
   const data = { api, user: {}, preferences: { tracks: {}, ...preferences }, progress: {}, markers: { movie: markers } };
   const localCopy = { uri: 'file:///saved.mp4', info, text: {} };
   let available = savedAtOpen, inspections = 0, serves = true, metered = !!stream.metered;
@@ -56,7 +56,7 @@ function harness(t: any, directPlay = false, savedAtOpen = false, markers: { typ
     './playerTools': playerTools,
     './volumeBoost': { maxVolume: 1.5, setBoost: (_: any, percent: number) => boosts.push(percent), releaseBoost: () => boosts.push(0) },
     '../lib/storage': { recoveryScope: () => 'test', progressRecovery: { write: async () => {} }, saveQuality: async (quality: string) => { qualitySaves.push(quality); } },
-    '../lib/stream-settings': { loadStreamSettings: async () => ({ metered, quality: stream.quality ?? 'auto' }), onMeteredNetwork: async () => metered },
+    '../lib/stream-settings': { loadStreamSettings: async () => ({ metered, quality: stream.quality ?? 'auto', mkv: stream.mkv ?? true }), onMeteredNetwork: async () => metered },
     '../lib/offline': { savedTitle: async () => available ? localCopy : undefined },
   };
   const context = { exports: {} as any, require: (name: string) => { assert.ok(modules[name], name); return modules[name]; },
@@ -317,4 +317,86 @@ test('choosing a high-id uploaded subtitle routes to u<id> and remembers the upl
   h.hook.chooseSubtitle(subtitleIndex.sidecarSubtitleIndex(42)); await flush();
   assert.equal(h.fetched.at(-1), 'http://server/api/items/movie/subtitles/f42');
   assert.deepEqual({ ...(h.data.preferences.tracks as any).movie.subtitle }, { title: 'Sidecar', language: 'en', codec: 'srt' });
+});
+
+// An MKV the server marks direct-playable for Android: directPlay stays false (browsers), mkvDirect is true.
+const mkvFile = { mkvDirect: true };
+const playbackInfo = (h: { states: any[] }) => h.states.find(value => value && typeof value === 'object' && 'mode' in value);
+const mode = (h: { states: any[] }) => playbackInfo(h)?.mode, reason = (h: { states: any[] }) => playbackInfo(h)?.reason;
+const mkvHarness = (t: any, stream: { metered?: boolean; quality?: string; mkv?: boolean } = {}, bitrate?: number, extra: Record<string, unknown> = {}) => harness(t, false, false, [], {}, 2, bitrate, stream, { ...mkvFile, ...extra });
+
+test('an MKV the server marks direct-playable plays as stored on Android, and is labelled Direct play', async t => {
+  const h = mkvHarness(t); await flush();
+  assert.match(h.pending[0].source.uri, /\/direct\?/);
+  h.pending[0].resolve(); await flush();
+  assert.equal(mode(h), 'Direct play');
+  assert.equal((h.player as any).subtitleTrack, null, 'the app draws the subtitles, not ExoPlayer');
+});
+
+test('with Play MKV directly off the MKV goes through the transcode, and so does a server that does not offer it', async t => {
+  const off = mkvHarness(t, { mkv: false }); await flush();
+  assert.match(off.pending[0].source.uri, /\/transcode\?/);
+  const old = harness(t, false, false, [], {}, 2, undefined, {}); await flush();
+  assert.match(old.pending[0].source.uri, /\/transcode\?/);
+});
+
+test('mobile data keeps its quality: a capped quality transcodes the MKV, Original and an Auto that fits play it directly', async t => {
+  const capped = mkvHarness(t, { metered: true, quality: '720p' }); await flush();
+  assert.match(capped.pending[0].source.uri, /\/transcode\?.*quality=720p/);
+  const original = mkvHarness(t, { metered: true, quality: 'original' }); await flush();
+  assert.match(original.pending[0].source.uri, /\/direct\?/);
+  const auto = mkvHarness(t, { metered: true, quality: 'auto' }, 4_000_000); await flush();
+  assert.match(auto.pending[0].source.uri, /\/direct\?/);
+  const heavy = mkvHarness(t, { metered: true, quality: 'auto' }, 40_000_000); await flush();
+  assert.match(heavy.pending[0].source.uri, /\/transcode\?.*quality=1080p/);
+});
+
+test('an MKV decoder failure falls back to the transcode at the same position, once', async t => {
+  const h = mkvHarness(t); await flush();
+  h.pending[0].resolve(); await flush();
+  h.hook.seek(75); await flush();
+  h.player.currentTime = 75; h.emit('timeUpdate', { currentTime: 75 });
+  h.player.status = 'error';
+  h.emit('statusChange', { status: 'error' }); await flush();
+  assert.match(h.pending[1].source.uri, /\/transcode\?.*t=75/);
+  h.pending[1].resolve(); await flush();
+  assert.notEqual(mode(h), 'Direct play');
+  assert.match(reason(h), /compatibility/);
+  h.hook.seek(120); await flush();
+  assert.match(h.pending[2].source.uri, /\/transcode\?.*t=120/, 'later seeks stay on the transcode for this playback');
+});
+
+test('an MKV the player cannot open at all also falls back to the transcode', async t => {
+  const h = mkvHarness(t, {}, undefined, { }); await flush();
+  h.pending[0].reject(new Error('Decoder init failed')); await flush();
+  assert.equal(h.pending.length, 2);
+  assert.match(h.pending[1].source.uri, /\/transcode\?/);
+  h.pending[1].reject(new Error('Server unreachable')); await flush();
+  assert.equal(h.pending.length, 2, 'the transcode failing is reported, not retried forever');
+  assert.ok(h.states.includes('Could not play this file.'));
+});
+
+test('audio delay, a bitmap subtitle or another audio track switch an MKV direct play to the transcode', async t => {
+  const delayed = mkvHarness(t); await flush();
+  delayed.pending[0].resolve(); await flush();
+  delayed.hook.setAudioDelay?.(0.5);
+  await new Promise(resolve => setTimeout(resolve, 450)); await flush();
+  assert.match(delayed.pending[1].source.uri, /\/transcode\?.*adelay=0.5/);
+  const bitmap = mkvHarness(t, {}, undefined, { embedded: [{ index: 3, bitmap: true }] }); await flush();
+  bitmap.pending[0].resolve(); await flush();
+  bitmap.hook.chooseSubtitle(3); await flush();
+  assert.match(bitmap.pending[1].source.uri, /\/transcode\?.*burn=3/);
+  const dubbed = mkvHarness(t, {}, undefined, { audio: [{ index: 1 }, { index: 2 }] }); await flush();
+  dubbed.pending[0].resolve(); await flush();
+  dubbed.hook.chooseAudio(2); await flush();
+  assert.match(dubbed.pending[1].source.uri, /\/transcode\?.*audio=2/);
+});
+
+test('the player is pinned to the audio track the app reports for an MKV with several', async t => {
+  const h = mkvHarness(t, {}, undefined, { audio: [{ index: 1 }, { index: 2 }] }); await flush();
+  h.pending[0].resolve(); await flush();
+  const tracks = [{ id: 'a' }, { id: 'b' }];
+  (h.player as any).audioTrack = tracks[1];
+  h.emit('availableAudioTracksChange', { availableAudioTracks: tracks });
+  assert.equal((h.player as any).audioTrack, tracks[0]);
 });
