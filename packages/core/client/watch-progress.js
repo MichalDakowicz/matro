@@ -7,7 +7,8 @@ const byName = (a, b) => a.localeCompare(b, undefined, { numeric: true });
 
 /** @param {Item} a @param {Item} b */
 export function compareEpisodes(a, b) {
-  return Number(!!a.seasonGroup) - Number(!!b.seasonGroup) || byName(a.seasonGroup ?? '', b.seasonGroup ?? '')
+  return Number(!!b.prelude) - Number(!!a.prelude)
+    || Number(!!a.seasonGroup) - Number(!!b.seasonGroup) || byName(a.seasonGroup ?? '', b.seasonGroup ?? '')
     || (a.season ?? 0) - (b.season ?? 0) || (a.episode ?? 0) - (b.episode ?? 0)
     || a.title.localeCompare(b.title, undefined, { numeric: true }) || a.id.localeCompare(b.id);
 }

@@ -104,7 +104,7 @@ function register(app) {
     const files = await sidecarFiles(item).catch(() => []);
     if (info.broken) throw new HttpError(422, 'This file could not be read. It may be damaged or unsupported.');
     return {
-      id: item.id, groupId: item.group_id, title: item.title, groupTitle: item.group_title, kind: item.kind, season: item.season, episode: item.episode,
+      id: item.id, groupId: item.group_id, title: item.title, groupTitle: item.group_title, kind: item.kind, season: item.season, episode: item.episode, ...(item.prelude ? { prelude: true } : {}),
       duration: info.duration, bitrate: info.duration > 0 ? Math.round(item.size * 8 / info.duration) : undefined,
       video: info.video, directPlay: canDirectPlay(item.path, info), chapters: info.chapters,
       hdrToneMap: !!info.video?.hdr && await transcode.supportsToneMap(),

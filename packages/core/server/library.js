@@ -2,6 +2,7 @@ const fs = require('node:fs/promises');
 const { randomUUID } = require('node:crypto');
 const path = require('node:path');
 const { scan } = require('./scan');
+const { firstSeasonOf } = require('../media-scan.cjs');
 const { probe } = require('./media');
 const { HttpError } = require('./http');
 const { tx } = require('./db');
@@ -56,6 +57,14 @@ function createLibrary(db, { autoProbe = true, excludedFiles, onChange, onScan, 
         OR items.fingerprint IS NOT excluded.fingerprint`),
     dropItem: db.prepare('UPDATE items SET removed = 1 WHERE id = ?'),
     item: db.prepare('SELECT * FROM active_items WHERE id = ?'),
+    preludes: db.prepare('SELECT group_id, item_id FROM show_preludes'),
+    preludeByGroup: db.prepare('SELECT group_id, item_id FROM show_preludes WHERE group_id = ?'),
+    preludesByItem: db.prepare('SELECT group_id, item_id FROM show_preludes WHERE item_id = ?'),
+    showEpisodes: db.prepare("SELECT id, group_title, season, season_group FROM active_items WHERE kind = 'show' AND group_id = ?"),
+    setPrelude: db.prepare(`INSERT INTO show_preludes (group_id, item_id, created) VALUES (?, ?, ?)
+      ON CONFLICT(group_id) DO UPDATE SET item_id = excluded.item_id, created = excluded.created`),
+    deletePrelude: db.prepare('DELETE FROM show_preludes WHERE group_id = ?'),
+    deletePreludeByItem: db.prepare('DELETE FROM show_preludes WHERE item_id = ? AND group_id != ?'),
     setProbe: db.prepare(`UPDATE items SET probe = ?, duration = ?, probe_failures = 0, probe_error = NULL, probed_at = ?, retry_probe_after = NULL
       WHERE id = ? AND fingerprint IS ? AND removed = 0`),
     setProbeFailure: db.prepare(`UPDATE items SET probe_failures = ?, probe_error = ?, probed_at = ?, retry_probe_after = ?
@@ -247,11 +256,70 @@ function createLibrary(db, { autoProbe = true, excludedFiles, onChange, onScan, 
       if (probeAgain) { probeAgain = false; probeSoon(); }
     });
   }
+  function preludes() {
+    return Object.fromEntries(q.preludes.all().map(row => [row.group_id, row.item_id]));
+  }
+  function regularShowEpisodes(groupId) {
+    const taken = new Set(q.preludes.all().map(row => row.item_id));
+    return q.showEpisodes.all(groupId).filter(row => !taken.has(row.id));
+  }
+  function item(id) {
+    const row = q.item.get(id);
+    if (!row) return undefined;
+    for (const prelude of q.preludesByItem.all(id)) {
+      const show = regularShowEpisodes(prelude.group_id);
+      if (!show.length) continue;
+      return {
+        ...row, kind: 'show', group_id: prelude.group_id, group_title: show[0].group_title,
+        season: firstSeasonOf(show), episode: 0, edition_group: null, edition_label: null, season_group: null, prelude: true
+      };
+    }
+    return row;
+  }
+  function episodes(groupId) {
+    const regular = regularShowEpisodes(groupId);
+    if (!regular.length) return [];
+    const list = regular.map(({ id }) => ({ id }));
+    const prelude = q.preludeByGroup.get(groupId);
+    if (prelude && q.item.get(prelude.item_id)) list.unshift({ id: prelude.item_id });
+    return list;
+  }
+  function setPrelude(groupId, itemId) {
+    if (typeof groupId !== 'string' || !groupId) throw new HttpError(400, 'Choose a show.');
+    if (typeof itemId !== 'string' || !itemId) throw new HttpError(400, 'Choose a video item for the prelude.');
+    const result = tx(db, () => {
+      if (!q.showEpisodes.all(groupId).length) throw new HttpError(404, 'That show is not in the library.');
+      const target = q.item.get(itemId);
+      if (!target) throw new HttpError(404, 'That video is not in the library.');
+      const others = q.preludesByItem.all(itemId).filter(row => row.group_id !== groupId);
+      if (others.some(row => regularShowEpisodes(row.group_id).length)) throw new HttpError(409, 'That video is already the prelude for another show.');
+      if (others.length) q.deletePreludeByItem.run(itemId, groupId);
+      const taken = new Set([...q.preludes.all().filter(row => row.group_id !== groupId).map(row => row.item_id), itemId]);
+      if (!q.showEpisodes.all(groupId).some(row => !taken.has(row.id))) throw new HttpError(400, 'A show needs at least one other episode besides its prelude.');
+      if (target.kind === 'show' && target.group_id !== groupId && !q.showEpisodes.all(target.group_id).some(row => !taken.has(row.id))) {
+        throw new HttpError(409, 'That episode is the only remaining episode of its show.');
+      }
+      q.setPrelude.run(groupId, itemId, Date.now());
+      return { groupId, itemId };
+    }, 'BEGIN IMMEDIATE');
+    changed();
+    return result;
+  }
+  function clearPrelude(groupId) {
+    if (typeof groupId !== 'string' || !groupId) throw new HttpError(400, 'Choose a show.');
+    const removed = tx(db, () => {
+      const changes = q.deletePrelude.run(groupId).changes;
+      if (!changes && !q.showEpisodes.all(groupId).length) throw new HttpError(404, 'That show is not in the library.');
+      return changes > 0;
+    }, 'BEGIN IMMEDIATE');
+    if (removed) changed();
+    return { groupId, cleared: true };
+  }
   function scanStatus(admin) {
     return { scanning: state.scanning || folderScans.size > 0, lastScanAt: state.lastScanAt || null,
       errors: [...scanErrors.values()].map(row => admin ? row : { folder: path.basename(row.folder || ''), error: 'Folder could not be scanned completely.' }) };
   }
-  return { scanStatus, changed, folders: () => q.folders.all(), addFolder, removeFolder, rescan, rescanAll, item: id => q.item.get(id), info, probeSoon, state,
+  return { scanStatus, changed, folders: () => q.folders.all(), addFolder, removeFolder, rescan, rescanAll, item, episodes, preludes, setPrelude, clearPrelude, info, probeSoon, state,
     byPath: p => { const folder = q.byPath.get(p); return folder?.removed === 0 ? folder : undefined; }, coveringFolder };
 }
 module.exports = { createLibrary };
