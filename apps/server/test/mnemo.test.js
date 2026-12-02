@@ -5,6 +5,9 @@ const path = require('node:path');
 const { test } = require('node:test');
 const { setTimeout: delay } = require('node:timers/promises');
 const { createApp } = require('../../../packages/core/server');
+const { open } = require('../../../packages/core/server/db');
+const { createUserState } = require('../../../packages/core/server/user-state');
+const { createSuggestionCache } = require('../../../packages/core/server/watch-suggestions-cache');
 const { suggestionSchema, buildPrompt, modelSuggestions } = require('../../../packages/core/server/watch-suggestions-model');
 
 const rpcError = message => Response.json({ code: 'P0001', message }, { status: 400 });
@@ -29,7 +32,7 @@ async function eventually(check) {
   assert.ok(check(), 'Expected background sync to finish');
 }
 
-async function fixture(t, { rpc = {}, ollama, recommendations = [], enabled = true, catalog = rows, publicUrl } = {}) {
+async function fixture(t, { rpc = {}, ollama, recommendations = [], enabled = true, catalog = rows, publicUrl = 'https://matro.example' } = {}) {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'matro-mnemo-'));
   const calls = [], tmdbCalls = [];
   let codes = 0, cursors = 0, offset = 0;
@@ -119,7 +122,7 @@ async function fixture(t, { rpc = {}, ollama, recommendations = [], enabled = tr
 
 test('links start, poll, claim and revoke within the signed-in account', async t => {
   let approved = false;
-  const { app, db, base, calls, call, ownerId, advance } = await fixture(t, { rpc: {
+  const { app, db, calls, call, ownerId, advance } = await fixture(t, { rpc: {
     link_claim: () => approved
       ? { status: 'linked', token: 'owner-token', user_id: 'mnemo-owner', display_name: 'Mnemo Owner' }
       : { status: 'pending' }
@@ -130,7 +133,7 @@ test('links start, poll, claim and revoke within the signed-in account', async t
   assert.equal(started.code, 'ABCD-1XYZ');
   assert.equal(started.approveUrl, 'https://log-mnemo.web.app/link?code=ABCD-1XYZ');
   assert.ok(Date.parse(started.expiresAt) > Date.now());
-  assert.deepEqual(calls[0], { name: 'link_start', body: { p_app: 'matro', p_label: 'head', p_server_url: base } });
+  assert.deepEqual(calls[0], { name: 'link_start', body: { p_app: 'matro', p_label: 'head', p_server_url: 'https://matro.example' } });
   assert.deepEqual((await call('owner', 'POST', '/api/mnemo/link/poll')).data, { status: 'pending' });
   assert.deepEqual(calls[1].body, { p_code: started.code, p_secret: 'claim-secret' });
   assert.deepEqual((await call('viewer', 'POST', '/api/mnemo/link/poll')).data, { status: 'expired' });
@@ -260,8 +263,10 @@ test('ratings work unlinked, validate scoring steps, and merge newer pulled scor
   assert.deepEqual(localClear, rating(null, updated + 1));
   assert.equal((await rate('movie:603', { overall: 2 }, 'viewer')).data.rating.overall, 2);
   items = [
-    { tmdb_id: 603, type: 'movie', ratings: scores(4), updated_at: new Date(updated).toISOString() },
-    { tmdb_id: 1399, type: 'tv', ratings: scores(5), season_ratings: { 1: { overall: 3.7, ending: 4.5 }, 2: 3.5 }, updated_at: new Date(updated + 2).toISOString() }
+    { tmdb_id: 603, type: 'movie', ratings: scores(4), ratings_at: new Date(updated).toISOString(), updated_at: new Date(updated + 9).toISOString() },
+    { tmdb_id: 1399, type: 'tv', ratings: scores(5), ratings_at: new Date(updated + 2).toISOString(),
+      season_ratings: { 1: { overall: 3.7, ending: 4.5 }, 2: 3.5 },
+      season_ratings_at: { 1: new Date(updated + 2).toISOString(), 2: new Date(updated + 2).toISOString() } }
   ];
   await link('owner');
   assert.deepEqual((await call('owner', 'GET', '/api/library')).data.ratings, {
@@ -269,8 +274,9 @@ test('ratings work unlinked, validate scoring steps, and merge newer pulled scor
     'tv:1399:s1': rating(3.7, updated + 2, { ending: 4.5 }), 'tv:1399:s2': rating(3.5, updated + 2)
   });
   items = [
-    { tmdb_id: 603, type: 'movie', ratings: scores(4.1, { acting: 5 }), updated_at: new Date(updated + 3).toISOString() },
-    { tmdb_id: 1399, type: 'tv', ratings: scores(), season_ratings: {}, updated_at: new Date(updated + 3).toISOString() }
+    { tmdb_id: 603, type: 'movie', ratings: scores(4.1, { acting: 5 }), ratings_at: new Date(updated + 3).toISOString(), updated_at: new Date(updated + 10).toISOString() },
+    { tmdb_id: 1399, type: 'tv', ratings: scores(), ratings_at: new Date(updated + 3).toISOString(),
+      season_ratings: {}, season_ratings_at: { 1: new Date(updated + 3).toISOString() } }
   ];
   await app.mnemo.pull(ownerId);
   assert.deepEqual((await call('owner', 'GET', '/api/mnemo/title/movie:603')).data.rating, rating(4.1, updated + 3, { acting: 5 }));
@@ -368,7 +374,7 @@ test('public URL overrides the request host and rate-limited link polls wait two
     link_start: () => limited ? rpcError('rate_limited') : { code: 'ABCD-WXYZ', secret: 'claim-secret', expires_at: new Date(clock() + 600_000).toISOString() },
     link_claim: () => rpcError('rate_limited')
   } });
-  const first = await call('owner', 'POST', '/api/mnemo/link');
+  const first = await call('owner', 'POST', '/api/mnemo/link', undefined, { Host: 'untrusted.example' });
   assert.equal(first.status, 429);
   assert.equal(first.data.code, 'rate_limited');
   assert.equal(calls[0].body.p_server_url, 'https://matro.example:8443');
@@ -393,12 +399,13 @@ test('title open returns cached scores without waiting, protects pending scores,
     link_push_rating: () => ({ status: 'unknown' })
   } });
   await link('owner');
+  await call('owner', 'POST', '/api/what-to-watch');
   const { data: local } = await call('owner', 'PUT', '/api/ratings/movie:603', { overall: 4.7, story: 4.5 });
   await eventually(() => db.prepare('SELECT state FROM mnemo_outbox').get()?.state === 'unknown');
   const initialPulls = calls.filter(entry => entry.name === 'link_pull').length;
   remote = [
-    { type: 'movie', tmdb_id: 603, ratings: scores(1, { story: 2 }), updated_at: new Date(local.rating.updated + 1000).toISOString() },
-    { type: 'movie', tmdb_id: 348, ratings: scores(4.2), updated_at: new Date(local.rating.updated + 1000).toISOString() }
+    { type: 'movie', tmdb_id: 603, ratings: scores(1, { story: 2 }), ratings_at: new Date(local.rating.updated + 1000).toISOString() },
+    { type: 'movie', tmdb_id: 348, ratings: scores(4.2), ratings_at: new Date(local.rating.updated + 1000).toISOString() }
   ];
   const gate = Promise.withResolvers();
   hold = gate.promise;
@@ -631,4 +638,181 @@ test('the prompt discards overviews before trimming candidates to the context bu
   assert.ok(owned.every(item => !Object.hasOwn(item, 'overview')));
   assert.ok(Buffer.byteLength(JSON.stringify({ messages: prompt.messages, format: prompt.format })) <= 20_000);
   assert.deepEqual(prompt.format.properties.picks.items.properties.key.enum, owned.map(item => item.key));
+});
+
+test('a rejected cursor resets only this link and retries once with a full pull', async t => {
+  let rejectFull = false, recovering = false;
+  const { app, db, calls, link, ownerId } = await fixture(t, { rpc: {
+    link_pull: ({ p_cursor }) => {
+      if (p_cursor === 'bad-cursor' || rejectFull && p_cursor === null) return rpcError('invalid_input');
+      if (recovering && p_cursor === null) {
+        assert.equal(db.prepare('SELECT pull_cursor FROM mnemo_links WHERE user_id = ?').get(ownerId).pull_cursor, null);
+      }
+      return { cursor: '42', items: [] };
+    }
+  } });
+  await link('owner');
+  const set = db.prepare("UPDATE mnemo_links SET pull_cursor = 'bad-cursor' WHERE user_id = ?");
+  const cursor = () => db.prepare('SELECT pull_cursor FROM mnemo_links WHERE user_id = ?').get(ownerId).pull_cursor;
+  const sent = () => calls.filter(({ name }) => name === 'link_pull').map(({ body }) => body.p_cursor);
+  set.run(ownerId);
+  recovering = true;
+  assert.equal(await app.mnemo.pull(ownerId), true);
+  assert.deepEqual(sent().slice(-2), ['bad-cursor', null]);
+  assert.equal(cursor(), '42');
+  set.run(ownerId);
+  rejectFull = true;
+  const prior = sent().length;
+  assert.equal(await app.mnemo.pull(ownerId), false);
+  assert.deepEqual(sent().slice(prior), ['bad-cursor', null]);
+  assert.equal(cursor(), null);
+  assert.equal(app.mnemo.status(ownerId).linked, true);
+});
+
+test('daily full pulls prune absent remote titles and preserve local ratings', async t => {
+  let items = [
+    { type: 'movie', tmdb_id: 603, ratings: scores(4), ratings_at: '2024-01-01T00:00:00Z' },
+    { type: 'movie', tmdb_id: 348, in_watchlist: true }
+  ];
+  const { app, call, calls, link, ownerId, advance } = await fixture(t, { rpc: {
+    link_pull: () => ({ cursor: '987', items })
+  } });
+  await link('owner');
+  items = [{ type: 'movie', tmdb_id: 348, in_watchlist: true }];
+  const last = () => calls.findLast(({ name }) => name === 'link_pull').body.p_cursor;
+  await app.mnemo.pull(ownerId, { periodic: true });
+  assert.equal(last(), '987');
+  assert.ok(app.mnemo.remoteItems(ownerId)['movie:603']);
+  advance(24 * 60 * 60_000 + 1);
+  await app.mnemo.pull(ownerId, { periodic: true });
+  assert.equal(last(), null);
+  assert.deepEqual(Object.keys(app.mnemo.remoteItems(ownerId)), ['movie:348']);
+  assert.equal((await call('owner', 'GET', '/api/library')).data.ratings['movie:603'].overall, 4);
+  await app.mnemo.pull(ownerId, { periodic: true });
+  assert.equal(last(), '987');
+});
+
+test('a public Matro URL is required to start a link', async t => {
+  const { calls, call } = await fixture(t, { publicUrl: '' });
+  const response = await call('owner', 'POST', '/api/mnemo/link', undefined, { Host: 'untrusted.example' });
+  assert.equal(response.status, 503);
+  assert.match(response.data.error, /MATRO_PUBLIC_URL/);
+  assert.deepEqual(calls, []);
+});
+
+test('concurrent live refreshes with different exclusions replace the older generation', async t => {
+  const started = Promise.withResolvers(), prompts = [];
+  const { call } = await fixture(t, { enabled: false, ollama: {
+    url: 'http://ollama.example',
+    fetchImpl: async (_url, init) => {
+      const { format } = JSON.parse(init.body);
+      const keys = format.properties.picks.items.properties.key.enum;
+      prompts.push(keys);
+      if (prompts.length === 1) {
+        started.resolve();
+        await delay(500, undefined, { signal: init.signal });
+      }
+      const picks = keys.slice(0, 3).map(key => ({ key, reason: 'Reason.' }));
+      return Response.json({ message: { content: JSON.stringify({ picks, discover: [] }) } });
+    }
+  } });
+  const another = exclude => call('owner', 'POST', '/api/what-to-watch', { another: true, exclude });
+  const first = another(['movie:603']);
+  await started.promise;
+  const second = another(['tv:1399']);
+  const [superseded, latest] = await Promise.all([first, second]);
+  assert.equal(superseded.status, 409);
+  assert.equal(superseded.data.code, 'suggestions-superseded');
+  assert.equal(latest.status, 200);
+  assert.equal(latest.data.picks.length, 3);
+  assert.equal(prompts.length, 2);
+  assert.ok(!prompts[0].includes('movie:603') && prompts[0].includes('tv:1399'));
+  assert.ok(!prompts[1].includes('tv:1399') && prompts[1].includes('movie:603'));
+  assert.deepEqual((await call('owner', 'POST', '/api/what-to-watch')).data, { ...latest.data, cached: true });
+});
+
+test('Ollama fallback and failed TMDB discovery schedule short refreshes', async t => {
+  let modelOffline = true, tmdbOffline = false;
+  const { app, db, call, clock, advance, ownerId } = await fixture(t, { enabled: false, ollama: {
+    url: 'http://ollama.example', sweepMs: 5,
+    fetchImpl: async (_url, init) => {
+      if (modelOffline) return Response.json({ error: 'Offline' }, { status: 503 });
+      const { format } = JSON.parse(init.body);
+      const picks = format.properties.picks.items.properties.key.enum.slice(0, 3).map(key => ({ key, reason: 'Reason.' }));
+      return Response.json({ message: { content: JSON.stringify({ picks, discover: [] }) } });
+    }
+  } });
+  t.mock.method(app.tmdb, 'recommendations', async () => {
+    if (tmdbOffline) throw new Error('Offline');
+    return [];
+  });
+  await call('owner', 'PUT', '/api/ratings/movie:603', { overall: 4.7 });
+  const { data: fallback } = await call('owner', 'POST', '/api/what-to-watch');
+  assert.equal(fallback.source, 'fallback');
+  const row = () => db.prepare('SELECT generated_at, due_at, result FROM watch_suggestions WHERE user_id = ?').get(ownerId);
+  const first = row();
+  assert.equal(first.due_at, first.generated_at + 30_000);
+  assert.ok(first.due_at > clock());
+  modelOffline = false;
+  tmdbOffline = true;
+  advance(30_001);
+  await eventually(() => row().generated_at > first.generated_at);
+  const second = row();
+  assert.equal(JSON.parse(second.result).source, 'ollama');
+  assert.equal(second.due_at, second.generated_at + 30_000);
+  tmdbOffline = false;
+  advance(30_001);
+  await eventually(() => row().due_at === null);
+});
+
+test('catalog and Watch Later changes debounce only the affected suggestions', async t => {
+  const { app, db, call, ownerId, viewerId, advance } = await fixture(t, { enabled: false });
+  for (const who of ['owner', 'viewer']) await call(who, 'POST', '/api/what-to-watch');
+  const get = id => db.prepare('SELECT due_at FROM watch_suggestions WHERE user_id = ?').get(id).due_at;
+  assert.equal(get(ownerId), null);
+  assert.equal(get(viewerId), null);
+  const edit = { action: 'set', listId: 'watch-later', titleId: 'arrival', present: true };
+  await call('owner', 'POST', '/api/lists', edit);
+  const firstDue = get(ownerId);
+  assert.ok(firstDue);
+  assert.equal(get(viewerId), null);
+  advance(1000);
+  await call('owner', 'POST', '/api/lists', edit);
+  assert.equal(get(ownerId), firstDue, 'repeating an edit leaves the current debounce intact');
+  app.library.changed();
+  assert.ok(get(ownerId) > firstDue);
+  assert.equal(get(ownerId), get(viewerId));
+});
+
+test('one background generation runs at a time for recent suggestion users only', async t => {
+  const db = open(':memory:');
+  const insert = db.prepare("INSERT INTO users (id, username, hash, role, created, account_key) VALUES (?, ?, 'hash', 'viewer', 0, ?)");
+  const users = [1, 2, 3, 4].map(id => {
+    const accountKey = `account-${id}`;
+    insert.run(id, `user-${id}`, accountKey);
+    return { id, accountKey, role: 'viewer' };
+  });
+  const day = 24 * 60 * 60_000, release = Promise.withResolvers(), started = [];
+  let now = 30 * day;
+  const cache = createSuggestionCache(db, createUserState(db), async (user, _excluded, priority) => {
+    if (priority === 'background') {
+      started.push(user.id);
+      if (user.id === 1) await release.promise;
+    }
+    return { result: { picks: [], discover: [], source: 'fallback' }, retry: false };
+  }, { clock: () => now, sweepMs: 5 });
+  t.after(() => { release.resolve(); cache.close(); db.close(); });
+  for (const user of users.slice(0, 3)) await cache.get(user, [], false);
+  db.prepare('UPDATE watch_suggestions SET last_requested_at = ? WHERE user_id = 3').run(now - 15 * day);
+  cache.invalidateAll();
+  cache.invalidate(4);
+  now += 30_001;
+  cache.start();
+  await eventually(() => started.length === 1);
+  await delay(25);
+  assert.deepEqual(started, [1]);
+  release.resolve();
+  await eventually(() => started.length === 2);
+  assert.deepEqual(started, [1, 2]);
+  assert.equal(db.prepare('SELECT user_id FROM watch_suggestions WHERE user_id = 4').get(), undefined);
 });

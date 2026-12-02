@@ -124,8 +124,9 @@ function open(file) {
     migrate(db);
     const additions = {
       user_state: { revision: 'INTEGER NOT NULL DEFAULT 0' },
-      mnemo_links: { pull_cursor: 'TEXT', pending_polled_at: 'INTEGER' },
+      mnemo_links: { pull_cursor: 'TEXT', pending_polled_at: 'INTEGER', last_full_pull: 'INTEGER' },
       mnemo_outbox: { unknown_since: 'INTEGER' },
+      watch_suggestions: { last_requested_at: 'INTEGER' },
       folders: { removed: 'INTEGER NOT NULL DEFAULT 0', canonical_path: 'TEXT' },
       items: { removed: 'INTEGER NOT NULL DEFAULT 0', fingerprint: 'TEXT', probe_failures: 'INTEGER NOT NULL DEFAULT 0',
         probe_error: 'TEXT', probed_at: 'INTEGER', retry_probe_after: 'INTEGER', edition_group: 'TEXT', edition_label: 'TEXT', season_group: 'TEXT' }

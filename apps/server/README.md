@@ -146,7 +146,7 @@ CPU; pre-converting a library to MP4 with AAC audio avoids it.
 | `MATRO_MNEMO_URL` | unset | Mnemo's Supabase base URL, such as `https://mnemo-api.dakowicz.xyz` |
 | `MATRO_MNEMO_ANON_KEY` | unset | Mnemo's public Supabase anon key, required to enable account linking |
 | `MATRO_MNEMO_WEB` | `https://log-mnemo.web.app` | Mnemo web address used for link approval and title pages |
-| `MATRO_PUBLIC_URL` | request origin | Matro's public HTTP(S) origin for links opened from Mnemo. Set it if accounts link from a LAN address or reverse proxy. |
+| `MATRO_PUBLIC_URL` | unset | Required to start a Mnemo link. Use Matro's public HTTP(S) origin, such as `https://matro.example.com`. |
 | `MATRO_OLLAMA_URL` | unset (fallback ranking) | Ollama base URL for What to watch. The optional Compose override defaults to `http://ollama:11434`. |
 | `MATRO_OLLAMA_MODEL` | `gemma4:e4b` | Ollama model used to rank suggestions |
 

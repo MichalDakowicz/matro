@@ -44,8 +44,8 @@ function makeOwned(catalog, state, watchlist, exclude, seed) {
 }
 
 async function makeDiscover(tmdb, catalog, seeds, remote, exclude) {
-  if (!tmdb.enabled || !seeds.length) return [];
-  const lists = await Promise.all(seeds.map(({ type, tmdbId }) => tmdb.recommendations(type, tmdbId).catch(() => [])));
+  if (!tmdb.enabled || !seeds.length) return { candidates: [], failed: false };
+  const lists = await Promise.allSettled(seeds.map(({ type, tmdbId }) => tmdb.recommendations(type, tmdbId)));
   const unmatched = new Map();
   for (const group of catalog.groups) {
     if (!group.key.startsWith('local:')) continue;
@@ -54,7 +54,9 @@ async function makeDiscover(tmdb, catalog, seeds, remote, exclude) {
     unmatched.get(name).push({ year, type: group.items[0].kind === 'show' ? 'tv' : 'movie' });
   }
   const found = new Map();
-  for (const results of lists) {
+  for (const list of lists) {
+    if (list.status === 'rejected') continue;
+    const results = list.value;
     for (const item of results.slice(0, 12)) {
       if (catalog.matches.has(item.key) || exclude.has(item.key) || remote[item.key]?.watched) continue;
       const { type } = parseTitleKey(item.key);
@@ -64,7 +66,8 @@ async function makeDiscover(tmdb, catalog, seeds, remote, exclude) {
       else found.set(item.key, { ...item, count: 1 });
     }
   }
-  return [...found.values()].sort((a, b) => b.count - a.count).slice(0, maxDiscover);
+  return { candidates: [...found.values()].sort((a, b) => b.count - a.count).slice(0, maxDiscover),
+    failed: lists.some(list => list.status === 'rejected') };
 }
 
 function fallbackSuggestions(owned, discover) {
@@ -103,7 +106,7 @@ function createWhatToWatch({ db, tmdb, catalog, userState, mnemo, titleLists }, 
       .map(parseTitleKey).filter(Boolean).slice(0, 6);
     const watchLater = titleLists.read(userId).find(list => list.id === 'watch-later')?.titles ?? [];
     const owned = makeOwned(snapshot, state, new Set([...watchlist, ...watchLater]), exclude, `${user.accountKey}/${Math.floor(Date.now() / shuffleMs)}`);
-    const discover = await makeDiscover(tmdb, snapshot, seeds, remote, exclude);
+    const { candidates: discover, failed: tmdbFailed } = await makeDiscover(tmdb, snapshot, seeds, remote, exclude);
     signal.throwIfAborted();
     let result;
     if (url && (owned.length || discover.length)) {
@@ -114,9 +117,12 @@ function createWhatToWatch({ db, tmdb, catalog, userState, mnemo, titleLists }, 
     }
     result ||= fallbackSuggestions(owned, discover);
     return {
-      source: result.source,
-      picks: result.picks.map(({ key, itemId, title, year, reason }) => ({ key, itemId, title, year, reason })),
-      discover: result.discover.map(({ key, title, year, reason }) => ({ key, title, year, reason }))
+      retry: tmdbFailed || Boolean(url && result.source === 'fallback'),
+      result: {
+        source: result.source,
+        picks: result.picks.map(({ key, itemId, title, year, reason }) => ({ key, itemId, title, year, reason })),
+        discover: result.discover.map(({ key, title, year, reason }) => ({ key, title, year, reason }))
+      }
     };
   }
   function available(user, result) {

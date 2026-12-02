@@ -2,11 +2,12 @@ const config = require('./config');
 const { tx } = require('./db');
 const { HttpError } = require('./http');
 const { createOutbox, pullInterval, retryInterval } = require('./mnemo-outbox');
-const { cachePulledItem, mergePulledRatings } = require('./ratings');
+const { mergePulledRatings } = require('./ratings');
 const { parseTitleKey } = require('./title-catalog');
 
 const pollInterval = 2000;
 const titlePullInterval = 60_000;
+const fullPullInterval = 24 * 60 * 60_000;
 const rpcErrors = new Set(['invalid_link', 'invalid_input', 'invalid_code', 'code_expired', 'scope_denied', 'not_authenticated', 'rate_limited', 'link_revoked']);
 
 function createMnemo(db, userState, catalog, tmdb, {
@@ -16,7 +17,7 @@ function createMnemo(db, userState, catalog, tmdb, {
   webUrl = webUrl.replace(/\/+$/, '');
   const q = {
     account: db.prepare('SELECT account_key FROM users WHERE id = ?'),
-    link: db.prepare(`SELECT l.token, l.linked_at, l.last_pull, l.pull_cursor, l.display_name, u.account_key
+    link: db.prepare(`SELECT l.token, l.last_pull, l.pull_cursor, l.last_full_pull, l.display_name, u.account_key
       FROM mnemo_links l JOIN users u ON u.id = l.user_id WHERE l.user_id = ? AND l.token IS NOT NULL`),
     pending: db.prepare('SELECT pending_code, pending_secret, pending_expires, pending_polled_at FROM mnemo_links WHERE user_id = ? AND token IS NULL'),
     remote: db.prepare('SELECT remote_items FROM mnemo_links WHERE user_id = ? AND token = ?'),
@@ -27,7 +28,9 @@ function createMnemo(db, userState, catalog, tmdb, {
     polled: db.prepare('UPDATE mnemo_links SET pending_polled_at = ? WHERE user_id = ?'),
     claim: db.prepare(`UPDATE mnemo_links SET token = ?, mnemo_user_id = ?, display_name = ?, linked_at = ?,
       pending_code = NULL, pending_secret = NULL, pending_expires = NULL, pending_polled_at = NULL WHERE user_id = ? AND pending_code = ?`),
-    pulled: db.prepare('UPDATE mnemo_links SET pull_cursor = ?, last_pull = ?, remote_items = ? WHERE user_id = ? AND token = ?'),
+    resetCursor: db.prepare('UPDATE mnemo_links SET pull_cursor = NULL WHERE user_id = ? AND token = ?'),
+    pulled: db.prepare(`UPDATE mnemo_links SET pull_cursor = ?, last_pull = ?, remote_items = ?,
+      last_full_pull = COALESCE(?, last_full_pull) WHERE user_id = ? AND token = ?`),
     remove: db.prepare('DELETE FROM mnemo_links WHERE user_id = ?')
   };
   const actions = new Map(), pulls = new Map(), publications = new Map(), published = new Map(), lastPullStarted = new Map();
@@ -181,18 +184,29 @@ function createMnemo(db, userState, catalog, tmdb, {
     try { await outbox.flush(userId, row.token, unknown); }
     catch (error) { invalidLink(userId, row.token, error); }
   }
-  async function pullOnce(userId, row) {
+  async function pullOnce(userId, row, periodic) {
     try {
       const blocked = new Set(outbox.pendingRatings(userId));
-      const result = await rpc('link_pull', { p_token: row.token, p_cursor: row.pull_cursor });
+      const fullDue = periodic && (row.last_full_pull === null || clock() - row.last_full_pull >= fullPullInterval);
+      let cursor = fullDue ? null : row.pull_cursor;
+      const request = () => rpc('link_pull', { p_token: row.token, p_cursor: cursor });
+      let result;
+      try { result = await request(); }
+      catch (error) {
+        if (error.code !== 'invalid_input' || cursor === null) throw error;
+        if (!currentLink(userId, row.token)) return false;
+        q.resetCursor.run(userId, row.token);
+        cursor = null;
+        result = await request();
+      }
       if (!currentLink(userId, row.token) || typeof result?.cursor !== 'string' || !result.cursor || !Array.isArray(result.items)) return false;
       await tmdb.loaded;
       if (!currentLink(userId, row.token)) return false;
-      const items = readRemote(userId, row.token);
-      const previous = JSON.stringify(items);
+      const remote = readRemote(userId, row.token), previous = JSON.stringify(remote);
+      const items = cursor === null ? {} : remote;
       for (const item of result.items) {
         const key = `${item?.type}:${item?.tmdb_id}`, parsed = parseTitleKey(key);
-        if (parsed && parsed.season === null) items[key] = cachePulledItem(item, items[key]);
+        if (parsed && parsed.season === null) items[key] = item;
       }
       const state = userState.read(userId);
       const next = JSON.stringify(items);
@@ -201,7 +215,8 @@ function createMnemo(db, userState, catalog, tmdb, {
         const ratingsChanged = mergePulledRatings(state.ratings, catalog.read().matches, Object.values(items), blocked);
         if (ratingsChanged) userState.write(userId, state);
         if (ratingsChanged || previous !== next) onChanged?.(userId);
-        q.pulled.run(result.cursor, new Date(clock()).toISOString(), next, userId, row.token);
+        const now = clock();
+        q.pulled.run(result.cursor, new Date(now).toISOString(), next, cursor === null ? now : null, userId, row.token);
       });
       return true;
     } catch (error) { invalidLink(userId, row.token, error); return false; }
@@ -212,7 +227,7 @@ function createMnemo(db, userState, catalog, tmdb, {
     const now = clock();
     if (title && now - (lastPullStarted.get(row.account_key) ?? -Infinity) < titlePullInterval) return;
     lastPullStarted.set(row.account_key, now);
-    const task = runForLink(pulls, userId, row, pullOnce);
+    const task = runForLink(pulls, userId, row, (id, link) => pullOnce(id, link, periodic));
     if (periodic) void task.then(ok => { if (ok) void flush(userId, true, row.token); });
     return task;
   }

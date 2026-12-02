@@ -25,7 +25,8 @@ function createOutbox(db, catalog, rpc, currentLink, clock) {
     insert: db.prepare(`INSERT INTO mnemo_outbox (id, user_id, kind, payload, state, attempts, next_at)
       VALUES (?, ?, ?, ?, 'pending', 0, ?)
       ON CONFLICT(id) DO UPDATE SET payload = excluded.payload, state = 'pending', attempts = 0, next_at = excluded.next_at, unknown_since = NULL`),
-    due: db.prepare(`SELECT * FROM mnemo_outbox WHERE user_id = ? AND next_at <= ? AND (state = 'pending' OR ? = 1)
+    due: db.prepare(`SELECT id, kind, payload, state, attempts, unknown_since
+      FROM mnemo_outbox WHERE user_id = ? AND next_at <= ? AND (state = 'pending' OR ? = 1)
       ORDER BY next_at, rowid LIMIT ?`),
     pendingUsers: db.prepare(`SELECT DISTINCT o.user_id FROM mnemo_outbox o JOIN mnemo_links l ON l.user_id = o.user_id
       WHERE l.token IS NOT NULL AND o.state = 'pending' AND o.next_at <= ?`),

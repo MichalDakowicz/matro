@@ -14,8 +14,11 @@ function register(app, { publicUrl = config.publicUrl } = {}) {
   const { router, db, tmdb, catalog, mnemo, userState } = app;
   router.add('GET', '/api/mnemo', ctx => mnemo.status(ctx.user.id));
   router.add('POST', '/api/mnemo/link', ctx => {
-    const url = URL.parse(publicUrl || `${ctx.secure ? 'https' : 'http'}://${ctx.req.headers.host || 'localhost'}`);
-    if (!url || !['https:', 'http:'].includes(url.protocol) || url.username || url.password) throw new HttpError(400, 'Bad server address.');
+    if (!mnemo.enabled) throw new HttpError(503, 'Mnemo is not configured on this server.');
+    const url = typeof publicUrl === 'string' && URL.parse(publicUrl);
+    if (!url || !['https:', 'http:'].includes(url.protocol) || url.username || url.password) {
+      throw new HttpError(503, 'Set MATRO_PUBLIC_URL to Matro’s public HTTP(S) URL to start a Mnemo link.');
+    }
     return mnemo.startLink(ctx.user, url.origin);
   });
   router.add('POST', '/api/mnemo/link/poll', ctx => mnemo.poll(ctx.user.id));

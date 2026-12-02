@@ -30,6 +30,7 @@ function createApp({ dataDir = config.dataDir, tmdb: tmdbOptions, downloads: dow
   const catalogChanged = () => {
     if (closed) return;
     app.catalog.invalidate();
+    app.whatToWatch.invalidateAll();
     app.mnemo.publishAll();
     fulfilRequests();
   };

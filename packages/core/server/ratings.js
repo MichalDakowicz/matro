@@ -29,24 +29,6 @@ function mergeRating(ratings, key, scores, updated) {
   return true;
 }
 
-const scoresEqual = (a, b) => ratingFields.every(field => a?.[field] === b[field]);
-function cachePulledItem(item, previous) {
-  const ratings = ratingScores(item.ratings ?? item.rating);
-  const previousRatings = previous ? ratingScores(previous.ratings ?? previous.rating) : null;
-  const ratedAt = scoresEqual(previousRatings, ratings) ? previous?.ratedAt ?? previous?.updated_at : item.updated_at;
-  const season_ratings = {}, seasonRatedAt = {};
-  const seasons = new Set([...Object.keys(previous?.season_ratings || {}), ...Object.keys(item.season_ratings || {})]);
-  for (const season of seasons) {
-    if (!parseTitleKey(`tv:1:s${season}`)) continue;
-    const scores = ratingScores(item.season_ratings?.[season]);
-    const before = previous?.season_ratings?.[season];
-    season_ratings[season] = scores;
-    seasonRatedAt[season] = before !== undefined && scoresEqual(ratingScores(before), scores)
-      ? previous?.seasonRatedAt?.[season] ?? previous?.updated_at : item.updated_at;
-  }
-  return { ...item, ratings, ratedAt, season_ratings, seasonRatedAt };
-}
-
 function mergePulledRatings(ratings, matches, items, blocked) {
   let changed = false;
   let count = Object.keys(ratings).length;
@@ -62,13 +44,14 @@ function mergePulledRatings(ratings, matches, items, blocked) {
   for (const item of items) {
     const key = `${item.type}:${item.tmdb_id}`;
     if (!matches.has(key)) continue;
-    apply(key, item.ratings ?? item.rating, item.ratedAt ?? item.updated_at);
-    for (const [season, rating] of Object.entries(item.season_ratings || {})) {
+    apply(key, item.ratings, item.ratings_at);
+    // Mnemo sends a clock even when a cleared season no longer has scores.
+    for (const [season, ratedAt] of Object.entries(item.season_ratings_at || {})) {
       const seasonKey = `${key}:s${season}`;
-      if (parseTitleKey(seasonKey)) apply(seasonKey, rating, item.seasonRatedAt?.[season] ?? item.updated_at);
+      if (parseTitleKey(seasonKey)) apply(seasonKey, item.season_ratings?.[season], ratedAt);
     }
   }
   return changed;
 }
 
-module.exports = { ratingLimit, ratingScores, storedRating, validRatingPatch, validRatingTime, mergeRating, cachePulledItem, mergePulledRatings };
+module.exports = { ratingLimit, ratingScores, storedRating, validRatingPatch, validRatingTime, mergeRating, mergePulledRatings };
