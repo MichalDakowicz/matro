@@ -17,7 +17,8 @@ import { configureTokenStorage } from './lib/server';
 import { forgetOfflineAccount, offlineLibrary } from './lib/offline';
 import { forgetMovieRequestAlerts } from './lib/movie-request-alerts';
 import { clearPlaybackCache } from './player/diskBuffer';
-import { watchTitleLinks } from './lib/pending-link';
+import { bindPendingLinks, clearPendingLink, watchTitleLinks } from './lib/pending-link';
+import { ratingStore } from './lib/useRatings';
 
 const tokenKey = (base: string) => 'matro.session.' + Array.from(base).map(c => c.charCodeAt(0).toString(16)).join('');
 configureTokenStorage({
@@ -42,6 +43,8 @@ export default function App() {
   if (needsRemount(mounted.current.scheme, scheme, playerUp)) mounted.current = { scheme, generation: mounted.current.generation + 1 };
   useEffect(() => { void loadThemeChoice().finally(() => setThemeReady(true)); }, []);
   useEffect(() => watchTitleLinks(), []); // matro://title/... from Mnemo; held until the library is up
+  const linkBase = route.name === 'login' || route.name === 'viewer' ? route.base : null;
+  useEffect(() => { bindPendingLinks(linkBase); }, [linkBase]); // a waiting link belongs to the server it arrived on
   // Native dialogs, the keyboard and the window background follow the choice too.
   useEffect(() => { Appearance.setColorScheme(choice === 'system' ? 'unspecified' : choice); }, [choice]);
   useEffect(() => { void SystemUI.setBackgroundColorAsync(colors.ground).catch(() => {}); }, [scheme]);
@@ -68,7 +71,8 @@ export default function App() {
     void addServerToHistory(base);
     setRoute(s.user ? { name: 'viewer', base } : { name: 'login', base, setup: s.setup, invite });
   };
-  const changeServer = () => { forgetServer(); setRoute({ name: 'server' }); };
+  const endSession = () => { clearPendingLink(); ratingStore.clear(); }; // nothing from this session may reach the next one
+  const changeServer = () => { endSession(); forgetServer(); setRoute({ name: 'server' }); };
 
   let screen = null;
   if (fontsReady && themeReady) {
@@ -83,7 +87,7 @@ export default function App() {
         screen = (
           <ViewerScreen
             base={route.base}
-            onSignedOut={() => { void forgetOfflineAccount(route.base).catch(() => {}); void forgetMovieRequestAlerts(route.base).catch(() => {}); logout(route.base).catch(() => {}); setRoute({ name: 'login', base: route.base, setup: false }); }}
+            onSignedOut={() => { endSession(); void forgetOfflineAccount(route.base).catch(() => {}); void forgetMovieRequestAlerts(route.base).catch(() => {}); logout(route.base).catch(() => {}); setRoute({ name: 'login', base: route.base, setup: false }); }}
             onChangeServer={() => { void forgetMovieRequestAlerts(route.base, true).catch(() => {}); changeServer(); }}
           />
         );

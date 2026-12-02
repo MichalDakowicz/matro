@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
 import { FocusPressable as Pressable } from './TvFocus';
+import { suggestionsSuperseded } from '../lib/mnemo';
 import { request, type DiscoverPick, type Library, type OwnedPick, type WatchSuggestions } from '../lib/server';
 import { metadataFor } from '../../../../packages/core/client/library';
 import { colors, fonts, radius, themed } from '../theme';
@@ -41,6 +42,8 @@ export function WatchSheet({ visible, onClose, data, onOpen, onSearch, onRequest
       clearTimeout(later);
       if (id !== run.current) return;
       setThinking(null);
+      // A newer request from this account replaced ours: not a failure. Keep what is shown; with nothing shown, take the prepared picks.
+      if (suggestionsSuperseded(error)) { if (!previous) void load(false); return; }
       // Stopping keeps what was on screen; a real failure says so, over the old picks when there are some.
       if (previous) { if (!signal.aborted) setNotice(error instanceof Error ? error.message : 'Could not get suggestions.'); }
       else setFailure({ message: error instanceof Error ? error.message : 'Could not get suggestions.', stopped: signal.aborted });
@@ -57,26 +60,31 @@ export function WatchSheet({ visible, onClose, data, onOpen, onSearch, onRequest
   const discover = shown?.discover ?? [], empty = !!shown && !owned.length && !discover.length, busy = thinking !== null;
   const search = shown?.canSearchDownloads ? onSearch : undefined, ask = !search && shown?.canRequest ? onRequest : undefined;
   const close = (then: () => void) => { onClose(); then(); };
+  // Cancel ends this request for good: its late answer or error is ignored, and what was on screen before stays (or "Stopped" when nothing was).
+  const cancel = () => {
+    run.current++; controller.current?.abort(); setThinking(null);
+    if (!current.current) setFailure({ message: '', stopped: true });
+  };
 
   return <Sheet visible={visible} onClose={onClose} title="What to watch">
-    {busy && <View accessibilityRole="progressbar" accessibilityLiveRegion="polite" style={s.thinking}><ActivityIndicator color={colors.text} /><View style={{ flex: 1 }}><Text style={t.text}>{thinking === 'another' ? 'Thinking of something else…' : 'Looking through your library…'}</Text><Text style={t.dim}>This can take around seven seconds.</Text></View><Pill compact label="Cancel" onPress={() => controller.current?.abort()} /></View>}
+    {busy && <View accessibilityRole="progressbar" accessibilityLiveRegion="polite" style={s.thinking}><ActivityIndicator color={colors.text} /><View style={{ flex: 1 }}><Text style={t.text}>{thinking === 'another' ? 'Thinking of something else…' : 'Looking through your library…'}</Text><Text style={t.dim}>This can take around seven seconds.</Text></View><Pill compact label="Cancel" onPress={cancel} /></View>}
     {notice ? <Text accessibilityRole="alert" style={[t.muted, { color: colors.warn, marginBottom: 10 }]}>{notice}</Text> : null}
     {failure && <View accessibilityRole={failure.stopped ? 'text' : 'alert'} style={{ gap: 12, paddingVertical: 8 }}><Text style={t.muted}>{failure.stopped ? 'Stopped. Nothing was changed.' : failure.message}</Text><Pill label="Try again" onPress={() => void load(false)} style={{ alignSelf: 'flex-start' }} /></View>}
     {shown && <View style={busy ? s.dimmed : undefined} pointerEvents={busy ? 'none' : 'auto'} importantForAccessibility={busy ? 'no-hide-descendants' : 'auto'}>
       {empty && <Text style={[t.muted, { paddingVertical: 8 }]}>{seen.current.size > 1 ? 'That is everything I would suggest right now.' : 'Nothing to suggest yet. Watch or add a few titles and suggestions will show up here.'}</Text>}
-      {owned.length > 0 && <><Text style={s.heading}>In your library</Text>{owned.map(({ pick, item }) => <Pressable key={pick.itemId} accessibilityRole="button" accessibilityLabel={`Open ${pick.title}${pick.year ? `, ${pick.year}` : ''}. ${pick.reason}`} onPress={() => close(() => onOpen(pick.itemId))} style={s.pick}>
+      {owned.length > 0 && <><Text style={s.heading}>In your library</Text>{owned.map(({ pick, item }) => <Pressable key={pick.itemId} accessibilityRole="button" accessibilityLabel={`Open ${pick.title}${pick.year ? `, ${pick.year}` : ''}. ${pick.reason}`} disabled={busy} focusable={!busy} accessibilityState={{ disabled: busy }} onPress={() => close(() => onOpen(pick.itemId))} style={s.pick}>
         <MediaArt {...art} sheen path={metadataFor(data, item).poster} title={pick.title} style={s.cover} />
         <View style={s.text}><Text style={s.name}>{pick.title}{pick.year ? <Text style={t.dim}>  {pick.year}</Text> : null}</Text><Text style={t.muted}>{pick.reason}</Text></View>
       </Pressable>)}</>}
       {discover.length > 0 && <><Text style={s.heading}>Not in your library yet</Text>{discover.map(pick => <View key={pick.key} style={s.pick}>
         <MediaArt {...art} title={pick.title} style={s.cover} />
         <View style={s.text}><Text style={s.name}>{pick.title}{pick.year ? <Text style={t.dim}>  {pick.year}</Text> : null}</Text><Text style={t.muted}>{pick.reason}</Text>
-          {search ? <Pill compact label="Search downloads" accessibilityLabel={`Search downloads for ${pick.title}${pick.year ? ` (${pick.year})` : ''}`} onPress={() => close(() => search(pick))} style={s.action} />
-            : ask ? <Pill compact label="Request" accessibilityLabel={`Request ${pick.title}${pick.year ? ` (${pick.year})` : ''}`} onPress={() => close(() => ask(pick))} style={s.action} /> : null}</View>
+          {search ? <Pill compact label="Search downloads" accessibilityLabel={`Search downloads for ${pick.title}${pick.year ? ` (${pick.year})` : ''}`} disabled={busy} focusable={!busy} onPress={() => close(() => search(pick))} style={s.action} />
+            : ask ? <Pill compact label="Request" accessibilityLabel={`Request ${pick.title}${pick.year ? ` (${pick.year})` : ''}`} disabled={busy} focusable={!busy} onPress={() => close(() => ask(pick))} style={s.action} /> : null}</View>
       </View>)}</>}
       <View style={s.foot}>
         <Text style={[t.dim, { flex: 1 }]}>{shown.source === 'fallback' ? 'Picked by simple rules this time. The suggestion model was not available.' : shown.cached && shown.generatedAt ? `Prepared ${ago(shown.generatedAt)}.` : ''}</Text>
-        {empty ? (seen.current.size > 1 ? <Pill label="Start over" onPress={() => { seen.current = new Set(); void load(false); }} /> : null) : <Pill label="Another" onPress={() => void load(true)} />}
+        {empty ? (seen.current.size > 1 ? <Pill label="Start over" disabled={busy} focusable={!busy} onPress={() => { seen.current = new Set(); void load(false); }} /> : null) : <Pill label="Another" disabled={busy} focusable={!busy} onPress={() => void load(true)} />}
       </View>
     </View>}
   </Sheet>;

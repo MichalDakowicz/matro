@@ -440,17 +440,23 @@ export default function ViewerScreen({ base, onSignedOut, onChangeServer }: Prop
     setSavedOnly(false); setAccount(false); setWatchOpen(false); setOpenSeason(missing ? undefined : season); setSelected(titleKey(items[0]));
     if (missing) notify(`Season ${season} isn’t in your library. Showing the whole show.`);
   };
+  // A resolve that is still out when a newer link arrives, or when the person goes somewhere else, must not open its title afterwards.
+  const linkRun = useRef(0);
+  useEffect(() => { linkRun.current++; }, [nav, selected, account, watchOpen, !!playing]);
+  useEffect(() => () => { linkRun.current++; }, []);
   const openLink = async (link: TitleLink) => {
-    const current = dataRef.current;
+    const current = dataRef.current, run = ++linkRun.current;
     if (!current) return;
     if (offline) { notify('Reconnect to open titles from Mnemo.'); return; }
     try {
       const { itemIds } = await resolveTitle(base, current.user.id, link.key);
+      if (run !== linkRun.current) return;
       const groups = [...new Map(itemIds.flatMap(id => { const group = groupsRef.current.find(items => items.some(item => item.id === id)); return group ? [[titleKey(group[0]), group] as const] : []; })).values()];
       if (!groups.length) notify('That title isn’t in your library.');
       else if (groups.length === 1) showTitle(groups[0], link.season);
       else setLinkChoices({ groups, season: link.season });
     } catch (e) {
+      if (run !== linkRun.current) return;
       if (accountChanged(e)) onSignedOut(); else notify(`Couldn’t open that title. ${friendly(e instanceof Error ? e.message : '')}`.trim());
     }
   };
@@ -458,7 +464,7 @@ export default function ViewerScreen({ base, onSignedOut, onChangeServer }: Prop
   // A link that arrived before sign-in, during startup or while playing waits until the library is on screen.
   useEffect(() => {
     if (!data || playing) return;
-    const link = takePendingLink();
+    const link = takePendingLink(base);
     if (link) void openLink(link);
   }, [!!data, !!playing, linkTick]);
   const searchPick = (pick: DiscoverPick) => {
@@ -501,7 +507,7 @@ export default function ViewerScreen({ base, onSignedOut, onChangeServer }: Prop
       onRemoved={() => { if (offline) void load(); }} /></View>
     : tab === 'movie-requests' && !offline && data.movieRequestsEnabled ? top(<MovieRequestsScreen key={alerts.opened} base={base} admin={data.user.role === 'admin'} legacy={legacyServer(data)} alerts={alerts} onSearch={request => { push('downloads'); setRequestSearch(request); }} draft={requestDraft} />)
     : tab === 'history' ? <HistoryScreen {...art} data={data} layout={layout} onOpen={item => open(allGroups.find(items => items.some(i => i.id === item.id)) || [item])} />
-    : tab === 'account' && !offline ? <AccountScreen onMnemo={setMnemo} onPasswordChanged={async () => setHeaders(await mediaHeaders(base))} base={base} data={data} layout={layout} admin={admin} notify={notify} />
+    : tab === 'account' && !offline ? <AccountScreen focused={!detail} onMnemo={setMnemo} onPasswordChanged={async () => setHeaders(await mediaHeaders(base))} base={base} data={data} layout={layout} admin={admin} notify={notify} />
     : tab === 'downloads' && admin ? top(<DownloadsScreen {...art} initialRequest={requestSearch} />)
     : tab === 'folders' && !offline ? top(<FoldersScreen base={base} data={data} header={chips} onRefresh={load} onBrowse={path => push('home', path)} />)
     : tab === 'search' ? <SearchView {...common} data={data} groups={allGroups} />

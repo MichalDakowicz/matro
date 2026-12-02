@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { average, mnemoTitleUrls, parseTitleLink, ratingBody, roundCategory, roundOverall, scoresOf, stepLink, titleKeyFor, toggleTick, type LinkState } from './mnemo.ts';
+import { average, dirtyBody, imdbUrl, isExpired, mnemoTitleUrls, parseTitleLink, roundCategory, roundOverall, safeWebUrl, scoresOf, stepLink, suggestionsSuperseded, titleKeyFor, tmdbUrl, toggleTick, type LinkState } from './mnemo.ts';
 
-const link = { code: 'ABCD-EFGH', approveUrl: 'https://log-mnemo.web.app/link?code=ABCDEFGH', expiresAt: '2026-12-02T12:10:00Z' };
+const link = { code: 'ABCD-EFGH', approveUrl: 'https://log-mnemo.web.app/link?code=ABCDEFGH', expiresAt: '2099-12-02T12:10:00Z' };
 const waiting: LinkState = { phase: 'waiting', link };
 
 test('title links read type, id and season', () => {
@@ -19,6 +19,27 @@ test('anything that is not a title link is ignored', () => {
 test('Mnemo urls: app link and web fallback', () => {
   assert.deepEqual(mnemoTitleUrls('https://log-mnemo.web.app/', 'tv:1399'), { app: 'mnemo://title/tv/1399', web: 'https://log-mnemo.web.app/title/tv/1399' });
   assert.equal(mnemoTitleUrls('https://x.test', 'movie:603').web, 'https://x.test/title/movie/603');
+});
+test('server addresses open only as plain http(s) with a host', () => {
+  for (const ok of ['https://log-mnemo.web.app/link?code=ABCD', 'http://192.168.1.5:8080/x', ' HTTPS://x.test ']) assert.equal(safeWebUrl(ok), ok.trim(), ok);
+  for (const bad of [undefined, null, 42, '', 'javascript:alert(1)', 'intent://x#Intent;scheme=http;end', 'file:///etc/passwd', 'mnemo://title/movie/1', 'ftp://x.test', 'https://', 'https:///x', 'http://user:pw@x.test/', 'https://x.test\\@evil.test', 'https://x .test', '//x.test', 'x.test'])
+    assert.equal(safeWebUrl(bad), null, String(bad));
+});
+test('TMDB and IMDb links are built from the key and id, never from free text', () => {
+  assert.equal(tmdbUrl('movie:603'), 'https://www.themoviedb.org/movie/603');
+  assert.equal(tmdbUrl('tv:1399:s2'), 'https://www.themoviedb.org/tv/1399');
+  for (const bad of ['javascript:1', 'anime:1', 'movie:../x', 'movie:']) assert.equal(tmdbUrl(bad), null, bad);
+  assert.equal(imdbUrl('tt0133093'), 'https://www.imdb.com/title/tt0133093/');
+  for (const bad of ['tt', 'nm1', 'tt1/../x', 'tt1 ', undefined, 5]) assert.equal(imdbUrl(bad), null, String(bad));
+});
+test('a missing or bad web address leaves the app link and does not throw', () => {
+  for (const webUrl of [undefined, null, '', 'javascript:alert(1)', 'intent://x'])
+    assert.deepEqual(mnemoTitleUrls(webUrl, 'movie:603'), { app: 'mnemo://title/movie/603', web: null }, String(webUrl));
+  assert.equal(mnemoTitleUrls('https://x.test/base/?q=1#h', 'tv:1399:s1').web, 'https://x.test/base/title/tv/1399');
+});
+test('a title type outside movie and tv does not leak into the key', () => {
+  assert.equal(titleKeyFor({ tmdbId: 5, type: 'javascript:1' as never }, false), 'movie:5');
+  assert.equal(titleKeyFor({ tmdbId: 5, type: '' as never }, true), 'tv:5');
 });
 test('title keys need a TMDB id; seasons only on shows', () => {
   assert.equal(titleKeyFor({ tmdbId: 603 }, false), 'movie:603');
@@ -45,11 +66,11 @@ test('stored scorecards read as scores, 0 meaning unrated', () => {
   assert.equal(scoresOf({ value: 3 }).overall, 3);
   assert.equal(scoresOf({ overall: -2, story: NaN }).overall, 0);
 });
-test('the whole scorecard is sent, zero as null; a show title sends only its overall', () => {
-  const scores = { overall: 4.1, story: 4, acting: 0, ending: 3.5, enjoyment: 0 };
-  assert.deepEqual(ratingBody('movie:603', scores), { overall: 4.1, story: 4, acting: null, ending: 3.5, enjoyment: null });
-  assert.deepEqual(ratingBody('tv:1399:s1', scores), { overall: 4.1, story: 4, acting: null, ending: 3.5, enjoyment: null });
-  assert.deepEqual(ratingBody('tv:1399', scores), { overall: 4.1 });
+test('only the edited fields are sent, zero as null; a show title sends only its overall', () => {
+  assert.deepEqual(dirtyBody('movie:603', { story: 4, acting: 0 }), { story: 4, acting: null });
+  assert.deepEqual(dirtyBody('tv:1399:s1', { overall: 4.1, ending: 3.5 }), { overall: 4.1, ending: 3.5 });
+  assert.deepEqual(dirtyBody('tv:1399', { overall: 4.1, story: 4 }), { overall: 4.1 });
+  assert.deepEqual(dirtyBody('movie:603', {}), {});
 });
 test('average only counts rated values and never invents a score', () => {
   assert.equal(average([4, 0, 3.5, 0]), 3.8);
@@ -82,6 +103,23 @@ test('link poll: a claim lost to someone else restarts with a note', () => {
 test('link poll: rate limits and outages keep waiting, other refusals stop', () => {
   for (const status of [undefined, 429, 500, 503]) assert.deepEqual(stepLink(waiting, { type: 'pollError', status, message: 'x' }), { state: waiting, next: 'poll' }, String(status));
   for (const status of [400, 401, 403, 404]) assert.deepEqual(stepLink(waiting, { type: 'pollError', status, message: 'No link.' }), { state: { phase: 'error', message: 'No link.' }, next: 'stop' }, String(status));
+});
+test('link poll: past the deadline a dropped connection or outage stops instead of waiting', () => {
+  const dead = { ...link, expiresAt: '2026-12-02T12:10:00Z' }, old: LinkState = { phase: 'waiting', link: dead };
+  const after = Date.parse('2026-12-02T12:10:01Z'), before = Date.parse('2026-12-02T12:09:00Z');
+  const expired = { state: { phase: 'expired', link: dead }, next: 'stop' };
+  for (const status of [undefined, 429, 503]) assert.deepEqual(stepLink(old, { type: 'pollError', status, message: 'x' }, after), expired, String(status));
+  assert.equal(stepLink(old, { type: 'pollError', status: undefined, message: 'x' }, before).next, 'poll');
+  assert.deepEqual(stepLink(old, { type: 'check' }, after), expired);
+  assert.equal(stepLink(old, { type: 'check' }, before).next, 'poll');
+  assert.equal(stepLink(old, { type: 'poll', result: { status: 'linked', enabled: true, linked: true, name: null, lastSync: null, webUrl: '' } }, after).state.phase, 'linked');
+  assert.equal(stepLink({ phase: 'idle' }, { type: 'check' }, after).next, 'stop');
+  assert.equal(isExpired({ expiresAt: 'nonsense' }, after), false);
+});
+test('only a 409 with suggestions-superseded is the quiet kind of failure', () => {
+  assert.equal(suggestionsSuperseded({ status: 409, code: 'suggestions-superseded' }), true);
+  for (const bad of [{ status: 409, code: 'account-changed' }, { status: 500, code: 'suggestions-superseded' }, { status: 409 }, new Error('x'), null, undefined, 'suggestions-superseded'])
+    assert.equal(suggestionsSuperseded(bad), false);
 });
 test('link poll: a late answer after the wait ended changes nothing', () => {
   const idle: LinkState = { phase: 'idle' };
