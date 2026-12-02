@@ -39,7 +39,7 @@ async function start({ rpc = {}, ollama = { url: '' }, who = 'head' } = {}) {
   };
   const { app, server, db } = createApp({
     dataDir: path.join(root, 'data'), movieRequests: { env: {} },
-    mnemo: { url: 'https://mnemo.example/', anonKey: 'anon', fetchImpl: async (url, init) => {
+    mnemo: { url: 'https://mnemo.example/', anonKey: 'anon', publicUrl: 'https://matro.example', fetchImpl: async (url, init) => {
       const name = new URL(url).pathname.replace('/rest/v1/rpc/', ''), body = JSON.parse(init.body);
       mnemoCalls.push({ name, body });
       return Response.json(await handlers[name](body));
@@ -63,7 +63,7 @@ async function start({ rpc = {}, ollama = { url: '' }, who = 'head' } = {}) {
     const kind = season === undefined ? 'movie' : 'show', group = kind === 'show' ? 'thrones' : id;
     await fs.writeFile(path.join(media, `${id}.mp4`), '');
     insert.run(id, path.join(media, `${id}.mp4`), title, group, title, kind, season ?? null, episode ?? null, editionGroup ?? null);
-    if (tmdbId) metadata[kind === 'show' ? group : editionGroup || id] = { tmdbId, type: kind === 'show' ? 'tv' : 'movie', title, year: '1999', overview: 'A quiet fixture film.' };
+    if (tmdbId) metadata[kind === 'show' ? group : editionGroup || id] = { tmdbId, type: kind === 'show' ? 'tv' : 'movie', title, year: '1999', overview: 'A quiet fixture film.', ...(kind === 'show' ? { seasonCount: 3 } : {}) };
   }
   app.tmdb.snapshot = () => metadata;
   app.tmdb.sync = () => {};
@@ -197,6 +197,7 @@ test('ratings use Mnemo scales: overall, four categories, per season, cleared, k
     await expect(box.getByRole('button', { name: 'Acting 3.5 of 5', exact: true })).toHaveAttribute('aria-pressed', 'false');
     await box.getByRole('button', { name: 'Clear overall' }).click();
     await expect(box.locator('[data-rate-field="overall"] output')).toHaveText('Not rated');
+    await expect(box.getByRole('slider', { name: 'Overall, out of 5' })).toBeFocused();
     await expect.poll(() => field('movie:603', 'overall')).toBe(0);
     expect(await field('movie:603', 'story')).toBe(5);
     await page.keyboard.press('Escape');
@@ -206,7 +207,8 @@ test('ratings use Mnemo scales: overall, four categories, per season, cleared, k
     await show.getByRole('button', { name: 'Your rating for Game of Thrones' }).click();
     // A show rates the title overall; categories belong to a season.
     await expect(show.getByRole('button', { name: 'Story 4.0 of 5', exact: true })).toHaveCount(1);
-    await expect(show.getByRole('button', { name: /^Season \d/ })).toHaveCount(2);
+    // TMDB says three seasons although only two are on disk; Mnemo lists all three.
+    await expect(show.getByRole('button', { name: /^Season \d/ })).toHaveCount(3);
     await show.getByRole('slider', { name: 'Season 1 overall, out of 5' }).fill('4.4');
     await expect.poll(() => field('tv:1399:s1', 'overall')).toBe(4.4);
     await show.getByRole('button', { name: 'Story 4.0 of 5', exact: true }).click();
@@ -219,6 +221,15 @@ test('ratings use Mnemo scales: overall, four categories, per season, cleared, k
     await show.getByRole('button', { name: 'Average of seasons' }).click();
     await expect(show.locator('[data-rate-key="tv:1399"] output')).toHaveText('3.8 / 5');
     await expect.poll(() => field('tv:1399', 'overall')).toBe(3.8);
+    // Mnemo's Auto-calc rounds with toFixed: 3.0 and 3.1 average to 3.0, not 3.1.
+    await show.getByRole('button', { name: /^Season 1/ }).click();
+    await show.getByRole('slider', { name: 'Season 1 overall, out of 5' }).fill('3');
+    await show.getByRole('button', { name: /^Season 2/ }).click();
+    await show.getByRole('slider', { name: 'Season 2 overall, out of 5' }).fill('3.1');
+    await expect.poll(() => field('tv:1399:s2', 'overall')).toBe(3.1);
+    await show.getByRole('button', { name: 'Average of seasons' }).click();
+    await expect(show.locator('[data-rate-key="tv:1399"] output')).toHaveText('3.0 / 5');
+    await expect.poll(() => field('tv:1399', 'overall')).toBe(3);
     await shot(page, '10-rating-show-seasons');
     await page.keyboard.press('Escape');
     await openTitle(page, 'Primer');
@@ -277,6 +288,11 @@ test('a Mnemo link opens the title, asks which one when several match, and says 
     await page.evaluate(() => { location.hash = '#/title/tv/1399/s1'; });
     await expect(page.locator('#detail-title')).toHaveText('Game of Thrones');
     await expect(page.getByRole('tab', { name: /Season 1/ })).toHaveAttribute('aria-selected', 'true');
+    await page.keyboard.press('Escape');
+    await page.evaluate(() => { location.hash = '#/title/tv/1399/s2'; });
+    await expect(page.locator('#detail-title')).toHaveText('Game of Thrones');
+    await expect(page.getByRole('tab', { name: /Season 2/ })).toHaveAttribute('aria-selected', 'true');
+    await expect(page.getByRole('tab', { name: /Season 1/ })).toHaveAttribute('aria-selected', 'false');
     await page.keyboard.press('Escape');
     await page.evaluate(() => { location.hash = '#/title/movie/329865'; });
     const choose = page.locator('#choose-dialog');
@@ -390,6 +406,158 @@ test('What to watch says so when suggestions fail and offers another try', async
     await page.unroute('**/api/what-to-watch');
     await sheet.getByRole('button', { name: 'Try again', exact: true }).click();
     await expect(sheet.locator('.watch-pick').first()).toBeVisible({ timeout: 8000 });
+    await page.keyboard.press('Escape');
+    await expect(sheet).toBeHidden();
+  } finally { await h.close(); }
+});
+
+test('Mnemo links use the server key grammar, keep the address when the lookup fails and ignore superseded answers', async () => {
+  const h = await start();
+  try {
+    const { page } = h;
+    const resolves = [];
+    page.on('request', request => { if (request.url().includes('/api/resolve/')) resolves.push(decodeURIComponent(new URL(request.url()).pathname.split('/').pop())); });
+    // Keys the server would refuse (leading zero, a season on a film, a padded season) are not even looked up.
+    for (const hash of ['#/title/movie/0603', '#/title/movie/603/s1', '#/title/tv/1399/s01', '#/title/tv/1399/s1000']) {
+      await page.evaluate(hash => { location.hash = hash; }, hash);
+      await sleep(250);
+      expect(await page.evaluate(() => location.hash)).toBe(hash);
+    }
+    await expect(page.locator('#detail-overlay')).toHaveCount(0);
+    expect(resolves).toEqual([]);
+    // A lookup that fails leaves the address in place, so reloading tries again; success consumes it.
+    await page.route('**/api/resolve/**', route => route.fulfill({ status: 502, contentType: 'application/json', body: JSON.stringify({ error: 'Lookup failed.' }) }), { times: 1 });
+    await page.evaluate(() => { history.replaceState(null, '', '/#/title/movie/603'); location.reload(); });
+    await expect(page.locator('#toast')).toHaveText('Lookup failed.');
+    expect(await page.evaluate(() => location.hash)).toBe('#/title/movie/603');
+    await page.reload();
+    await expect(page.locator('#detail-title')).toHaveText('The Matrix');
+    expect(await page.evaluate(() => location.hash)).toBe('');
+    await page.keyboard.press('Escape');
+    // The first link's answer is slow; a second link opened meanwhile wins and the late answer changes nothing.
+    await page.route('**/api/resolve/tv%3A1399', async route => { await sleep(1500); await route.continue(); }, { times: 1 });
+    await page.evaluate(() => { location.hash = '#/title/tv/1399'; });
+    await page.evaluate(() => { location.hash = '#/title/movie/348'; });
+    await expect(page.locator('#detail-title')).toHaveText('Alien');
+    await sleep(2200);
+    await expect(page.locator('#detail-title')).toHaveText('Alien');
+  } finally { await h.close(); }
+});
+
+test('season rating controls include synced seasons beyond the ones on disk and TMDB', async () => {
+  const synced = new Date().toISOString();
+  const none = { overall: null, story: null, acting: null, ending: null, enjoyment: null };
+  const h = await start({ rpc: { link_pull: () => ({ cursor: '1', items: [{ type: 'tv', tmdb_id: 1399, ratings: none, ratings_at: null, season_ratings: { 5: { ...none, overall: 2.5 } }, season_ratings_at: { 5: synced } }] }) } });
+  try {
+    const { page } = h;
+    await linkNow(h);
+    await expect.poll(async () => (await h.ratings())['tv:1399:s5']?.overall).toBe(2.5);
+    await page.reload();
+    await openTitle(page, 'Game of Thrones');
+    const show = page.locator('[data-rating-panel="tv:1399"]');
+    await show.getByRole('button', { name: 'Your rating for Game of Thrones' }).click();
+    await expect(show.getByRole('button', { name: /^Season \d/ })).toHaveCount(5);
+    await show.getByRole('button', { name: /^Season 5/ }).click();
+    await expect(show.locator('[data-rate-key="tv:1399:s5"] output').first()).toHaveText('2.5 / 5');
+  } finally { await h.close(); }
+});
+
+test('a saved rating survives a late Mnemo read and the next edit sends only what changed', async () => {
+  const h = await start();
+  try {
+    const { page } = h;
+    await linkNow(h);
+    const puts = [];
+    page.on('request', request => { if (request.method() === 'PUT' && request.url().includes('/api/ratings/')) puts.push(request.postDataJSON()); });
+    // The read leaves before the edit and arrives after its save has settled: it describes a title nobody had rated yet.
+    let delivered;
+    const late = new Promise(resolve => { delivered = resolve; });
+    await page.route('**/api/mnemo/title/movie%3A603', async route => {
+      const response = await route.fetch();
+      await sleep(1800);
+      await route.fulfill({ response });
+      delivered();
+    }, { times: 1 });
+    await openTitle(page, 'The Matrix');
+    const box = page.locator('[data-rating-panel="movie:603"]');
+    await box.getByRole('button', { name: 'Your rating for The Matrix' }).click();
+    await box.getByRole('slider', { name: 'Overall, out of 5' }).fill('3.7');
+    await expect.poll(async () => (await h.ratings())['movie:603']?.overall).toBe(3.7);
+    await late;
+    await sleep(200);
+    await expect(box.locator('[data-rate-field="overall"] output')).toHaveText('3.7 / 5');
+    await box.getByRole('button', { name: 'Story 5.0 of 5', exact: true }).click();
+    await expect.poll(async () => (await h.ratings())['movie:603']?.story).toBe(5);
+    expect((await h.ratings())['movie:603'].overall).toBe(3.7);
+    expect(puts.at(-1)).toEqual({ story: 5 });
+  } finally { await h.close(); }
+});
+
+test('Cancel stops a live suggestion for good: the prepared picks are not replaced', async () => {
+  const ollama = { url: 'http://ollama.example', timeoutMs: 8000, fetchImpl: async (_url, init) => {
+    await sleep(1500);
+    const { format } = JSON.parse(init.body);
+    const picks = format.properties.picks.items.properties.key.enum.slice(0, 3).map(key => ({ key, reason: 'Matches what you have been enjoying lately.' }));
+    const discover = format.properties.discover.items.properties.key.enum.slice(0, 1).map(key => ({ key, reason: 'Close in tone to The Matrix.' }));
+    return Response.json({ message: { content: JSON.stringify({ picks, discover }) } });
+  } };
+  const h = await start({ ollama });
+  try {
+    const { page } = h;
+    await watched(h);
+    const prepared = await h.api('POST', '/api/what-to-watch', { exclude: [] });
+    expect(prepared.cached).toBe(true);
+    await page.reload();
+    await page.getByRole('button', { name: 'What to watch', exact: true }).click();
+    const sheet = page.getByRole('dialog', { name: 'What to watch' });
+    await sheet.locator('[data-watch-action=another]').waitFor({ timeout: 8000 });
+    await sheet.getByRole('button', { name: 'Another', exact: true }).click();
+    await sheet.getByRole('button', { name: 'Cancel', exact: true }).click();
+    await expect(sheet.locator('.watch-body.is-thinking')).toHaveCount(0);
+    await expect(sheet.locator('.watch-pick')).toHaveCount(prepared.picks.length + prepared.discover.length);
+    // The model would have answered by now; the abandoned job must not have written its result.
+    await sleep(2500);
+    const after = await h.api('POST', '/api/what-to-watch', { exclude: [] });
+    expect(after.cached).toBe(true);
+    expect(after.generatedAt).toBe(prepared.generatedAt);
+    expect(after.picks).toEqual(prepared.picks);
+  } finally { await h.close(); }
+});
+
+test('Start over asks for a fresh run with nothing excluded when every suggestion has been seen', async () => {
+  const h = await start();
+  try {
+    const { page } = h;
+    const pick = (key, itemId, title) => ({ key, itemId, title, year: '1999', reason: 'Because.' });
+    const answer = picks => ({ picks, discover: [], source: 'ollama', cached: false, generatedAt: new Date().toISOString(), canSearchDownloads: true, canRequest: false });
+    const bodies = [];
+    await page.route('**/api/what-to-watch', async route => {
+      bodies.push(route.request().postDataJSON());
+      const data = bodies.length === 2 ? answer([]) : answer([pick('movie:348', 'alien', 'Alien'), pick('movie:329865', 'arrival', 'Arrival')]);
+      await route.fulfill({ contentType: 'application/json', body: JSON.stringify(data) });
+    });
+    await page.getByRole('button', { name: 'What to watch', exact: true }).click();
+    const sheet = page.getByRole('dialog', { name: 'What to watch' });
+    await sheet.getByRole('button', { name: 'Another', exact: true }).click();
+    await expect(sheet.getByText('That is everything I would suggest right now.')).toBeVisible();
+    await sheet.getByRole('button', { name: 'Start over', exact: true }).click();
+    await expect(sheet.locator('.watch-pick')).toHaveCount(2);
+    expect(bodies.at(-1)).toEqual({ exclude: [], another: true });
+  } finally { await h.close(); }
+});
+
+test('a superseded suggestion request is ignored without an error, and library shortcuts stay quiet while the sheet is open', async () => {
+  const h = await start();
+  try {
+    const { page } = h;
+    await page.route('**/api/what-to-watch', route => route.fulfill({ status: 409, contentType: 'application/json', body: JSON.stringify({ error: 'A newer request replaced these watch suggestions.', code: 'suggestions-superseded' }) }), { times: 1 });
+    await page.getByRole('button', { name: 'What to watch', exact: true }).click();
+    const sheet = page.getByRole('dialog', { name: 'What to watch' });
+    await expect(sheet.getByRole('button', { name: 'Try again', exact: true })).toBeVisible();
+    await expect(sheet.getByText(/replaced these watch suggestions/)).toHaveCount(0);
+    await page.keyboard.press('Control+k');
+    await expect(sheet).toBeVisible();
+    await expect(page.locator('#search')).toHaveCount(0);
     await page.keyboard.press('Escape');
     await expect(sheet).toBeHidden();
   } finally { await h.close(); }

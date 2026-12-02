@@ -535,7 +535,9 @@ export function createAdapter(session, remote = null) {
       if (site === 'mnemo') {
         // The address is built from the server's Mnemo site, never taken from the page.
         const web = latest?.mnemo?.webUrl, id = Number(tmdbId);
-        if (web && /^https?:\/\//i.test(web) && (type === 'movie' || type === 'tv') && Number.isInteger(id) && id > 0) window.open(`${web.replace(/\/+$/, '')}/title/${type}/${id}`, '_blank', 'noopener');
+        let target = null;
+        if (web && (type === 'movie' || type === 'tv') && Number.isInteger(id) && id > 0) { try { target = new URL(`${web.replace(/\/+$/, '')}/title/${type}/${id}`); } catch { /* A bad address opens nothing. */ } }
+        if (target && /^https?:$/.test(target.protocol)) window.open(target.href, '_blank', 'noopener');
         return;
       }
       const url = site === 'imdb' && /^tt\d{5,12}$/.test(imdbId || '') ? `https://www.imdb.com/title/${imdbId}/` : site === 'tmdb' && Number.isInteger(Number(tmdbId)) ? `https://www.themoviedb.org/${type === 'tv' ? 'tv' : 'movie'}/${Number(tmdbId)}` : null;

@@ -731,8 +731,14 @@ function setupReel() {
 }
 window.addEventListener('resize', () => { if (view === 'library') updateReel(); });
 const mnemoUi = createMnemoUi({ api, getLibrary: () => library, esc, toast });
-// Seasons you can rate for a show: every numbered season you have, and any gap up to the last one.
-const showSeasons = items => { const last = Math.max(0, ...seasonKeys(items).filter(s => typeof s === 'number')); return selected?.kind === 'show' ? Array.from({ length: last }, (_, i) => i + 1) : []; };
+// Seasons you can rate for a show, as Mnemo lists them: up to the last of TMDB's season count, the seasons you own and any season
+// that already has a synced rating, with every gap filled.
+function showSeasons(items, m) {
+  if (selected?.kind !== 'show') return [];
+  const base = mnemoUi.keyFor(m, 'show'), rated = base ? Object.keys(library.ratings || {}).filter(key => key.startsWith(`${base}:s`)).map(key => Number(key.slice(base.length + 2))) : [];
+  const last = Math.max(0, Number(m?.seasonCount) || 0, ...rated.filter(Number.isInteger), ...seasonKeys(items).filter(s => typeof s === 'number'));
+  return Array.from({ length: last }, (_, i) => i + 1);
+}
 const textCover = (key, title) => `<span class="cover art v${hash(key) % 4}" data-hue="${hash(key) % 360}"><span class="cover-title">${esc(title)}</span></span>`;
 const watchSheet = createWatchSheet({ api, getLibrary: () => library, esc, cover, textCover, displayName, applyStyles,
   onOpen: id => void attempt(async () => openDetail(id)), onPlay: id => void attempt(() => play(id)),
@@ -759,14 +765,14 @@ function detail(id, focus = true) {
       ${m?.overview ? `<p class="detail-overview">${esc(m.overview)}</p>` : ''}
       <div class="detail-actions"><button class="pill primary" data-play="${target.id}">${icon('play')}${resume ? `Resume<span class="resume-time" aria-hidden="true">${resume !== selected && selected.kind === 'show' ? `${code(resume)} · ` : ''}${fmt(p.position)}</span>${p.duration ? `<span class="resume-bar" aria-hidden="true"><span data-progress="${Math.min(100, p.position / p.duration * 100)}"></span></span>` : ''}` : 'Play now'}</button>
       ${api.remote ? `<button class="pill remote-device-button" data-remote-title="${target.id}">Play on device</button>` : ''}${resume ? `<button class="pill" data-restart="${resume.id}">${icon('restart')}Play from start</button>` : ''}${offlineActions(items, target)}${api.editLists && api.canEditLists !== false ? '<button class="pill" data-action="title-lists">' + icon('plus') + 'Add to list</button>' : ''}<button class="pill" data-enqueue="${target.id}">${icon('plus')}Add to queue</button><button class="pill" data-complete="${target.id}">${icon('check')}${completed(target.id) ? 'Mark incomplete' : 'Mark complete'}</button></div>
-      ${mnemoUi.panel(m, selected.kind, name, showSeasons(items))}
+      ${mnemoUi.panel(m, selected.kind, name, showSeasons(items, m))}
       ${m?.rating ? `<div class="ratings"><div><p class="rating-label">TMDB</p><strong>${m.rating.toFixed(1)}</strong><small>/10 · ${m.votes.toLocaleString()} votes</small></div></div>` : ''}</div>
     <div class="detail-panels">${selected.kind === 'show' && items.length > 1 ? episodesPanel(selected, items, resume, target) : ''}
       ${selected.editionGroup && items.length > 1 ? editionsPanel(items) : ''}
       ${castPanel(m)}${productionPanel(m)}${filePanel(selected, m)}</div></div>`;
   $('#title-links').hidden = !m?.tmdbId; $('#imdb-link').hidden = !m?.imdbId;
   document.querySelectorAll('.detail').forEach(old => old.remove()); root.append(overlay); applyStyles(overlay);
-  mnemoUi.paint(overlay); mnemoUi.syncLink(m, selected.kind); void mnemoUi.refresh(m, selected.kind, showSeasons(items));
+  mnemoUi.paint(overlay); mnemoUi.syncLink(m, selected.kind); void mnemoUi.refresh(m, selected.kind, showSeasons(items, m));
   if (focus) restoreFocus($('.dock-back'));
 }
 // A phone action menu: the toggle shows on phones only, and on wider screens the buttons inside sit in the row as plain buttons (the CSS decides).
@@ -1919,12 +1925,18 @@ const actions = {
   retry: () => loadStream(offset + video.currentTime)
 };
 // Mnemo's "Watch in Matro" link: #/title/movie/603 (or tv/1399, tv/1399/s1). The address is consumed so a reload does not reopen it.
-const DEEP_LINK = /^#\/title\/(movie|tv)\/(\d{1,9})(?:\/s(\d{1,3}))?$/;
+// The same grammar as the server's title keys (no leading zeros, a season only on a show, 0-999), so a link the server would reject is ignored here.
+const DEEP_LINK = /^#\/title\/(movie|tv)\/([1-9]\d{0,8})(?:\/s(0|[1-9]\d{0,2}))?$/;
+let deepRun = 0;
 async function openDeepLink() {
   const match = DEEP_LINK.exec(location.hash); if (!match || !api.mnemo || view !== 'library') return;
-  history.replaceState(history.state, '', location.pathname + location.search);
-  const [, type, id, season] = match, key = `${type}:${id}${season === undefined ? '' : `:s${season}`}`;
+  const [, type, id, season] = match;
+  if (season !== undefined && type !== 'tv') return;
+  const key = `${type}:${id}${season === undefined ? '' : `:s${season}`}`, hash = location.hash, mine = ++deepRun;
   const { itemIds } = await api.mnemo.resolve(key);
+  // A newer link, or another page, took over while Mnemo's answer was on its way. A failed lookup leaves the address for a reload.
+  if (mine !== deepRun || location.hash !== hash || view !== 'library') return;
+  history.replaceState(history.state, '', location.pathname + location.search);
   const items = itemIds.map(itemId => library.items.find(item => item.id === itemId)).filter(Boolean);
   if (!items.length) return toast('That title is not in this library.');
   const groups = new Map(items.map(item => [metaKey(item), item]));
@@ -2054,7 +2066,7 @@ document.addEventListener('keydown', event => {
   event.stopPropagation(); closeMenus(); open.querySelector('[data-menu]').focus();
 }, true);
 document.addEventListener('keydown', event => {
-  if (document.querySelector('dialog[open] .remote-device')) return;
+  if (document.querySelector('dialog[open] .remote-device, #watch-dialog[open]')) return;
   const typing = /INPUT|TEXTAREA|SELECT/.test(event.target.tagName) && (event.target.type !== 'range' || event.target.dataset.subPositionAxis);
   if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'o') { event.preventDefault(); void attempt(actions.files); return; }
   if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k' && view === 'library') { event.preventDefault(); if (tab !== 'search') goTab('search'); $('#search')?.focus(); return; }

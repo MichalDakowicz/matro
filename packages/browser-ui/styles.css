@@ -295,5 +295,6 @@ body.reduce-motion .collection-card:before,body.reduce-motion .collection-card:a
 .watch-foot{display:flex;align-items:center;justify-content:space-between;gap:16px;margin-top:20px}.watch-note{margin:0;font-size:12px}.watch-wait{margin:0}.watch-loader{display:block;margin-top:18px;height:3px;border-radius:3px;overflow:hidden;background:rgb(var(--ink) / 0.12);position:relative}.watch-loader::after{content:'';position:absolute;inset:0 auto 0 0;width:35%;border-radius:3px;background:var(--primary);animation:watch-slide 1.6s cubic-bezier(.2,.75,.15,1) infinite}
 @keyframes watch-slide{from{transform:translateX(-100%)}to{transform:translateX(290%)}}
 .reduce-motion .watch-loader::after{animation:none;width:100%;opacity:.4}
+body.reduce-motion .rating-chevron,body.reduce-motion .rate-tick span{transition:none}
 @media(max-width:720px){.rate-cats{grid-template-columns:1fr}.rating-drawer{padding:16px}.rate-tick{height:36px}.watch-sheet{width:calc(100vw - 24px)}.watch-cover{flex-basis:68px;width:68px}.watch-text h3{font-size:16px}.watch-actions .pill{min-height:44px}}
 .watch-thinking{margin-top:6px}.watch-body.is-thinking{opacity:.42;animation:watch-dim .45s cubic-bezier(.2,.75,.15,1)}@keyframes watch-dim{from{opacity:1}to{opacity:.42}}.reduce-motion .watch-body.is-thinking{animation:none}

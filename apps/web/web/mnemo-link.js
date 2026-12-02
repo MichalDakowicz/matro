@@ -3,29 +3,36 @@ import { api } from './http.js';
 import { dialog, h } from './dom.js';
 
 const POLL_MS = 2000;
+// The server decides this address; the page still opens only a real http(s) one.
+export const httpUrl = value => { try { const url = new URL(value); return url.protocol === 'http:' || url.protocol === 'https:' ? url.href : null; } catch { return null; } };
 const when = iso => iso ? new Date(iso).toLocaleString(undefined, { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }) : null;
 
+// `root.dispose()` retires the panel: nothing it started may publish, draw or poll again, and its requests are aborted.
+// Unlinking and cancelling a code are left alone; they are the person's decision and finish on their own.
 export function mnemoPanel(user, state) {
-  const call = (method, url) => api(method, url, method === 'GET' ? undefined : {}, { accountId: user.id });
+  const call = (method, url, signal) => api(method, url, method === 'GET' ? undefined : {}, { accountId: user.id, signal });
   const root = h('div', { class: 'mnemo-panel' });
-  let status = state.mnemo, link = null, note = '', busy = false, run = 0, timer = 0;
+  let status = state.mnemo, link = null, note = '', busy = false, run = 0, timer = 0, disposed = false;
+  let flow = new AbortController(); const life = new AbortController();
 
-  const publish = next => { status = next; state.mnemo = next; document.dispatchEvent(new CustomEvent('matro:mnemo', { detail: next })); };
-  const stop = () => { run++; clearTimeout(timer); link = null; };
-  const failure = error => { note = error.message || 'Something went wrong.'; };
+  const publish = next => { if (disposed) return; status = next; state.mnemo = next; document.dispatchEvent(new CustomEvent('matro:mnemo', { detail: next })); };
+  const stop = () => { run++; clearTimeout(timer); link = null; flow.abort(); flow = new AbortController(); };
+  const failure = error => { if (error?.name !== 'AbortError') note = error.message || 'Something went wrong.'; };
+  root.dispose = () => { disposed = true; stop(); life.abort(); };
   const act = async work => { busy = true; draw(); try { await work(); } catch (error) { failure(error); } busy = false; draw(); };
 
   async function start(message = '') {
     stop(); note = message;
     const mine = ++run;
-    link = await call('POST', '/api/mnemo/link');
+    const shown = await call('POST', '/api/mnemo/link', flow.signal);
     if (mine !== run) return;
+    link = shown;
     timer = setTimeout(() => tick(mine), POLL_MS);
   }
   async function tick(mine) {
-    if (mine !== run || !root.isConnected) return;
+    if (mine !== run || disposed || !root.isConnected) return;
     try {
-      const result = await call('POST', '/api/mnemo/link/poll');
+      const result = await call('POST', '/api/mnemo/link/poll', flow.signal);
       if (mine !== run) return;
       if (result.status === 'linked') { const { status: _done, ...next } = result; stop(); note = ''; publish(next); draw(); return; }
       if (result.status === 'expired') { link = { ...link, expired: true }; draw(); return; }
@@ -35,6 +42,7 @@ export function mnemoPanel(user, state) {
       if (error.code === 'mnemo-claim-lost' || error.status === 409) { await act(() => start('That code was already used. Here is a new one.')); return; }
       if (error.status >= 400 && error.status < 500 && error.status !== 429) { stop(); failure(error); draw(); return; }
     }
+    if (mine !== run) return;
     timer = setTimeout(() => tick(mine), POLL_MS);
   }
   async function unlink() {
@@ -54,10 +62,11 @@ export function mnemoPanel(user, state) {
         h('p', { class: 'muted' }, status.lastSync ? `Last synced ${when(status.lastSync)}.` : 'Not synced yet.'),
         h('div', { class: 'show-actions' }, h('button', { class: 'pill', type: 'button', disabled: busy, onclick: unlink }, 'Unlink')));
     } else if (link && !link.expired) {
+      const approve = httpUrl(link.approveUrl);
       kids.push(h('p', { class: 'muted' }, 'Open Mnemo, sign in, and enter this code to approve the link.'),
         h('p', { class: 'web-code mnemo-code mono', 'aria-label': `Link code ${link.code.split('').join(' ')}`, role: 'status' }, link.code),
         h('p', { class: 'dim small' }, `Valid until ${new Date(link.expiresAt).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}. Waiting for approval…`),
-        h('div', { class: 'show-actions' }, h('a', { class: 'pill primary', href: link.approveUrl, target: '_blank', rel: 'noopener' }, 'Open Mnemo'),
+        h('div', { class: 'show-actions' }, approve ? h('a', { class: 'pill primary', href: approve, target: '_blank', rel: 'noopener' }, 'Open Mnemo') : null,
           h('button', { class: 'pill', type: 'button', onclick: cancel }, 'Cancel')));
     } else {
       kids.push(h('p', { class: 'muted' }, link?.expired ? 'That code expired.' : 'Link a Mnemo account to send what you watch to it and see your Mnemo rating on each title. Linking stays with this Matro account.'),
@@ -68,6 +77,6 @@ export function mnemoPanel(user, state) {
   }
 
   draw();
-  call('GET', '/api/mnemo').then(next => { publish(next); draw(); }).catch(error => { failure(error); status ||= state.mnemo; draw(); });
+  call('GET', '/api/mnemo', life.signal).then(next => { if (disposed) return; publish(next); draw(); }).catch(error => { if (disposed) return; failure(error); status ||= state.mnemo; draw(); });
   return root;
 }

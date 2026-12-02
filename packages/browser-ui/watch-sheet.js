@@ -3,7 +3,7 @@
 const SEEN_LIMIT = 200;
 
 export function createWatchSheet({ api, getLibrary, esc, cover, textCover, displayName, applyStyles, onOpen, onPlay, onSearch, onRequest }) {
-  let box, run = 0, seen = new Set(), current = null, controller = null;
+  let box, run = 0, seen = new Set(), current = null, before = null, controller = null;
   const itemOf = id => getLibrary().items.find(item => item.id === id);
 
   function sheet() {
@@ -20,8 +20,9 @@ export function createWatchSheet({ api, getLibrary, esc, cover, textCover, displ
       if (watchAction === 'close') box.close();
       if (watchAction === 'another') void load(true);
       if (watchAction === 'retry') void load(false);
-      if (watchAction === 'cancel') controller?.abort();
-      if (watchAction === 'again') { seen = new Set(); void load(false); }
+      if (watchAction === 'cancel') cancel();
+      // Nothing is left to exclude, so think again from the whole library; the prepared picks may be the ones just seen.
+      if (watchAction === 'again') { seen = new Set(); void load(true); }
     });
     return box;
   }
@@ -69,8 +70,16 @@ export function createWatchSheet({ api, getLibrary, esc, cover, textCover, displ
     sheet().querySelector('[data-watch-action=cancel], [data-watch-play], [data-watch-action=another], [data-watch-action=again], .icon-button')?.focus({ focusVisible: false });
   }
 
+  const unavailable = (message, stopped) => paint(`<div class="watch-body" role="${stopped ? 'status' : 'alert'}"><p class="match-note">${message}</p></div><div class="watch-foot"><span></span><button class="pill" data-watch-action="retry">Try again</button></div>`);
+  // Cancel retires the request on this side too (its answer is ignored) and the server drops the job, so the cache stays as it was.
+  function cancel() {
+    run++; controller?.abort();
+    if (before) show(before); else { unavailable('Stopped. Nothing was changed.', true); sheet().querySelector('[data-watch-action=retry]')?.focus({ focusVisible: false }); }
+  }
+
   async function load(another) {
     const id = ++run, previous = current;
+    before = previous;
     controller?.abort(); controller = new AbortController();
     const { signal } = controller;
     // Prepared picks come back at once; only a slow answer earns a thinking state, so a quick open does not flash one.
@@ -89,17 +98,20 @@ export function createWatchSheet({ api, getLibrary, esc, cover, textCover, displ
     } catch (error) {
       clearTimeout(later);
       if (id !== run || !sheet().open) return;
-      const stopped = error.name === 'AbortError';
+      // A newer request, from another tab or device, replaced this one: its answer is the cache now, so say nothing.
+      const stopped = error.name === 'AbortError' || error.code === 'suggestions-superseded';
       if (previous) { show(previous, stopped ? {} : { notice: error.message || 'Could not get suggestions.' }); return; }
-      paint(`<div class="watch-body" role="${stopped ? 'status' : 'alert'}"><p class="match-note">${stopped ? 'Stopped. Nothing was changed.' : esc(error.message || 'Could not get suggestions.')}</p></div><div class="watch-foot"><span></span><button class="pill" data-watch-action="retry">Try again</button></div>`);
+      unavailable(error.code === 'suggestions-superseded' ? 'Suggestions were updated elsewhere.' : stopped ? 'Stopped. Nothing was changed.' : esc(error.message || 'Could not get suggestions.'), stopped);
       sheet().querySelector('[data-watch-action=retry]')?.focus({ focusVisible: false });
     }
   }
 
   return {
     open() {
-      seen = new Set(); current = null;
+      seen = new Set(); current = null; before = null;
       sheet().addEventListener('close', () => { run++; controller?.abort(); }, { once: true });
+      // Labelled at once; only a slow answer earns the longer thinking state below.
+      paint('<div class="watch-body" role="status"><p class="match-note">Looking through your library…</p></div>');
       sheet().showModal();
       void load(false);
     }

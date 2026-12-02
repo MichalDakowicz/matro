@@ -8,7 +8,8 @@ const CATEGORIES = [['story', 'Story'], ['acting', 'Acting'], ['ending', 'Ending
 const shown = value => value.toFixed(1);
 const average = values => {
   const used = values.filter(value => value > 0);
-  return used.length ? Math.round(used.reduce((sum, value) => sum + value, 0) / used.length * 10) / 10 : null;
+  // Mnemo's Auto-calc rounds with toFixed, so 3.0 and 3.1 average to 3.0 there; the same here.
+  return used.length ? parseFloat((used.reduce((sum, value) => sum + value, 0) / used.length).toFixed(1)) : null;
 };
 const chevron = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>';
 
@@ -17,7 +18,9 @@ export function createMnemoUi({ api, getLibrary, esc, toast }) {
   const ratings = () => (getLibrary().ratings ||= {});
   const available = () => !!api?.mnemo;
   const linked = () => available() && !!status()?.linked;
-  const timers = new Map(), chains = new Map(), versions = new Map(), confirmed = new Map(), expanded = new Set(), seasonOf = new Map();
+  // `edits` only ever grows: a read that started before an edit is stale even after that edit's save has settled. `dirty` holds
+  // the fields changed since the last request, because only those are sent; the server patches the rest of the scorecard.
+  const timers = new Map(), chains = new Map(), versions = new Map(), confirmed = new Map(), edits = new Map(), dirty = new Map(), expanded = new Set(), seasonOf = new Map();
   let lastLink = null, lastRefresh = { key: '', at: 0 };
 
   // Same keys as the server: movie:603, tv:1399, season tv:1399:s1. A title without a TMDB match has none.
@@ -111,6 +114,8 @@ export function createMnemoUi({ api, getLibrary, esc, toast }) {
     if (!confirmed.has(key)) confirmed.set(key, snapshot(key));
     ratings()[key] = { ...snapshot(key), ...patch, updated: Date.now() };
     versions.set(key, (versions.get(key) ?? 0) + 1);
+    edits.set(key, (edits.get(key) ?? 0) + 1);
+    dirty.set(key, { ...dirty.get(key), ...patch });
     clearTimeout(timers.get(key));
     if (wait) timers.set(key, setTimeout(() => void save(key), wait)); else void save(key);
   }
@@ -119,7 +124,8 @@ export function createMnemoUi({ api, getLibrary, esc, toast }) {
     const version = versions.get(key);
     // A show's title carries only its overall; the categories belong to a season (Mnemo rejects them on the title).
     const showTitle = key.startsWith('tv:') && !key.includes(':s');
-    const body = Object.fromEntries((showTitle ? ['overall'] : FIELDS).map(field => [field, get(key, field) || null]));
+    const sent = dirty.get(key) ?? {}; dirty.delete(key);
+    const body = Object.fromEntries((showTitle ? ['overall'] : FIELDS).filter(field => field in sent).map(field => [field, sent[field] || null]));
     const run = (chains.get(key) || Promise.resolve()).catch(() => {}).then(() => api.mnemo.rate(key, body));
     chains.set(key, run);
     try {
@@ -127,6 +133,8 @@ export function createMnemoUi({ api, getLibrary, esc, toast }) {
       if (versions.get(key) === version) { ratings()[key] = rating; confirmed.delete(key); }
       else confirmed.set(key, Object.fromEntries(FIELDS.map(field => [field, Number(field === 'overall' ? rating?.overall ?? rating?.value : rating?.[field]) || 0])));
     } catch (error) {
+      // Later edits will send their own fields; the ones that failed go with them.
+      if (versions.get(key) !== version) dirty.set(key, { ...sent, ...dirty.get(key) });
       if (versions.get(key) === version) {
         const before = confirmed.get(key); confirmed.delete(key);
         if (before && FIELDS.some(field => before[field] > 0)) ratings()[key] = { ...before, updated: ratings()[key]?.updated ?? 0 }; else delete ratings()[key];
@@ -163,9 +171,13 @@ export function createMnemoUi({ api, getLibrary, esc, toast }) {
       change(key, { [field]: get(key, field) === value ? 0 : value }); paint(box);
     } else if (target.matches('[data-rate-clear]')) {
       change(row.dataset.rateKey, { [row.dataset.rateField]: 0 }); paint(box);
+      // The Clear button hides itself with the score; the slider it belonged to keeps the keyboard's place.
+      row.querySelector('.rating-range')?.focus();
     } else if (target.matches('[data-rate-auto]')) {
-      const kind = target.dataset.rateAuto, key = row.dataset.rateKey, seasons = box.dataset.seasons.split(',').filter(Boolean);
-      const value = kind === 'seasons' ? average(seasons.map(n => get(`${titleKey}:s${n}`, 'overall'))) : average(CATEGORIES.map(([field]) => get(key, field)));
+      const kind = target.dataset.rateAuto, key = row.dataset.rateKey;
+      // Mnemo averages every season that has a score, not only the ones listed here.
+      const rated = Object.keys(ratings()).filter(other => other.startsWith(`${titleKey}:s`)).map(other => get(other, 'overall'));
+      const value = kind === 'seasons' ? average(rated) : average(CATEGORIES.map(([field]) => get(key, field)));
       if (value === null) return toast(kind === 'seasons' ? 'Rate a season first.' : 'Rate a category first.');
       change(key, { overall: value }); paint(box);
     } else if (target.matches('[data-rate-season]')) {
@@ -182,10 +194,12 @@ export function createMnemoUi({ api, getLibrary, esc, toast }) {
   // Ask Mnemo for the newest state of one key; an unreachable Mnemo leaves what Matro has.
   async function refreshKey(key) {
     if (!linked() || pending(key)) return;
+    const generation = edits.get(key) ?? 0;
     try {
       const { key: _key, rating, ...info } = await api.mnemo.title(key);
       getLibrary().mnemo = { ...status(), ...info };
-      if (pending(key)) return;
+      // An edit since the request started, even a saved one, makes this answer older than what the page shows.
+      if (pending(key) || (edits.get(key) ?? 0) !== generation) return;
       if (rating) ratings()[key] = rating; else delete ratings()[key];
       paint();
     } catch { /* Offline or Mnemo down: the saved rating stays. */ }

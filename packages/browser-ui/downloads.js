@@ -519,7 +519,9 @@ export function createDownloadBrowser(api, { play = () => {} } = {}) {
   function prepareMovieSearch(title, searchKind = 'movie') {
     kind = searchKind; localStorage.setItem('download-kind', kind);
     Object.assign(catalogs[kind], { mode: 'search', value: '', response: null, pending: false, error: '', aliases: [] });
-    query = title; results = null; message = ''; searchOnMount = true;
+    // The box shows the query of the catalog being opened: a series fills the series one, and what an earlier series search left is dropped.
+    if (searchKind === 'show') { seriesQuery = title; seriesShows = null; seriesSelected = null; seriesData = null; } else query = title;
+    searchText = ''; results = null; message = ''; searchOnMount = true;
   }
   return {
     openMovieSearch(title, year) {
