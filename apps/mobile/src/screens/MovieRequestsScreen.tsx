@@ -1,19 +1,19 @@
 import { useEffect, useRef, useState } from 'react';
 import { Alert, KeyboardAvoidingView, Pressable, SectionList, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { markMovieRequestHandled, movieRequests, removeMovieRequest, searchRequestTitles, sendMovieRequest, type MovieRequest, type MovieRequests, type RequestKind, type TitleChoice } from '../lib/server';
+import { markMovieRequestHandled, movieRequests, removeMovieRequest, searchRequestTitles, sendMovieRequest, type MovieRequest, type MovieRequests, type RequestDraft, type RequestKind, type TitleChoice } from '../lib/server';
 import { colors, themed } from '../theme';
 import { Field, ErrorLine } from '../ui';
 import { Icon, IconButton, Pill, styles as t } from '../components/Matro';
 import type { MovieRequestAlerts } from '../lib/movie-request-alerts';
 
 // `legacy`: a server up to 0.7.12 takes movie titles only and has no decline.
-type Props = { base: string; admin: boolean; legacy?: boolean; alerts: MovieRequestAlerts; onSearch: (request: MovieRequest) => void };
+type Props = { base: string; admin: boolean; legacy?: boolean; alerts: MovieRequestAlerts; onSearch: (request: MovieRequest) => void; draft?: RequestDraft | null };
 
-export default function MovieRequestsScreen({ base, admin, legacy = false, alerts, onSearch }: Props) {
+export default function MovieRequestsScreen({ base, admin, legacy = false, alerts, onSearch, draft }: Props) {
   const insets = useSafeAreaInsets();
-  const [title, setTitle] = useState(''), [year, setYear] = useState(''), [kind, setKind] = useState<RequestKind>('movie'), [season, setSeason] = useState('');
-  const [chosen, setChosen] = useState<number | null>(null), [matches, setMatches] = useState<TitleChoice[]>([]);
+  const [title, setTitle] = useState(draft?.title ?? ''), [year, setYear] = useState(draft?.year ?? ''), [kind, setKind] = useState<RequestKind>(draft?.kind ?? 'movie'), [season, setSeason] = useState(draft?.season ? String(draft.season) : '');
+  const [chosen, setChosen] = useState<number | null>(draft?.tmdbId ?? null), [matches, setMatches] = useState<TitleChoice[]>([]);
   const [data, setData] = useState<MovieRequests | null>(null);
   const [busy, setBusy] = useState(false), [error, setError] = useState(''), [notice, setNotice] = useState('');
   const active = useRef(false);

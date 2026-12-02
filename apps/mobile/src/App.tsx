@@ -17,6 +17,7 @@ import { configureTokenStorage } from './lib/server';
 import { forgetOfflineAccount, offlineLibrary } from './lib/offline';
 import { forgetMovieRequestAlerts } from './lib/movie-request-alerts';
 import { clearPlaybackCache } from './player/diskBuffer';
+import { watchTitleLinks } from './lib/pending-link';
 
 const tokenKey = (base: string) => 'matro.session.' + Array.from(base).map(c => c.charCodeAt(0).toString(16)).join('');
 configureTokenStorage({
@@ -40,6 +41,7 @@ export default function App() {
   const playerUp = useSceneActive(), mounted = useRef({ scheme, generation: 0 });
   if (needsRemount(mounted.current.scheme, scheme, playerUp)) mounted.current = { scheme, generation: mounted.current.generation + 1 };
   useEffect(() => { void loadThemeChoice().finally(() => setThemeReady(true)); }, []);
+  useEffect(() => watchTitleLinks(), []); // matro://title/... from Mnemo; held until the library is up
   // Native dialogs, the keyboard and the window background follow the choice too.
   useEffect(() => { Appearance.setColorScheme(choice === 'system' ? 'unspecified' : choice); }, [choice]);
   useEffect(() => { void SystemUI.setBackgroundColorAsync(colors.ground).catch(() => {}); }, [scheme]);
