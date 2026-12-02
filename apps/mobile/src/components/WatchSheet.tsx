@@ -42,8 +42,8 @@ export function WatchSheet({ visible, onClose, data, onOpen, onSearch, onRequest
       clearTimeout(later);
       if (id !== run.current) return;
       setThinking(null);
-      // A newer request from this account replaced ours: not a failure. Keep what is shown; with nothing shown, take the prepared picks.
-      if (suggestionsSuperseded(error)) { if (!previous) void load(false); return; }
+      // A newer request from this account replaced ours: not a failure. Keep what is shown; with nothing shown, say so quietly (retrying here would replace the other request in turn).
+      if (suggestionsSuperseded(error)) { if (!previous) setFailure({ message: 'Suggestions were updated elsewhere.', stopped: false }); return; }
       // Stopping keeps what was on screen; a real failure says so, over the old picks when there are some.
       if (previous) { if (!signal.aborted) setNotice(error instanceof Error ? error.message : 'Could not get suggestions.'); }
       else setFailure({ message: error instanceof Error ? error.message : 'Could not get suggestions.', stopped: signal.aborted });
@@ -84,7 +84,7 @@ export function WatchSheet({ visible, onClose, data, onOpen, onSearch, onRequest
       </View>)}</>}
       <View style={s.foot}>
         <Text style={[t.dim, { flex: 1 }]}>{shown.source === 'fallback' ? 'Picked by simple rules this time. The suggestion model was not available.' : shown.cached && shown.generatedAt ? `Prepared ${ago(shown.generatedAt)}.` : ''}</Text>
-        {empty ? (seen.current.size > 1 ? <Pill label="Start over" disabled={busy} focusable={!busy} onPress={() => { seen.current = new Set(); void load(false); }} /> : null) : <Pill label="Another" disabled={busy} focusable={!busy} onPress={() => void load(true)} />}
+        {empty ? (seen.current.size > 1 ? <Pill label="Start over" disabled={busy} focusable={!busy} onPress={() => { seen.current = new Set(); void load(true); }} /> : null) : <Pill label="Another" disabled={busy} focusable={!busy} onPress={() => void load(true)} />}
       </View>
     </View>}
   </Sheet>;

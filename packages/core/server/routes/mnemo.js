@@ -44,7 +44,9 @@ function register(app, { publicUrl = config.publicUrl } = {}) {
     const state = userState.read(userId), now = Date.now();
     if (!state.ratings[key] && Object.keys(state.ratings).length >= ratingLimit) throw new HttpError(413, 'Your rating list is full.');
     const at = updated === undefined ? Math.max(now, (state.ratings[key]?.updated ?? 0) + 1) : Math.min(updated, now);
-    const scores = ratingScores({ ...state.ratings[key], ...patch });
+    const merged = ratingScores({ ...state.ratings[key], ...patch });
+    // A show's title carries only its overall (Mnemo rejects categories there), even if a pulled row had some.
+    const scores = wholeShow ? ratingScores({ overall: merged.overall }) : merged;
     let queued = false;
     if (mergeRating(state.ratings, key, scores, at)) {
       tx(db, () => {

@@ -24,7 +24,7 @@ function OverallRow({ label, k, r, extra }: { label: string; k: TitleKey; r: Rat
 /** Story, Acting, Ending, Enjoyment: a 44 dp stepper, minus / score / plus in 0.5 steps over a five-segment bar. Tapping the score you gave clears it; TalkBack steps with increment/decrement. */
 function Ticks({ label, field, k, r }: { label: string; field: Exclude<Field, 'overall'>; k: TitleKey; r: Ratings }) {
   const value = r.get(k)[field];
-  const step = (d: number) => r.change(k, field, Math.min(5, Math.max(0, Math.round((value + d) * 2) / 2)));
+  const step = (d: number) => { const next = Math.min(5, Math.max(0, Math.round((value + d) * 2) / 2)); if (next !== value) r.change(k, field, next); };
   return <View style={s.row} accessible accessibilityRole="adjustable" accessibilityLabel={label} accessibilityValue={{ min: 0, max: 5, now: value, text: shown(value) }}
     accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }]} onAccessibilityAction={e => step(e.nativeEvent.actionName === 'increment' ? 0.5 : -0.5)}>
     <View style={s.head}><Text style={s.label}>{label}</Text><Text style={s.out}>{shown(value)}</Text></View>

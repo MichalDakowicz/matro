@@ -9,8 +9,9 @@ const binary = (env, pkg, fallback) => {
 // The Mnemo site the browser is sent to: an http(s) address, or startup stops with a clear message.
 const webOrigin = (value = 'https://log-mnemo.web.app') => {
   let parsed;
+  value = String(value).trim();
   try { parsed = new URL(value); } catch { parsed = null; }
-  if (!parsed || !['http:', 'https:'].includes(parsed.protocol) || parsed.username || parsed.password) throw new Error('MATRO_MNEMO_WEB must be an http(s) address, such as https://log-mnemo.web.app');
+  if (!parsed || !['http:', 'https:'].includes(parsed.protocol) || parsed.username || parsed.password || parsed.search || parsed.hash || value.endsWith('?') || value.endsWith('#')) throw new Error('MATRO_MNEMO_WEB must be an http(s) address, such as https://log-mnemo.web.app');
   return value.replace(/\/+$/, '');
 };
 

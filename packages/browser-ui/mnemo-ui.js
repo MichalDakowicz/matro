@@ -124,14 +124,20 @@ export function createMnemoUi({ api, getLibrary, esc, toast }) {
     const version = versions.get(key);
     // A show's title carries only its overall; the categories belong to a season (Mnemo rejects them on the title).
     const showTitle = key.startsWith('tv:') && !key.includes(':s');
-    const sent = dirty.get(key) ?? {}; dirty.delete(key);
-    const body = Object.fromEntries((showTitle ? ['overall'] : FIELDS).filter(field => field in sent).map(field => [field, sent[field] || null]));
-    const run = (chains.get(key) || Promise.resolve()).catch(() => {}).then(() => api.mnemo.rate(key, body));
+    // The body is read when this request's turn comes, so fields handed back by a failed earlier request go with it.
+    let sent = {};
+    const run = (chains.get(key) || Promise.resolve()).catch(() => {}).then(() => {
+      sent = dirty.get(key) ?? {}; dirty.delete(key);
+      const body = Object.fromEntries((showTitle ? ['overall'] : FIELDS).filter(field => field in sent).map(field => [field, sent[field] || null]));
+      return Object.keys(body).length ? api.mnemo.rate(key, body) : null;
+    });
     chains.set(key, run);
     try {
-      const { rating } = await run;
-      if (versions.get(key) === version) { ratings()[key] = rating; confirmed.delete(key); }
-      else confirmed.set(key, Object.fromEntries(FIELDS.map(field => [field, Number(field === 'overall' ? rating?.overall ?? rating?.value : rating?.[field]) || 0])));
+      const result = await run;
+      // null: an earlier request already carried this edit.
+      if (!result) { if (versions.get(key) === version) confirmed.delete(key); }
+      else if (versions.get(key) === version) { ratings()[key] = result.rating; confirmed.delete(key); }
+      else { const { rating } = result; confirmed.set(key, Object.fromEntries(FIELDS.map(field => [field, Number(field === 'overall' ? rating?.overall ?? rating?.value : rating?.[field]) || 0]))); }
     } catch (error) {
       // Later edits will send their own fields; the ones that failed go with them.
       if (versions.get(key) !== version) dirty.set(key, { ...sent, ...dirty.get(key) });

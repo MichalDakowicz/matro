@@ -282,6 +282,13 @@ test('ratings work unlinked, validate scoring steps, and merge newer pulled scor
   assert.deepEqual((await call('owner', 'GET', '/api/mnemo/title/movie:603')).data.rating, rating(4.1, updated + 3, { acting: 5 }));
   assert.deepEqual((await call('owner', 'GET', '/api/mnemo/title/tv:1399:s1')).data.rating, rating(null, updated + 3));
   assert.equal((await call('viewer', 'GET', '/api/library')).data.ratings['movie:603'].overall, 2);
+  // A show row pulled with a stray category keeps only its overall once rated here, so Mnemo accepts the push.
+  items = [{ tmdb_id: 1399, type: 'tv', ratings: scores(4, { story: 4 }), ratings_at: new Date(updated + 4).toISOString() }];
+  await app.mnemo.pull(ownerId);
+  assert.equal((await call('owner', 'GET', '/api/mnemo/title/tv:1399')).data.rating.story, 4);
+  const show = (await rate('tv:1399', { overall: 3 })).data.rating;
+  assert.equal(show.overall, 3);
+  assert.equal(show.story, null);
 });
 
 test('Ollama schema enums contain only candidate keys and handle empty candidate pools', () => {
@@ -909,7 +916,8 @@ test('the Mnemo web address must be http(s)', () => {
   const { webOrigin } = require('../../../packages/core/server/config');
   assert.equal(webOrigin(), 'https://log-mnemo.web.app');
   assert.equal(webOrigin('http://mnemo.lan:8080//'), 'http://mnemo.lan:8080');
-  for (const bad of ['javascript:alert(1)', 'data:text/html,x', 'log-mnemo.web.app', 'ftp://mnemo.example', 'https://user:pass@mnemo.example', '']) {
+  assert.equal(webOrigin(' https://log-mnemo.web.app/ '), 'https://log-mnemo.web.app');
+  for (const bad of ['javascript:alert(1)', 'data:text/html,x', 'log-mnemo.web.app', 'ftp://mnemo.example', 'https://user:pass@mnemo.example', '', 'https://log-mnemo.web.app?x=1', 'https://log-mnemo.web.app#top']) {
     assert.throws(() => webOrigin(bad), /MATRO_MNEMO_WEB/, bad);
   }
 });
