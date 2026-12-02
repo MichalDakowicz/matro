@@ -2,6 +2,7 @@
 import { scanMessage } from '../../../packages/core/client/scan-status.js';
 import { get, post, put, patch, del } from './http.js';
 import { h, say, dialog, languageSelect, languageName, copyText, selectText } from './dom.js';
+import { mnemoPanel } from './mnemo-link.js';
 
 const hue = name => { let n = 2166136261; for (const c of name) n = Math.imul(n ^ c.codePointAt(0), 16777619); return (n >>> 0) % 360; };
 const avatar = (name, big) => h('span', { class: `web-avatar${big ? ' big' : ''}`, style: { '--h': String(hue(name)) }, 'aria-hidden': 'true' }, name.slice(0, 1).toUpperCase());
@@ -135,7 +136,7 @@ export function openProfile({ session, getState, forgetTracks, signOut, openSave
         openDevices && section('Remote playback', null, h('button', { class: 'pill remote-device-button', type: 'button', onclick: () => { close(); openDevices(); } }, 'Connected devices')),
         section('Saved for offline', null, h('button', { class: 'pill', type: 'button', onclick: () => { close(); openSaved(); } }, 'View offline downloads')),
         session.offline ? null : section('Subtitles you added', null, added)),
-      session.offline ? null : group('Account', section('Password', null, password)),
+      session.offline ? null : group('Account', state?.mnemo?.enabled ? section('Mnemo', null, mnemoPanel(user, state)) : null, section('Password', null, password)),
       admin ? group('People and host',
         section('Now playing', h('button', { class: 'pill small', type: 'button', onclick: refreshActivity }, 'Refresh activity'), activity),
         section('OpenSubtitles', null, subtitleSettings),
