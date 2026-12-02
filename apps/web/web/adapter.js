@@ -416,6 +416,17 @@ export function createAdapter(session, remote = null) {
       }
     };
   }
+  const titleKey = key => encodeURIComponent(key);
+  // Mnemo and what-to-watch. All of it is server-side; offline there is nothing to ask.
+  const mnemo = {
+    title: key => stateRequest('GET', `/api/mnemo/title/${titleKey(key)}`),
+    // The whole ratings object of one title or season: { overall, story, acting, ending, enjoyment }, null for unrated.
+    rate: (key, rating) => stateRequest('PUT', `/api/ratings/${titleKey(key)}`, rating),
+    resolve: key => stateRequest('GET', `/api/resolve/${titleKey(key)}`),
+    // Opening asks for the picks the server prepared; `another` makes it think again, which can be cancelled with `signal`.
+    whatToWatch: (exclude, another, signal) => stateRequest('POST', '/api/what-to-watch', another ? { exclude, another: true } : { exclude }, { signal })
+  };
+  let requestPrefill = null;
   const matro = {
     chooseSource: window.matroDesktop?.chooseSource,
     remote,
@@ -519,7 +530,14 @@ export function createAdapter(session, remote = null) {
     searchMetadata: async ({ kind, query, year }) => { headOnly('Only the head account can change TMDB matches.'); const q = new URLSearchParams({ kind, query }); if (year) q.set('year', year); return artwork((await get(`/api/admin/metadata/search?${q}`)).results); },
     assignMetadata: async ({ key, tmdbId }) => { headOnly('Only the head account can change TMDB matches.'); const { metadata } = await post('/api/admin/metadata/assign', { key, tmdbId }); latest.metadata = artwork(metadata); return latest.metadata; },
     setMetadataLanguage: async ({ key, language }) => { headOnly('Only the head account can change TMDB metadata.'); const { metadata } = await post('/api/admin/metadata/language', { key, language }); latest.metadata = artwork(metadata); return latest.metadata; },
+    get mnemo() { return session.offline ? null : mnemo; },
     openTitlePage: async ({ site, type, tmdbId, imdbId }) => {
+      if (site === 'mnemo') {
+        // The address is built from the server's Mnemo site, never taken from the page.
+        const web = latest?.mnemo?.webUrl, id = Number(tmdbId);
+        if (web && /^https?:\/\//i.test(web) && (type === 'movie' || type === 'tv') && Number.isInteger(id) && id > 0) window.open(`${web.replace(/\/+$/, '')}/title/${type}/${id}`, '_blank', 'noopener');
+        return;
+      }
       const url = site === 'imdb' && /^tt\d{5,12}$/.test(imdbId || '') ? `https://www.imdb.com/title/${imdbId}/` : site === 'tmdb' && Number.isInteger(Number(tmdbId)) ? `https://www.themoviedb.org/${type === 'tv' ? 'tv' : 'movie'}/${Number(tmdbId)}` : null;
       if (url) window.open(url, '_blank', 'noopener');
     },
@@ -531,7 +549,8 @@ export function createAdapter(session, remote = null) {
       return {
         label: admin ? 'Movie requests' : 'Request a movie',
         openOnLoad: session.openMovieRequests,
-        mount: (node, search) => mountMovieRequests(node, { admin, search }),
+        prefill: value => { requestPrefill = value; },
+        mount: (node, search) => { const prefill = requestPrefill; requestPrefill = null; return mountMovieRequests(node, { admin, search, prefill }); },
       };
     },
     hiddenTabs: session.user.role === 'admin' && !session.offline ? [] : ['folders', 'downloads'],

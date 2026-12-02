@@ -1,7 +1,7 @@
 import { del, get, patch, post } from './http.js';
 import { dialog, h } from './dom.js';
 
-export function mountMovieRequests(root, { admin, search }) {
+export function mountMovieRequests(root, { admin, search, prefill }) {
   const endpoint = admin ? '/api/admin/movie-requests' : '/api/movie-requests';
   let data, busy = false;
   const status = h('p', { class: 'web-status', role: 'status' });
@@ -143,6 +143,8 @@ export function mountMovieRequests(root, { admin, search }) {
     }
   }
 
+  // A title suggested elsewhere (What to watch) arrives filled in; the person still sends it.
+  if (prefill && !admin) { setKind(prefill.kind === 'series' ? 'series' : 'movie'); title.value = prefill.title; year.value = prefill.year || ''; chosen = prefill.tmdbId || null; }
   root.append(h('div', { class: 'page-head' }, h('div', {},
     heading,
     h('p', { class: 'page-sub' }, admin ? 'Review requests and search for releases to add to your library.' : 'Send a title to the person who manages your library.')),

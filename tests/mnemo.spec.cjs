@@ -1,0 +1,396 @@
+// Mnemo link, ratings and What to watch in the web UI, run in the desktop receiver with a mocked Mnemo, TMDB and Ollama.
+const { test, expect, _electron: electron } = require('@playwright/test');
+const fs = require('node:fs/promises');
+const os = require('node:os');
+const path = require('node:path');
+const { setTimeout: sleep } = require('node:timers/promises');
+const { createApp } = require('../packages/core/server');
+
+const PASSWORD = 'correct horse battery';
+const shots = process.env.MATRO_SHOTS;
+const shot = async (page, name) => { if (shots) { await fs.mkdir(shots, { recursive: true }); await page.screenshot({ path: path.join(shots, `${name}.png`) }); } };
+const ROWS = [
+  { id: 'matrix', title: 'The Matrix', tmdbId: 603, editionGroup: 'matrix-editions' },
+  { id: 'matrix-alt', title: 'The Matrix', tmdbId: 603, editionGroup: 'matrix-editions' },
+  { id: 'thrones-2', title: 'Game of Thrones', tmdbId: 1399, season: 1, episode: 2 },
+  { id: 'thrones-1', title: 'Game of Thrones', tmdbId: 1399, season: 1, episode: 1 },
+  { id: 'thrones-s2', title: 'Game of Thrones', tmdbId: 1399, season: 2, episode: 1 },
+  { id: 'arrival', title: 'Arrival', tmdbId: 329865 },
+  { id: 'arrival-copy', title: 'Arrival (copy)', tmdbId: 329865 },
+  { id: 'alien', title: 'Alien', tmdbId: 348 },
+  { id: 'primer', title: 'Primer' }
+];
+const recommendations = [
+  { id: 335984, title: 'Blade Runner 2049', release_date: '2017-01-01' },
+  { id: 157336, title: 'Interstellar', release_date: '2014-11-05' }
+];
+
+async function start({ rpc = {}, ollama = { url: '' }, who = 'head' } = {}) {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'matro-mnemo-ui-'));
+  const mnemoCalls = [], searches = [], handlers = {
+    link_start: () => ({ code: `ABCD-${mnemoCalls.filter(c => c.name === 'link_start').length}XYZ`, secret: 's', expires_at: new Date(Date.now() + 600_000).toISOString() }),
+    link_claim: () => ({ status: 'pending' }),
+    link_pull: () => ({ now: new Date().toISOString(), items: [] }),
+    link_revoke: () => ({ ok: true }),
+    link_set_library: body => ({ count: body.p_items.length }),
+    link_push_watch: body => ({ applied: body.p_events.map(event => event.event_id), duplicate: [], unknown: [] }),
+    link_push_rating: () => ({ status: 'applied' }),
+    ...rpc
+  };
+  const { app, server, db } = createApp({
+    dataDir: path.join(root, 'data'), movieRequests: { env: {} },
+    mnemo: { url: 'https://mnemo.example/', anonKey: 'anon', fetchImpl: async (url, init) => {
+      const name = new URL(url).pathname.replace('/rest/v1/rpc/', ''), body = JSON.parse(init.body);
+      mnemoCalls.push({ name, body });
+      return Response.json(await handlers[name](body));
+    } },
+    ollama,
+    tmdb: { env: { TMDB_API_KEY: 'test-key' }, fetchImpl: async url => Response.json({ results: new URL(url).pathname.endsWith('/recommendations') ? recommendations : [] }) },
+    downloads: { catalog: 'https://catalog.example/', fetch: async url => {
+      searches.push(new URL(url).searchParams.get('query_term'));
+      return Response.json({ status: 'ok', data: { movie_count: 0, movies: [] } });
+    } }
+  });
+  await app.tmdb.loaded;
+  const ownerId = await app.createUser('head', PASSWORD, 'admin');
+  await app.createUser('viewer', PASSWORD, 'viewer');
+  const metadata = {}, media = path.join(root, 'media');
+  await fs.mkdir(media);
+  db.prepare('INSERT INTO folders (id, path, added) VALUES (1, ?, 1)').run(media);
+  const insert = db.prepare(`INSERT INTO items (id, folder_id, path, title, group_id, group_title, kind, season, episode, size, mtime, added, edition_group)
+    VALUES (?, 1, ?, ?, ?, ?, ?, ?, ?, 1, 1, 1, ?)`);
+  for (const { id, title, tmdbId, season, episode, editionGroup } of ROWS) {
+    const kind = season === undefined ? 'movie' : 'show', group = kind === 'show' ? 'thrones' : id;
+    await fs.writeFile(path.join(media, `${id}.mp4`), '');
+    insert.run(id, path.join(media, `${id}.mp4`), title, group, title, kind, season ?? null, episode ?? null, editionGroup ?? null);
+    if (tmdbId) metadata[kind === 'show' ? group : editionGroup || id] = { tmdbId, type: kind === 'show' ? 'tv' : 'movie', title, year: '1999', overview: 'A quiet fixture film.' };
+  }
+  app.tmdb.snapshot = () => metadata;
+  app.tmdb.sync = () => {};
+  app.scanner.refresh = () => {};
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const env = { ...process.env, MATRO_USER_DATA: path.join(root, 'profile'), MATRO_WEB_URL: base };
+  delete env.ELECTRON_RUN_AS_NODE;
+  const browser = await electron.launch({ args: [path.resolve(__dirname, 'web-host.cjs')], env });
+  const page = await browser.firstWindow();
+  await browser.evaluate(({ BrowserWindow }) => { BrowserWindow.getAllWindows()[0].show(); });
+  await page.setViewportSize({ width: 1280, height: 860 });
+  const login = async () => {
+    await page.getByRole('textbox', { name: 'Username', exact: true }).fill(who);
+    await page.getByLabel('Password', { exact: true }).fill(PASSWORD);
+    await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+  };
+  await login();
+  await expect(page.getByRole('button', { name: /^Profile:/ })).toBeVisible();
+  const api = (method, url, body) => page.evaluate(([method, url, body]) => fetch(url, { method, headers: { 'x-matro': '1', 'content-type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) }).then(r => r.json()), [method, url, body]);
+  return {
+    page, api, login, mnemoCalls, searches, handlers, base, ownerId,
+    ratings: async () => (await api('GET', '/api/library')).ratings || {},
+    async close() {
+      await browser.close();
+      server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); db.close();
+      await fs.rm(root, { recursive: true, force: true, maxRetries: 8, retryDelay: 100 });
+    }
+  };
+}
+const openProfile = page => page.getByRole('button', { name: /^Profile:/ }).click();
+async function linkNow(h) {
+  await h.api('POST', '/api/mnemo/link');
+  h.handlers.link_claim = () => ({ status: 'linked', token: 'tok', user_id: 'mnemo-user', display_name: 'Mnemo Viewer' });
+  expect((await h.api('POST', '/api/mnemo/link/poll')).status).toBe('linked');
+  await h.page.reload();
+}
+const openTitle = (page, name) => page.getByRole('button', { name: `Open ${name}`, exact: true }).first().click();
+// Finishing a film changes what the server prepares; wait until the prepared picks have caught up.
+const watched = async h => {
+  await h.api('PUT', '/api/state', { progress: { matrix: { position: 100, duration: 100, completed: true, updated: Date.now() } } });
+  await expect.poll(async () => (await h.api('POST', '/api/what-to-watch', { exclude: [] })).discover?.length, { timeout: 20000 }).toBeGreaterThan(0);
+};
+
+test('account settings link Mnemo with a code, wait for approval and unlink after confirming', async () => {
+  const h = await start();
+  try {
+    const { page } = h;
+    await openProfile(page);
+    await expect(page.getByRole('heading', { name: 'Mnemo', exact: true })).toBeVisible();
+    await shot(page, '01-link-unlinked');
+    await page.getByRole('button', { name: 'Link Mnemo', exact: true }).click();
+    await expect(page.locator('.mnemo-code')).toHaveText(/^[A-Z0-9]{4}-[A-Z0-9]{4}$/);
+    await expect(page.getByRole('link', { name: 'Open Mnemo', exact: true })).toHaveAttribute('href', /^https:\/\/log-mnemo\.web\.app\/link\?code=ABCD-/);
+    await shot(page, '02-link-code');
+    h.handlers.link_claim = () => ({ status: 'linked', token: 'tok', user_id: 'mnemo-user', display_name: 'Mnemo Viewer' });
+    await expect(page.getByText('Mnemo Viewer', { exact: true })).toBeVisible({ timeout: 8000 });
+    await expect(page.getByText(/Not synced yet\.|Last synced/)).toBeVisible();
+    await shot(page, '03-link-linked');
+    await page.getByRole('button', { name: 'Unlink', exact: true }).click();
+    await shot(page, '04-unlink-confirm');
+    await page.getByRole('dialog', { name: 'Unlink Mnemo?' }).getByRole('button', { name: 'Cancel' }).click();
+    await expect(page.getByText('Mnemo Viewer', { exact: true })).toBeVisible();
+    await page.getByRole('button', { name: 'Unlink', exact: true }).click();
+    await page.getByRole('dialog', { name: 'Unlink Mnemo?' }).getByRole('button', { name: 'Unlink', exact: true }).click();
+    await expect(page.getByRole('button', { name: 'Link Mnemo', exact: true })).toBeVisible();
+    expect(h.mnemoCalls.some(call => call.name === 'link_revoke')).toBe(true);
+  } finally { await h.close(); }
+});
+
+test('an expired code offers a new one and a claimed code restarts the link', async () => {
+  const h = await start({ rpc: { link_claim: () => ({ status: 'expired' }) } });
+  try {
+    const { page } = h;
+    await openProfile(page);
+    await page.getByRole('button', { name: 'Link Mnemo', exact: true }).click();
+    await expect(page.getByText('That code expired.')).toBeVisible({ timeout: 8000 });
+    await shot(page, '05-link-expired');
+    h.handlers.link_claim = () => ({ status: 'linked' });
+    await page.getByRole('button', { name: 'Get a new code', exact: true }).click();
+    await expect(page.getByText('That code was already used. Here is a new one.')).toBeVisible({ timeout: 8000 });
+    h.handlers.link_claim = () => ({ status: 'pending' });
+    await expect(page.locator('.mnemo-code')).toHaveText(/^ABCD-[0-9]XYZ$/);
+    await shot(page, '06-link-restarted');
+    await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+    await expect(page.getByRole('button', { name: 'Link Mnemo', exact: true })).toBeVisible();
+  } finally { await h.close(); }
+});
+
+test('ratings use Mnemo scales: overall, four categories, per season, cleared, kept on reload', async () => {
+  const h = await start();
+  try {
+    const { page } = h;
+    const field = async (key, name) => (await h.ratings())[key]?.[name] ?? 0;
+    await openTitle(page, 'The Matrix');
+    const box = page.locator('[data-rating-panel="movie:603"]');
+    await expect(box.locator('[data-rating-summary]')).toHaveText('Not rated');
+    await expect(box.locator('.rating-drawer')).toBeHidden();
+    await expect(page.locator('#mnemo-link')).toBeHidden();
+    await shot(page, '07-rating-closed');
+    await box.getByRole('button', { name: 'Your rating for The Matrix' }).click();
+    await expect(box.getByRole('button', { name: 'Your rating for The Matrix' })).toHaveAttribute('aria-expanded', 'true');
+    const overall = box.getByRole('slider', { name: 'Overall, out of 5' });
+    await expect(box.locator('[data-rate-field="overall"] output')).toHaveText('Not rated');
+    await shot(page, '08-rating-open-empty');
+    await overall.fill('3.7');
+    await expect(box.locator('[data-rate-field="overall"] output')).toHaveText('3.7 / 5');
+    await expect.poll(() => field('movie:603', 'overall')).toBe(3.7);
+    await overall.press('ArrowRight');
+    await expect.poll(() => field('movie:603', 'overall')).toBe(3.8);
+    // Categories are ten half-point taps; tapping the current one clears it.
+    await box.getByRole('button', { name: 'Story 5.0 of 5', exact: true }).click();
+    await box.getByRole('button', { name: 'Acting 3.0 of 5', exact: true }).click();
+    await expect(box.locator('[data-rate-field="story"] output')).toHaveText('5.0 / 5');
+    await expect.poll(() => field('movie:603', 'story')).toBe(5);
+    await expect.poll(() => field('movie:603', 'acting')).toBe(3);
+    await box.getByRole('button', { name: 'Ending 2.5 of 5', exact: true }).click();
+    await box.getByRole('button', { name: 'Ending 2.5 of 5', exact: true }).click();
+    await expect(box.locator('[data-rate-field="ending"] output')).toHaveText('Not rated');
+    await expect.poll(() => field('movie:603', 'ending')).toBe(0);
+    await box.getByRole('button', { name: 'Average of categories' }).click();
+    await expect(box.locator('[data-rate-field="overall"] output')).toHaveText('4.0 / 5');
+    await expect.poll(() => field('movie:603', 'overall')).toBe(4);
+    await expect(box.locator('[data-rating-summary]')).toHaveText('4.0 / 5');
+    await shot(page, '09-rating-movie');
+    await page.reload();
+    await openTitle(page, 'The Matrix');
+    await expect(box.locator('[data-rating-summary]')).toHaveText('4.0 / 5');
+    await box.getByRole('button', { name: 'Your rating for The Matrix' }).click();
+    await expect(box.getByRole('button', { name: 'Story 5.0 of 5', exact: true })).toHaveAttribute('aria-pressed', 'true');
+    await expect(box.getByRole('button', { name: 'Acting 3.5 of 5', exact: true })).toHaveAttribute('aria-pressed', 'false');
+    await box.getByRole('button', { name: 'Clear overall' }).click();
+    await expect(box.locator('[data-rate-field="overall"] output')).toHaveText('Not rated');
+    await expect.poll(() => field('movie:603', 'overall')).toBe(0);
+    expect(await field('movie:603', 'story')).toBe(5);
+    await page.keyboard.press('Escape');
+
+    await openTitle(page, 'Game of Thrones');
+    const show = page.locator('[data-rating-panel="tv:1399"]');
+    await show.getByRole('button', { name: 'Your rating for Game of Thrones' }).click();
+    // A show rates the title overall; categories belong to a season.
+    await expect(show.getByRole('button', { name: 'Story 4.0 of 5', exact: true })).toHaveCount(1);
+    await expect(show.getByRole('button', { name: /^Season \d/ })).toHaveCount(2);
+    await show.getByRole('slider', { name: 'Season 1 overall, out of 5' }).fill('4.4');
+    await expect.poll(() => field('tv:1399:s1', 'overall')).toBe(4.4);
+    await show.getByRole('button', { name: 'Story 4.0 of 5', exact: true }).click();
+    await expect.poll(() => field('tv:1399:s1', 'story')).toBe(4);
+    await expect(show.getByRole('button', { name: /^Season 1/ })).toContainText('4.4');
+    await show.getByRole('button', { name: /^Season 2/ }).click();
+    await show.getByRole('slider', { name: 'Season 2 overall, out of 5' }).fill('3.2');
+    await expect.poll(() => field('tv:1399:s2', 'overall')).toBe(3.2);
+    expect(await field('tv:1399:s1', 'story')).toBe(4);
+    await show.getByRole('button', { name: 'Average of seasons' }).click();
+    await expect(show.locator('[data-rate-key="tv:1399"] output')).toHaveText('3.8 / 5');
+    await expect.poll(() => field('tv:1399', 'overall')).toBe(3.8);
+    await shot(page, '10-rating-show-seasons');
+    await page.keyboard.press('Escape');
+    await openTitle(page, 'Primer');
+    await expect(page.locator('[data-rating-panel]')).toHaveCount(0);
+  } finally { await h.close(); }
+});
+
+test('the Mnemo button shows only when linked, with your rating, and opens the title on Mnemo', async () => {
+  const h = await start();
+  try {
+    const { page } = h;
+    await openTitle(page, 'The Matrix');
+    await expect(page.locator('#mnemo-link')).toBeHidden();
+    await expect(page.locator('[data-mnemo-open]')).toBeHidden();
+    await page.keyboard.press('Escape');
+    await linkNow(h);
+    await openTitle(page, 'The Matrix');
+    const button = page.locator('#mnemo-link');
+    await expect(button).toBeVisible();
+    await expect(button).toHaveAccessibleName('Open in Mnemo');
+    await page.getByRole('button', { name: 'Your rating for The Matrix' }).click();
+    await page.getByRole('slider', { name: 'Overall, out of 5' }).fill('4.2');
+    await expect(button).toHaveAccessibleName('Open in Mnemo. You rated it 4.2');
+    await expect(button).toContainText('Mnemo4.2');
+    await shot(page, '11-mnemo-button');
+    await page.evaluate(() => { window.__opened = []; window.open = url => { window.__opened.push(url); return null; }; });
+    await button.click();
+    expect(await page.evaluate(() => window.__opened)).toEqual(['https://log-mnemo.web.app/title/movie/603']);
+    await page.setViewportSize({ width: 390, height: 800 });
+    await expect(page.locator('[data-mnemo-open]')).toBeVisible();
+    await page.locator('[data-mnemo-open]').click();
+    expect(await page.evaluate(() => window.__opened.length)).toBe(2);
+    await shot(page, '12-mnemo-narrow');
+    expect(await page.locator('.detail-body').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+    await page.keyboard.press('Escape');
+    await openTitle(page, 'Primer');
+    await expect(page.locator('#mnemo-link')).toBeHidden();
+  } finally { await h.close(); }
+});
+
+test('a Mnemo link opens the title, asks which one when several match, and says so when none do', async () => {
+  const h = await start();
+  try {
+    const { page } = h;
+    // Signed out, following a link: sign in first, and the link still opens afterwards.
+    await h.api('POST', '/api/logout');
+    await page.evaluate(() => { history.replaceState(null, '', '/#/title/movie/603'); location.reload(); });
+    await expect(page.getByRole('textbox', { name: 'Username', exact: true })).toBeVisible({ timeout: 20000 });
+    await h.login();
+    await expect(page.locator('#detail-title')).toHaveText('The Matrix');
+    await expect(page.getByRole('heading', { name: 'Editions' })).toBeVisible();
+    expect(await page.evaluate(() => location.hash)).toBe('');
+    await shot(page, '13-deep-link');
+    await page.keyboard.press('Escape');
+    await expect(page.locator('#detail-overlay')).toHaveCount(0);
+    await page.evaluate(() => { location.hash = '#/title/tv/1399/s1'; });
+    await expect(page.locator('#detail-title')).toHaveText('Game of Thrones');
+    await expect(page.getByRole('tab', { name: /Season 1/ })).toHaveAttribute('aria-selected', 'true');
+    await page.keyboard.press('Escape');
+    await page.evaluate(() => { location.hash = '#/title/movie/329865'; });
+    const choose = page.locator('#choose-dialog');
+    await expect(choose.getByRole('heading', { name: 'Which one?' })).toBeVisible();
+    await shot(page, '14-deep-link-choice');
+    await choose.getByRole('button', { name: /Arrival \(copy\)/ }).click();
+    await expect(page.locator('#detail-title')).toHaveText('Arrival (copy)');
+    await page.keyboard.press('Escape');
+    await page.evaluate(() => { location.hash = '#/title/movie/999999'; });
+    await expect(page.locator('#toast')).toHaveText('That title is not in this library.');
+    await shot(page, '15-deep-link-missing');
+  } finally { await h.close(); }
+});
+
+test('What to watch shows a calm wait, then picks from the library and suggestions to search for', async () => {
+  const ollama = { url: 'http://ollama.example', timeoutMs: 8000, fetchImpl: async (_url, init) => {
+    await sleep(1500);
+    const { format } = JSON.parse(init.body);
+    const picks = format.properties.picks.items.properties.key.enum.slice(0, 3).map(key => ({ key, reason: 'Matches what you have been enjoying lately.' }));
+    const discover = format.properties.discover.items.properties.key.enum.slice(0, 1).map(key => ({ key, reason: 'Close in tone to The Matrix.' }));
+    return Response.json({ message: { content: JSON.stringify({ picks, discover }) } });
+  } };
+  const h = await start({ ollama });
+  try {
+    const { page } = h;
+    await watched(h);
+    await page.reload();
+    // Prepared picks arrive at once; a slow first answer earns a calm thinking state.
+    await page.route('**/api/what-to-watch', async route => { await sleep(1200); await route.continue(); }, { times: 1 });
+    await page.getByRole('button', { name: 'What to watch', exact: true }).click();
+    const sheet = page.getByRole('dialog', { name: 'What to watch' });
+    await expect(sheet.getByText('This can take around seven seconds.')).toBeVisible();
+    await shot(page, '16-watch-loading-slow');
+    await expect(sheet.locator('.watch-pick:not(.discover)')).toHaveCount(3);
+    await expect(sheet.locator('.watch-pick.discover')).toHaveCount(1);
+    await expect(sheet.getByText('Picked by simple rules')).toHaveCount(0);
+    await shot(page, '17-watch-picks');
+    await sheet.getByRole('button', { name: 'Search downloads for Blade Runner 2049 (2017)' }).click();
+    await expect(page.locator('#torrent-query')).toHaveValue('Blade Runner 2049');
+    await expect.poll(() => h.searches.length).toBeGreaterThan(0);
+    expect(h.searches[0]).toBe('Blade Runner 2049');
+    await page.getByRole('button', { name: 'Matro, back to landing' }).click();
+    await page.getByRole('button', { name: 'What to watch', exact: true }).click();
+    await sheet.locator('[data-watch-action=another]').waitFor({ timeout: 8000 });
+    // Another thinks again: the current picks stay on screen, dimmed, and Cancel puts things back.
+    await sheet.getByRole('button', { name: 'Another', exact: true }).click();
+    await expect(sheet.getByRole('button', { name: 'Cancel', exact: true })).toBeVisible();
+    await expect(sheet.locator('.watch-body')).toHaveAttribute('inert', '');
+    await expect(sheet.locator('.watch-pick')).toHaveCount(4);
+    await shot(page, '18-watch-another-thinking');
+    await sheet.getByRole('button', { name: 'Cancel', exact: true }).click();
+    await expect(sheet.locator('.watch-body.is-thinking')).toHaveCount(0);
+    await expect(sheet.locator('.watch-pick')).toHaveCount(4);
+    await sheet.getByRole('button', { name: 'Another', exact: true }).click();
+    await expect(sheet.getByRole('button', { name: 'Cancel', exact: true })).toBeVisible();
+    await expect(sheet.getByRole('button', { name: 'Cancel', exact: true })).toBeHidden({ timeout: 10000 });
+    await expect(sheet.locator('.watch-pick, .watch-empty').first()).toBeVisible();
+    await sheet.getByRole('button', { name: 'Close' }).click();
+    await page.getByRole('button', { name: 'What to watch', exact: true }).click();
+    await sheet.getByRole('button', { name: /^Open / }).first().click();
+    await expect(page.locator('#detail-overlay')).toBeVisible();
+  } finally { await h.close(); }
+});
+
+test('a first open that has to think can be cancelled and tried again', async () => {
+  const ollama = { url: 'http://ollama.example', timeoutMs: 8000, fetchImpl: async () => { await sleep(2500); throw new Error('slow'); } };
+  const h = await start({ ollama });
+  try {
+    const { page } = h;
+    await page.route('**/api/what-to-watch', async route => { await sleep(2500); await route.continue(); }, { times: 1 });
+    await page.getByRole('button', { name: 'What to watch', exact: true }).click();
+    const sheet = page.getByRole('dialog', { name: 'What to watch' });
+    await expect(sheet.getByText('Looking through your library…')).toBeVisible();
+    await shot(page, '16-watch-loading');
+    await sheet.getByRole('button', { name: 'Cancel', exact: true }).click();
+    await expect(sheet.getByText('Stopped. Nothing was changed.')).toBeVisible();
+    await sheet.getByRole('button', { name: 'Try again', exact: true }).click();
+    await expect(sheet.locator('.watch-pick').first()).toBeVisible({ timeout: 8000 });
+  } finally { await h.close(); }
+});
+
+test('viewers request a suggestion, and a failing model falls back with a quiet note', async () => {
+  const ollama = { url: 'http://ollama.example', timeoutMs: 8000, fetchImpl: async () => { await sleep(300); throw new Error('model down'); } };
+  const h = await start({ ollama, who: 'viewer' });
+  try {
+    const { page } = h;
+    await watched(h);
+    await page.reload();
+    await page.getByRole('button', { name: 'What to watch', exact: true }).click();
+    const sheet = page.getByRole('dialog', { name: 'What to watch' });
+    await expect(sheet.getByText('Picked by simple rules this time.')).toBeVisible();
+    await shot(page, '18-watch-fallback');
+    await sheet.getByRole('button', { name: 'Request Blade Runner 2049 (2017)' }).click();
+    await expect(page.getByLabel('Movie title')).toHaveValue('Blade Runner 2049');
+    await expect(page.getByLabel('Release year (optional)')).toHaveValue('2017');
+    await shot(page, '19-watch-request');
+    await page.getByRole('button', { name: 'Send request', exact: true }).click();
+    await expect(page.getByText('Request sent.', { exact: true })).toBeVisible();
+  } finally { await h.close(); }
+});
+
+test('What to watch says so when suggestions fail and offers another try', async () => {
+  const h = await start();
+  try {
+    const { page } = h;
+    await page.route('**/api/what-to-watch', route => route.fulfill({ status: 502, contentType: 'application/json', body: JSON.stringify({ error: 'Suggestions are unavailable.' }) }));
+    await page.getByRole('button', { name: 'What to watch', exact: true }).click();
+    const sheet = page.getByRole('dialog', { name: 'What to watch' });
+    await expect(sheet.getByRole('alert')).toHaveText('Suggestions are unavailable.');
+    await shot(page, '20-watch-error');
+    await page.unroute('**/api/what-to-watch');
+    await sheet.getByRole('button', { name: 'Try again', exact: true }).click();
+    await expect(sheet.locator('.watch-pick').first()).toBeVisible({ timeout: 8000 });
+    await page.keyboard.press('Escape');
+    await expect(sheet).toBeHidden();
+  } finally { await h.close(); }
+});
