@@ -48,6 +48,7 @@ function createTmdb(db, { dataDir = config.dataDir, fetchImpl = fetch, onLocalCh
   const snapshot = () => Object.fromEntries(Object.entries(meta?.snapshot() || {}).filter(([key]) => !key.startsWith('download:')));
   return {
     enabled: meta.enabled,
+    loaded: meta.loaded,
     refreshLocal,
     snapshot,
     async preview(request) {
@@ -80,6 +81,7 @@ function createTmdb(db, { dataDir = config.dataDir, fetchImpl = fetch, onLocalCh
     },
     artworkFile: name => meta?.artworkFile(name) || null,
     search: (kind, query, year) => meta.enabled ? meta.search(kind, query, year) : Promise.reject(new Error('TMDB is not configured on this server.')),
+    recommendations: meta.recommendations,
     async assign(key, tmdbId) {
       if (!meta.enabled) throw new Error('TMDB is not configured on this server.');
       await meta.assign(matchingItems(key), tmdbId ?? null);

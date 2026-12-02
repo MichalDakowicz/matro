@@ -24,6 +24,7 @@ function register(app) {
     const user = await auth.attempt(`${name}|${ctx.ip}`, () => auth.check(body.username, body.password), name);
     if (!user) throw new HttpError(401, 'Wrong username or password.');
     const token = startSession(ctx, user);
+    void app.mnemo.pull(user.id);
     return { user: publicUser(user), ...(token ? { token } : {}) };
   });
 

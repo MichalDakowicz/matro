@@ -10,24 +10,42 @@ const { createInvites } = require('./invites');
 const { createDownloads } = require('./downloads');
 const { createMovieRequests } = require('./movie-requests');
 const { createSubtitleSearch } = require('./subtitle-search');
+const { createUserState } = require('./user-state');
+const { createTitleCatalog } = require('./title-catalog');
+const { createMnemo } = require('./mnemo');
 
-function createApp({ dataDir = config.dataDir, tmdb: tmdbOptions, downloads: downloadOptions, movieRequests: requestOptions, subtitleSearch: subtitleOptions } = {}) {
+function createApp({ dataDir = config.dataDir, tmdb: tmdbOptions, downloads: downloadOptions, movieRequests: requestOptions, subtitleSearch: subtitleOptions, mnemo: mnemoOptions, ollama: ollamaOptions } = {}) {
   const db = open(require('node:path').join(dataDir, 'matro.db'));
-  const auth = createAuth(db), library = createLibrary(db, { excludedFiles: root => app.downloads.pendingLibraryFiles(root), onScan: folderId => app.tmdb.refreshLocal(folderId), onChange: () => { app.scanner?.invalidate(); fulfilRequests(); } }), router = createRouter();
+  const auth = createAuth(db), router = createRouter();
+  const library = createLibrary(db, {
+    excludedFiles: root => app.downloads.pendingLibraryFiles(root),
+    onScan: folderId => app.tmdb.refreshLocal(folderId),
+    onScanned: () => app.mnemo.publishAll(true),
+    onChange: () => { app.scanner?.invalidate(); catalogChanged(); }
+  });
   let closed = false;
   const fulfilRequests = () => {
     if (!closed && db.isOpen !== false && app.movieRequests?.fulfil()) library.state.revision = randomUUID();
   };
-  const tmdb = createTmdb(db, { ...tmdbOptions, dataDir, onUpdate: fulfilRequests, onLocalChange: () => library.changed() });
-  const app = { dataDir, db, auth, library, router, tmdb, invites: createInvites(db) };
+  const catalogChanged = () => {
+    if (closed) return;
+    app.catalog.invalidate();
+    app.mnemo.publishAll();
+    fulfilRequests();
+  };
+  const tmdb = createTmdb(db, { ...tmdbOptions, dataDir, onUpdate: catalogChanged, onLocalChange: () => library.changed() });
+  const userState = createUserState(db), catalog = createTitleCatalog(db, tmdb);
+  const mnemo = createMnemo(db, userState, catalog, tmdb, mnemoOptions);
+  const app = { dataDir, db, auth, library, router, tmdb, userState, catalog, mnemo, invites: createInvites(db) };
   app.scanner = require('./segments').createScanner({ dataDir, db });
   app.downloads = createDownloads({ dataDir, library, tmdb: app.tmdb, afterImport: fulfilRequests, ...downloadOptions });
   app.movieRequests = createMovieRequests(db, requestOptions, () => tmdb.snapshot());
   app.subtitleSearch = createSubtitleSearch({ dir: dataDir, ...subtitleOptions });
-  for (const name of ['account', 'lists', 'library', 'play', 'admin', 'downloads', 'movie-requests', 'remote']) require(`./routes/${name}`).register(app);
+  for (const name of ['account', 'lists', 'library', 'play', 'admin', 'downloads', 'movie-requests', 'remote', 'mnemo']) require(`./routes/${name}`).register(app);
+  require('./routes/what-to-watch').register(app, ollamaOptions);
   const server = createServer({ router, publicDir: config.publicDir, authenticate: token => auth.session(token), config });
-  server.on('listening', () => app.movieRequests.start());
-  server.on('close', () => { closed = true; app.scanner.close(); app.downloads.close(); app.movieRequests.close(); app.closePlayback?.(); });
+  server.on('listening', () => { app.movieRequests.start(); mnemo.start(); });
+  server.on('close', () => { closed = true; mnemo.close(); app.scanner.close(); app.downloads.close(); app.movieRequests.close(); app.closePlayback?.(); });
   return { app, server, db, library };
 }
 

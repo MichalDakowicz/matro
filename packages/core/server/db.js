@@ -34,6 +34,18 @@ CREATE TABLE IF NOT EXISTS items (
 CREATE INDEX IF NOT EXISTS items_group ON items(group_id);
 -- Everything the desktop renderer keeps per person: watch progress, queue, remembered tracks, subtitle style.
 CREATE TABLE IF NOT EXISTS user_state (user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE, data TEXT NOT NULL, updated INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS mnemo_links (
+  user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+  token TEXT, mnemo_user_id TEXT, display_name TEXT, linked_at INTEGER, last_pull TEXT,
+  pending_code TEXT, pending_secret TEXT, pending_expires INTEGER,
+  remote_items TEXT NOT NULL DEFAULT '{}'
+);
+CREATE TABLE IF NOT EXISTS mnemo_outbox (
+  id TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  kind TEXT NOT NULL CHECK (kind IN ('watch', 'rating')), payload TEXT NOT NULL,
+  state TEXT NOT NULL CHECK (state IN ('pending', 'unknown')), attempts INTEGER NOT NULL, next_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS mnemo_outbox_due ON mnemo_outbox (user_id, state, next_at);
 CREATE TABLE IF NOT EXISTS title_lists (
   user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE, data TEXT NOT NULL
 );

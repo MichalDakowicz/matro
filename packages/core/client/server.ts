@@ -134,7 +134,7 @@ export const testMovieRequestAlert = (base: string, owner: boolean): Promise<unk
 
 export type Item = { id: string; groupId: string; title: string; group: string; kind: string; season: number | null; episode: number | null; format: string; root?: string; path?: string; added?: number; editionGroup?: string; editionLabel?: string; size?: number; seasonGroup?: string };
 export type Progress = { position: number; duration: number; completed?: boolean; hidden?: boolean; updated: number };
-export type Metadata = { tmdbId?: number; collection?: { id: number; name: string }; title?: string; poster?: string; backdrop?: string; overview?: string; tagline?: string; year?: string | number; genres?: string[]; runtime?: number; rating?: number; votes?: number; people?: string[]; peopleLabel?: string; cast?: { name: string; role?: string; photo?: string }[]; episodes?: Record<string, Record<string, { name?: string; overview?: string; still?: string; runtime?: number }>> };
+export type Metadata = { tmdbId?: number; imdbId?: string | null; type?: 'movie' | 'tv'; collection?: { id: number; name: string }; title?: string; poster?: string; backdrop?: string; overview?: string; tagline?: string; year?: string | number; genres?: string[]; runtime?: number; rating?: number; votes?: number; people?: string[]; peopleLabel?: string; cast?: { name: string; role?: string; photo?: string }[]; episodes?: Record<string, Record<string, { name?: string; overview?: string; still?: string; runtime?: number }>> };
 export type TrackChoice = { language: string; title: string; codec?: string; channels?: number };
 export type TrackPreference = { audio?: TrackChoice | null; subtitle?: TrackChoice | null; off?: boolean; delay?: number; audioDelay?: number; size?: number };
 export type TrackDefaults = { audio?: string; subtitles?: 'off' | 'forced' | 'always'; subtitleLanguage?: string };
@@ -147,10 +147,37 @@ export type ListChange =
   | { action: 'delete'; listId: string }
   | { action: 'set'; listId: string; titleId: string; present: boolean };
 export type LibraryScanStatus = { scanning: boolean; lastScanAt: number | null; errors: { folder: string; error: string }[] };
-export type Library = { api?: number; lists?: TitleList[]; scanStatus?: LibraryScanStatus; markers?: Record<string, Segment[]>; scanner?: ScannerStatus; user: MatroUser; items: Item[]; folders?: string[]; progress: Record<string, Progress>; queue: string[]; preferences: Preferences; metadata: Record<string, Metadata>; catalogRevision?: string; movieRequestsEnabled?: boolean; movieRequestPushEnabled?: boolean; metadataEnabled?: boolean; requestUpdates?: { id: number; title: string; outcome: 'ready' | 'declined' }[] };
+export type Library = { api?: number; lists?: TitleList[]; scanStatus?: LibraryScanStatus; markers?: Record<string, Segment[]>; scanner?: ScannerStatus; user: MatroUser; items: Item[]; folders?: string[]; progress: Record<string, Progress>; queue: string[]; preferences: Preferences; metadata: Record<string, Metadata>; catalogRevision?: string; movieRequestsEnabled?: boolean; movieRequestPushEnabled?: boolean; metadataEnabled?: boolean; requestUpdates?: { id: number; title: string; outcome: 'ready' | 'declined' }[]; mnemo?: MnemoStatus; ratings?: Record<string, Rating>; whatToWatchEnabled?: boolean };
 export type Track = { index: number; language: string; title: string; bitmap?: boolean; text?: boolean; codec?: string; channels?: number; default?: boolean };
 export type Info = { duration: number; bitrate?: number; directPlay: boolean; hdrToneMap?: boolean; video?: { codec: string; height: number; width: number } | null; chapters?: { start: number; title: string }[]; audio: Track[]; embedded: Track[]; uploaded: { id: number; language: string; name: string; kind?: string }[]; files?: { id: number; language: string; title: string; codec: string; forced: boolean; sdh: boolean }[] };
 export const library = async (base: string, accountId?: number): Promise<Library> => { await ensureNativeSession(base); return request(base, '/api/library', { accountId }); };
+
+export type TitleKey = `movie:${number}` | `tv:${number}` | `tv:${number}:s${number}`;
+export type Rating = { value: number | null; updated: number };
+export type MnemoStatus = { enabled: boolean; linked: boolean; name: string | null; lastSync: string | null; webUrl: string };
+export type MnemoLinkStart = { code: string; approveUrl: string; expiresAt: string };
+export type MnemoLinkPoll = { status: 'pending' | 'expired' } | ({ status: 'linked' } & MnemoStatus);
+export type MnemoTitle = MnemoStatus & { key: TitleKey; rating: Rating | null };
+export type DiscoverPick = { key: `movie:${number}` | `tv:${number}`; title: string; year: number | null; reason: string };
+export type OwnedPick = Omit<DiscoverPick, 'key'> & { key: DiscoverPick['key'] | `local:${string}`; itemId: string };
+export type WatchSuggestions = { picks: OwnedPick[]; discover: DiscoverPick[]; source: 'ollama' | 'fallback'; canSearchDownloads: boolean; canRequest: boolean };
+export const mnemoStatus = (base: string, accountId: number): Promise<MnemoStatus> =>
+  request(base, '/api/mnemo', { accountId });
+export const startMnemoLink = (base: string, accountId: number): Promise<MnemoLinkStart> =>
+  request(base, '/api/mnemo/link', { method: 'POST', accountId });
+export const pollMnemoLink = (base: string, accountId: number): Promise<MnemoLinkPoll> =>
+  request(base, '/api/mnemo/link/poll', { method: 'POST', accountId });
+export const unlinkMnemo = (base: string, accountId: number): Promise<MnemoStatus> =>
+  request(base, '/api/mnemo/link', { method: 'DELETE', accountId });
+export const mnemoTitle = (base: string, accountId: number, key: TitleKey): Promise<MnemoTitle> =>
+  request(base, `/api/mnemo/title/${encodeURIComponent(key)}`, { accountId });
+export const putRating = (base: string, accountId: number, key: TitleKey, value: number | null, updated?: number): Promise<{ key: TitleKey; rating: Rating }> =>
+  request(base, `/api/ratings/${encodeURIComponent(key)}`, { method: 'PUT', body: { value, updated }, accountId });
+export const resolveTitle = (base: string, accountId: number, key: TitleKey): Promise<{ key: TitleKey; itemIds: string[] }> =>
+  request(base, `/api/resolve/${encodeURIComponent(key)}`, { accountId });
+export const whatToWatch = (base: string, accountId: number, exclude?: WatchSuggestions['picks'][number]['key'][]): Promise<WatchSuggestions> =>
+  request(base, '/api/what-to-watch', { method: 'POST', body: { exclude }, accountId }, 25000);
+
 export const inspect = (base: string, id: string, signal?: AbortSignal, ms?: number, beforeFetch?: () => void): Promise<Info> =>
   request(base, `/api/items/${encodeURIComponent(id)}/info`, { signal, beforeFetch }, ms);
 export const writeWatchState = (base: string, accountId: number, body: { progress?: Record<string, Progress>; queueChange?: { add: string[]; remove: string[] }; queue?: string[]; preferences?: Preferences }): Promise<{ progress?: Record<string, Progress> }> =>
