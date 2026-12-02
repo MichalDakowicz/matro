@@ -1,5 +1,7 @@
 // Which audio and subtitle track a title opens with. A choice made for that show or film always wins; the account's
 // defaults (preferences.trackDefaults) only decide titles nothing has been chosen for yet. Shared by every player.
+import { canonicalSubtitleIndex } from './subtitle-index.js';
+
 export const SUBTITLE_MODES = ['off', 'forced', 'always'];
 export const LANGUAGES = 'en ja pl de fr es it pt ru uk cs sk hu ro nl sv no da fi el tr he ar zh ko hi th vi id bg hr sr sl lt lv et ca fa'.split(' ');
 const TABLE = 'en eng,ja jpn,pl pol,de ger deu,fr fre fra,es spa,it ita,pt por,ru rus,uk ukr,cs cze ces,sk slo slk,hu hun,ro rum ron,nl dut nld,sv swe,no nor nob nno,da dan,fi fin,el gre ell,tr tur,he heb,ar ara,zh chi zho,ko kor,hi hin,th tha,vi vie,id ind,bg bul,hr hrv,sr srp,sl slv,lt lit,lv lav,et est,ca cat,fa per fas'.split(',');
@@ -43,7 +45,7 @@ export function pickSubtitle(tracks, audioTrack, defaults) {
 export function savedServes(saved, full, choice, preferences) {
   if (choice?.audioDelay) return false; // A saved copy plays the file as it is, so only the stream can shift the sound.
   const { audio, subtitle } = initialTracks(full, choice, preferences);
-  return audio === (saved.audio[0]?.index ?? null) && (subtitle === null || saved.subtitles.some(t => t.index === subtitle));
+  return audio === (saved.audio[0]?.index ?? null) && (subtitle === null || saved.subtitles.some(t => canonicalSubtitleIndex(t) === subtitle));
 }
 // A save starts with the tracks the player would open: that audio, and the subtitle burned in only when it is a bitmap.
 export function offlineStart(details, choice, preferences) {

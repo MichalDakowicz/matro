@@ -1,12 +1,16 @@
 import type { Info, Item, Library, Metadata, Preferences, Track, TrackPreference } from './server';
+import { sidecarSubtitleIndex, uploadSubtitleIndex } from './subtitle-index.js';
 import { initialTracks, offlineStart as startTracks, offlineTrackPatch as trackPatch, savedServes as servesTracks } from './track-preferences.js';
 import { compareEditions, compareEpisodes, continueWatching, groupTitles, isCompleted, resumeTarget } from './watch-progress.js';
 export const trackKey = (item: Item) => item.groupId || item.group;
 export const titleKey = (item: Item) => item.kind === 'show' ? item.groupId || item.group : item.editionGroup || item.id;
-export const metadataFor = (data: Library, item: Item): Metadata => data.metadata[titleKey(item)] || (!item.editionGroup && data.metadata[item.id]) || {};
+export const metadataFor = (data: Library, item: Item): Metadata => data.metadata[titleKey(item)] || (!item.editionGroup && !item.prelude && data.metadata[item.id]) || {};
 export const nameFor = (data: Library, item: Item) => metadataFor(data, item).title || item.group;
-// Folder groups ("Director's Cut", files numbered by name) do not match the show's listed episodes.
-export const episodeMeta = (data: Library, item: Item) => item.seasonGroup ? undefined : metadataFor(data, item).episodes?.[String(item.season)]?.[String(item.episode)];
+// Folder groups ("Director's Cut", files numbered by name) and preludes do not match the show's listed episodes.
+export const isPrelude = (item: Pick<Item, 'prelude'>) => Boolean(item.prelude);
+export const episodeCode = (item: Pick<Item, 'prelude' | 'season' | 'episode'>) => isPrelude(item) ? 'Prelude' : `S${item.season ?? 1} E${item.episode}`;
+export const episodeHeading = (item: Pick<Item, 'prelude' | 'episode'>, label: string) => isPrelude(item) ? label : `${item.episode}. ${label}`;
+export const episodeMeta = (data: Library, item: Item) => item.seasonGroup || isPrelude(item) ? undefined : metadataFor(data, item).episodes?.[String(item.season)]?.[String(item.episode)];
 export const episodeName = (data: Library, item: Item) => episodeMeta(data, item)?.name || item.title;
 export const formatTime = (value: number) => {
   const n = Math.max(0, Math.floor(value || 0));
@@ -23,8 +27,8 @@ export const continueItems = (data: Library, groups: Item[][]) => continueWatchi
 export function subtitleTracks(info: Info): Track[] {
   return [
     ...info.embedded,
-    ...info.uploaded.map(track => ({ index: 10000 + track.id, language: track.language, title: track.name, codec: 'vtt', text: true, forced: track.kind === 'forced', sdh: track.kind === 'sdh' })),
-    ...(info.files || []).map(track => ({ ...track, index: 20000 + track.id, text: true })),
+    ...info.uploaded.map(track => ({ index: uploadSubtitleIndex(track.id), language: track.language, title: track.name, codec: 'vtt', text: true, forced: track.kind === 'forced', sdh: track.kind === 'sdh' })),
+    ...(info.files || []).map(track => ({ ...track, index: sidecarSubtitleIndex(track.id), text: true })),
   ];
 }
 

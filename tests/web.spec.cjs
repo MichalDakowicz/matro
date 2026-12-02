@@ -1416,3 +1416,96 @@ test('the head account turns on OpenSubtitles search and a viewer saves a result
     await fs.rm(root, { recursive: true, force: true });
   }
 });
+
+test('the head account sets and removes a show prelude on web while viewers only see the prelude', async () => {
+  const f = await fixtures(), root = await fs.mkdtemp(path.join(f.dir, 'web-preludes-'));
+  const media = path.join(root, 'media'), showDir = path.join(media, 'Shows', 'Northbound'), soloDir = path.join(media, 'Shows', 'Solo');
+  await fs.mkdir(showDir, { recursive: true });
+  await fs.mkdir(soloDir, { recursive: true });
+  await fs.copyFile(f.mkv, path.join(showDir, 'Northbound.S01E01.mkv'));
+  await fs.copyFile(f.mkv, path.join(showDir, 'Northbound.S01E02.mkv'));
+  await fs.copyFile(f.mkv, path.join(soloDir, 'Solo.S01E01.mkv'));
+  await fs.copyFile(f.mkv, path.join(media, 'Prologue Clip.mkv'));
+  const { app, server, db, library } = createApp({ dataDir: path.join(root, 'data'), tmdb: { env: {} }, movieRequests: { env: {} } });
+  let browser;
+  try {
+    await app.createUser('head', 'web-prelude-admin', 'admin');
+    await app.createUser('viewer', 'web-prelude-viewer', 'viewer');
+    await library.addFolder(media);
+    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+    const base = `http://127.0.0.1:${server.address().port}`;
+    const env = { ...process.env, MATRO_USER_DATA: path.join(root, 'profile'), MATRO_WEB_URL: base, MATRO_METADATA: 'off' };
+    delete env.ELECTRON_RUN_AS_NODE;
+    browser = await electron.launch({ args: [path.resolve(__dirname, 'web-host.cjs')], env });
+    const page = await browser.firstWindow();
+    const signIn = async (user, password) => {
+      await page.getByRole('textbox', { name: 'Username', exact: true }).fill(user);
+      const pw = page.getByLabel('Password', { exact: true });
+      await pw.fill(password);
+      await pw.press('Enter');
+      await expect(page.getByRole('button', { name: `Profile: ${user}` })).toBeVisible();
+    };
+
+    await page.setViewportSize({ width: 375, height: 800 });
+    await signIn('head', 'web-prelude-admin');
+    await page.evaluate(() => window.matroTheme.set('light'));
+    await page.getByRole('button', { name: 'Open Northbound', exact: true }).click();
+    await expect(page.getByRole('button', { name: 'Add prelude…', exact: true })).toBeVisible();
+
+    // Failed save surfaces an error without adding a prelude; another show's sole episode is not offered.
+    await page.route('**/api/admin/shows/*/prelude', route => route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: 'Server busy.' }) }));
+    await page.getByRole('button', { name: 'Add prelude…', exact: true }).click();
+    const filter = page.getByLabel('Filter videos');
+    await expect(filter).toBeFocused();
+    const picker = page.getByRole('dialog', { name: 'Choose a prelude for Northbound' });
+    await expect(picker.getByRole('button', { name: /Solo/ })).toHaveCount(0);
+    await filter.fill('Prologue');
+    await picker.getByRole('button', { name: /Prologue Clip/ }).press('Enter');
+    await expect(page.locator('#toast')).toContainText('Server busy.');
+    await expect(page.locator('.episode-code').first()).toHaveText('S1 E1');
+    await page.unroute('**/api/admin/shows/*/prelude');
+
+    // Picking a prelude works at desktop width in dark theme too, persists across reload, and plays first.
+    await page.setViewportSize({ width: 1200, height: 850 });
+    await page.evaluate(() => window.matroTheme.set('dark'));
+    await page.getByRole('button', { name: 'Add prelude…', exact: true }).click();
+    await page.getByLabel('Filter videos').fill('Prologue');
+    await page.getByRole('dialog', { name: 'Choose a prelude for Northbound' }).getByRole('button', { name: /Prologue Clip/ }).press('Enter');
+    await expect(page.locator('.episode-code').first()).toHaveText('Prelude');
+    await expect(page.getByRole('button', { name: 'Change prelude…', exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Remove prelude', exact: true })).toBeVisible();
+
+    await page.reload();
+    await expect(page.getByRole('button', { name: 'Open Prologue Clip', exact: true })).toHaveCount(0);
+    await page.getByRole('button', { name: 'Open Northbound', exact: true }).click();
+    await expect(page.locator('.episode-code').first()).toHaveText('Prelude');
+    await page.getByRole('button', { name: 'Play now', exact: true }).click();
+    await expect(page.locator('.player-heading p')).toHaveText('Northbound · Prelude');
+    await page.getByRole('button', { name: 'Back to library (Esc)' }).click();
+
+    // Sign out and sign in as a viewer: sees the prelude, never sees prelude management buttons (with or without a prelude).
+    await page.getByRole('button', { name: 'Profile: head' }).click();
+    await page.getByRole('button', { name: 'Sign out', exact: true }).click();
+    await signIn('viewer', 'web-prelude-viewer');
+    await page.getByRole('button', { name: 'Open Solo', exact: true }).click();
+    await expect(page.locator('[data-action="pick-prelude"], [data-action="clear-prelude"]')).toHaveCount(0);
+    await page.getByRole('button', { name: 'Close details' }).click();
+    await page.getByRole('button', { name: 'Open Northbound', exact: true }).click();
+    await expect(page.locator('.episode-code').first()).toHaveText('Prelude');
+    await expect(page.locator('[data-action="pick-prelude"], [data-action="clear-prelude"]')).toHaveCount(0);
+
+    // Sign back in as head and remove the prelude.
+    await page.getByRole('button', { name: 'Close details' }).click();
+    await page.getByRole('button', { name: 'Profile: viewer' }).click();
+    await page.getByRole('button', { name: 'Sign out', exact: true }).click();
+    await signIn('head', 'web-prelude-admin');
+    await page.getByRole('button', { name: 'Open Northbound', exact: true }).click();
+    await page.getByRole('button', { name: 'Remove prelude', exact: true }).click();
+    await expect(page.locator('.episode-code').first()).toHaveText('S1 E1');
+    await expect(page.getByRole('button', { name: 'Add prelude…', exact: true })).toBeVisible();
+  } finally {
+    await browser?.close(); app.downloads.close(); app.closePlayback();
+    server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); db.close();
+    await fs.rm(root, { recursive: true, force: true, maxRetries: 8, retryDelay: 100 });
+  }
+});

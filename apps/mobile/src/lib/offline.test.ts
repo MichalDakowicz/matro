@@ -7,6 +7,8 @@ import vm from 'node:vm';
 import * as smartPlan from '../../../../packages/core/client/smart-plan.js';
 import * as client from '../../../../packages/core/client/server.ts';
 import { subtitleTracks } from '../../../../packages/core/client/library.ts';
+import * as subtitleIndex from '../../../../packages/core/client/subtitle-index.js';
+const { sidecarSubtitleIndex, uploadSubtitleIndex } = subtitleIndex;
 import * as offlineStorage from './offline-storage.ts';
 import * as offlineRules from '../../../../packages/core/client/offline-rules.js';
 import * as quality from '../../../../packages/core/client/quality.js';
@@ -134,6 +136,7 @@ function setup(entries = new Map<string, string>(), files = new Map<string, numb
     'expo-file-system': fixture,
     'expo/fetch': { fetch: (...args: Parameters<typeof fixture.fetch>) => fixture.fetch(...args) },
     '../../../../packages/core/client/offline-rules.js': offlineRules,
+    '../../../../packages/core/client/subtitle-index.js': subtitleIndex,
     './offline-storage': offlineStorage,
     './offline-notifications': {
       holdService() {
@@ -1134,7 +1137,7 @@ test('an ec50858 save has its captions file split into one file per track', asyn
   await offline.resumeInterrupted(base, user);
   assert.equal(JSON.parse(entries.get(key)!).sidecar, true);
   const saved = (await offline.savedTitle(base, user, 'one'))!;
-  assert.deepEqual([await offline.savedCaption(saved, 1), await offline.savedCaption(saved, 10004)], ['WEBVTT one', 'WEBVTT upload']);
+  assert.deepEqual([await offline.savedCaption(saved, 1), await offline.savedCaption(saved, uploadSubtitleIndex(4))], ['WEBVTT one', 'WEBVTT upload']);
   assert.ok(files.has(row.uri + '.captions.json'));
 });
 
@@ -1523,7 +1526,7 @@ test('Remove deletes the video and sidecars of a title whose id has special char
   files.set(saved.uri + '.captions.json', 1);
   files.set(saved.uri + '.info.json.tmp', 1);
   assert.deepEqual(
-    [files.has(saved.uri), files.has(saved.uri + '.info.json'), files.has(saved.uri + '.caption-1.vtt'), files.has(saved.uri + '.caption-10004.vtt')],
+    [files.has(saved.uri), files.has(saved.uri + '.info.json'), files.has(saved.uri + '.caption-1.vtt'), files.has(saved.uri + `.caption-${uploadSubtitleIndex(4)}.vtt`)],
     [true, true, true, true],
   );
   await offline.removeOffline(base, user, id);
@@ -1690,13 +1693,13 @@ test('sidecar subtitle files are saved as caption VTTs and listed in saved info,
   assert.ok(!texts.has(`${saved.uri}.caption-20099.vtt`));
   assert.deepEqual([
     await offline.savedCaption(saved, 1),
-    await offline.savedCaption(saved, 10004),
-    await offline.savedCaption(saved, 20042),
+    await offline.savedCaption(saved, uploadSubtitleIndex(4)),
+    await offline.savedCaption(saved, sidecarSubtitleIndex(42)),
   ], ['WEBVTT embedded', 'WEBVTT uploaded', sidecarVtt]);
   assert.deepEqual(plain(subtitleTracks(saved.info).map(track => [track.index, track.language, track.title, track.text])), [
     [1, 'de', 'German', true],
-    [10004, 'pl', 'Polish', true],
-    [20042, 'en', 'Subtitle file', true],
+    [uploadSubtitleIndex(4), 'pl', 'Polish', true],
+    [sidecarSubtitleIndex(42), 'en', 'Subtitle file', true],
   ]);
 
   // An older saved info file written without a `files` field still loads and lists its other tracks.
@@ -1705,7 +1708,7 @@ test('sidecar subtitle files are saved as caption VTTs and listed in saved info,
   texts.set(saved.uri + '.info.json', JSON.stringify(legacyInfo));
   const legacySaved = (await offline.savedTitle(base, user, 'one'))!;
   assert.equal(legacySaved.info.files, undefined);
-  assert.deepEqual(plain(subtitleTracks(legacySaved.info).map(track => track.index)), [1, 10004]);
+  assert.deepEqual(plain(subtitleTracks(legacySaved.info).map(track => track.index)), [1, uploadSubtitleIndex(4)]);
 
   // Disk budget reserves room for sidecar subtitle files too.
   const tight = setup();
@@ -1713,6 +1716,68 @@ test('sidecar subtitle files are saved as caption VTTs and listed in saved info,
   Object.assign(tight.fixture.info, { files: [english] });
   await tight.offline.saveOffline(base, user, items('tight')[0], 'Tight');
   await until(async () => /Not enough storage/.test((await tight.records())[0]?.error ?? ''));
+});
+
+test('older saves with caption-10005.vtt still load uploaded captions, and high upload ids stay separate from sidecars', async () => {
+  const { offline, fixture, entries, files, texts } = setup();
+  await offline.saveOffline(base, user, items('legacy')[0], 'Legacy');
+  await until(() => !fixture.holds);
+  const saved = (await offline.savedTitle(base, user, 'legacy'))!;
+
+  // Seed an existing pre-fix save: info.json lists uploaded id 5 and disk holds caption-10005.vtt.
+  texts.set(saved.uri + '.info.json', JSON.stringify({
+    duration: 5, directPlay: true, audio: [], embedded: [],
+    uploaded: [{ id: 5, language: 'pl', name: 'Polish' }],
+  }));
+  files.set(`${saved.uri}.caption-10005.vtt`, 1);
+  texts.set(`${saved.uri}.caption-10005.vtt`, 'WEBVTT legacy upload 5');
+
+  const reloaded = (await offline.savedTitle(base, user, 'legacy'))!;
+  const [uploadedTrack] = subtitleTracks(reloaded.info);
+  assert.equal(uploadedTrack.index, uploadSubtitleIndex(5));
+  assert.equal(await offline.savedCaption(reloaded, uploadedTrack.index), 'WEBVTT legacy upload 5');
+
+  // An uncompacted 0.8.0 inline save with text["10005"] also resolves under the new uploaded index.
+  const scope = offlineStorage.offlineAccount(base, user), key = offlineStorage.offlineMediaPrefix(scope) + 'inline';
+  files.set(saved.uri, 3);
+  entries.set(key, JSON.stringify({
+    id: 'inline', title: 'Inline', size: 3, have: 3, complete: true, uri: saved.uri, version,
+    info: { duration: 5, directPlay: true, audio: [], embedded: [], uploaded: [{ id: 5, language: 'pl', name: 'Polish' }] },
+    text: { 10005: 'WEBVTT inline upload 5' },
+  }));
+  const inlineSaved = (await offline.savedTitle(base, user, 'inline'))!;
+  assert.equal(await offline.savedCaption(inlineSaved, uploadSubtitleIndex(5)), 'WEBVTT inline upload 5');
+
+  // New save with upload id 10042 and sidecar id 42 writes distinct digits-only files and never falls back onto the sidecar.
+  const fresh = setup();
+  Object.assign(fresh.fixture.info, {
+    embedded: [],
+    uploaded: [{ id: 10_042, language: 'pl', name: 'High upload' }],
+    files: [{ id: 42, language: 'en', title: 'Sidecar', codec: 'srt', forced: false, sdh: false }],
+  });
+  fresh.fixture.fetch = async url => {
+    if (url.endsWith('/subtitles/u10042')) return new Response('WEBVTT high upload');
+    if (url.endsWith('/subtitles/f42')) return new Response('WEBVTT sidecar 42');
+    return media();
+  };
+  await fresh.offline.saveOffline(base, user, items('both')[0], 'Both');
+  await until(() => !fresh.fixture.holds);
+  const both = (await fresh.offline.savedTitle(base, user, 'both'))!;
+  const uploadPath = `${both.uri}.caption-${uploadSubtitleIndex(10_042)}.vtt`;
+  const sidecarPath = `${both.uri}.caption-${sidecarSubtitleIndex(42)}.vtt`;
+  assert.equal(fresh.texts.get(uploadPath), 'WEBVTT high upload');
+  assert.equal(fresh.texts.get(sidecarPath), 'WEBVTT sidecar 42');
+  assert.equal(await fresh.offline.savedCaption(both, uploadSubtitleIndex(10_042)), 'WEBVTT high upload');
+  assert.equal(await fresh.offline.savedCaption(both, sidecarSubtitleIndex(42)), 'WEBVTT sidecar 42');
+
+  // If the uploaded caption file is absent, fallback must not silently return the colliding sidecar file.
+  fresh.files.delete(uploadPath); fresh.texts.delete(uploadPath);
+  assert.equal(await fresh.offline.savedCaption(both, uploadSubtitleIndex(10_042)), '');
+
+  // Remove cleans up both digits-only caption files.
+  fresh.files.set(uploadPath, 1);
+  await fresh.offline.removeOffline(base, user, 'both');
+  assert.deepEqual([...fresh.files.keys()], []);
 });
 
 async function seedAccount(storage: ReturnType<typeof setup>['storage'], account = user) {

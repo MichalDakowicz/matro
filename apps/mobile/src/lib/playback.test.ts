@@ -5,6 +5,7 @@ import { createRequire } from 'node:module';
 import vm from 'node:vm';
 import { legacyServer, playbackPath } from '../../../../packages/core/client/server.ts';
 import { parseVtt } from '../../../../packages/core/client/subtitles.ts';
+import * as subtitleIndex from '../../../../packages/core/client/subtitle-index.js';
 import { createAutoSkip } from '../../../../packages/core/client/auto-skip.js';
 import * as watchProgress from '../../../../packages/core/client/watch-progress.js';
 import { createPictureInPictureLifecycle } from '../player/pictureInPicture.ts';
@@ -31,10 +32,11 @@ function harness(t: any, directPlay = false, savedAtOpen = false, markers: { typ
     replaceAsync(source: any) { return new Promise<void>((resolve, reject) => pending.push({ source, resolve, reject })); },
     addListener(name: string, callback: Function) { listeners.set(name, callback); return { remove() {} }; },
   };
-  const info = { duration: 200, bitrate, directPlay, video: { codec: 'h264', height: 1080, width: 1920 }, audio: [{ index: 1 }], embedded: [], uploaded: [{ id: 1, name: 'English', language: 'en' }] };
+  const info = { duration: 200, bitrate, directPlay, video: { codec: 'h264', height: 1080, width: 1920 }, audio: [{ index: 1 }], embedded: [], uploaded: [{ id: 1, name: 'English', language: 'en' }, { id: 10_042, name: 'Polish upload', language: 'pl' }], files: [{ id: 42, title: 'Sidecar', language: 'en', codec: 'srt', forced: false, sdh: false }] };
   const data = { api, user: {}, preferences: { tracks: {}, ...preferences }, progress: {}, markers: { movie: markers } };
   const localCopy = { uri: 'file:///saved.mp4', info, text: {} };
   let available = savedAtOpen, inspections = 0, serves = true, metered = !!stream.metered;
+  const fetched: string[] = [];
   const modules: Record<string, any> = {
     react: { useCallback: (fn: Function) => fn, useEffect: (fn: any) => effects.push(fn), useMemo: (fn: Function) => fn(), useRef: (current: any) => ({ current }), useState: (initial: any) => { const value = typeof initial === 'function' ? initial() : initial; const i = states.push(value) - 1; return [value, (next: any) => { states[i] = next; }]; } },
     'react-native': { AppState: app, Platform: { OS: 'android' } },
@@ -42,6 +44,7 @@ function harness(t: any, directPlay = false, savedAtOpen = false, markers: { typ
     '../lib/server': { inspect: async () => { inspections++; return info; }, mediaHeaders: async () => ({}), legacyServer, playbackPath, request: async () => ({ markers: data.markers }), saveProgress: async (_: any, __: any, entry: any) => saved.push(entry),
       playbackState: async (_: string, session: string, playing: boolean) => activity.push({ session, playing }), stopPlayback: async () => {}, updateWatchOptions: async () => {} },
     '../../../../packages/core/client/library': { trackKey: () => 'movie', subtitleTracks: () => [], savedServes: () => serves, initialTracks: (details: any) => ({ audio: details.audio[0]?.index ?? null, subtitle: null }) },
+    '../../../../packages/core/client/subtitle-index.js': subtitleIndex,
     '../../../../packages/core/client/watch-progress.js': watchProgress,
     '../../../../packages/core/client/quality.js': require('../../../../packages/core/client/quality.js'),
     '../../../../packages/core/client/playback-info.js': require('../../../../packages/core/client/playback-info.js'),
@@ -58,14 +61,14 @@ function harness(t: any, directPlay = false, savedAtOpen = false, markers: { typ
   };
   const context = { exports: {} as any, require: (name: string) => { assert.ok(modules[name], name); return modules[name]; },
     setTimeout, clearTimeout, setInterval: () => 0, clearInterval: () => {}, AbortController, Date, URL,
-    fetch: async () => ({ ok: true, text: async () => 'WEBVTT\n\n00:00:05.000 --> 00:00:10.000\nCaption' }),
+    fetch: async (url: string) => { fetched.push(url); return { ok: true, text: async () => 'WEBVTT\n\n00:00:05.000 --> 00:00:10.000\nCaption' }; },
   };
   vm.runInNewContext(code, context);
   let ended = 0;
   const hook = context.exports.usePlayback({ base: 'http://server', data, item: { id: 'movie', kind: 'movie', format: 'MKV' }, saved: savedAtOpen ? localCopy : undefined, onEnd: () => { ended++; } });
   const cleanups = effects.map(fn => fn());
   t.after(() => { for (const cleanup of cleanups.reverse()) cleanup?.(); });
-  return { hook, player, pending, downloads, saved, activity, boosts, app, states, localCopy, qualitySaves, inspections: () => inspections,
+  return { hook, player, pending, downloads, saved, activity, boosts, app, states, localCopy, data, fetched, qualitySaves, inspections: () => inspections,
     finishOfflineSave: (servesChoice = true) => { available = true; serves = servesChoice; },
     setMetered: (value: boolean) => { metered = value; },
     emit: (name: string, event: any = {}) => listeners.get(name)?.(event), ended: () => ended };
@@ -179,7 +182,8 @@ test('rapid seeks serialize native loads and skip superseded requests', async t 
 test('backward seeks ignore the old clock and old event payloads, and clear subtitles immediately', async t => {
   const h = harness(t, true); await flush(); h.pending[0].resolve(); await flush();
   assert.equal(h.downloads.length, 0, 'direct play needs no temporary disk copy');
-  h.hook.chooseSubtitle(10001); await flush();
+  h.hook.chooseSubtitle(subtitleIndex.uploadSubtitleIndex(1)); await flush();
+  assert.equal(h.fetched.at(-1), 'http://server/api/items/movie/subtitles/u1');
   h.player.currentTime = 0; h.emit('timeUpdate');
   h.player.currentTime = 6; h.emit('timeUpdate');
   assert.equal(h.states[6], 'Caption');
@@ -302,4 +306,15 @@ test('a quality picked after switching from Wi-Fi to mobile data mid-playback is
   h.hook.chooseQuality('480p'); await flush();
   assert.match(h.pending[1].source.uri, /quality=480p/);
   assert.deepEqual(h.qualitySaves, []);
+});
+
+test('choosing a high-id uploaded subtitle routes to u<id> and remembers the upload instead of a sidecar', async t => {
+  const h = harness(t, true); await flush(); h.pending[0].resolve(); await flush();
+  h.hook.chooseSubtitle(subtitleIndex.uploadSubtitleIndex(10_042)); await flush();
+  assert.equal(h.fetched.at(-1), 'http://server/api/items/movie/subtitles/u10042');
+  assert.deepEqual({ ...(h.data.preferences.tracks as any).movie.subtitle }, { title: 'Polish upload', language: 'pl', codec: 'vtt' });
+
+  h.hook.chooseSubtitle(subtitleIndex.sidecarSubtitleIndex(42)); await flush();
+  assert.equal(h.fetched.at(-1), 'http://server/api/items/movie/subtitles/f42');
+  assert.deepEqual({ ...(h.data.preferences.tracks as any).movie.subtitle }, { title: 'Sidecar', language: 'en', codec: 'srt' });
 });
