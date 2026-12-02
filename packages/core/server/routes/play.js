@@ -1,5 +1,5 @@
 const { HttpError, readJson, readBody, sendFile, sendOpenFile, sendBytes, MIME } = require('../http');
-const { canDirectPlay } = require('../media');
+const { canDirectPlay, canDirectPlayMkv } = require('../media');
 const { hdrDirectType } = require('../../playback/color.cjs');
 const { normalize } = require('../lang');
 const { toVtt, createEmbedded, MAX_UPLOAD } = require('../subtitles');
@@ -106,7 +106,7 @@ function register(app) {
     return {
       id: item.id, groupId: item.group_id, title: item.title, groupTitle: item.group_title, kind: item.kind, season: item.season, episode: item.episode, ...(item.prelude ? { prelude: true } : {}),
       duration: info.duration, bitrate: info.duration > 0 ? Math.round(item.size * 8 / info.duration) : undefined,
-      video: info.video, directPlay: canDirectPlay(item.path, info), chapters: info.chapters,
+      video: info.video, directPlay: canDirectPlay(item.path, info), mkvDirect: canDirectPlayMkv(item.path, info), chapters: info.chapters,
       hdrToneMap: !!info.video?.hdr && await transcode.supportsToneMap(),
       hdrDirectMime: canDirectPlay(item.path, info, { hdr: true }) ? hdrDirectType(item.path, info) : null,
       audio: info.audio.map(t => ({ ...t, language: normalize(t.language) })),

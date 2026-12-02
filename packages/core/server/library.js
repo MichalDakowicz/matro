@@ -231,8 +231,8 @@ function createLibrary(db, { autoProbe = true, excludedFiles, onChange, onScan, 
     item = q.item.get(item.id);
     if (!item) throw new HttpError(404, 'That title is not in the library.');
     const cached = item.probe ? JSON.parse(item.probe) : null;
-    if (cached && (!cached.video || cached.colorVersion === 1)) return cached;
-    // A probe from before HDR detection still plays, so it stands in while a refresh is failing or backing off.
+    if (cached && (!cached.video || cached.colorVersion === 2)) return cached;
+    // A probe from before HDR/Dolby Vision detection still plays, so it stands in while a refresh is failing or backing off.
     if (item.retry_probe_after > Date.now()) { if (cached) return cached; throw probeUnavailable(item.probe_failures); }
     try { return await probeItem(item); } catch (error) { if (cached) return cached; throw error; }
   }
