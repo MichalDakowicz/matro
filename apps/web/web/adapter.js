@@ -12,9 +12,8 @@ import { describePlayback, savedPlayback as savedDiagnostics } from '../../../pa
 import { playbackQualities, qualityOptions, qualityPreference, streamQuality } from '../../../packages/core/client/quality.js';
 import { matchOfflineTrack } from '../../../packages/core/client/offline-rules.js';
 import { offlineStart, offlineTrackPatch } from '../../../packages/core/client/track-preferences.js';
+import { normalizeSavedWebSubtitles, sidecarSubtitleIndex, subtitleRouteKey, uploadSubtitleIndex } from '../../../packages/core/client/subtitle-index.js';
 
-const FILE = 20000; // subtitle files found next to the video on the server get indexes from here up
-const SIDECAR = 10000; // uploaded subtitle tracks get indexes from here up, as sidecar files do on the desktop
 const KIND = { full: '', forced: ' (forced)', sdh: ' (SDH)' };
 const sizeText = bytes => bytes > 1e9 ? `${(bytes / 1e9).toFixed(1)} GB` : `${Math.round(bytes / 1e6)} MB`;
 
@@ -146,7 +145,7 @@ export function createAdapter(session, remote = null) {
       }
     })();
   }
-  const savedPlayback = id => offline.playback(id).catch(() => null);
+  const savedPlayback = id => offline.playback(id).then(normalizeSavedWebSubtitles, () => null);
   // Online, the server's info lists every track; the player decides with savedServes whether the saved copy has them.
   async function inspect(id) {
     const saved = await savedPlayback(id);
@@ -164,11 +163,11 @@ export function createAdapter(session, remote = null) {
   async function inspectRemote(id, { signal, deadline } = {}) {
     const info = await api('GET', `/api/items/${id}/info`, undefined, { signal, deadline });
     const result = { duration: info.duration, bitrate: info.bitrate, video: info.video, audio: info.audio, chapters: info.chapters, directPlay: info.directPlay, hdrDirectMime: info.hdrDirectMime, hdrToneMap: info.hdrToneMap, qualities: playbackQualities(info.video),
-      subtitles: [...info.embedded, ...info.uploaded.map(u => track(u)), ...(info.files || []).map(f => ({ index: FILE + f.id, language: f.language, title: f.title, codec: f.codec, text: true, bitmap: false, sidecar: true, forced: f.forced, sdh: f.sdh }))] };
+      subtitles: [...info.embedded, ...info.uploaded.map(u => track(u)), ...(info.files || []).map(f => ({ index: sidecarSubtitleIndex(f.id), language: f.language, title: f.title, codec: f.codec, text: true, bitmap: false, sidecar: true, forced: f.forced, sdh: f.sdh }))] };
     details.set(id, result);
     return result;
   }
-  const track = u => ({ index: SIDECAR + u.id, language: u.language, title: `${u.name}${KIND[u.kind] || ''}`, codec: 'vtt', text: true, bitmap: false, sidecar: true, uploaded: true, uploadId: u.id, addedBy: u.addedBy, forced: u.kind === 'forced', sdh: u.kind === 'sdh' });
+  const track = u => ({ index: uploadSubtitleIndex(u.id), language: u.language, title: `${u.name}${KIND[u.kind] || ''}`, codec: 'vtt', text: true, bitmap: false, sidecar: true, uploaded: true, uploadId: u.id, addedBy: u.addedBy, forced: u.kind === 'forced', sdh: u.kind === 'sdh' });
   function sendSubtitle({ id, query, body }) {
     return stateRequest('POST', `/api/items/${id}/subtitles?${query}`, body);
   }
@@ -218,7 +217,7 @@ export function createAdapter(session, remote = null) {
   }
   async function subtitles(options) {
     const { id, index } = options;
-    const text = async () => (await offline.store.meta(id).catch(() => null))?.subtitles?.[index];
+    const text = async () => normalizeSavedWebSubtitles(await offline.store.meta(id).catch(() => null))?.subtitles?.[index];
     const saved = await text();
     if (saved !== undefined || session.offline) return saved || '';
     try { return await fetchSubtitles(options); }
@@ -229,7 +228,7 @@ export function createAdapter(session, remote = null) {
     }
   }
   function subtitlePath(id, index) {
-    return `/api/items/${id}/subtitles/${index >= FILE ? `f${index - FILE}` : index >= SIDECAR ? `u${index - SIDECAR}` : `e${index}`}`;
+    return `/api/items/${id}/subtitles/${subtitleRouteKey(index)}`;
   }
   async function fetchSubtitles({ id, index, signal }) {
     const res = await fetch(subtitlePath(id, index), { credentials: 'same-origin', signal });
