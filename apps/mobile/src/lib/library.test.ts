@@ -1,8 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { compareEpisodes, dayLabel, markedProgress, sameRun, seasonKey, seasonKeys, seasonLabel, watchHistory } from '../../../../packages/core/client/watch-progress.js';
-import { continueItems, groupLibrary, matchTrack, metadataFor, offlineStart, offlineTrackPatch, resumeItem, savedServes, statusOf, subtitleTracks, trackKey } from '../../../../packages/core/client/library.ts';
+import { continueItems, groupLibrary, initialTracks, matchTrack, metadataFor, offlineStart, offlineTrackPatch, resumeItem, savedServes, statusOf, subtitleTracks, trackKey } from '../../../../packages/core/client/library.ts';
 import { isTextCaption } from '../../../../packages/core/client/offline-rules.js';
+import { sidecarSubtitleIndex, subtitleRouteKey, uploadSubtitleIndex } from '../../../../packages/core/client/subtitle-index.js';
 import { parseVtt } from '../../../../packages/core/client/subtitles.ts';
 import { randomReelStart } from '../../../../packages/core/client/reel-start.js';
 import type { Item, Library } from '../../../../packages/core/client/server.ts';
@@ -133,14 +134,44 @@ test('sidecar subtitle files appear in offline text choices, playback track list
   };
   assert.deepEqual(subtitleTracks(full).filter(isTextCaption).map(t => [t.index, t.language, t.title]), [
     [3, 'de', 'German'],
-    [10007, 'fr', 'French'],
-    [20042, 'en', 'Subtitle file'],
+    [uploadSubtitleIndex(7), 'fr', 'French'],
+    [sidecarSubtitleIndex(42), 'en', 'Subtitle file'],
   ]);
   assert.deepEqual(offlineStart(full, undefined, { trackDefaults: { subtitles: 'always', subtitleLanguage: 'en' } }), { audio: 1, burn: null });
   const choice = { subtitle: { language: 'en', title: 'Subtitle file', codec: 'srt' } };
   assert.equal(savedServes({ ...full, embedded: [full.embedded[0]], files: [sidecar] }, full, choice), true);
   assert.equal(savedServes({ ...full, embedded: [full.embedded[0]], files: [] }, full, choice), false);
   assert.deepEqual(subtitleTracks({ duration: 5, directPlay: true, audio: [], embedded: [], uploaded: [] }), []);
+});
+
+test('subtitleTracks separates high upload ids from 24-bit sidecar ids for routing and remembered choices', () => {
+  const track = (index: number, language: string, extra = {}) => ({ index, language, title: '', ...extra });
+  const info = {
+    duration: 5, directPlay: true, audio: [track(1, 'jpn')],
+    embedded: [track(0, 'en', { text: true, title: 'Embedded 0' }), track(10_000, 'en', { text: true, title: 'Embedded max' })],
+    uploaded: [
+      { id: 1, language: 'pl', name: 'Upload 1' },
+      { id: 10_000, language: 'pl', name: 'Upload 10000' },
+      { id: 10_042, language: 'pl', name: 'Upload 10042' },
+      { id: 2 ** 31, language: 'pl', name: 'Upload max' },
+    ],
+    files: [
+      { id: 0, language: 'en', title: 'Sidecar 0', codec: 'srt', forced: false, sdh: false },
+      { id: 42, language: 'en', title: 'Sidecar 42', codec: 'srt', forced: false, sdh: false },
+      { id: 0xffffff, language: 'en', title: 'Sidecar 24bit', codec: 'srt', forced: false, sdh: false },
+      { id: 2 ** 24, language: 'en', title: 'Sidecar max', codec: 'srt', forced: false, sdh: false },
+    ],
+  };
+  const tracks = subtitleTracks(info);
+  assert.equal(new Set(tracks.map(t => t.index)).size, tracks.length);
+  assert.deepEqual(tracks.map(t => subtitleRouteKey(t.index)), [
+    'e0', 'e10000',
+    'u1', 'u10000', 'u10042', `u${2 ** 31}`,
+    'f0', 'f42', `f${0xffffff}`, `f${2 ** 24}`,
+  ]);
+  const picked = initialTracks({ audio: info.audio, subtitles: tracks }, { subtitle: { language: 'pl', title: 'Upload 10042', codec: 'vtt' } }, {});
+  assert.equal(picked.subtitle, uploadSubtitleIndex(10_042));
+  assert.equal(savedServes({ ...info, files: [] }, info, { subtitle: { language: 'pl', title: 'Upload 10042', codec: 'vtt' } }), true);
 });
 
 test('Season 0 stays its own season called Specials, and a missing season counts as season 1', () => {

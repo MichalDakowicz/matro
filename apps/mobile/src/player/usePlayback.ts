@@ -3,6 +3,7 @@ import { AppState, Platform } from 'react-native';
 import { useVideoPlayer } from 'expo-video';
 import { inspect, legacyServer, mediaHeaders, playbackPath, playbackState, request, saveProgress, stopPlayback, updateWatchOptions, type Info, type Item, type Library, type Preferences, type Progress, type Track, type TrackPreference } from '../lib/server';
 import { initialTracks, savedServes, subtitleTracks, titleKey, trackKey } from '../../../../packages/core/client/library';
+import { sidecarSubtitleIndex, subtitleRouteKey, uploadSubtitleIndex } from '../../../../packages/core/client/subtitle-index.js';
 import { isContinueDismissed, reachedCompletion, reachedPlaybackEnd } from '../../../../packages/core/client/watch-progress.js';
 import { createAutoSkip } from '../../../../packages/core/client/auto-skip.js';
 import { parseVtt, type Cue } from '../../../../packages/core/client/subtitles';
@@ -131,7 +132,7 @@ export function usePlayback({ base, data, item, initialPosition, saved, offline 
     const run = ++subtitleRun.current; cues.current = []; setCaption('');
     if (index === null || infoRef.current?.embedded.find(t => t.index === index)?.bitmap) return;
     if (savedCopy) { const parsed = parseVtt(await savedCaption(savedCopy, index)); if (mounted.current && run === subtitleRun.current) cues.current = parsed; return; }
-    const headers = await mediaHeaders(base), route = index >= 20000 ? `f${index - 20000}` : index >= 10000 ? `u${index - 10000}` : `e${index}`;
+    const headers = await mediaHeaders(base), route = subtitleRouteKey(index);
     const controller = new AbortController(), timer = setTimeout(() => controller.abort(), 15000);
     try {
       const response = await fetch(`${base}/api/items/${encodeURIComponent(item.id)}/subtitles/${route}`, { headers, signal: controller.signal });
@@ -316,9 +317,9 @@ export function usePlayback({ base, data, item, initialPosition, saved, offline 
   const chooseSubtitle = (index: number | null) => {
     const previousBurn = infoRef.current?.embedded.find(t => t.index === choices.current.subtitle && t.bitmap)?.index ?? null;
     choices.current.subtitle = index; setSubtitle(index);
-    const sidecar = infoRef.current?.uploaded.find(t => 10000 + t.id === index);
-    const file = infoRef.current?.files?.find(t => 20000 + t.id === index);
-    remember({ subtitle: file ? { title: file.title, language: file.language, codec: file.codec } : sidecar ? { title: sidecar.name, language: sidecar.language } : choice(infoRef.current?.embedded.find(t => t.index === index)), off: index === null });
+    const uploaded = infoRef.current?.uploaded.find(t => uploadSubtitleIndex(t.id) === index);
+    const file = infoRef.current?.files?.find(t => sidecarSubtitleIndex(t.id) === index);
+    remember({ subtitle: file ? { title: file.title, language: file.language, codec: file.codec } : uploaded ? { title: uploaded.name, language: uploaded.language, codec: 'vtt' } : choice(infoRef.current?.embedded.find(t => t.index === index)), off: index === null });
     const nextBurn = infoRef.current?.embedded.find(t => t.index === index && t.bitmap)?.index ?? null;
     void loadText(index).catch(e => setError(e.message));
     if (previousBurn !== nextBurn) void load(at.current);

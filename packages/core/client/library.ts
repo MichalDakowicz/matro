@@ -1,4 +1,5 @@
 import type { Info, Item, Library, Metadata, Preferences, Track, TrackPreference } from './server';
+import { sidecarSubtitleIndex, uploadSubtitleIndex } from './subtitle-index.js';
 import { initialTracks, offlineStart as startTracks, offlineTrackPatch as trackPatch, savedServes as servesTracks } from './track-preferences.js';
 import { compareEditions, compareEpisodes, continueWatching, groupTitles, isCompleted, resumeTarget } from './watch-progress.js';
 export const trackKey = (item: Item) => item.groupId || item.group;
@@ -23,8 +24,8 @@ export const continueItems = (data: Library, groups: Item[][]) => continueWatchi
 export function subtitleTracks(info: Info): Track[] {
   return [
     ...info.embedded,
-    ...info.uploaded.map(track => ({ index: 10000 + track.id, language: track.language, title: track.name, codec: 'vtt', text: true, forced: track.kind === 'forced', sdh: track.kind === 'sdh' })),
-    ...(info.files || []).map(track => ({ ...track, index: 20000 + track.id, text: true })),
+    ...info.uploaded.map(track => ({ index: uploadSubtitleIndex(track.id), language: track.language, title: track.name, codec: 'vtt', text: true, forced: track.kind === 'forced', sdh: track.kind === 'sdh' })),
+    ...(info.files || []).map(track => ({ ...track, index: sidecarSubtitleIndex(track.id), text: true })),
   ];
 }
 

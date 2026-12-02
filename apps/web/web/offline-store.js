@@ -241,7 +241,7 @@ export function createStore(backend) {
   // A subtitle added on this device to a saved title (works with no connection).
   async function addSubtitle(id, key, track, text) {
     return Boolean(await update(id, record => record?.complete ? { ...record,
-      info: { ...record.info, subtitles: [...record.info.subtitles.filter(other => other.index !== track.index), track] },
+      info: { ...record.info, subtitles: [...record.info.subtitles.filter(other => other.index !== track.index && !(track.uploaded && other.uploaded && other.uploadId === track.uploadId)), track] },
       subtitles: { ...record.subtitles, [key]: text } } : null));
   }
   return { meta, list, enqueue, update, addSubtitle, download, remove, read, file: async id => (await read(id))?.file ?? null, usage,
