@@ -196,11 +196,12 @@ test('subtitles added offline are kept with the saved title; SRT becomes WebVTT,
   assert.equal(toVtt('[Script Info]', 'a.ass'), null);
   const store = createStore(memoryBackend());
   assert.equal(await store.addSubtitle('missing', '1', {}, 'x'), false);
-  await store.download({ id: 'f', size: CHUNK, type: 'video/mp4', info: { subtitles: [{ index: 10005, language: 'pl', uploaded: true, uploadId: 5 }] }, fetchRange: source(CHUNK).fetchRange });
+  await store.download({ id: 'f', size: CHUNK, type: 'video/mp4', info: { subtitles: [{ index: 10005, language: 'pl', uploaded: true, uploadId: 5 }] }, subtitles: { 10005: 'WEBVTT old' }, fetchRange: source(CHUNK).fetchRange });
   assert.equal(await store.addSubtitle('f', '77', { index: 77, language: 'pl' }, 'WEBVTT'), true);
   assert.equal(await store.addSubtitle('f', '100000005', { index: 100_000_005, language: 'pl', uploaded: true, uploadId: 5 }, 'WEBVTT updated'), true);
   const record = await store.meta('f');
   assert.deepEqual(record.info.subtitles.map(s => s.index), [77, 100_000_005]);
   assert.equal(record.subtitles[77], 'WEBVTT');
+  assert.equal(record.subtitles[10005], undefined);
   assert.equal(record.subtitles[100_000_005], 'WEBVTT updated');
 });
