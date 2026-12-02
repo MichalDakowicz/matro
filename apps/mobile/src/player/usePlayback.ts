@@ -9,7 +9,8 @@ import { createAutoSkip } from '../../../../packages/core/client/auto-skip.js';
 import { parseVtt, type Cue } from '../../../../packages/core/client/subtitles';
 import { downloadPlayback } from './diskBuffer';
 import { createPictureInPictureLifecycle } from './pictureInPicture';
-import { loadQuality, progressRecovery, recoveryScope, saveQuality } from '../lib/storage';
+import { progressRecovery, recoveryScope, saveQuality } from '../lib/storage';
+import { loadStreamSettings, onMeteredNetwork } from '../lib/stream-settings';
 import { playbackQualities, streamQuality } from '../../../../packages/core/client/quality.js';
 import { savedCaption, savedTitle, type SavedMedia } from '../lib/offline';
 import { describePlayback, savedPlayback } from '../../../../packages/core/client/playback-info.js';
@@ -208,8 +209,8 @@ export function usePlayback({ base, data, item, initialPosition, saved, offline 
     void (async () => {
       try {
         const details = savedCopy?.info || await inspect(base, item.id); if (!mounted.current || run !== generation.current) return;
-        const savedQuality = legacy ? 'original' : await loadQuality(); if (!mounted.current || run !== generation.current) return;
-        choices.current.quality = savedQuality; setQualityValue(savedQuality);
+        const startQuality = legacy ? 'original' : (await loadStreamSettings()).quality; if (!mounted.current || run !== generation.current) return;
+        choices.current.quality = startQuality; setQualityValue(startQuality);
         infoRef.current = details; setInfo(details);
         const preferences = dataRef.current.preferences;
         const { audio: a, subtitle: sub } = initialTracks({ audio: details.audio, subtitles: subtitleTracks(details) }, preferences.tracks?.[trackKey(item)], preferences);
@@ -333,9 +334,12 @@ export function usePlayback({ base, data, item, initialPosition, saved, offline 
     const next = Math.max(-10, Math.min(10, Math.round(value * 10) / 10)); choices.current.audioDelay = next; setAudioDelayValue(next); remember({ audioDelay: next });
     if (bitmapTimer.current) clearTimeout(bitmapTimer.current); bitmapTimer.current = setTimeout(() => void load(at.current), 400);
   };
+  // Re-check the current network so a mid-playback handoff to mobile data never overwrites the Wi-Fi quality.
   const chooseQuality = (id: string) => {
     if (id === choices.current.quality) return;
-    choices.current.quality = id; setQualityValue(id); void saveQuality(id); void load(at.current);
+    choices.current.quality = id; setQualityValue(id);
+    void onMeteredNetwork().then(metered => { if (!metered && choices.current.quality === id) void saveQuality(id); }).catch(() => {});
+    void load(at.current);
   };
   const setSubtitleSize = (value: number) => { choices.current.size = value; setSubtitleSizeValue(value); remember({ size: value }); };
   const setVolume = (value: number) => { const next = clampVolume(value, maxVolume); player.volume = Math.min(1, next); setVolumeValue(next); return next; };

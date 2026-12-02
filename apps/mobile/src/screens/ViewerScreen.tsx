@@ -34,11 +34,11 @@ import { loadSmart, reconcileSmart, saveSmart } from '../lib/smart-offline';
 import { NO_SMART, type SmartRule, type SmartSettings } from '../../../../packages/core/client/smart-plan.js';
 import { activeDownloads, isSaved, offlineLibrary, removeOffline, resumeInterrupted, retryInterrupted, savedTitle, savedTitles, saveOffline, saveOfflineBatch, watchOffline, type SavedMedia } from '../lib/offline';
 
-type Props = { base: string; onSignedOut: () => void; onChangeServer: () => void };
+type Props = { base: string; onSignedOut: () => void; onChangeServer: () => void; onSwitchServer: (base: string) => Promise<void> };
 type Nav = { tab: string; folder: string | null };
 const friendly = (message: string) => /network request failed|failed to fetch|timed out/i.test(message) ? 'Can’t reach your server right now.' : message;
 type RemoteStart = { run: number; confirm: (ok: boolean) => void };
-export default function ViewerScreen({ base, onSignedOut, onChangeServer }: Props) {
+export default function ViewerScreen({ base, onSignedOut, onChangeServer, onSwitchServer }: Props) {
   const [data, setData] = useState<(Library & { catalogIds?: string[] }) | null>(null), [headers, setHeaders] = useState<Record<string, string>>({});
   const dataRef = useRef(data); dataRef.current = data;
   const [error, setError] = useState('');
@@ -454,7 +454,7 @@ export default function ViewerScreen({ base, onSignedOut, onChangeServer }: Prop
     : tab === 'folders' && !offline ? top(<FoldersScreen base={base} data={data} header={chips} onRefresh={load} onBrowse={path => push('home', path)} />)
     : tab === 'search' ? <SearchView {...common} data={data} groups={allGroups} />
     : tab === 'queue' ? <QueueScreen {...art} data={data} layout={layout} onPlay={playFromQueue} onQueue={setQueue} onAutoplay={setAutoplay} onBrowse={() => jump('home')} />
-    : tab === 'server' ? <ServerPage base={base} data={data} offline={offline} layout={layout} requests={requestsLabel} onGo={go} onBrowseFolder={path => push('home', path)} onRefresh={load} onChangeServer={onChangeServer} notify={notify} />
+    : tab === 'server' ? <ServerPage base={base} data={data} offline={offline} layout={layout} requests={requestsLabel} onGo={go} onBrowseFolder={path => push('home', path)} onRefresh={load} onChangeServer={onChangeServer} onSwitchServer={onSwitchServer} notify={notify} />
     : tab.startsWith('list:') ? <BrowseView {...common} data={data} groups={list?.groups || []} title={list?.name || 'List'} chips={null} />
     : folder ? <BrowseView {...common} data={data} groups={folderGroups} title={folder.split(/[\\/]/).filter(Boolean).pop()} chips={null} />
     : ['movie', 'show'].includes(tab) ? <BrowseView {...common} data={data} kind={tab} groups={allGroups.filter(items => items[0].kind === tab)} chips={chips} onCollection={tab === 'movie' ? id => push('list:' + id) : undefined} />

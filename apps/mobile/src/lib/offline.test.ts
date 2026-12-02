@@ -14,6 +14,7 @@ import * as offlineRules from '../../../../packages/core/client/offline-rules.js
 import * as quality from '../../../../packages/core/client/quality.js';
 import * as recovery from '../../../../packages/core/client/recovery.ts';
 import * as serverHistory from './server-history.ts';
+import * as streamChoice from './stream-choice.ts';
 
 const ts = createRequire(import.meta.url)('typescript');
 const transpile = (path: string) => ts.transpileModule(readFileSync(new URL(path, import.meta.url), 'utf8'), {
@@ -121,12 +122,14 @@ function setup(entries = new Map<string, string>(), files = new Map<string, numb
     '../../../../packages/core/client/quality.js': quality,
     '../../../../packages/core/client/recovery': recovery,
     './server-history': serverHistory,
+    './stream-choice': streamChoice,
     expo: { requireOptionalNativeModule: () => nativeModule },
     'expo-network': {
       addNetworkStateListener(listener: typeof onNetworkChange) {
         onNetworkChange = listener;
         return { remove() { onNetworkChange = undefined; } };
       },
+      getNetworkStateAsync: async () => networkState,
     },
     'react-native': { Platform: { OS: 'android' }, AppState },
     '@react-native-async-storage/async-storage': fixture.storage,

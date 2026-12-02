@@ -21,10 +21,10 @@ const flush = async () => { for (let i = 0; i < 8; i++) await new Promise(resolv
 
 // Exercise the real hook with asynchronous native replacements and events. The
 // platform boundary is fake; playback URLs, subtitles and hook logic are real.
-function harness(t: any, directPlay = false, savedAtOpen = false, markers: { type: string; start: number; end: number; source?: string }[] = [], preferences: Record<string, unknown> = {}, api: number | null = 2, bitrate?: number) {
+function harness(t: any, directPlay = false, savedAtOpen = false, markers: { type: string; start: number; end: number; source?: string }[] = [], preferences: Record<string, unknown> = {}, api: number | null = 2, bitrate?: number, stream: { metered?: boolean; quality?: string } = {}) {
   const effects: (() => (() => void) | void)[] = [], states: any[] = [], listeners = new Map<string, Function>();
   const pending: { source: any; resolve: () => void; reject: (error: Error) => void }[] = [], downloads: { ready: (uri: string) => void; cancelled: boolean }[] = [];
-  const saved: any[] = [], activity: { session: string; playing: boolean }[] = [], boosts: number[] = [];
+  const saved: any[] = [], activity: { session: string; playing: boolean }[] = [], boosts: number[] = [], qualitySaves: string[] = [];
   const app = { currentState: 'active', addEventListener: (_: string, callback: Function) => { listeners.set('appState', callback); return { remove() {} }; } };
   const player = {
     currentTime: 0, playbackRate: 1, playing: false, status: 'readyToPlay', bufferedPosition: 20,
@@ -35,7 +35,7 @@ function harness(t: any, directPlay = false, savedAtOpen = false, markers: { typ
   const info = { duration: 200, bitrate, directPlay, video: { codec: 'h264', height: 1080, width: 1920 }, audio: [{ index: 1 }], embedded: [], uploaded: [{ id: 1, name: 'English', language: 'en' }, { id: 10_042, name: 'Polish upload', language: 'pl' }], files: [{ id: 42, title: 'Sidecar', language: 'en', codec: 'srt', forced: false, sdh: false }] };
   const data = { api, user: {}, preferences: { tracks: {}, ...preferences }, progress: {}, markers: { movie: markers } };
   const localCopy = { uri: 'file:///saved.mp4', info, text: {} };
-  let available = savedAtOpen, inspections = 0, serves = true;
+  let available = savedAtOpen, inspections = 0, serves = true, metered = !!stream.metered;
   const fetched: string[] = [];
   const modules: Record<string, any> = {
     react: { useCallback: (fn: Function) => fn, useEffect: (fn: any) => effects.push(fn), useMemo: (fn: Function) => fn(), useRef: (current: any) => ({ current }), useState: (initial: any) => { const value = typeof initial === 'function' ? initial() : initial; const i = states.push(value) - 1; return [value, (next: any) => { states[i] = next; }]; } },
@@ -55,7 +55,8 @@ function harness(t: any, directPlay = false, savedAtOpen = false, markers: { typ
     './volume': volume,
     './playerTools': playerTools,
     './volumeBoost': { maxVolume: 1.5, setBoost: (_: any, percent: number) => boosts.push(percent), releaseBoost: () => boosts.push(0) },
-    '../lib/storage': { recoveryScope: () => 'test', progressRecovery: { write: async () => {} }, loadQuality: async () => 'auto', saveQuality: async () => {} },
+    '../lib/storage': { recoveryScope: () => 'test', progressRecovery: { write: async () => {} }, saveQuality: async (quality: string) => { qualitySaves.push(quality); } },
+    '../lib/stream-settings': { loadStreamSettings: async () => ({ metered, quality: stream.quality ?? 'auto' }), onMeteredNetwork: async () => metered },
     '../lib/offline': { savedTitle: async () => available ? localCopy : undefined },
   };
   const context = { exports: {} as any, require: (name: string) => { assert.ok(modules[name], name); return modules[name]; },
@@ -67,8 +68,9 @@ function harness(t: any, directPlay = false, savedAtOpen = false, markers: { typ
   const hook = context.exports.usePlayback({ base: 'http://server', data, item: { id: 'movie', kind: 'movie', format: 'MKV' }, saved: savedAtOpen ? localCopy : undefined, onEnd: () => { ended++; } });
   const cleanups = effects.map(fn => fn());
   t.after(() => { for (const cleanup of cleanups.reverse()) cleanup?.(); });
-  return { hook, player, pending, downloads, saved, activity, boosts, app, states, localCopy, data, fetched, inspections: () => inspections,
+  return { hook, player, pending, downloads, saved, activity, boosts, app, states, localCopy, data, fetched, qualitySaves, inspections: () => inspections,
     finishOfflineSave: (servesChoice = true) => { available = true; serves = servesChoice; },
+    setMetered: (value: boolean) => { metered = value; },
     emit: (name: string, event: any = {}) => listeners.get(name)?.(event), ended: () => ended };
 }
 
@@ -276,6 +278,34 @@ test('a saved volume above 100% plays at full player volume with the rest as boo
   assert.equal((player as any).volume, 1);
   assert.equal(hook.setVolume(.4), .4);
   assert.equal((player as any).volume, .4);
+});
+
+test('mobile data starts at its own quality and Wi-Fi keeps the everyday one', async t => {
+  const mobile = harness(t, true, false, [], {}, 2, undefined, { metered: true, quality: '720p' }); await flush();
+  assert.match(mobile.pending[0].source.uri, /\/transcode\?.*quality=720p/);
+  const wifi = harness(t, true, false, [], {}, 2, undefined, { metered: false, quality: 'original' }); await flush();
+  assert.match(wifi.pending[0].source.uri, /\/direct\?/);
+});
+
+test('a quality picked in the player on mobile data is not saved as the Wi-Fi quality', async t => {
+  const mobile = harness(t, true, false, [], {}, 2, undefined, { metered: true, quality: '720p' }); await flush();
+  mobile.pending[0].resolve(); await flush();
+  mobile.hook.chooseQuality('480p'); await flush();
+  assert.match(mobile.pending[1].source.uri, /quality=480p/);
+  assert.deepEqual(mobile.qualitySaves, []);
+  const wifi = harness(t, true, false, [], {}, 2, undefined, { metered: false, quality: 'original' }); await flush();
+  wifi.pending[0].resolve(); await flush();
+  wifi.hook.chooseQuality('1080p'); await flush();
+  assert.deepEqual(wifi.qualitySaves, ['1080p']);
+});
+
+test('a quality picked after switching from Wi-Fi to mobile data mid-playback is not saved as the Wi-Fi quality', async t => {
+  const h = harness(t, true, false, [], {}, 2, undefined, { metered: false, quality: 'original' }); await flush();
+  h.pending[0].resolve(); await flush();
+  h.setMetered(true);
+  h.hook.chooseQuality('480p'); await flush();
+  assert.match(h.pending[1].source.uri, /quality=480p/);
+  assert.deepEqual(h.qualitySaves, []);
 });
 
 test('choosing a high-id uploaded subtitle routes to u<id> and remembers the upload instead of a sidecar', async t => {
