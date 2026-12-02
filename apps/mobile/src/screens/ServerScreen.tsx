@@ -98,7 +98,7 @@ export default function ServerScreen({ initial = '', notice = '', onConnected }:
       <PrimaryPill label="Connect" onPress={() => void go(address, invite || undefined)} busy={busy} />
       {!isAndroidTv && <SecondaryPill label="Scan code" onPress={() => void scan()} disabled={busy} />}
       {history.length > 0 && <View style={s.history}>
-        <Text style={s.label}>Recent servers</Text>
+        <Text style={s.label}>Saved servers</Text>
         {history.map(base => <View key={base} style={s.row}>
           <Pressable accessibilityRole="button" accessibilityLabel={`Connect to ${serverHost(base)}`} disabled={busy} onPress={() => { setAddress(serverHost(base)); setInvite(''); void go(base); }} style={({ pressed }) => [s.entry, pressed && { opacity: .68 }]}>
             <Text style={s.host} numberOfLines={1}>{serverHost(base)}</Text>

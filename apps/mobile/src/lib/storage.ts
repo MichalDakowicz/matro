@@ -21,6 +21,9 @@ export const forgetServer = () => AsyncStorage.removeItem(KEY).catch(() => {});
 // Stream quality is a per-device choice (a phone and a TV on the same account want different tiers).
 export const loadQuality = (): Promise<string> => AsyncStorage.getItem('matro.quality').then(qualityPreference, () => 'auto');
 export const saveQuality = (quality: string) => AsyncStorage.setItem('matro.quality', quality).catch(() => {});
+// On a metered network (mobile data) a stream starts at this quality instead; Wi-Fi keeps the choice above.
+export const loadMobileQuality = (): Promise<string | null> => AsyncStorage.getItem('matro.quality.mobile').catch(() => null);
+export const saveMobileQuality = (quality: string) => AsyncStorage.setItem('matro.quality.mobile', quality).catch(() => {});
 export const progressRecovery = createProgressRecovery(AsyncStorage);
 export async function readStored<T>(key: string): Promise<T | null> {
   const raw = await AsyncStorage.getItem(key);

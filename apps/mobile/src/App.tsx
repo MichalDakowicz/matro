@@ -4,7 +4,7 @@ import { useFonts } from 'expo-font';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { addServerToHistory, forgetServer, loadServer, saveServer } from './lib/storage';
-import { logout, status, type Status } from './lib/server';
+import { connect, logout, status, type Status } from './lib/server';
 import LoginScreen from './screens/LoginScreen';
 import ServerScreen from './screens/ServerScreen';
 import ViewerScreen from './screens/ViewerScreen';
@@ -67,6 +67,12 @@ export default function App() {
     setRoute(s.user ? { name: 'viewer', base } : { name: 'login', base, setup: s.setup, invite });
   };
   const changeServer = () => { forgetServer(); setRoute({ name: 'server' }); };
+  // Rejects when the other server cannot be reached, and then nothing changes. Offline saves and each server's sign-in stay where they are.
+  const switchServer = async (from: string, to: string) => {
+    const next = await connect(to);
+    void forgetMovieRequestAlerts(from, true).catch(() => {});
+    connected(next.base, next.status);
+  };
 
   let screen = null;
   if (fontsReady && themeReady) {
@@ -80,7 +86,9 @@ export default function App() {
       case 'viewer':
         screen = (
           <ViewerScreen
+            key={route.base}
             base={route.base}
+            onSwitchServer={to => switchServer(route.base, to)}
             onSignedOut={() => { void forgetOfflineAccount(route.base).catch(() => {}); void forgetMovieRequestAlerts(route.base).catch(() => {}); logout(route.base).catch(() => {}); setRoute({ name: 'login', base: route.base, setup: false }); }}
             onChangeServer={() => { void forgetMovieRequestAlerts(route.base, true).catch(() => {}); changeServer(); }}
           />
