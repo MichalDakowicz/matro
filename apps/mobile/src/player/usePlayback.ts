@@ -275,7 +275,14 @@ export function usePlayback({ base, data, item, initialPosition, saved, offline 
     const status = player.addListener('statusChange', event => {
       setBusy(event.status === 'loading');
       if (event.status === 'loading' && intent.current && (AppState.currentState === 'active' || pictureInPicture.isFloating() || backgroundRef.current)) reportActivity(true, true);
-      if (event.status === 'readyToPlay') { setError(''); moved.current = Date.now(); }
+      if (event.status === 'readyToPlay') {
+        setError(''); moved.current = Date.now();
+        // An MKV without Cues ignores seeks and starts at 0 silently; fall back to the transcode once.
+        if (mkvDirect.current && !replacing.current && !forceTranscode.current && pendingStart.current && pendingStart.current.time > 5 && player.currentTime < 1) {
+          forceTranscode.current = true;
+          void load(at.current, intent.current);
+        }
+      }
       if (event.status === 'error' && !replacing.current) recover();
     });
     // Without a pinned track ExoPlayer may start the loudest audio track of an MKV, not the one the app shows and reports.
@@ -310,7 +317,7 @@ export function usePlayback({ base, data, item, initialPosition, saved, offline 
       else reportActivity(false);
     }, 20000);
     return () => { clearInterval(heartbeat); clearInterval(checkpoint); time.remove(); status.remove(); audioTracks.remove(); playing.remove(); end.remove(); appState.remove(); pictureInPicture.dispose(); clearInterval(timer); };
-  }, [player, persist, recover, pictureInPicture, reportActivity]);
+  }, [player, persist, recover, load, pictureInPicture, reportActivity]);
   const seek = useCallback((value: number, automatic = false) => {
     const duration = infoRef.current?.duration || 0; if (!duration) return;
     playbackStart.current = null;

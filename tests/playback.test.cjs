@@ -291,6 +291,7 @@ test('a quality tier scales the picture down, caps the bitrate and is part of th
 });
 
 const { canDirectPlay, canDirectPlayMkv } = require('../packages/core/playback/direct.cjs');
+const { parseProbe } = require('../packages/core/server/media.js');
 const { outputChannels, supportsToneMap } = require('../packages/core/playback/encoding.cjs');
 const { hdrColor } = require('../packages/core/playback/color.cjs');
 
@@ -355,7 +356,7 @@ test('an HDR 5.1 file plays as tone-mapped SDR with 5.1 AAC for a surround clien
   }
 });
 
-test('an MKV is direct-playable for Android only when its video and every audio track are ones the phone decodes', async t => {
+test('an MKV is direct-playable for Android only when its video and first audio track are ones the phone decodes', async t => {
   const f = await fixtures();
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'matro-mkv-direct-'));
   t.after(() => fs.rm(dir, { recursive: true, force: true }));
@@ -382,13 +383,44 @@ test('an MKV is direct-playable for Android only when its video and every audio 
     assert.equal(canDirectPlay(file, info), false, name + ' is never browser direct play');
   }
   const { info } = await make('mixed.mkv', h264, aac);
-  const second = { ...info, audio: [...info.audio, { index: 2, codec: 'dts', channels: 6 }] };
-  assert.equal(canDirectPlayMkv('mixed.mkv', second), false, 'one unsupported track the player might pick is enough');
+  const secondaryAc3 = { ...info, audio: [...info.audio, { index: 2, codec: 'ac3', channels: 6 }] };
+  assert.equal(canDirectPlayMkv('mixed.mkv', secondaryAc3), true, 'secondary AC-3 track is fine when first track is AAC');
+  assert.equal(canDirectPlayMkv('mixed.mkv', { ...info, audio: [{ index: 1, codec: 'ac3', channels: 6 }, ...info.audio] }), false, 'AC-3 first is not direct');
   assert.equal(canDirectPlayMkv('mixed.mkv', { ...info, audio: [] }), true, 'video only');
   assert.equal(canDirectPlayMkv('mixed.mkv', { ...info, audio: [{ index: 1, codec: 'truehd', channels: 8 }] }), false);
   assert.equal(canDirectPlayMkv('mixed.mkv', { ...info, video: { ...info.video, codec: 'av1' } }), false, 'AV1 is left to the transcode');
   const hdr = { transfer: 'smpte2084', primaries: 'bt2020', matrix: 'bt2020nc', codecTag: 'hvc1', level: 153 };
-  assert.equal(canDirectPlayMkv('mixed.mkv', { ...info, video: { codec: 'hevc', pixelFormat: 'yuv420p10le', hdr } }), false, 'HDR is tone-mapped by the transcode');
+  assert.equal(canDirectPlayMkv('mixed.mkv', { ...info, video: { ...info.video, codec: 'hevc', pixelFormat: 'yuv420p10le', hdr } }), false, 'HDR is tone-mapped by the transcode');
   assert.equal(canDirectPlayMkv('mixed.mp4', info), false, 'only Matroska containers');
   assert.equal(canDirectPlayMkv('mixed.mkv', { ...info, video: null }), false);
+
+  // Resolution caps: 8-bit up to 2160p, 10-bit HEVC up to 1080p.
+  assert.equal(canDirectPlayMkv('4k-8bit.mkv', { ...info, video: { codec: 'hevc', width: 3840, height: 2160, pixelFormat: 'yuv420p' } }), true);
+  assert.equal(canDirectPlayMkv('8k-8bit.mkv', { ...info, video: { codec: 'hevc', width: 7680, height: 4320, pixelFormat: 'yuv420p' } }), false);
+  assert.equal(canDirectPlayMkv('1080p-10bit.mkv', { ...info, video: { codec: 'hevc', width: 1920, height: 1080, pixelFormat: 'yuv420p10le' } }), true);
+  assert.equal(canDirectPlayMkv('4k-10bit.mkv', { ...info, video: { codec: 'hevc', width: 3840, height: 2160, pixelFormat: 'yuv420p10le' } }), false, '10-bit 4K is not direct');
+
+  // Missing pixel format and stale probes must never pass.
+  assert.equal(canDirectPlayMkv('no-pixfmt.mkv', { ...info, video: { codec: 'h264', width: 1920, height: 1080 } }), false, 'missing pixel format is not direct');
+  assert.equal(canDirectPlayMkv('stale.mkv', { ...info, colorVersion: 1 }), false, 'stale colorVersion 1 is not direct');
+  assert.equal(canDirectPlayMkv('unversioned.mkv', { ...info, colorVersion: undefined }), false, 'unversioned probe is not direct');
+
+  // Dolby Vision profile 5 (unspecified colour transfer + DOVI side data) and multiple video streams via parseProbe.
+  const baseVideo = { codec_type: 'video', codec_name: 'hevc', width: 1920, height: 1080, pix_fmt: 'yuv420p10le', color_transfer: 'unspecified' };
+  const baseAudio = { index: 1, codec_type: 'audio', codec_name: 'aac', channels: 2, tags: { language: 'eng' } };
+  const dv5 = parseProbe({ format: { duration: '120' }, streams: [{ ...baseVideo, side_data_list: [{ side_data_type: 'DOVI configuration record', dv_profile: 5 }] }, baseAudio] });
+  assert.equal(dv5.colorVersion, 2);
+  assert.equal(dv5.video.dovi, true);
+  assert.equal(dv5.video.hdr, undefined);
+  assert.equal(canDirectPlayMkv('dv5.mkv', dv5), false, 'Dolby Vision profile 5 is not direct');
+  const plainHevc = parseProbe({ format: { duration: '120' }, streams: [baseVideo, baseAudio] });
+  assert.equal(canDirectPlayMkv('plain.mkv', plainHevc), true);
+
+  const twoVideos = parseProbe({ format: { duration: '120' }, streams: [baseVideo, { ...baseVideo, index: 2 }, baseAudio] });
+  assert.equal(twoVideos.videoStreams, 2);
+  assert.equal(canDirectPlayMkv('two-video.mkv', twoVideos), false, 'two video streams are not direct');
+
+  const withCoverArt = parseProbe({ format: { duration: '120' }, streams: [baseVideo, { codec_type: 'video', codec_name: 'mjpeg', disposition: { attached_pic: 1 } }, baseAudio] });
+  assert.equal(withCoverArt.videoStreams, 1);
+  assert.equal(canDirectPlayMkv('cover.mkv', withCoverArt), true, 'attached cover art does not count as a second video stream');
 });

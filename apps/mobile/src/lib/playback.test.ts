@@ -21,7 +21,7 @@ const flush = async () => { for (let i = 0; i < 8; i++) await new Promise(resolv
 
 // Exercise the real hook with asynchronous native replacements and events. The
 // platform boundary is fake; playback URLs, subtitles and hook logic are real.
-function harness(t: any, directPlay = false, savedAtOpen = false, markers: { type: string; start: number; end: number; source?: string }[] = [], preferences: Record<string, unknown> = {}, api: number | null = 2, bitrate?: number, stream: { metered?: boolean; quality?: string; mkv?: boolean } = {}, extra: Record<string, unknown> = {}) {
+function harness(t: any, directPlay = false, savedAtOpen = false, markers: { type: string; start: number; end: number; source?: string }[] = [], preferences: Record<string, unknown> = {}, api: number | null = 2, bitrate?: number, stream: { metered?: boolean; quality?: string; mkv?: boolean } = {}, extra: Record<string, unknown> = {}, initialPosition?: number) {
   const effects: (() => (() => void) | void)[] = [], states: any[] = [], listeners = new Map<string, Function>();
   const pending: { source: any; resolve: () => void; reject: (error: Error) => void }[] = [], downloads: { ready: (uri: string) => void; cancelled: boolean }[] = [];
   const saved: any[] = [], activity: { session: string; playing: boolean }[] = [], boosts: number[] = [], qualitySaves: string[] = [];
@@ -65,7 +65,7 @@ function harness(t: any, directPlay = false, savedAtOpen = false, markers: { typ
   };
   vm.runInNewContext(code, context);
   let ended = 0;
-  const hook = context.exports.usePlayback({ base: 'http://server', data, item: { id: 'movie', kind: 'movie', format: 'MKV' }, saved: savedAtOpen ? localCopy : undefined, onEnd: () => { ended++; } });
+  const hook = context.exports.usePlayback({ base: 'http://server', data, item: { id: 'movie', kind: 'movie', format: 'MKV' }, initialPosition, saved: savedAtOpen ? localCopy : undefined, onEnd: () => { ended++; } });
   const cleanups = effects.map(fn => fn());
   t.after(() => { for (const cleanup of cleanups.reverse()) cleanup?.(); });
   return { hook, player, pending, downloads, saved, activity, boosts, app, states, localCopy, data, fetched, qualitySaves, inspections: () => inspections,
@@ -323,7 +323,7 @@ test('choosing a high-id uploaded subtitle routes to u<id> and remembers the upl
 const mkvFile = { mkvDirect: true };
 const playbackInfo = (h: { states: any[] }) => h.states.find(value => value && typeof value === 'object' && 'mode' in value);
 const mode = (h: { states: any[] }) => playbackInfo(h)?.mode, reason = (h: { states: any[] }) => playbackInfo(h)?.reason;
-const mkvHarness = (t: any, stream: { metered?: boolean; quality?: string; mkv?: boolean } = {}, bitrate?: number, extra: Record<string, unknown> = {}) => harness(t, false, false, [], {}, 2, bitrate, stream, { ...mkvFile, ...extra });
+const mkvHarness = (t: any, stream: { metered?: boolean; quality?: string; mkv?: boolean } = {}, bitrate?: number, extra: Record<string, unknown> = {}, initialPosition?: number) => harness(t, false, false, [], {}, 2, bitrate, stream, { ...mkvFile, ...extra }, initialPosition);
 
 test('an MKV the server marks direct-playable plays as stored on Android, and is labelled Direct play', async t => {
   const h = mkvHarness(t); await flush();
@@ -392,11 +392,85 @@ test('audio delay, a bitmap subtitle or another audio track switch an MKV direct
   assert.match(dubbed.pending[1].source.uri, /\/transcode\?.*audio=2/);
 });
 
-test('the player is pinned to the audio track the app reports for an MKV with several', async t => {
-  const h = mkvHarness(t, {}, undefined, { audio: [{ index: 1 }, { index: 2 }] }); await flush();
+test('the player is pinned to the audio track the app reports for an MKV with several, and choosing another switches to transcode', async t => {
+  const h = mkvHarness(t, {}, undefined, { audio: [{ index: 1, codec: 'aac' }, { index: 2, codec: 'ac3' }] }); await flush();
+  assert.match(h.pending[0].source.uri, /\/direct\?/);
   h.pending[0].resolve(); await flush();
   const tracks = [{ id: 'a' }, { id: 'b' }];
   (h.player as any).audioTrack = tracks[1];
   h.emit('availableAudioTracksChange', { availableAudioTracks: tracks });
   assert.equal((h.player as any).audioTrack, tracks[0]);
+  h.hook.chooseAudio(2); await flush();
+  assert.match(h.pending[1].source.uri, /\/transcode\?.*audio=2/);
+});
+
+test('an MKV without Cues that resets to zero on readyToPlay falls back to the transcode once', async t => {
+  const h = mkvHarness(t, {}, undefined, {}, 60); await flush();
+  assert.match(h.pending[0].source.uri, /\/direct\?/);
+  h.pending[0].resolve(); await flush();
+  // Simulate ExoPlayer ignoring the resume seek on an unseekable MKV and starting at 0.
+  h.player.currentTime = 0;
+  h.emit('statusChange', { status: 'readyToPlay' }); await flush();
+  assert.equal(h.pending.length, 2);
+  assert.match(h.pending[1].source.uri, /\/transcode\?.*t=60/);
+  h.pending[1].resolve(); await flush();
+  h.player.currentTime = 0;
+  h.emit('statusChange', { status: 'readyToPlay' }); await flush();
+  assert.equal(h.pending.length, 2, 'fallback runs at most once');
+
+  const nearStart = mkvHarness(t, {}, undefined, {}, 3); await flush();
+  nearStart.pending[0].resolve(); await flush();
+  nearStart.player.currentTime = 0;
+  nearStart.emit('statusChange', { status: 'readyToPlay' }); await flush();
+  assert.equal(nearStart.pending.length, 1, 'starts <= 5 s do not trigger the no-Cues fallback');
+
+  const seekable = mkvHarness(t, {}, undefined, {}, 60); await flush();
+  seekable.pending[0].resolve(); await flush();
+  seekable.player.currentTime = 60;
+  seekable.emit('statusChange', { status: 'readyToPlay' }); await flush();
+  assert.equal(seekable.pending.length, 1, 'a seek that landed stays on direct play');
+});
+
+test('the Play MKV directly switch on ServerPage is shown only on Android', () => {
+  const pageCode = ts.transpileModule(readFileSync(new URL('../screens/ServerPage.tsx', import.meta.url), 'utf8'), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.React },
+  }).outputText;
+  const render = (os: 'android' | 'ios') => {
+    const createElement = (type: any, props: any, ...children: any[]) => ({ type, props, children });
+    const SwitchRow = () => null;
+    const stub = () => null;
+    const modules: Record<string, any> = {
+      react: { createElement, useEffect: () => {}, useState: (initial: any) => [typeof initial === 'function' ? initial() : initial, () => {}] },
+      'react-native': { Alert: { alert: () => {} }, Platform: { OS: os }, ScrollView: 'ScrollView', StyleSheet: { create: (v: any) => v }, Text: 'Text', View: 'View' },
+      'expo-file-system': { Paths: { availableDiskSpace: 0 } },
+      '../lib/server': { logout: async () => {}, request: async () => ({}) },
+      '../../../../packages/core/client/library': { groupLibrary: () => [] },
+      '../lib/offline': { savedBytes: () => 0, savedTitles: async () => [], watchOffline: () => () => {} },
+      '../lib/storage': { loadMkvDirect: async () => true, loadMobileQuality: async () => 'auto', loadServerHistory: async () => [], removeServerFromHistory: async () => {}, saveMkvDirect: async () => {}, saveMobileQuality: async () => {} },
+      '../lib/stream-choice': { mobileQualityPreference: () => 'auto' },
+      '../lib/storage-meter': { totalSavedBytes: () => 0 },
+      '../lib/server-history': { savedServers: () => [] },
+      '../lib/exclusive': { exclusive: () => (fn: any) => fn() },
+      '../lib/text': { plural: (n: number, w: string) => `${n} ${w}` },
+      '../theme': { colors: {}, fonts: {}, radius: {}, themed: (fn: any) => fn() },
+      '../components/Matro': { Chip: stub, Icon: stub, Pill: stub, Row: stub, SectionLabel: stub, styles: {} },
+      '../components/ServerParts': { QualityPicker: stub, SavedServers: stub, StorageMeter: stub },
+      '../player/sheetParts': { SwitchRow },
+    };
+    const context = { exports: {} as any, React: { createElement }, require: (name: string) => { assert.ok(modules[name], name); return modules[name]; } };
+    vm.runInNewContext(pageCode, context);
+    const tree = context.exports.default({
+      base: 'http://server', data: { user: { id: 1, username: 'sam', role: 'viewer' }, items: [], progress: {}, queue: [], preferences: {}, metadata: {} },
+      offline: false, layout: { top: 0, bottom: 0 }, onGo: () => {}, onBrowseFolder: () => {}, onRefresh: () => {}, onChangeServer: () => {}, onSwitchServer: async () => {}, notify: () => {},
+    });
+    const hasSwitch = (node: any): boolean => {
+      if (!node || typeof node !== 'object') return false;
+      if (Array.isArray(node)) return node.some(hasSwitch);
+      if (node.type === SwitchRow && node.props?.label === 'Play MKV directly') return true;
+      return hasSwitch(node.children);
+    };
+    return hasSwitch(tree);
+  };
+  assert.equal(render('android'), true);
+  assert.equal(render('ios'), false);
 });

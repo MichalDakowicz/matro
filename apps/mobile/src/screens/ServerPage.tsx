@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Alert, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Alert, Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Paths } from 'expo-file-system';
 import { logout, request, type Item, type Library } from '../lib/server';
 import { groupLibrary } from '../../../../packages/core/client/library';
@@ -37,7 +37,7 @@ export default function ServerPage({ base, data, offline, layout, requests, onGo
     const unsubscribe = watchOffline(refresh);
     return () => { run++; unsubscribe(); };
   }, [base, user.accountKey, user.id, user.username]);
-  useEffect(() => { void loadMobileQuality().then(id => setQuality(mobileQualityPreference(id))); void loadMkvDirect().then(setMkv); void loadServerHistory().then(setHistory); }, []);
+  useEffect(() => { void loadMobileQuality().then(id => setQuality(mobileQualityPreference(id))); if (Platform.OS === 'android') void loadMkvDirect().then(setMkv); void loadServerHistory().then(setHistory); }, []);
   const pickQuality = (id: MobileQuality) => { setQuality(id); void saveMobileQuality(id); };
   const pickMkv = (on: boolean) => { setMkv(on); void saveMkvDirect(on); };
   const servers = savedServers(history, base);
@@ -85,7 +85,7 @@ export default function ServerPage({ base, data, offline, layout, requests, onGo
     <Text style={[t.muted, { marginTop: 10, marginBottom: 8 }]}>Quality on mobile data</Text>
     <QualityPicker value={quality} onPick={pickQuality} />
     <Text style={[t.dim, { marginTop: 8, lineHeight: 18 }]}>Used when this phone is on mobile data or a metered network. On Wi-Fi, quality stays as you set it in the player.</Text>
-    <View style={{ marginTop: 16 }}><SwitchRow label="Play MKV directly" hint="Plays an MKV as stored when this phone can decode it, with no re-encoding. Otherwise, or if it fails, the server converts it. Mobile-data quality still applies." value={mkv} onChange={pickMkv} /></View>
+    {Platform.OS === 'android' && <View style={{ marginTop: 16 }}><SwitchRow label="Play MKV directly" hint="Plays an MKV as stored when this phone can decode it, with no re-encoding. Otherwise, or if it fails, the server converts it. Mobile-data quality still applies." value={mkv} onChange={pickMkv} /></View>}
     <Text accessibilityRole="header" style={[t.sectionTitle, { marginTop: 24, marginBottom: 8 }]}>Your servers</Text>
     <SavedServers servers={servers} switching={switching} onSwitch={switchTo} onForget={forget} />
     <Pill label="Link a server" icon="plus" disabled={!!switching} onPress={onChangeServer} style={{ marginTop: 10 }} />
