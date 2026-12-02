@@ -9,7 +9,10 @@ function register(app, options) {
       throw new HttpError(400, 'Bad title exclusions.');
     }
     if (typeof another !== 'boolean') throw new HttpError(400, 'Bad suggestion refresh.');
-    return whatToWatch.get(ctx.user, exclude, another);
+    // A client that went away abandons its live job; the job then never writes the cache.
+    const gone = new AbortController();
+    ctx.res.once('close', () => { if (!ctx.res.writableEnded) gone.abort(); });
+    return whatToWatch.get(ctx.user, exclude, another, gone.signal);
   });
 }
 

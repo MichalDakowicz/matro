@@ -3,6 +3,7 @@ const { HttpError } = require('./http');
 const cacheAge = 6 * 60 * 60_000;
 const idleAge = 14 * 24 * 60 * 60_000;
 const maxBackgroundJobs = 1;
+const maxRetryMs = 30 * 60_000;
 
 function createSuggestionCache(db, userState, generate, {
   clock = Date.now, debounceMs = 30_000, maxAgeMs = cacheAge, sweepMs = 1000, available = (_user, result) => result
@@ -14,7 +15,7 @@ function createSuggestionCache(db, userState, generate, {
     invalidate: db.prepare(`UPDATE watch_suggestions SET due_at = ?, version = version + 1,
       result = CASE WHEN ? THEN NULL ELSE result END, generated_at = CASE WHEN ? THEN NULL ELSE generated_at END
       WHERE user_id = ?`),
-    invalidateAll: db.prepare('UPDATE watch_suggestions SET due_at = ?, version = version + 1'),
+    invalidateAll: db.prepare('UPDATE watch_suggestions SET due_at = ?, version = version + 1 WHERE last_requested_at >= ?'),
     save: db.prepare(`UPDATE watch_suggestions SET result = ?, generated_at = ?, state_revision = ?, due_at = ?
       WHERE user_id = ? AND version = ?`),
     defer: db.prepare('UPDATE watch_suggestions SET due_at = ? WHERE user_id = ? AND version = ?'),
@@ -23,14 +24,18 @@ function createSuggestionCache(db, userState, generate, {
         AND (w.due_at <= ? OR (w.due_at IS NULL AND w.generated_at <= ?))
       ORDER BY COALESCE(w.due_at, w.generated_at), w.user_id`)
   };
-  const inFlight = new Map();
+  const inFlight = new Map(), failures = new Map();
   let closed = false, timer, backgroundJobs = 0;
 
   function invalidate(userId, { discard = false } = {}) {
-    if (!closed) q.invalidate.run(clock() + debounceMs, Number(discard), Number(discard), userId);
+    if (closed) return;
+    failures.delete(userId);
+    q.invalidate.run(clock() + debounceMs, Number(discard), Number(discard), userId);
   }
   function invalidateAll() {
-    if (!closed) q.invalidateAll.run(clock() + debounceMs);
+    if (closed) return;
+    failures.clear();
+    q.invalidateAll.run(clock() + debounceMs, clock() - idleAge);
   }
   function revision(user) {
     if (closed) return undefined;
@@ -44,14 +49,25 @@ function createSuggestionCache(db, userState, generate, {
       canSearchDownloads: user.role === 'admin', canRequest: user.role === 'viewer'
     };
   }
-  function run(user, excluded, priority) {
+  // A live job belongs to the requests waiting on it; when the last one goes away the job is abandoned and never saves.
+  function follow(job, signal) {
+    if (!signal) return;
+    job.waiters++;
+    const leave = () => { if (--job.waiters === 0) job.controller.abort(new HttpError(499, 'The request was cancelled.', 'suggestions-cancelled')); };
+    if (signal.aborted) leave(); else signal.addEventListener('abort', leave, { once: true });
+  }
+  function run(user, excluded, priority, signal) {
     const key = user.accountKey, previous = inFlight.get(key);
     const excludeKey = JSON.stringify([...excluded].sort());
-    if (previous && (priority === 'background' || previous.priority === 'live' && previous.excludeKey === excludeKey)) return previous.task;
+    if (previous && (priority === 'background' || previous.priority === 'live' && previous.excludeKey === excludeKey)) {
+      if (priority === 'live') follow(previous, signal);
+      return previous.task;
+    }
     previous?.controller.abort(new HttpError(409, 'A newer request replaced these watch suggestions.', 'suggestions-superseded'));
     const controller = new AbortController();
-    const job = { controller, priority, excludeKey };
+    const job = { controller, priority, excludeKey, waiters: 0 };
     inFlight.set(key, job);
+    if (priority === 'live') follow(job, signal);
     if (priority === 'background') backgroundJobs++;
     job.task = Promise.resolve().then(async () => {
       controller.signal.throwIfAborted();
@@ -62,8 +78,13 @@ function createSuggestionCache(db, userState, generate, {
         const { result, retry } = await generate(user, excluded, priority, controller.signal);
         controller.signal.throwIfAborted();
         const generatedAt = clock();
-        if (revision(user) !== undefined && inFlight.get(key) === job) {
-          q.save.run(JSON.stringify(result), generatedAt, stateRevision, retry ? generatedAt + debounceMs : null, user.id, version);
+        // A refresh that excluded titles and found nothing says nothing about the library: the usable cache stays.
+        const emptied = excluded.size > 0 && !result.picks.length && !result.discover.length;
+        if (revision(user) !== undefined && inFlight.get(key) === job && !emptied) {
+          // A refresh that keeps coming back degraded waits twice as long each time, up to half an hour.
+          const misses = retry ? failures.get(user.id) ?? 0 : 0;
+          if (retry) failures.set(user.id, misses + 1); else failures.delete(user.id);
+          q.save.run(JSON.stringify(result), generatedAt, stateRevision, retry ? generatedAt + Math.min(debounceMs * 2 ** misses, maxRetryMs) : null, user.id, version);
         }
         return { result, generatedAt };
       } catch (error) {
@@ -78,7 +99,7 @@ function createSuggestionCache(db, userState, generate, {
     });
     return job.task;
   }
-  async function get(user, excluded, another) {
+  async function get(user, excluded, another, signal) {
     const currentRevision = revision(user);
     if (currentRevision === undefined) throw new HttpError(409, 'The signed-in account changed. Open Matro again.', 'account-changed');
     q.requested.run(user.id, clock());
@@ -89,7 +110,7 @@ function createSuggestionCache(db, userState, generate, {
       if (stored.due_at === null && (stored.state_revision !== currentRevision || trimmed)) invalidate(user.id);
       return present(result, exclude, true, stored.generated_at, user);
     }
-    const { result, generatedAt } = await run(user, exclude, 'live');
+    const { result, generatedAt } = await run(user, exclude, 'live', signal);
     return present(result, exclude, false, generatedAt, user);
   }
   function sweep() {

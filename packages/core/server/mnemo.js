@@ -14,7 +14,7 @@ function createMnemo(db, userState, catalog, tmdb, {
   url = config.mnemoUrl, anonKey = config.mnemoAnonKey, webUrl = config.mnemoWeb, fetchImpl = fetch, clock = Date.now, onChanged
 } = {}) {
   const enabled = Boolean(url && anonKey);
-  webUrl = webUrl.replace(/\/+$/, '');
+  webUrl = config.webOrigin(webUrl);
   const q = {
     account: db.prepare('SELECT account_key FROM users WHERE id = ?'),
     link: db.prepare(`SELECT l.token, l.last_pull, l.pull_cursor, l.last_full_pull, l.display_name, u.account_key

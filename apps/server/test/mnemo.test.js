@@ -759,9 +759,9 @@ test('Ollama fallback and failed TMDB discovery schedule short refreshes', async
   await eventually(() => row().generated_at > first.generated_at);
   const second = row();
   assert.equal(JSON.parse(second.result).source, 'ollama');
-  assert.equal(second.due_at, second.generated_at + 30_000);
+  assert.equal(second.due_at, second.generated_at + 60_000, 'a refresh that keeps failing waits twice as long');
   tmdbOffline = false;
-  advance(30_001);
+  advance(60_001);
   await eventually(() => row().due_at === null);
 });
 
@@ -815,4 +815,101 @@ test('one background generation runs at a time for recent suggestion users only'
   await eventually(() => started.length === 2);
   assert.deepEqual(started, [1, 2]);
   assert.equal(db.prepare('SELECT user_id FROM watch_suggestions WHERE user_id = 4').get(), undefined);
+});
+
+test('an empty candidate set does not schedule a retry, and repeated degraded refreshes back off to half an hour', async t => {
+  const offline = { url: 'http://ollama.example', fetchImpl: async () => Response.json({ error: 'Offline' }, { status: 503 }) };
+  const empty = await fixture(t, { enabled: false, catalog: [], ollama: offline });
+  assert.equal((await empty.call('owner', 'POST', '/api/what-to-watch')).data.source, 'fallback');
+  assert.equal(empty.db.prepare('SELECT due_at FROM watch_suggestions WHERE user_id = ?').get(empty.ownerId).due_at, null);
+
+  const db = open(':memory:');
+  db.prepare("INSERT INTO users (id, username, hash, role, created, account_key) VALUES (1, 'user', 'hash', 'viewer', 0, 'account-1')").run();
+  let now = 1_000_000;
+  const cache = createSuggestionCache(db, createUserState(db), async () => ({ result: { picks: [], discover: [], source: 'fallback' }, retry: true }), { clock: () => now });
+  t.after(() => { cache.close(); db.close(); });
+  const user = { id: 1, accountKey: 'account-1', role: 'viewer' }, gaps = [];
+  for (let i = 0; i < 8; i++) {
+    await cache.get(user, [], true);
+    gaps.push(db.prepare('SELECT due_at - generated_at AS gap FROM watch_suggestions WHERE user_id = 1').get().gap);
+    now += 1000;
+  }
+  assert.deepEqual(gaps, [30_000, 60_000, 120_000, 240_000, 480_000, 960_000, 1_800_000, 1_800_000]);
+});
+
+test('catalog changes touch only suggestion rows requested within the idle window', async t => {
+  const db = open(':memory:');
+  const insert = db.prepare("INSERT INTO users (id, username, hash, role, created, account_key) VALUES (?, ?, 'hash', 'viewer', 0, ?)");
+  for (const id of [1, 2]) insert.run(id, `user-${id}`, `account-${id}`);
+  const day = 24 * 60 * 60_000, now = 30 * day;
+  const cache = createSuggestionCache(db, createUserState(db), async () => ({ result: { picks: [], discover: [], source: 'ollama' }, retry: false }), { clock: () => now });
+  t.after(() => { cache.close(); db.close(); });
+  for (const id of [1, 2]) await cache.get({ id, accountKey: `account-${id}`, role: 'viewer' }, [], false);
+  db.prepare('UPDATE watch_suggestions SET last_requested_at = ? WHERE user_id = 2').run(now - 15 * day);
+  cache.invalidateAll();
+  const row = id => db.prepare('SELECT due_at, version FROM watch_suggestions WHERE user_id = ?').get(id);
+  assert.equal(row(1).due_at, now + 30_000);
+  assert.equal(row(2).due_at, null);
+  assert.equal(row(2).version, 0);
+});
+
+test('a disconnected live request abandons its job and never replaces the cache', async t => {
+  const started = Promise.withResolvers(), cancelled = Promise.withResolvers();
+  let live = false;
+  const { base, tokens, db, ownerId, call } = await fixture(t, { enabled: false, ollama: {
+    url: 'http://ollama.example',
+    fetchImpl: async (_url, init) => {
+      if (live) {
+        started.resolve();
+        await new Promise((_, reject) => init.signal.addEventListener('abort', () => { cancelled.resolve(); reject(init.signal.reason); }));
+      }
+      const picks = JSON.parse(init.body).format.properties.picks.items.properties.key.enum.slice(0, 3).map(key => ({ key, reason: 'Reason.' }));
+      return Response.json({ message: { content: JSON.stringify({ picks, discover: [] }) } });
+    }
+  } });
+  const row = () => db.prepare('SELECT result, generated_at, version FROM watch_suggestions WHERE user_id = ?').get(ownerId);
+  assert.equal((await call('owner', 'POST', '/api/what-to-watch')).status, 200);
+  const before = row();
+  live = true;
+  const controller = new AbortController();
+  const request = fetch(`${base}/api/what-to-watch`, {
+    method: 'POST', signal: controller.signal, headers: { 'x-matro': '1', Authorization: `Bearer ${tokens.owner}` },
+    body: JSON.stringify({ another: true, exclude: ['movie:603'] })
+  });
+  await started.promise;
+  controller.abort();
+  await assert.rejects(request, { name: 'AbortError' });
+  await cancelled.promise;
+  await delay(50);
+  assert.deepEqual(row(), before);
+  live = false;
+  const next = await call('owner', 'POST', '/api/what-to-watch', { another: true, exclude: ['movie:603'] });
+  assert.equal(next.status, 200);
+  assert.ok(!next.data.picks.some(pick => pick.key === 'movie:603'));
+});
+
+test('a refresh that excludes everything it found keeps the usable cache', async t => {
+  let empty = false;
+  const db = open(':memory:');
+  db.prepare("INSERT INTO users (id, username, hash, role, created, account_key) VALUES (1, 'user', 'hash', 'viewer', 0, 'account-1')").run();
+  const cache = createSuggestionCache(db, createUserState(db), async () => ({
+    result: { picks: empty ? [] : [{ key: 'movie:603', itemId: 'matrix', title: 'The Matrix', reason: 'Reason.' }], discover: [], source: 'ollama' }, retry: false
+  }));
+  t.after(() => { cache.close(); db.close(); });
+  const user = { id: 1, accountKey: 'account-1', role: 'viewer' };
+  assert.equal((await cache.get(user, [], false)).picks.length, 1);
+  empty = true;
+  assert.equal((await cache.get(user, ['movie:603'], true)).picks.length, 0);
+  const again = await cache.get(user, [], false);
+  assert.equal(again.cached, true);
+  assert.equal(again.picks.length, 1);
+});
+
+test('the Mnemo web address must be http(s)', () => {
+  const { webOrigin } = require('../../../packages/core/server/config');
+  assert.equal(webOrigin(), 'https://log-mnemo.web.app');
+  assert.equal(webOrigin('http://mnemo.lan:8080//'), 'http://mnemo.lan:8080');
+  for (const bad of ['javascript:alert(1)', 'data:text/html,x', 'log-mnemo.web.app', 'ftp://mnemo.example', 'https://user:pass@mnemo.example', '']) {
+    assert.throws(() => webOrigin(bad), /MATRO_MNEMO_WEB/, bad);
+  }
 });

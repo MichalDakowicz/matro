@@ -117,7 +117,8 @@ function createWhatToWatch({ db, tmdb, catalog, userState, mnemo, titleLists }, 
     }
     result ||= fallbackSuggestions(owned, discover);
     return {
-      retry: tmdbFailed || Boolean(url && result.source === 'fallback'),
+      // Retrying an empty candidate set would only repeat the same empty answer.
+      retry: tmdbFailed || Boolean(url && (owned.length || discover.length) && result.source === 'fallback'),
       result: {
         source: result.source,
         picks: result.picks.map(({ key, itemId, title, year, reason }) => ({ key, itemId, title, year, reason })),
