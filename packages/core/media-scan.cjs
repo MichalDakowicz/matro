@@ -170,10 +170,7 @@ function applyPreludes(items, preludes = {}, { key = 'path', createMissing } = {
       item = createMissing(target, show[0]);
       items.push(item);
     }
-    Object.assign(item, { groupId, group: show[0].group, kind: 'show', season: firstSeasonOf(show), episode: 0, prelude: true });
-    delete item.editionGroup;
-    delete item.editionLabel;
-    delete item.seasonGroup;
+    Object.assign(item, { groupId, group: show[0].group, kind: 'show', season: Math.min(...show.map(i => i.season)), episode: 0, prelude: true });
   }
   return items;
 }

@@ -1483,10 +1483,13 @@ test('the head account sets and removes a show prelude on web while viewers only
     await expect(page.locator('.player-heading p')).toHaveText('Northbound · Prelude');
     await page.getByRole('button', { name: 'Back to library (Esc)' }).click();
 
-    // Sign out and sign in as a viewer: sees the prelude, never sees prelude management buttons.
+    // Sign out and sign in as a viewer: sees the prelude, never sees prelude management buttons (with or without a prelude).
     await page.getByRole('button', { name: 'Profile: head' }).click();
     await page.getByRole('button', { name: 'Sign out', exact: true }).click();
     await signIn('viewer', 'web-prelude-viewer');
+    await page.getByRole('button', { name: 'Open Solo', exact: true }).click();
+    await expect(page.locator('[data-action="pick-prelude"], [data-action="clear-prelude"]')).toHaveCount(0);
+    await page.getByRole('button', { name: 'Close details' }).click();
     await page.getByRole('button', { name: 'Open Northbound', exact: true }).click();
     await expect(page.locator('.episode-code').first()).toHaveText('Prelude');
     await expect(page.locator('[data-action="pick-prelude"], [data-action="clear-prelude"]')).toHaveCount(0);

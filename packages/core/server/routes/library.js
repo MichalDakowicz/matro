@@ -2,7 +2,7 @@ const path = require('node:path');
 const { API_LEVEL, HttpError, readJson, sendFile } = require('../http');
 const { isContinueDismissed, markedProgress } = require('../../client/watch-progress.js');
 const { mergePreferences } = require('../../client/track-preferences.js');
-const { applyPreludes } = require('../../media-scan.cjs');
+const { applyPreludes, firstSeasonOf } = require('../../media-scan.cjs');
 
 const DEFAULT_STATE = () => ({ progress: {}, queue: [], preferences: { autoplay: true, volume: 0.72 }, markers: {}, markerDismissals: {} });
 const isObject = value => value && typeof value === 'object' && !Array.isArray(value);
@@ -50,7 +50,14 @@ function register(app) {
     // Viewers see folder names and paths relative to them, never where the files live on the server.
     const items = applyPreludes(q.items.all().map(r => ({ id: r.id, path: admin ? r.path : path.relative(r.folder, r.path), root: label(r.folder), title: r.title, group: r.group_title,
       groupId: r.group_id, titlePath: r.group_id, kind: r.kind, season: r.season, episode: r.episode, format: path.extname(r.path).slice(1).toUpperCase(), added: r.added, duration: r.duration, ...(r.edition_group ? { editionGroup: r.edition_group, editionLabel: r.edition_label, size: r.size } : {}), ...(r.season_group ? { seasonGroup: r.season_group } : {}) })), library.preludes(), { key: 'id' });
-    for (const item of items) if (item.prelude) item.titlePath = item.groupId;
+    for (const item of items) {
+      if (!item.prelude) continue;
+      item.titlePath = item.groupId;
+      item.season = firstSeasonOf(items.filter(other => other.kind === 'show' && other.groupId === item.groupId && !other.prelude));
+      delete item.editionGroup;
+      delete item.editionLabel;
+      delete item.seasonGroup;
+    }
     const { progressTimes, queueEdited, ...state } = stateOf(ctx.user.id); scanner.refresh();
     return { api: API_LEVEL, user: ctx.user, folders: [...new Set(q.folders.all().map(f => label(f.path)))], items, ...state, markers: scanner.markers(state.markers, state.markerDismissals),
       lists: app.titleLists.read(ctx.user.id), scanStatus: library.scanStatus(admin), scanner: scanner.snapshot(), metadata: tmdb.snapshot(), metadataEnabled: tmdb.enabled, catalogRevision: library.state.revision, movieRequestsEnabled: true,

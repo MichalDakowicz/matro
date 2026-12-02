@@ -59,6 +59,8 @@ test('server preludes enforce admin auth, validate targets, overlay library/info
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'matro-prelude-server-'));
   const media = path.join(root, 'media'), dataDir = path.join(root, 'data');
   await fs.mkdir(path.join(media, 'Shows', 'Northbound', 'Season 2'), { recursive: true });
+  await fs.mkdir(path.join(media, 'Shows', 'Seasonal', 'Season 2'), { recursive: true });
+  await fs.mkdir(path.join(media, 'Shows', 'Seasonal', "Director's Cut"), { recursive: true });
   await fs.mkdir(path.join(media, 'Shows', 'Solo'), { recursive: true });
   await fs.mkdir(path.join(media, 'Shows', 'Other'), { recursive: true });
   await fs.mkdir(path.join(media, 'Movies', 'Film'), { recursive: true });
@@ -66,20 +68,25 @@ test('server preludes enforce admin auth, validate targets, overlay library/info
 
   const nb1 = path.join(media, 'Shows', 'Northbound', 'Season 2', 'Northbound.S02E01.mp4');
   const nb2 = path.join(media, 'Shows', 'Northbound', 'Season 2', 'Northbound.S02E02.mp4');
+  const seasonal1 = path.join(media, 'Shows', 'Seasonal', 'Season 2', 'Seasonal.S02E01.mp4');
+  const seasonalExtra = path.join(media, 'Shows', 'Seasonal', "Director's Cut", 'Alternate Cut.mp4');
   const solo1 = path.join(media, 'Shows', 'Solo', 'Solo.S01E01.mp4');
   const other1 = path.join(media, 'Shows', 'Other', 'Other.S01E01.mp4');
   const film = path.join(media, 'Movies', 'Film', 'Opening Short.mp4');
   const cutA = path.join(media, 'Movies', 'Cuts', 'Epic 1080p.mp4');
   const cutB = path.join(media, 'Movies', 'Cuts', 'Epic 2160p.mp4');
-  for (const file of [nb1, nb2, solo1, other1, film, cutA, cutB]) makeVideo(file);
+  for (const file of [nb1, nb2, seasonal1, seasonalExtra, solo1, other1, film, cutA, cutB]) makeVideo(file);
 
   const created = createApp({ dataDir, tmdb: { env: {} }, movieRequests: { env: {} } });
   const { app, server, db, library } = created;
   t.after(async () => {
+    app.downloads.close();
+    app.closePlayback();
     server.closeAllConnections();
     await new Promise(resolve => server.close(resolve));
+    while (library.state.probing) await new Promise(resolve => setTimeout(resolve, 20));
     db.close();
-    await fs.rm(root, { recursive: true, force: true });
+    await fs.rm(root, { recursive: true, force: true, maxRetries: 8, retryDelay: 100 });
   });
 
   await app.createUser('head', 'prelude-admin-pass', 'admin');
@@ -110,12 +117,15 @@ test('server preludes enforce admin auth, validate targets, overlay library/info
 
   const initial = (await call('admin', 'GET', '/api/library')).data;
   const nb = initial.items.find(i => i.id === idFor(nb1));
+  const seasonal = initial.items.find(i => i.id === idFor(seasonal1));
+  const extra = initial.items.find(i => i.id === idFor(seasonalExtra));
   const solo = initial.items.find(i => i.id === idFor(solo1));
   const other = initial.items.find(i => i.id === idFor(other1));
   const movie = initial.items.find(i => i.id === idFor(film));
   const edition = initial.items.find(i => i.id === idFor(cutA));
-  assert.ok(nb && solo && other && movie && edition);
+  assert.ok(nb && seasonal && extra && solo && other && movie && edition);
   assert.ok(edition.editionGroup);
+  assert.equal(extra.seasonGroup, "Director's Cut");
 
   // Auth checks: unauthenticated -> 401, viewer -> 403.
   assert.equal((await call(null, 'PUT', `/api/admin/shows/${nb.groupId}/prelude`, { itemId: movie.id })).status, 401);
@@ -212,6 +222,19 @@ test('server preludes enforce admin auth, validate targets, overlay library/info
   assert.equal((await call('admin', 'PUT', `/api/admin/shows/${solo.groupId}/prelude`, { itemId: nb.id })).status, 409);
   assert.equal((await call('admin', 'PUT', `/api/admin/shows/${other.groupId}/prelude`, { itemId: nb.id })).status, 200);
   assert.equal((await call('admin', 'DELETE', `/api/admin/shows/${other.groupId}/prelude`)).status, 200);
+
+  // Picking a prelude for a show with a season-group folder still uses the first regular season, and picking a season-group item strips seasonGroup.
+  assert.equal((await call('admin', 'PUT', `/api/admin/shows/${seasonal.groupId}/prelude`, { itemId: movie.id })).status, 200);
+  const seasonalMovie = (await call('admin', 'GET', '/api/library')).data.items.find(i => i.id === movie.id);
+  assert.equal(seasonalMovie.season, 2);
+  assert.equal((await call('viewer', 'GET', `/api/items/${movie.id}/info`)).data.season, 2);
+  assert.equal((await call('admin', 'PUT', `/api/admin/shows/${seasonal.groupId}/prelude`, { itemId: extra.id })).status, 200);
+  const afterSeasonal = (await call('admin', 'GET', '/api/library')).data.items.find(i => i.id === extra.id);
+  assert.equal(afterSeasonal.prelude, true);
+  assert.equal(afterSeasonal.season, 2);
+  assert.equal(afterSeasonal.seasonGroup, undefined);
+  assert.equal((await call('viewer', 'GET', `/api/items/${extra.id}/info`)).data.season, 2);
+  assert.equal((await call('admin', 'DELETE', `/api/admin/shows/${seasonal.groupId}/prelude`)).status, 200);
 
   // Soft-removing a prelude item removes it from the library and leaves no stale prelude on the show.
   assert.equal((await call('admin', 'PUT', `/api/admin/shows/${nb.groupId}/prelude`, { itemId: movie.id })).status, 200);

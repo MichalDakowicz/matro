@@ -90,6 +90,17 @@ test('a movie from another title folder picked as a desktop prelude returns to i
     assert.deepEqual([restored.kind, restored.groupId, restored.group, restored.season, restored.episode, restored.prelude],
       ['movie', movieBefore.groupId, 'Film', null, null, undefined]);
     assert.equal(result.filter(i => i.groupId === showGroupId).length, 2);
+
+    // Desktop applyPreludes keeps origin/main parity: min season across all show items and intact edition/season fields.
+    const rawItems = [
+      { path: '/s/S02E01.mkv', kind: 'show', groupId: 'g1', group: 'Show', season: 2, episode: 1 },
+      { path: '/s/Extras/Bonus.mkv', kind: 'show', groupId: 'g1', group: 'Show', season: 1, episode: 1, seasonGroup: 'Extras' },
+      { path: '/m/Cut.mkv', kind: 'movie', groupId: 'm1', group: 'Cut', season: null, episode: null, editionGroup: 'ed1', editionLabel: '4K' }
+    ];
+    const desktopResult = applyPreludes(rawItems, { g1: '/m/Cut.mkv' });
+    const desktopPre = desktopResult.find(i => i.path === '/m/Cut.mkv');
+    assert.deepEqual([desktopPre.season, desktopPre.episode, desktopPre.prelude, desktopPre.editionGroup, desktopPre.editionLabel],
+      [1, 0, true, 'ed1', '4K']);
   } finally { await fs.rm(temp, { recursive: true, force: true }); }
 });
 
