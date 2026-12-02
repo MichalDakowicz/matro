@@ -1419,10 +1419,12 @@ test('the head account turns on OpenSubtitles search and a viewer saves a result
 
 test('the head account sets and removes a show prelude on web while viewers only see the prelude', async () => {
   const f = await fixtures(), root = await fs.mkdtemp(path.join(f.dir, 'web-preludes-'));
-  const media = path.join(root, 'media'), showDir = path.join(media, 'Shows', 'Northbound');
+  const media = path.join(root, 'media'), showDir = path.join(media, 'Shows', 'Northbound'), soloDir = path.join(media, 'Shows', 'Solo');
   await fs.mkdir(showDir, { recursive: true });
+  await fs.mkdir(soloDir, { recursive: true });
   await fs.copyFile(f.mkv, path.join(showDir, 'Northbound.S01E01.mkv'));
   await fs.copyFile(f.mkv, path.join(showDir, 'Northbound.S01E02.mkv'));
+  await fs.copyFile(f.mkv, path.join(soloDir, 'Solo.S01E01.mkv'));
   await fs.copyFile(f.mkv, path.join(media, 'Prologue Clip.mkv'));
   const { app, server, db, library } = createApp({ dataDir: path.join(root, 'data'), tmdb: { env: {} }, movieRequests: { env: {} } });
   let browser;
@@ -1450,13 +1452,15 @@ test('the head account sets and removes a show prelude on web while viewers only
     await page.getByRole('button', { name: 'Open Northbound', exact: true }).click();
     await expect(page.getByRole('button', { name: 'Add prelude…', exact: true })).toBeVisible();
 
-    // Failed save surfaces an error without adding a prelude.
+    // Failed save surfaces an error without adding a prelude; another show's sole episode is not offered.
     await page.route('**/api/admin/shows/*/prelude', route => route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: 'Server busy.' }) }));
     await page.getByRole('button', { name: 'Add prelude…', exact: true }).click();
     const filter = page.getByLabel('Filter videos');
     await expect(filter).toBeFocused();
+    const picker = page.getByRole('dialog', { name: 'Choose a prelude for Northbound' });
+    await expect(picker.getByRole('button', { name: /Solo/ })).toHaveCount(0);
     await filter.fill('Prologue');
-    await page.getByRole('dialog', { name: 'Choose a prelude for Northbound' }).getByRole('button', { name: /Prologue Clip/ }).press('Enter');
+    await picker.getByRole('button', { name: /Prologue Clip/ }).press('Enter');
     await expect(page.locator('#toast')).toContainText('Server busy.');
     await expect(page.locator('.episode-code').first()).toHaveText('S1 E1');
     await page.unroute('**/api/admin/shows/*/prelude');

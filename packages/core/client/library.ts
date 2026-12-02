@@ -3,10 +3,10 @@ import { initialTracks, offlineStart as startTracks, offlineTrackPatch as trackP
 import { compareEditions, compareEpisodes, continueWatching, groupTitles, isCompleted, resumeTarget } from './watch-progress.js';
 export const trackKey = (item: Item) => item.groupId || item.group;
 export const titleKey = (item: Item) => item.kind === 'show' ? item.groupId || item.group : item.editionGroup || item.id;
-export const metadataFor = (data: Library, item: Item): Metadata => data.metadata[titleKey(item)] || (!item.editionGroup && data.metadata[item.id]) || {};
+export const metadataFor = (data: Library, item: Item): Metadata => data.metadata[titleKey(item)] || (!item.editionGroup && !item.prelude && data.metadata[item.id]) || {};
 export const nameFor = (data: Library, item: Item) => metadataFor(data, item).title || item.group;
 // Folder groups ("Director's Cut", files numbered by name) and preludes do not match the show's listed episodes.
-export const isPrelude = (item: Pick<Item, 'prelude' | 'episode'>) => Boolean(item.prelude || item.episode === 0);
+export const isPrelude = (item: Pick<Item, 'prelude'>) => Boolean(item.prelude);
 export const episodeCode = (item: Pick<Item, 'prelude' | 'season' | 'episode'>) => isPrelude(item) ? 'Prelude' : `S${item.season ?? 1} E${item.episode}`;
 export const episodeHeading = (item: Pick<Item, 'prelude' | 'episode'>, label: string) => isPrelude(item) ? label : `${item.episode}. ${label}`;
 export const episodeMeta = (data: Library, item: Item) => item.seasonGroup || isPrelude(item) ? undefined : metadataFor(data, item).episodes?.[String(item.season)]?.[String(item.episode)];

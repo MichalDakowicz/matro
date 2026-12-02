@@ -171,7 +171,6 @@ function applyPreludes(items, preludes = {}, { key = 'path', createMissing } = {
       items.push(item);
     }
     Object.assign(item, { groupId, group: show[0].group, kind: 'show', season: firstSeasonOf(show), episode: 0, prelude: true });
-    if ('titlePath' in item) item.titlePath = show[0].titlePath ?? groupId;
     delete item.editionGroup;
     delete item.editionLabel;
     delete item.seasonGroup;

@@ -259,13 +259,8 @@ function createLibrary(db, { autoProbe = true, excludedFiles, onChange, onScan, 
   function preludes() {
     return Object.fromEntries(q.preludes.all().map(row => [row.group_id, row.item_id]));
   }
-  function regularShowEpisodes(groupId, candidateItemId = null) {
-    const taken = new Set(q.preludes.all().filter(row => row.group_id !== groupId).map(row => row.item_id));
-    if (candidateItemId !== null) taken.add(candidateItemId);
-    else {
-      const current = q.preludeByGroup.get(groupId);
-      if (current) taken.add(current.item_id);
-    }
+  function regularShowEpisodes(groupId) {
+    const taken = new Set(q.preludes.all().map(row => row.item_id));
     return q.showEpisodes.all(groupId).filter(row => !taken.has(row.id));
   }
   function item(id) {
@@ -294,13 +289,16 @@ function createLibrary(db, { autoProbe = true, excludedFiles, onChange, onScan, 
     if (typeof itemId !== 'string' || !itemId) throw new HttpError(400, 'Choose a video item for the prelude.');
     const result = tx(db, () => {
       if (!q.showEpisodes.all(groupId).length) throw new HttpError(404, 'That show is not in the library.');
-      if (!q.item.get(itemId)) throw new HttpError(404, 'That video is not in the library.');
-      for (const other of q.preludesByItem.all(itemId)) {
-        if (other.group_id === groupId) continue;
-        if (regularShowEpisodes(other.group_id).length) throw new HttpError(409, 'That video is already the prelude for another show.');
-        q.deletePreludeByItem.run(itemId, groupId);
+      const target = q.item.get(itemId);
+      if (!target) throw new HttpError(404, 'That video is not in the library.');
+      const others = q.preludesByItem.all(itemId).filter(row => row.group_id !== groupId);
+      if (others.some(row => regularShowEpisodes(row.group_id).length)) throw new HttpError(409, 'That video is already the prelude for another show.');
+      if (others.length) q.deletePreludeByItem.run(itemId, groupId);
+      const taken = new Set([...q.preludes.all().filter(row => row.group_id !== groupId).map(row => row.item_id), itemId]);
+      if (!q.showEpisodes.all(groupId).some(row => !taken.has(row.id))) throw new HttpError(400, 'A show needs at least one other episode besides its prelude.');
+      if (target.kind === 'show' && target.group_id !== groupId && !q.showEpisodes.all(target.group_id).some(row => !taken.has(row.id))) {
+        throw new HttpError(409, 'That episode is the only remaining episode of its show.');
       }
-      if (!regularShowEpisodes(groupId, itemId).length) throw new HttpError(400, 'A show needs at least one other episode besides its prelude.');
       q.setPrelude.run(groupId, itemId, Date.now());
       return { groupId, itemId };
     }, 'BEGIN IMMEDIATE');

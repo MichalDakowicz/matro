@@ -291,7 +291,10 @@ export function createAdapter(session, remote = null) {
     const showItems = items.filter(i => i.kind === 'show' && i.groupId === groupId);
     const current = showItems.find(i => i.prelude);
     const regular = showItems.filter(i => !i.prelude);
-    const onlyId = regular.length <= 1 ? regular[0]?.id : null;
+    const regularCounts = new Map();
+    for (const item of items) {
+      if (item.kind === 'show' && !item.prelude) regularCounts.set(item.groupId, (regularCounts.get(item.groupId) || 0) + 1);
+    }
     const showTitle = latest?.metadata?.[groupId]?.title || regular[0]?.group || showItems[0]?.group || 'show';
     const labelFor = item => {
       if (item.kind === 'show') {
@@ -301,7 +304,9 @@ export function createAdapter(session, remote = null) {
       return ['Movie', item.editionLabel, item.format].filter(Boolean).join(' · ');
     };
     const candidates = items
-      .filter(item => item.kind !== 'audio' && item.id !== onlyId && !(item.prelude && item.groupId !== groupId))
+      .filter(item => item.kind !== 'audio'
+        && !(item.prelude && item.groupId !== groupId)
+        && !(item.kind === 'show' && !item.prelude && (regularCounts.get(item.groupId) || 0) <= 1))
       .sort((a, b) => Number(b.id === current?.id) - Number(a.id === current?.id)
         || a.title.localeCompare(b.title, undefined, { numeric: true })
         || (a.path || '').localeCompare(b.path || '', undefined, { numeric: true }));

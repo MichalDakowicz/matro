@@ -122,12 +122,13 @@ test('server preludes enforce admin auth, validate targets, overlay library/info
   assert.equal((await call('viewer', 'PUT', `/api/admin/shows/${nb.groupId}/prelude`, { itemId: movie.id })).status, 403);
   assert.equal((await call('viewer', 'DELETE', `/api/admin/shows/${nb.groupId}/prelude`)).status, 403);
 
-  // Validation checks: bad itemId, missing show/movie-as-show, missing item, sole episode of show.
+  // Validation checks: bad itemId, missing show/movie-as-show, missing item, sole episode of own or another show.
   assert.equal((await call('admin', 'PUT', `/api/admin/shows/${nb.groupId}/prelude`, {})).status, 400);
   assert.equal((await call('admin', 'PUT', `/api/admin/shows/does-not-exist/prelude`, { itemId: movie.id })).status, 404);
   assert.equal((await call('admin', 'PUT', `/api/admin/shows/${movie.groupId}/prelude`, { itemId: nb.id })).status, 404);
   assert.equal((await call('admin', 'PUT', `/api/admin/shows/${nb.groupId}/prelude`, { itemId: 'no-such-item' })).status, 404);
   assert.equal((await call('admin', 'PUT', `/api/admin/shows/${solo.groupId}/prelude`, { itemId: solo.id })).status, 400);
+  assert.equal((await call('admin', 'PUT', `/api/admin/shows/${nb.groupId}/prelude`, { itemId: solo.id })).status, 409);
   assert.equal((await call('admin', 'DELETE', '/api/admin/shows/does-not-exist/prelude')).status, 404);
 
   // Set movie as Northbound's prelude (whose first season is 2).
@@ -205,4 +206,20 @@ test('server preludes enforce admin auth, validate targets, overlay library/info
   const cleared = (await call('admin', 'GET', '/api/library')).data.items.find(i => i.id === idFor(nb2));
   assert.equal(cleared.prelude, undefined);
   assert.equal(cleared.episode, 2);
+
+  // Another show can pick one episode of a multi-episode show, but not leave it with none.
+  assert.equal((await call('admin', 'PUT', `/api/admin/shows/${other.groupId}/prelude`, { itemId: idFor(nb2) })).status, 200);
+  assert.equal((await call('admin', 'PUT', `/api/admin/shows/${solo.groupId}/prelude`, { itemId: nb.id })).status, 409);
+  assert.equal((await call('admin', 'PUT', `/api/admin/shows/${other.groupId}/prelude`, { itemId: nb.id })).status, 200);
+  assert.equal((await call('admin', 'DELETE', `/api/admin/shows/${other.groupId}/prelude`)).status, 200);
+
+  // Soft-removing a prelude item removes it from the library and leaves no stale prelude on the show.
+  assert.equal((await call('admin', 'PUT', `/api/admin/shows/${nb.groupId}/prelude`, { itemId: movie.id })).status, 200);
+  await fs.unlink(film);
+  assert.equal((await call('admin', 'POST', '/api/admin/rescan')).status, 200);
+  const afterRemove = (await call('viewer', 'GET', '/api/library')).data;
+  assert.equal(afterRemove.items.find(i => i.id === movie.id), undefined);
+  assert.equal(afterRemove.items.some(i => i.groupId === nb.groupId && i.prelude), false);
+  assert.equal(afterRemove.items.filter(i => i.groupId === nb.groupId).length, 2);
+  assert.equal((await call('viewer', 'GET', `/api/items/${movie.id}/info`)).status, 404);
 });

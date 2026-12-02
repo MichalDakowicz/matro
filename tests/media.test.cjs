@@ -67,6 +67,32 @@ test('any picked file becomes a show prelude, inside or outside its folder, and 
   } finally { await fs.rm(temp, { recursive: true, force: true }); }
 });
 
+test('a movie from another title folder picked as a desktop prelude returns to its own movie group when cleared', async () => {
+  const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'matro-prelude-movie-'));
+  const media = path.join(temp, 'Media');
+  const ep1 = path.join(media, 'Shows', 'Northbound', 'Northbound.S01E01.mkv');
+  const ep2 = path.join(media, 'Shows', 'Northbound', 'Northbound.S01E02.mkv');
+  const movie = path.join(media, 'Movies', 'Film', 'Opening Short.mkv');
+  for (const file of [ep1, ep2, movie]) { await fs.mkdir(path.dirname(file), { recursive: true }); await fs.writeFile(file, ''); }
+  try {
+    const items = await scan(media);
+    const showGroupId = items.find(i => i.path === ep1).groupId;
+    const movieBefore = { ...items.find(i => i.path === movie) };
+    assert.equal(movieBefore.kind, 'movie');
+    assert.equal(movieBefore.group, 'Film');
+
+    let result = applyPreludes(groupFolders(items), { [showGroupId]: movie });
+    const pre = result.find(i => i.path === movie);
+    assert.deepEqual([pre.kind, pre.groupId, pre.group, pre.season, pre.episode, pre.prelude], ['show', showGroupId, 'Northbound', 1, 0, true]);
+
+    result = applyPreludes(groupFolders(result), {});
+    const restored = result.find(i => i.path === movie);
+    assert.deepEqual([restored.kind, restored.groupId, restored.group, restored.season, restored.episode, restored.prelude],
+      ['movie', movieBefore.groupId, 'Film', null, null, undefined]);
+    assert.equal(result.filter(i => i.groupId === showGroupId).length, 2);
+  } finally { await fs.rm(temp, { recursive: true, force: true }); }
+});
+
 test('title folders group features and episodic files consistently across seasons', async () => {
   const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'matro-folders-'));
   const media = path.join(temp, 'Media');

@@ -192,21 +192,28 @@ test('watch history lists played titles newest first, skips marked-only ones and
 
 test('show preludes label as Prelude, skip TMDB episode metadata, sort first and advance to episode 1', () => {
   const pre: Item = { ...episode('pre', 0), title: 'Tome of the Unknown', prelude: true };
-  const ep0Only: Item = { ...episode('ep0', 0), title: 'Zero' };
+  const ep0: Item = { ...episode('ep0', 0), title: 'Zero' };
   const one = episode('one', 1), two = episode('two', 2);
   const data = blank([two, one, pre]);
-  data.metadata.show = { title: 'Over the Garden Wall', episodes: { '1': { '0': { name: 'Wrong TMDB E0' }, '1': { name: 'The Old Grist Mill' } } } };
+  data.metadata.show = { title: 'Over the Garden Wall', episodes: { '1': { '0': { name: 'Pilot Zero' }, '1': { name: 'The Old Grist Mill' } } } };
 
   assert.equal(isPrelude(pre), true);
-  assert.equal(isPrelude(ep0Only), true);
+  assert.equal(isPrelude(ep0), false);
   assert.equal(isPrelude(one), false);
   assert.equal(episodeCode(pre), 'Prelude');
-  assert.equal(episodeCode(ep0Only), 'Prelude');
+  assert.equal(episodeCode(ep0), 'S1 E0');
   assert.equal(episodeCode(one), 'S1 E1');
   assert.equal(episodeHeading(pre, 'Tome of the Unknown'), 'Tome of the Unknown');
+  assert.equal(episodeHeading(ep0, 'Zero'), '0. Zero');
   assert.equal(episodeHeading(one, 'The Old Grist Mill'), '1. The Old Grist Mill');
   assert.equal(episodeMeta(data, pre), undefined);
+  assert.equal(episodeMeta(data, ep0)?.name, 'Pilot Zero');
   assert.equal(episodeMeta(data, one)?.name, 'The Old Grist Mill');
+
+  // A prelude that used to be a movie must not inherit its old movie metadata when the show is unmatched.
+  const unmatched = blank([one, pre]);
+  unmatched.metadata[pre.id] = { title: 'Old Movie Match', poster: 'artwork/movie.jpg' };
+  assert.deepEqual(metadataFor(unmatched, pre), {});
 
   const [group] = groupLibrary(data.items);
   assert.deepEqual(group.map(i => i.id), ['pre', 'one', 'two']);
