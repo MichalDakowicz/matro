@@ -146,17 +146,26 @@ CPU; pre-converting a library to MP4 with AAC audio avoids it.
 | `MATRO_MNEMO_URL` | unset | Mnemo's Supabase base URL, such as `https://mnemo-api.dakowicz.xyz` |
 | `MATRO_MNEMO_ANON_KEY` | unset | Mnemo's public Supabase anon key, required to enable account linking |
 | `MATRO_MNEMO_WEB` | `https://log-mnemo.web.app` | Mnemo web address used for link approval and title pages |
-| `MATRO_OLLAMA_URL` | unset (fallback ranking) | Ollama base URL for What to watch. Set `http://ollama:11434` for the shared Docker network. |
+| `MATRO_PUBLIC_URL` | request origin | Matro's public HTTP(S) origin for links opened from Mnemo. Set it if accounts link from a LAN address or reverse proxy. |
+| `MATRO_OLLAMA_URL` | unset (fallback ranking) | Ollama base URL for What to watch. The optional Compose override defaults to `http://ollama:11434`. |
 | `MATRO_OLLAMA_MODEL` | `gemma4:e4b` | Ollama model used to rank suggestions |
 
 Viewers and the head account link their own Mnemo accounts separately. Matro sends TMDB
 identifiers for its matched catalog and syncs completed watches and ratings for linked accounts.
+Database backups contain Mnemo link tokens. If Matro unlinks while Mnemo is unreachable, use
+Mnemo's Linked apps settings to revoke the connection there.
 When Ollama is configured, Matro sends the requesting account's recent watch history, ratings
 and candidate titles to that instance. What to watch falls back to local ranking when Ollama
 is unavailable and can use configured TMDB recommendations for titles outside the library.
-The repository Compose file joins the external `ollama` network alongside its default network.
-Create it with `docker network create ollama` if it does not exist. Join the Ollama container as
-`ollama` on that network and leave its port unpublished on the host.
+To reach an Ollama container named `ollama` on the external Docker network `ollama`, add the
+optional Compose override. Start from the repository root.
+
+```sh
+docker compose -f apps/server/docker-compose.yml -f apps/server/docker-compose.ollama.yml up -d
+```
+
+Create the shared network with `docker network create ollama` if needed. The Ollama container
+can keep its port unpublished on the host.
 
 ### Putting it on the internet
 

@@ -1,0 +1,10 @@
+services:
+  matro:
+    networks:
+      - default
+      - ollama
+    environment:
+      MATRO_OLLAMA_URL: ${MATRO_OLLAMA_URL:-http://ollama:11434}
+networks:
+  ollama:
+    external: true

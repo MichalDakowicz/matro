@@ -6,15 +6,13 @@ services:
     restart: unless-stopped
     ports:
       - "8484:8484"
-    networks:
-      - default
-      - ollama
     environment:
       MATRO_TRUST_PROXY: "0"
       MATRO_REQUEST_FCM_CREDENTIALS: ${MATRO_REQUEST_FCM_CREDENTIALS:-}
       MATRO_MNEMO_URL: ${MATRO_MNEMO_URL:-}
       MATRO_MNEMO_ANON_KEY: ${MATRO_MNEMO_ANON_KEY:-}
       MATRO_MNEMO_WEB: ${MATRO_MNEMO_WEB:-}
+      MATRO_PUBLIC_URL: ${MATRO_PUBLIC_URL:-}
       MATRO_OLLAMA_URL: ${MATRO_OLLAMA_URL:-}
       MATRO_OLLAMA_MODEL: ${MATRO_OLLAMA_MODEL:-}
     volumes:
@@ -24,6 +22,3 @@ services:
       - ./media:/media
 volumes:
   matro-data:
-networks:
-  ollama:
-    external: true
