@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
-import { Linking, Modal, Pressable, StyleSheet, Text, View } from 'react-native';
+import { BackHandler, Linking, Modal, Pressable, StyleSheet, Text, View } from 'react-native';
 import { Camera, CameraView, type BarcodeScanningResult } from 'expo-camera';
-import { connect, ServerError, type Status } from '../lib/server';
+import { connect, logout, ServerError, type Status } from '../lib/server';
 import { loadServerHistory, removeServerFromHistory } from '../lib/storage';
 import { serverHost } from '../lib/server-history';
 import { parseServerCode } from '../lib/server-code';
@@ -11,10 +11,10 @@ import { isAndroidTv } from '../components/TvFocus';
 import { ErrorLine, Field, Page, PrimaryPill, SecondaryPill, TextButton } from '../ui';
 import { colors, fonts, overArt, radius, themed } from '../theme';
 
-type Props = { initial?: string; notice?: string; onConnected: (base: string, status: Status, invite?: string) => void };
+type Props = { initial?: string; notice?: string; current?: string; onBack?: () => void; onConnected: (base: string, status: Status, invite?: string) => void };
 
 /** First screen: where is your Matro server. */
-export default function ServerScreen({ initial = '', notice = '', onConnected }: Props) {
+export default function ServerScreen({ initial = '', notice = '', current, onBack, onConnected }: Props) {
   const [address, setAddress] = useState(initial);
   const [error, setError] = useState(notice);
   const [hint, setHint] = useState(notice ? 'Check the address below, or pick a server you used before.' : '');
@@ -23,17 +23,31 @@ export default function ServerScreen({ initial = '', notice = '', onConnected }:
   const [scanning, setScanning] = useState(false);
   const [invite, setInvite] = useState(''); // from a scanned code; kept while the field still holds that code's address
   const [settings, setSettings] = useState(false);
-  const scanned = useRef(true); // true whenever the scanner must ignore codes: closed, or one already taken
+  const scanned = useRef(true), mounted = useRef(true); // scanned is true whenever the scanner must ignore codes: closed, or one already taken
   const [once] = useState(exclusive); // Connect, Scan and recent servers share one in-flight slot
-  useEffect(() => { void loadServerHistory().then(setHistory); }, []);
+  useEffect(() => {
+    mounted.current = true;
+    void loadServerHistory().then(list => { if (mounted.current) setHistory(list); });
+    return () => { mounted.current = false; };
+  }, []);
+  useEffect(() => {
+    if (!onBack) return;
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (scanning) return false;
+      onBack();
+      return true;
+    });
+    return () => sub.remove();
+  }, [onBack, scanning]);
 
   const go = (target: string, code?: string) => once(async () => {
     setError(''); setHint(''); setSettings(false);
     setBusy(true);
     try {
       const { base, status } = await connect(target);
-      onConnected(base, status, code);
+      if (mounted.current) onConnected(base, status, code);
     } catch (e) {
+      if (!mounted.current) return;
       if (e instanceof ServerError && (e.status || /^Enter your server/.test(e.message))) {
         setError(e.message);
         if (/^Server answered \d+\.$/.test(e.message)) setHint('This does not look like a Matro server. Check the address.');
@@ -42,7 +56,7 @@ export default function ServerScreen({ initial = '', notice = '', onConnected }:
         setHint('Check the address and that this phone can reach it. A local address like 192.168.1.5:8484 needs the same Wi-Fi as the server.');
       }
     } finally {
-      setBusy(false);
+      if (mounted.current) setBusy(false);
     }
   });
 
@@ -50,6 +64,7 @@ export default function ServerScreen({ initial = '', notice = '', onConnected }:
     setError(''); setHint(''); setSettings(false);
     let permission = await Camera.getCameraPermissionsAsync().catch(() => null);
     if (permission && !permission.granted && permission.canAskAgain) permission = await Camera.requestCameraPermissionsAsync().catch(() => null);
+    if (!mounted.current) return;
     if (!permission?.granted) {
       setError("Matro can't use the camera.");
       const blocked = !!permission && !permission.canAskAgain; // Android won't ask again: only settings can allow it now
@@ -77,7 +92,11 @@ export default function ServerScreen({ initial = '', notice = '', onConnected }:
     void go(code.address, code.invite);
   }
 
-  const forget = (base: string) => { setHistory(list => list.filter(entry => entry !== base)); void removeServerFromHistory(base); };
+  const forget = (base: string) => {
+    setHistory(list => list.filter(entry => entry !== base));
+    void removeServerFromHistory(base);
+    void logout(base).catch(() => {});
+  };
 
   return (
     <Page kicker="Matro · receiver" title="Connect to your server." lede="Enter the address of your Matro server, like matro.example.com or 192.168.1.5:8484.">
@@ -97,13 +116,14 @@ export default function ServerScreen({ initial = '', notice = '', onConnected }:
       {settings && <TextButton label="Open settings" onPress={() => void Linking.openSettings().catch(() => {})} />}
       <PrimaryPill label="Connect" onPress={() => void go(address, invite || undefined)} busy={busy} />
       {!isAndroidTv && <SecondaryPill label="Scan code" onPress={() => void scan()} disabled={busy} />}
+      {onBack && <TextButton label="Back" onPress={onBack} />}
       {history.length > 0 && <View style={s.history}>
         <Text style={s.label}>Saved servers</Text>
         {history.map(base => <View key={base} style={s.row}>
           <Pressable accessibilityRole="button" accessibilityLabel={`Connect to ${serverHost(base)}`} disabled={busy} onPress={() => { setAddress(serverHost(base)); setInvite(''); void go(base); }} style={({ pressed }) => [s.entry, pressed && { opacity: .68 }]}>
             <Text style={s.host} numberOfLines={1}>{serverHost(base)}</Text>
           </Pressable>
-          <IconButton name="close" size={44} label={`Forget ${serverHost(base)}`} onPress={() => forget(base)} />
+          {base !== current && <IconButton name="close" size={44} label={`Forget ${serverHost(base)}`} disabled={busy} onPress={() => forget(base)} />}
         </View>)}
       </View>}
       <Modal visible={scanning} animationType="fade" statusBarTranslucent onRequestClose={stopScan}>

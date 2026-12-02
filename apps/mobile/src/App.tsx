@@ -26,13 +26,15 @@ configureTokenStorage({
 
 type Route =
   | { name: 'boot' }
-  | { name: 'server'; initial?: string; notice?: string }
+  | { name: 'server'; initial?: string; notice?: string; returnTo?: string }
   | { name: 'login'; base: string; setup: boolean; invite?: string }
   | { name: 'viewer'; base: string };
 
 export default function App() {
   const [fontsReady] = useFonts(fontAssets);
   const [route, setRoute] = useState<Route>({ name: 'boot' });
+  const routeGen = useRef(0);
+  const navigate = (next: Route) => { routeGen.current++; setRoute(next); };
   const choice = useThemeChoice(), [themeReady, setThemeReady] = useState(false);
   const scheme = resolveScheme(choice, useColorScheme());
   setPreferredScheme(scheme); // before any child renders, so every colors.* read below follows it
@@ -49,39 +51,60 @@ export default function App() {
     try { clearPlaybackCache(); } catch { /* Cache cleanup must not block startup. */ }
     (async () => {
       const base = await loadServer();
-      if (!base) return setRoute({ name: 'server' });
+      if (!base) return navigate({ name: 'server' });
       try {
         const s = await status(base);
         if (!s.user) await forgetOfflineAccount(base).catch(() => {});
-        setRoute(s.user ? { name: 'viewer', base } : { name: 'login', base, setup: s.setup });
+        navigate(s.user ? { name: 'viewer', base } : { name: 'login', base, setup: s.setup });
       } catch {
-        if (await offlineLibrary(base).catch(() => null)) return setRoute({ name: 'viewer', base });
-        setRoute({ name: 'server', initial: base.replace(/^https?:\/\//, ''), notice: "Couldn't reach your server." });
+        if (await offlineLibrary(base).catch(() => null)) return navigate({ name: 'viewer', base });
+        navigate({ name: 'server', initial: base.replace(/^https?:\/\//, ''), notice: "Couldn't reach your server." });
       }
     })();
   }, []);
 
-  const connected = (base: string, s: Status, invite?: string) => {
-    saveServer(base);
-    void addServerToHistory(base);
-    setRoute(s.user ? { name: 'viewer', base } : { name: 'login', base, setup: s.setup, invite });
+  const rememberServers = async (...bases: (string | undefined)[]) => {
+    for (const base of bases) if (base) await addServerToHistory(base);
   };
-  const changeServer = () => { forgetServer(); setRoute({ name: 'server' }); };
+  const connected = (base: string, s: Status, invite?: string, previous?: string) => {
+    saveServer(base);
+    void rememberServers(previous && previous !== base ? previous : undefined, base);
+    if (previous && previous !== base) void forgetMovieRequestAlerts(previous, true).catch(() => {});
+    navigate(s.user ? { name: 'viewer', base } : { name: 'login', base, setup: s.setup, invite });
+  };
+  const changeServer = () => { forgetServer(); navigate({ name: 'server' }); };
   // Rejects when the other server cannot be reached, and then nothing changes. Offline saves and each server's sign-in stay where they are.
   const switchServer = async (from: string, to: string) => {
-    const next = await connect(to);
-    void forgetMovieRequestAlerts(from, true).catch(() => {});
-    connected(next.base, next.status);
+    const gen = ++routeGen.current;
+    let next: { base: string; status: Status };
+    try { next = await connect(to); }
+    catch (error) { if (gen !== routeGen.current) return; throw error; }
+    if (gen !== routeGen.current) return;
+    await rememberServers(from !== next.base ? from : undefined, next.base);
+    if (gen !== routeGen.current) return;
+    saveServer(next.base);
+    if (next.base !== from) void forgetMovieRequestAlerts(from, true).catch(() => {});
+    navigate(next.status.user ? { name: 'viewer', base: next.base } : { name: 'login', base: next.base, setup: next.status.setup });
   };
 
   let screen = null;
   if (fontsReady && themeReady) {
     switch (route.name) {
-      case 'server':
-        screen = <ServerScreen initial={route.initial} notice={route.notice} onConnected={connected} />;
+      case 'server': {
+        const returnTo = route.returnTo;
+        screen = (
+          <ServerScreen
+            initial={route.initial}
+            notice={route.notice}
+            current={returnTo}
+            onBack={returnTo ? () => navigate({ name: 'viewer', base: returnTo }) : undefined}
+            onConnected={(base, s, invite) => connected(base, s, invite, returnTo)}
+          />
+        );
         break;
+      }
       case 'login':
-        screen = <LoginScreen base={route.base} setup={route.setup} invite={route.invite} onSignedIn={() => setRoute({ name: 'viewer', base: route.base })} onChangeServer={changeServer} />;
+        screen = <LoginScreen base={route.base} setup={route.setup} invite={route.invite} onSignedIn={() => navigate({ name: 'viewer', base: route.base })} onChangeServer={changeServer} />;
         break;
       case 'viewer':
         screen = (
@@ -89,8 +112,8 @@ export default function App() {
             key={route.base}
             base={route.base}
             onSwitchServer={to => switchServer(route.base, to)}
-            onSignedOut={() => { void forgetOfflineAccount(route.base).catch(() => {}); void forgetMovieRequestAlerts(route.base).catch(() => {}); logout(route.base).catch(() => {}); setRoute({ name: 'login', base: route.base, setup: false }); }}
-            onChangeServer={() => { void forgetMovieRequestAlerts(route.base, true).catch(() => {}); changeServer(); }}
+            onSignedOut={() => { void forgetOfflineAccount(route.base).catch(() => {}); void forgetMovieRequestAlerts(route.base).catch(() => {}); logout(route.base).catch(() => {}); navigate({ name: 'login', base: route.base, setup: false }); }}
+            onChangeServer={() => navigate({ name: 'server', returnTo: route.base })}
           />
         );
         break;

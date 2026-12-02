@@ -9,7 +9,7 @@ import { parseVtt, type Cue } from '../../../../packages/core/client/subtitles';
 import { downloadPlayback } from './diskBuffer';
 import { createPictureInPictureLifecycle } from './pictureInPicture';
 import { progressRecovery, recoveryScope, saveQuality } from '../lib/storage';
-import { loadStreamSettings } from '../lib/stream-settings';
+import { loadStreamSettings, onMeteredNetwork } from '../lib/stream-settings';
 import { playbackQualities, streamQuality } from '../../../../packages/core/client/quality.js';
 import { savedCaption, savedTitle, type SavedMedia } from '../lib/offline';
 import { describePlayback, savedPlayback } from '../../../../packages/core/client/playback-info.js';
@@ -32,8 +32,6 @@ export function usePlayback({ base, data, item, initialPosition, saved, offline 
   const sourceReady = useRef(false), advanced = useRef(false), sampledPlayback = useRef(false), playbackStart = useRef<number | null>(null);
   const pendingStart = useRef<{ time: number; since: number } | null>(null);
   const replacement = useRef<Promise<void>>(Promise.resolve()), localSource = useRef(false);
-  // Read once when the player opens. A quality picked in the player on a metered network lasts for this stream only, so it never overwrites the Wi-Fi choice.
-  const stream = useRef({ metered: false });
   const offlineRef = useRef(offline), recovering = useRef(false);
   const disk = useRef<{ uri: string; offset: number; audio: number | null; burn: number | null; delay: number; audioDelay: number; quality: string; diagnostics: typeof savedPlayback } | null>(null), cancelDownload = useRef<(() => void) | null>(null);
   dataRef.current = data; endRef.current = onEnd; offlineRef.current = offline;
@@ -210,9 +208,8 @@ export function usePlayback({ base, data, item, initialPosition, saved, offline 
     void (async () => {
       try {
         const details = savedCopy?.info || await inspect(base, item.id); if (!mounted.current || run !== generation.current) return;
-        const streamSettings = legacy ? { metered: false, quality: 'original' } : await loadStreamSettings(); if (!mounted.current || run !== generation.current) return;
-        stream.current = { metered: streamSettings.metered };
-        choices.current.quality = streamSettings.quality; setQualityValue(streamSettings.quality);
+        const startQuality = legacy ? 'original' : (await loadStreamSettings()).quality; if (!mounted.current || run !== generation.current) return;
+        choices.current.quality = startQuality; setQualityValue(startQuality);
         infoRef.current = details; setInfo(details);
         const preferences = dataRef.current.preferences;
         const { audio: a, subtitle: sub } = initialTracks({ audio: details.audio, subtitles: subtitleTracks(details) }, preferences.tracks?.[trackKey(item)], preferences);
@@ -336,9 +333,12 @@ export function usePlayback({ base, data, item, initialPosition, saved, offline 
     const next = Math.max(-10, Math.min(10, Math.round(value * 10) / 10)); choices.current.audioDelay = next; setAudioDelayValue(next); remember({ audioDelay: next });
     if (bitmapTimer.current) clearTimeout(bitmapTimer.current); bitmapTimer.current = setTimeout(() => void load(at.current), 400);
   };
+  // Re-check the current network so a mid-playback handoff to mobile data never overwrites the Wi-Fi quality.
   const chooseQuality = (id: string) => {
     if (id === choices.current.quality) return;
-    choices.current.quality = id; setQualityValue(id); if (!stream.current.metered) void saveQuality(id); void load(at.current);
+    choices.current.quality = id; setQualityValue(id);
+    void onMeteredNetwork().then(metered => { if (!metered && choices.current.quality === id) void saveQuality(id); }).catch(() => {});
+    void load(at.current);
   };
   const setSubtitleSize = (value: number) => { choices.current.size = value; setSubtitleSizeValue(value); remember({ size: value }); };
   const setVolume = (value: number) => { const next = clampVolume(value, maxVolume); player.volume = Math.min(1, next); setVolumeValue(next); return next; };
