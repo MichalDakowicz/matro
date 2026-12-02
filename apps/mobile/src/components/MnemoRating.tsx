@@ -21,15 +21,18 @@ function OverallRow({ label, k, r, extra }: { label: string; k: TitleKey; r: Rat
       onValueChange={v => { const next = roundOverall(v); if (next !== value) r.change(k, 'overall', next, 450); }} onSlidingComplete={v => r.change(k, 'overall', roundOverall(v))} />
   </View>;
 }
-/** Story, Acting, Ending, Enjoyment: ten half-point taps; tapping the score you gave clears it. */
+/** Story, Acting, Ending, Enjoyment: a 44 dp stepper, minus / score / plus in 0.5 steps over a five-segment bar. Tapping the score you gave clears it; TalkBack steps with increment/decrement. */
 function Ticks({ label, field, k, r }: { label: string; field: Exclude<Field, 'overall'>; k: TitleKey; r: Ratings }) {
   const value = r.get(k)[field];
-  return <View style={s.row}>
+  const step = (d: number) => r.change(k, field, Math.min(5, Math.max(0, Math.round((value + d) * 2) / 2)));
+  return <View style={s.row} accessible accessibilityRole="adjustable" accessibilityLabel={label} accessibilityValue={{ min: 0, max: 5, now: value, text: shown(value) }}
+    accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }]} onAccessibilityAction={e => step(e.nativeEvent.actionName === 'increment' ? 0.5 : -0.5)}>
     <View style={s.head}><Text style={s.label}>{label}</Text><Text style={s.out}>{shown(value)}</Text></View>
-    <View style={s.ticks} accessibilityRole="radiogroup" accessibilityLabel={label}>{Array.from({ length: 10 }, (_, i) => {
-      const point = (i + 1) / 2;
-      return <Pressable key={point} accessibilityRole="button" accessibilityLabel={`${label} ${point.toFixed(1)} of 5`} accessibilityState={{ selected: value === point }} hitSlop={{ top: 6, bottom: 6 }} onPress={() => r.change(k, field, toggleTick(value, point))} style={s.tickHit}><View style={[s.tick, value >= point && s.tickOn]} /></Pressable>;
-    })}</View>
+    <View style={s.stepper}>
+      <Pressable accessible={false} disabled={value <= 0} onPress={() => step(-0.5)} style={[s.stepBtn, value <= 0 && s.stepOff]}><Text style={s.stepGlyph}>−</Text></Pressable>
+      <Pressable accessible={false} disabled={value <= 0} onPress={() => r.change(k, field, toggleTick(value, value))} style={s.bar}>{[0, 1, 2, 3, 4].map(i => <View key={i} style={s.seg}><View style={[s.fill, { width: `${Math.min(1, Math.max(0, value - i)) * 100}%` }]} /></View>)}</Pressable>
+      <Pressable accessible={false} disabled={value >= 5} onPress={() => step(0.5)} style={[s.stepBtn, value >= 5 && s.stepOff]}><Text style={s.stepGlyph}>+</Text></Pressable>
+    </View>
   </View>;
 }
 const Categories = ({ k, r }: { k: TitleKey; r: Ratings }) => <>{CATEGORIES.map(([field, label]) => <Ticks key={field} label={label} field={field} k={k} r={r} />)}</>;
@@ -65,6 +68,7 @@ const s = themed(() => StyleSheet.create({
   panel: { marginTop: 22, paddingLeft: 12, borderLeftWidth: 1, borderColor: colors.hairlineStrong }, toggle: { minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 10 },
   summary: { color: colors.text, fontFamily: fonts.mono, fontSize: 13 }, row: { marginTop: 14 }, head: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' },
   label: { color: colors.muted, fontFamily: fonts.medium, fontSize: 13 }, tools: { flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap' }, out: { color: colors.dim, fontFamily: fonts.mono, fontSize: 12 },
-  slider: { height: 44, marginHorizontal: -8 }, ticks: { flexDirection: 'row', gap: 4, marginTop: 4 }, tickHit: { flex: 1, height: 44, justifyContent: 'center' },
-  tick: { height: 10, borderRadius: radius.pill, backgroundColor: colors.chip }, tickOn: { backgroundColor: colors.primary }, seasons: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 8 },
+  slider: { height: 44, marginHorizontal: -8 }, stepper: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 4 },
+  stepBtn: { width: 44, height: 44, borderRadius: radius.pill, backgroundColor: colors.chip, alignItems: 'center', justifyContent: 'center' }, stepOff: { opacity: 0.4 }, stepGlyph: { color: colors.text, fontFamily: fonts.mono, fontSize: 20 },
+  bar: { flex: 1, height: 44, flexDirection: 'row', alignItems: 'center', gap: 4 }, seg: { flex: 1, height: 10, borderRadius: radius.pill, backgroundColor: colors.chip, overflow: 'hidden' }, fill: { height: 10, backgroundColor: colors.primary }, seasons: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 8 },
 }));
