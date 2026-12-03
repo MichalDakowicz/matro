@@ -1,6 +1,8 @@
 import { savedPlayback as savedDiagnostics } from '../core/client/playback-info.js';
 import { scanMessage } from '../core/client/scan-status.js';
-import { browseTitles } from '../core/client/library-browse.js';
+import { browseTitles, searchText } from '../core/client/library-browse.js';
+import { formatBytes, runtimeText } from '../core/client/media-text.js';
+import { coverSeed } from '../core/client/cover-seed.js';
 import { collectionShelves, listChoices, packCollections, titleShelves } from '../core/client/title-shelves.js';
 import icons from './icons.json' with { type: 'json' };
 import { createDownloadBrowser } from './downloads.js';
@@ -184,9 +186,11 @@ const plainEpisodeName = item => {
 // Folder groups ("Director's Cut", files numbered by name) and preludes do not match the show's listed episodes.
 const listedEpisode = item => item.seasonGroup || item.prelude ? null : meta(item)?.episodes?.[item.season]?.[item.episode] || null;
 const episodeName = item => listedEpisode(item)?.name || plainEpisodeName(item);
-const hash = text => { let h = 7; for (const c of String(text)) h = (h * 31 + c.codePointAt(0)) >>> 0; return h; };
-const artFor = item => `art v${hash(metaKey(item)) % 4}" data-hue="${hash(metaKey(item)) % 360}`;
-const searchText = items => `${items[0].group} ${meta(items[0])?.title || ''} ${(meta(items[0])?.people || []).join(' ')} ${items.map(i => i.title).join(' ')}`.toLowerCase();
+const artForKey = key => {
+  const { hue, variant } = coverSeed(key);
+  return `art v${variant}" data-hue="${hue}`;
+};
+const artFor = item => artForKey(metaKey(item));
 function applyStyles(scope = document) {
   scope.querySelectorAll('[data-hue]').forEach(el => el.style.setProperty('--h', el.dataset.hue));
   scope.querySelectorAll('[data-progress]').forEach(el => { el.style.width = `${el.dataset.progress}%`; });
@@ -300,7 +304,7 @@ function groups(kind) {
   const words = tab === 'search' ? query.trim().toLowerCase() : '';
   return groupTitles(library.items.filter(i => i.kind === kind && (!folderFilter || i.root === folderFilter)))
     .map(items => items[0].editionGroup ? items.sort(compareEditions) : items)
-    .filter(items => searchText(items).includes(words));
+    .filter(items => !words || searchText(items, meta(items[0])).includes(words));
 }
 const groupStatus = items => (items[0].editionGroup ? items.some(i => completed(i.id)) : items.every(i => completed(i.id))) ? 'done' : items.some(i => completed(i.id) || library.progress[i.id]?.position > 0) ? 'progress' : 'new';
 // A prelude is stored as episode 0 of the first season but is always labelled as the prelude.
@@ -739,7 +743,7 @@ function showSeasons(items, m) {
   const last = Math.max(0, Number(m?.seasonCount) || 0, ...rated.filter(Number.isInteger), ...seasonKeys(items).filter(s => typeof s === 'number'));
   return Array.from({ length: last }, (_, i) => i + 1);
 }
-const textCover = (key, title) => `<span class="cover art v${hash(key) % 4}" data-hue="${hash(key) % 360}"><span class="cover-title">${esc(title)}</span></span>`;
+const textCover = (key, title) => `<span class="cover ${artForKey(key)}"><span class="cover-title">${esc(title)}</span></span>`;
 const watchSheet = createWatchSheet({ api, getLibrary: () => library, esc, cover, textCover, displayName, applyStyles,
   onOpen: id => void attempt(async () => openDetail(id)), onPlay: id => void attempt(() => play(id)),
   onSearch: pick => { downloads.openTitleSearch(pick.title, pick.year ? String(pick.year) : '', pick.key.startsWith('tv:')); goTab('downloads'); },
@@ -755,7 +759,7 @@ function detail(id, focus = true) {
   const m = meta(selected), name = displayName(selected), seasons = new Set(items.map(i => i.season)).size;
   const target = resumeTarget(items, library.progress, selected.editionGroup ? items[0] : selected), p = library.progress[target.id];
   const resume = p?.position > 0 && !completed(target.id) ? target : null;
-  const facts = [[m?.year, m?.genres?.slice(0, 3).join(' · ')], [selected.kind === 'show' ? `${seasons} ${seasons === 1 ? 'season' : 'seasons'} · ${items.length} ${items.length === 1 ? 'episode' : 'episodes'}` : m?.runtime ? `${Math.floor(m.runtime / 60) ? `${Math.floor(m.runtime / 60)}h ` : ''}${m.runtime % 60}m` : null]].flat().filter(Boolean);
+  const facts = [[m?.year, m?.genres?.slice(0, 3).join(' · ')], [selected.kind === 'show' ? `${seasons} ${seasons === 1 ? 'season' : 'seasons'} · ${items.length} ${items.length === 1 ? 'episode' : 'episodes'}` : runtimeText(m?.runtime)]].flat().filter(Boolean);
   const overlay = document.createElement('div'); overlay.className = 'detail'; overlay.id = 'detail-overlay'; overlay.setAttribute('role', 'dialog'); overlay.setAttribute('aria-labelledby', 'detail-title');
   overlay.innerHTML = `<div class="detail-hero"><span class="detail-hero-art ${artFor(selected)}">${m?.backdrop ? `<img src="${esc(m.backdrop)}" alt="" draggable="false">` : `<span class="cover-title">${esc(name)}</span>`}</span><span class="detail-hero-fade"></span></div>
     <div class="detail-body"><div class="detail-head">${m?.poster && !m.backdrop ? `<span class="detail-poster"><img src="${esc(m.poster)}" alt=""></span>` : ''}<div class="detail-title-row"><h2 id="detail-title">${esc(name)}</h2>${metadataEnabled && api.canEditMetadata !== false && selected.kind !== 'audio' ? `<button class="fix-match" data-action="fix-match">${m ? '<strong>TMDB</strong> settings' : 'Find on <strong>TMDB</strong>'}${icon('wrench')}</button>` : ''}</div>
@@ -795,7 +799,7 @@ function offlineActions(items, target) {
   return `<span class="menu split" role="group" aria-label="Save offline">${button(actions[0]).replace('class="pill"', 'class="pill split-main"')}${menuToggle('pill', 'More save options', icon('chevron'))}<span class="menu-items" role="menu">${actions.slice(1).map(a => button(a, ' role="menuitem"')).join('')}</span></span>`;
 }
 // Cast and production come from TMDB; a missing portrait gets the generated cover, like missing posters do.
-const castPanel = m => m?.cast?.length ? `<section class="panel flat cast-panel" aria-labelledby="cast-h"><div class="panel-head"><h3 id="cast-h">Cast</h3></div><div class="cast-grid">${m.cast.map(c => `<div class="cast-member"><span class="cast-photo art" data-hue="${hash(c.name) % 360}">${c.photo ? `<img src="${esc(c.photo)}" alt="" loading="lazy" draggable="false">` : icon('person')}</span><strong>${esc(c.name)}</strong>${c.role ? `<small>${esc(c.role)}</small>` : ''}</div>`).join('')}</div></section>` : '';
+const castPanel = m => m?.cast?.length ? `<section class="panel flat cast-panel" aria-labelledby="cast-h"><div class="panel-head"><h3 id="cast-h">Cast</h3></div><div class="cast-grid">${m.cast.map(c => `<div class="cast-member"><span class="cast-photo art" data-hue="${coverSeed(c.name).hue}">${c.photo ? `<img src="${esc(c.photo)}" alt="" loading="lazy" draggable="false">` : icon('person')}</span><strong>${esc(c.name)}</strong>${c.role ? `<small>${esc(c.role)}</small>` : ''}</div>`).join('')}</div></section>` : '';
 // Where the file lives and what it is; it sits flat on the page like the other sections.
 const filePanel = (item, m) => `<section class="panel flat file" aria-labelledby="file-h"><div class="panel-head"><h3 id="file-h">File</h3></div><div class="facts"><div><p>Format</p><strong>${esc(item.format)}</strong><small>${item.kind === 'show' ? 'Series' : item.kind === 'audio' ? 'Audio' : 'Movie'}</small></div><div><p>Source</p><strong>${esc(item.root ? base(item.root) : 'Opened file')}</strong><small>${sshSource(item.path) ? 'SSH media' : 'Local file'}</small></div>${m?.cast?.length ? `<div><p>Starring</p><strong>${esc(m.cast.slice(0, 2).map(c => c.name).join(', '))}</strong>${m.cast[2] ? `<small>${esc(m.cast.slice(2, 5).map(c => c.name).join(', '))}</small>` : ''}</div>` : ''}</div><div class="path-box">${icon('folder')}<span class="mono">${esc(sourcePath(item.path))}</span></div><p class="note">Audio tracks, subtitles and chapters appear when playback starts. HDR plays as HDR on an HDR display when the file allows it, otherwise it is tone-mapped. 5.1 is kept when the output supports it.</p></section>`;
 const money = n => n >= 1e9 ? `$${(n / 1e9).toFixed(1)}B` : n >= 1e6 ? `$${Math.round(n / 1e6)}M` : n >= 1e3 ? `$${Math.round(n / 1e3)}K` : '';
@@ -810,7 +814,7 @@ function productionPanel(m) {
 function editionsPanel(items) {
   return `<section class="panel flat" aria-labelledby="editions-title"><div class="panel-head"><h3 id="editions-title">Editions</h3></div>
     ${items.map(item => {
-      const size = item.size >= 1e9 ? (item.size / 1e9).toFixed(1) + ' GB' : Math.ceil(item.size / 1e6) + ' MB';
+      const size = formatBytes(item.size || undefined);
       const p = library.progress[item.id], label = item.editionLabel || item.title;
       return `<button class="match-row edition-row" data-play="${item.id}">
         ${icon('play')}<span class="min"><strong>${esc(label)}</strong><small>${esc([item.format, size, p?.position > 0 && !completed(item.id) ? 'Resume at ' + fmt(p.position) : ''].filter(Boolean).join(' · '))}</small></span>
@@ -875,7 +879,7 @@ let detailSeason = null;
 const episodeInfo = item => hideEpisodeSpoilers(item) ? null : listedEpisode(item);
 function episodeCard(i, resume, firstUnwatched) {
   const e = episodeInfo(i), p = library.progress[i.id], done = completed(i.id), now = resume?.id === i.id, pct = p?.duration ? Math.min(100, p.position / p.duration * 100) : 0;
-  const facts = [e?.runtime ? `${e.runtime}m` : null, i.format, now && p?.position ? `${fmt(p.position)} watched` : done ? 'Watched' : p?.position > 0 ? 'In progress' : null].filter(Boolean);
+  const facts = [runtimeText(e?.runtime), i.format, now && p?.position ? `${fmt(p.position)} watched` : done ? 'Watched' : p?.position > 0 ? 'In progress' : null].filter(Boolean);
   return `<div class="episode-entry ${now ? 'current' : ''}"><button class="episode-row" data-play="${i.id}"><span class="episode-still ${artFor(i)}">${e?.still ? `<img src="${esc(e.still)}" alt="" loading="lazy" draggable="false">` : ''}<span class="episode-code">${code(i)}</span>${done ? `<span class="status-badge" aria-label="Watched">${icon('check')}</span>` : ''}${pct && !done ? `<span class="progress-track"><span class="progress-fill" data-progress="${pct}"></span></span>` : ''}<span class="episode-play">${icon('play')}</span></span><span class="episode-text min"><strong>${i.prelude ? '' : `${i.episode}. `}${esc(episodeName(i))}</strong><small>${facts.map(esc).join(' · ')}</small>${e?.overview ? `<span class="episode-overview">${esc(e.overview)}</span>` : ''}</span></button>${menu(menuToggle('icon-button', `More for ${episodeName(i)}`, icon('more')), `${api.offlineSave ? `<button class="text-button" data-offline-save="${i.id}" aria-label="Save ${esc(episodeName(i))} offline">Save offline</button>` : ''}<button class="text-button" data-complete="${i.id}" aria-label="${done ? 'Mark incomplete' : 'Mark complete'} ${esc(i.title)}">${done ? 'Completed' : 'Mark complete'}</button>`, 'episode-menu')}${firstUnwatched && compareEpisodes(firstUnwatched, i) < 0 ? `<button class="mark-before" data-mark-before="${i.id}" aria-label="Mark episodes before ${esc(code(i))} watched">Mark earlier watched</button>` : ''}</div>`;
 }
 function episodesPanel(selected, items, resume, target) {
@@ -980,7 +984,7 @@ async function runMatchSearch() {
   try { results = await api.searchMetadata({ kind: matchItem.kind, query: $('#match-query').value }); } catch (error) { if (run === matchRun) list.innerHTML = `<p class="scan-note">${esc(error.message)}</p>`; return; }
   if (run !== matchRun) return;
   const currentId = meta(matchItem)?.tmdbId;
-  list.innerHTML = results.length ? results.map(r => `<button class="match-row" data-match-pick="${r.id}">${r.thumb ? `<img src="${esc(r.thumb)}" alt="">` : `<span class="match-thumb art" data-hue="${hash(r.title) % 360}"></span>`}<span class="min"><strong>${esc(r.title)}</strong>${r.year ? ` <small>${esc(r.year)}</small>` : ''}<span class="match-overview">${esc(r.overview || 'No description on TMDB.')}</span></span>${r.id === currentId ? '<span class="match-current">Current</span>' : ''}</button>`).join('') : '<p class="scan-note">No results. Try a shorter title or the original-language name.</p>';
+  list.innerHTML = results.length ? results.map(r => `<button class="match-row" data-match-pick="${r.id}">${r.thumb ? `<img src="${esc(r.thumb)}" alt="">` : `<span class="match-thumb art" data-hue="${coverSeed(r.title).hue}"></span>`}<span class="min"><strong>${esc(r.title)}</strong>${r.year ? ` <small>${esc(r.year)}</small>` : ''}<span class="match-overview">${esc(r.overview || 'No description on TMDB.')}</span></span>${r.id === currentId ? '<span class="match-current">Current</span>' : ''}</button>`).join('') : '<p class="scan-note">No results. Try a shorter title or the original-language name.</p>';
   applyStyles(list);
 }
 async function assignMatch(tmdbId) {
@@ -1156,7 +1160,7 @@ let autoSkip;
 function renderPlayer(adopt = null) {
   autoSkip = createAutoSkip();
   document.body.classList.add('in-player');
-  const heading = current.kind === 'show' ? `${displayName(current)} · ${code(current)}` : current.kind === 'movie' ? [meta(current)?.year, meta(current)?.runtime ? `${meta(current).runtime}m` : null].filter(Boolean).join(' · ') || current.format : itemMeta(current);
+  const heading = current.kind === 'show' ? `${displayName(current)} · ${code(current)}` : current.kind === 'movie' ? [meta(current)?.year, runtimeText(meta(current)?.runtime)].filter(Boolean).join(' · ') || current.format : itemMeta(current);
   root.innerHTML = `<div class="player-layout"><main class="stage"><video id="video" playsinline crossorigin="anonymous"></video><div id="subtitle-overlay" class="subtitle-overlay"><div id="subtitle-caption" class="subtitle-caption"></div></div><div class="player-top">${ib('back', 'Back to library (Esc)', 'library')}<div class="player-heading"><h1>${esc(current.kind === 'show' ? episodeName(current) : displayName(current))}</h1><p>${esc(heading)}</p><div class="player-chips" id="player-chips"></div></div><div class="player-actions" id="player-actions"></div>${api.remote ? '<button class="pill remote-device-button player-device-button" data-action="devices">Devices</button>' : ''}</div><div class="stage-message" id="stage-message"></div><div class="player-controls"><div class="timeline"><span class="time time-pair"><span id="position">0:00</span><span class="time-sep" aria-hidden="true">/</span><span id="duration">0:00</span></span><div class="seek-area"><div class="seek-marks" id="seek-marks" aria-hidden="true"></div><input class="seek" id="seek" type="range" min="0" max="1" step=".1" value="0" aria-label="Seek"><div id="seek-preview" class="seek-preview" role="tooltip" aria-label="Seek preview" hidden><img id="seek-preview-image" alt="Frame preview" hidden><span id="seek-preview-status">Loading preview…</span><strong id="seek-preview-section" hidden></strong><output id="seek-preview-time"></output></div></div><span class="time" id="remaining" title="Time left">-0:00</span></div><div class="control-row"><div class="control-group">${ib('prev', 'Previous in queue', 'previous')}<button class="icon-button skip-button" data-action="backward" aria-label="Back ${SKIP} seconds" title="Back ${SKIP} seconds (←)">${skipIcon(true, SKIP)}</button><button class="icon-button play-toggle" id="play-toggle" data-action="toggle" aria-label="Play">${icon('play')}</button><button class="icon-button skip-button" data-action="forward" aria-label="Forward ${SKIP} seconds" title="Forward ${SKIP} seconds (→)">${skipIcon(false, SKIP)}</button>${ib('next', 'Next in queue', 'next')}${ib('volume', 'Mute (M)', 'mute')}<input id="volume" class="volume" type="range" min="0" max="${MAX_VOLUME}" step=".01" value="${library.preferences.volume}" aria-label="Volume"><output class="volume-value" id="volume-value"></output></div><div class="control-group"><button class="icon-button speed" data-action="speed" aria-label="Change playback speed">1×</button><button class="icon-button" id="tracks-button" data-action="tracks" aria-label="Audio and subtitles" title="Audio and subtitles">${icon('tracks')}</button>${ib('queue', 'Queue', 'queue', queueOpen ? 'active' : '')}<button class="icon-button" data-action="picture-in-picture" aria-label="Picture-in-picture" aria-pressed="false" title="Picture-in-picture" hidden>${icon('pictureInPicture')}</button>${ib('fullscreen', 'Fullscreen (F)', 'fullscreen')}</div></div></div><div id="segment-tools" class="segment-tools"></div><div id="tracks"></div></main><aside id="queue" class="queue-panel" aria-label="Queue" ${queueOpen ? '' : 'hidden'}></aside></div>`;
   if (adopt) { $('#video').replaceWith(adopt); adopt.id = 'video'; adopt.dataset.preloaded = String(adopt.readyState); }
   video = $('#video'); applyVolume(library.preferences.volume); updateVolume(); applySubStyle();
@@ -1434,9 +1438,10 @@ function renderQueue() {
   const items = library.queue.map(id => library.items.find(i => i.id === id)).filter(Boolean), left = items.filter(i => i.id !== current.id && !completed(i.id)).length;
   const row = (item, index) => {
     const id = item.id, previous = items[index - 1], now = id === current.id, done = completed(id), p = library.progress[id], pct = p?.duration && !done ? Math.min(100, p.position / p.duration * 100) : 0;
-    const still = episodeInfo(item)?.still || (item.kind !== 'show' ? meta(item)?.backdrop : null), runtime = episodeInfo(item)?.runtime;
+    const episode = episodeInfo(item), title = meta(item);
+    const still = episode?.still || (item.kind !== 'show' ? title?.backdrop : null), runtime = item.kind === 'show' ? episode?.runtime : title?.runtime;
     const heading = item.kind === 'show' && (!previous || !sameTitle(previous, item) || seasonKey(previous) !== seasonKey(item)) ? `<h3 class="season-heading">${esc(displayName(item))} · ${esc(seasonLabel(seasonKey(item)))}</h3>` : '';
-    return `${heading}<div class="queue-row ${now ? 'current' : ''} ${done ? 'done' : ''}"><button class="qplay" data-play="${id}" aria-label="Play ${esc(item.title)}"><span class="queue-thumb ${artFor(item)}">${still ? `<img src="${esc(still)}" alt="" draggable="false">` : ''}<span class="queue-code ${item.kind === 'show' ? '' : 'queue-format'}">${item.kind === 'show' ? (item.prelude ? 'Pre' : `E${item.episode}`) : esc(item.format)}</span>${pct ? `<span class="progress-track"><span class="progress-fill" data-progress="${pct}"></span></span>` : ''}</span><span class="queue-info"><small class="kicker">${now ? '<span class="eq" aria-hidden="true"><i></i><i></i><i></i></span>Now playing' : done ? 'Watched' : item.kind === 'show' ? (item.prelude ? 'Prelude' : `S${item.season} · E${item.episode}`) : 'Movie'}</small><strong>${esc(item.kind === 'show' ? episodeName(item) : displayName(item))}</strong><small>${esc([runtime ? `${runtime}m` : null, item.format].filter(Boolean).join(' · '))}</small></span></button><span class="queue-actions"><button class="icon-button" data-complete="${id}" aria-label="${done ? 'Mark incomplete' : 'Mark complete'} ${esc(item.title)}" title="${done ? 'Mark incomplete' : 'Mark complete'}">${icon('check')}</button><button class="icon-button" data-remove-queue="${id}" aria-label="Remove ${esc(item.title)} from queue" title="Remove from queue">${icon('close')}</button></span></div>`;
+    return `${heading}<div class="queue-row ${now ? 'current' : ''} ${done ? 'done' : ''}"><button class="qplay" data-play="${id}" aria-label="Play ${esc(item.title)}"><span class="queue-thumb ${artFor(item)}">${still ? `<img src="${esc(still)}" alt="" draggable="false">` : ''}<span class="queue-code ${item.kind === 'show' ? '' : 'queue-format'}">${item.kind === 'show' ? (item.prelude ? 'Pre' : `E${item.episode}`) : esc(item.format)}</span>${pct ? `<span class="progress-track"><span class="progress-fill" data-progress="${pct}"></span></span>` : ''}</span><span class="queue-info"><small class="kicker">${now ? '<span class="eq" aria-hidden="true"><i></i><i></i><i></i></span>Now playing' : done ? 'Watched' : item.kind === 'show' ? (item.prelude ? 'Prelude' : `S${item.season} · E${item.episode}`) : 'Movie'}</small><strong>${esc(item.kind === 'show' ? episodeName(item) : displayName(item))}</strong><small>${esc([runtimeText(runtime), item.format].filter(Boolean).join(' · '))}</small></span></button><span class="queue-actions"><button class="icon-button" data-complete="${id}" aria-label="${done ? 'Mark incomplete' : 'Mark complete'} ${esc(item.title)}" title="${done ? 'Mark incomplete' : 'Mark complete'}">${icon('check')}</button><button class="icon-button" data-remove-queue="${id}" aria-label="Remove ${esc(item.title)} from queue" title="Remove from queue">${icon('close')}</button></span></div>`;
   };
   panel.innerHTML = `<div class="queue-header"><div><h2>Up next</h2><p>${left} to go · ${items.length} in queue</p></div><button class="text-button" data-action="clear-watched">Clear watched</button></div><div class="queue-items">${items.map(row).join('') || '<p class="queue-empty">Nothing queued. Add titles from a title page.</p>'}</div><div class="autoplay"><div><strong>Autoplay next</strong><small>Plays the next ${current?.kind === 'show' ? 'episode' : 'item'} when one ends</small></div><button class="switch ${library.preferences.autoplay ? 'on' : ''}" data-action="autoplay" aria-label="Autoplay next" aria-pressed="${library.preferences.autoplay}"></button></div>`;
   applyStyles(panel); updateSkip(offset + (video?.currentTime || 0));

@@ -52,7 +52,10 @@ export const type = {
 
 export const radius = { poster: 6, panel: 14, sheet: 22, pill: 999 } as const;
 
+export { coverSeed } from '../../../packages/core/client/cover-seed.js';
+
 /** Warm tint for a poster that has no artwork, from a hash of the title: the cover is never a flat grey. */
+// replaced by coverSeed in the visual parity task
 export function coverTint(title = '') {
   let hash = 0;
   for (const ch of title) hash = (hash * 31 + ch.charCodeAt(0)) >>> 0;

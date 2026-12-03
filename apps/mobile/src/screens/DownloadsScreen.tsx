@@ -5,7 +5,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { LinearGradient } from 'expo-linear-gradient';
 import { request, type MovieRequest } from '../lib/server';
-import { releaseName, transferLabel } from '../lib/release-name';
+import { episodeLabel, releaseName, transferLabel, transferRate } from '../../../../packages/core/client/download-text.js';
 import { alternateTitles, discover as discoverReleases, previewTitles, type Discovery } from '../lib/admin';
 import { groupReleases, seedText, type ReleaseGroup } from '../lib/release-groups';
 import { mergeTitlePosters } from '../lib/title-posters';
@@ -16,7 +16,7 @@ import { colors, fonts, radius, overArt, themed, useSceneActive } from '../theme
 
 type Job = { id: string; hash: string; title: string; phase: string; season?: number; episode?: number; error?: string; banner?: string; finalRoot?: string };
 type Transfer = { hash: string; name: string; progress: number; state: string; speed: number; banner?: string; savePath: string };
-type Release = { hash: string | null; selectionId?: string; title?: string; quality: string; size: string; seeds?: number; codec?: string; season?: number; episode?: number; absoluteEpisode?: number; releaseTitle?: string; downloadKind?: string };
+type Release = { hash: string | null; selectionId?: string; title?: string; quality: string; size: string; seeds?: number; codec?: string; season?: number | null; episode?: number | null; absoluteEpisode?: number; pack?: boolean; releaseTitle?: string; downloadKind?: string; canChooseDownloadKind?: boolean };
 type Title = { id: string; title: string; year: string; tmdbId?: string | number; imdbId?: string; overview?: string; status?: string; poster?: string; torrents?: Release[]; indexed?: boolean; /** Opened from a release group: the releases are already known, so there is no catalog id to look up. */ discovered?: boolean };
 type Config = { server?: { username: string; passwordSaved?: boolean; storage?: { movieRoot?: string; showRoot?: string } } };
 type SeasonDownload = { season: number; from: number | null; expected: number; coverage: number; nextPage: number | null; pack: Release | null; batch: { id: string; group: string; quality: string; count: number } | null };
@@ -173,7 +173,7 @@ export default function DownloadsScreen({ base, headers, initialRequest }: ArtPr
   const activity = <View>
     {(pending.length || active.length) ? <Text style={[t.sectionTitle, { marginBottom: 16 }]}>Activity</Text> : null}
     {pending.map(job => {
-      const title = job.episode ? `${job.title} · S${String(job.season).padStart(2, '0')}E${String(job.episode).padStart(2, '0')}` : job.title;
+      const title = job.episode ? `${job.title} · ${episodeLabel(job)}` : job.title;
       const state = { error: 'Error', reconnecting: 'Reconnecting', queued: 'Queued' }[job.phase] || 'Preparing';
       const note = job.error || (job.phase === 'queued' ? 'Waiting for a season download slot.' : 'Fetching metadata, selecting media and arranging files…');
       return <MediaArt key={job.id} base={base} headers={headers} path={job.banner} style={s.transfer}>
@@ -181,7 +181,7 @@ export default function DownloadsScreen({ base, headers, initialRequest }: ArtPr
       </MediaArt>;
     })}
     {active.map(tr => {
-      const name = releaseName(tr.name), line = [transferLabel(tr.state), name.detail, tr.speed ? `${(tr.speed / 1048576).toFixed(1)} MB/s` : ''].filter(Boolean).join(' · ');
+      const name = releaseName(tr.name), line = [transferLabel(tr.state, tr.progress), name.detail, transferRate(tr.speed)].filter(Boolean).join(' · ');
       return <MediaArt key={tr.hash} base={base} headers={headers} path={tr.banner} style={s.transfer}>
         <LinearGradient colors={[overArt.card, overArt.cardDeep]} style={StyleSheet.absoluteFill} /><View style={s.transferTop}><Text style={[t.dim, { color: colors.text }]}>{line}</Text><IconButton name="close" label={`Remove ${name.title}`} size={44} onPress={() => remove(tr.hash)} /></View><View style={s.transferBody}><View style={[t.row, { justifyContent: 'space-between', marginBottom: 12 }]}><Text numberOfLines={2} style={[t.text, { flex: 1 }]}>{name.title}</Text><Text style={t.mono}>{Math.round(tr.progress * 100)}%</Text></View><ProgressBar value={tr.progress} /></View>
       </MediaArt>;
@@ -192,7 +192,7 @@ export default function DownloadsScreen({ base, headers, initialRequest }: ArtPr
       </Pressable>
       {showDone && done.map(tr => {
         const name = releaseName(tr.name), where = jobs.find(job => job.hash === tr.hash)?.finalRoot || tr.savePath;
-        return <View key={tr.hash} style={s.doneRow}><View style={{ flex: 1, gap: 2 }}><Text numberOfLines={2} style={t.text}>{name.title}</Text><Text numberOfLines={1} style={t.dim}>{[name.detail, where ? `Saved to ${folderName(where)}` : ''].filter(Boolean).join(' · ')}</Text></View><IconButton name="trash" label={`Remove ${name.title}`} onPress={() => remove(tr.hash)} /></View>;
+        return <View key={tr.hash} style={s.doneRow}><View style={{ flex: 1, gap: 2 }}><Text numberOfLines={2} style={t.text}>{name.title}</Text><Text numberOfLines={1} style={t.dim}>{[transferLabel(tr.state, tr.progress), name.detail, where ? `Saved to ${folderName(where)}` : ''].filter(Boolean).join(' · ')}</Text></View><IconButton name="trash" label={`Remove ${name.title}`} onPress={() => remove(tr.hash)} /></View>;
       })}
     </View> : null}
   </View>;
@@ -241,7 +241,10 @@ export default function DownloadsScreen({ base, headers, initialRequest }: ArtPr
           {seasonDownload?.nextPage && <Pill label="Search older releases for this season" compact disabled={busy} onPress={() => findSeason(seasonDownload.nextPage!)} />}
         </View>}
         {busy && !releases.length && !seasonNotice ? <Text style={[t.muted, { marginVertical: 18 }]}>Finding releases…</Text> : null}{!busy && !releases.length ? <Text style={[t.muted, { marginVertical: 18 }]}>No matching releases. Try another filter.</Text> : null}
-        {releases.map(release => <View key={release.selectionId || release.hash} style={s.release}><View style={{ flex: 1 }}><Text style={[t.text, { fontFamily: fonts.medium }]}>{release.quality}{release.codec ? ' · ' + release.codec.toUpperCase() : ''}</Text><Text style={[t.dim, { marginTop: 5 }]}>{release.size} · {seedText(release.seeds)}{release.episode ? ` · S${release.season ?? 1} E${release.episode}` : release.absoluteEpisode ? ` · Episode ${release.absoluteEpisode}` : ''}</Text>{release.releaseTitle ? <Text numberOfLines={2} style={t.dim}>{release.releaseTitle}</Text> : null}</View><Pill label="Download" compact disabled={busy || !config.server} onPress={() => setConfirm({ title: `${selected?.title}${selected?.year ? ` (${selected.year})` : ''}`, detail: [release.quality, release.size].filter(Boolean).join(' · '), body: release.selectionId ? { selectionId: release.selectionId } : { hash: release.hash }, seasonKey: '' })} /></View>)}
+        {releases.map(release => {
+          const code = episodeLabel(release, { seriesIndex: kind === 'show' && !selected?.discovered });
+          return <View key={release.selectionId || release.hash} style={s.release}><View style={{ flex: 1 }}><Text style={[t.text, { fontFamily: fonts.medium }]}>{release.quality}{release.codec ? ' · ' + release.codec.toUpperCase() : ''}</Text><Text style={[t.dim, { marginTop: 5 }]}>{release.size} · {seedText(release.seeds)}{code ? ` · ${code}` : ''}</Text>{release.releaseTitle ? <Text numberOfLines={2} style={t.dim}>{release.releaseTitle}</Text> : null}</View><Pill label="Download" compact disabled={busy || !config.server} onPress={() => setConfirm({ title: `${selected?.title}${selected?.year ? ` (${selected.year})` : ''}`, detail: [release.quality, release.size].filter(Boolean).join(' · '), body: release.selectionId ? { selectionId: release.selectionId } : { hash: release.hash }, seasonKey: '' })} /></View>;
+        })}
         {nextPage && <Pill label="More releases" compact onPress={() => void run(() => findReleases(selected!, nextPage))} />}
       </>}
     </ScrollView></View></KeyboardAvoidingView></Modal>

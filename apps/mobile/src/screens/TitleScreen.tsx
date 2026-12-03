@@ -8,7 +8,8 @@ import type { Item, Library, ListChange, Metadata } from '../lib/server';
 import { compareEpisodes, sameRun, seasonKey, seasonKeys, seasonLabel, seasonOf } from '../../../../packages/core/client/watch-progress.js';
 import { episodeCode, episodeHeading, episodeMeta, episodeName, formatTime, isPrelude, metadataFor, nameFor, resumeItem, titleKey } from '../../../../packages/core/client/library';
 import { listChoices } from '../../../../packages/core/client/title-shelves.js';
-import { cleanEpisodeName, plural, runtimeText } from '../lib/text';
+import { cleanEpisodeName, plural } from '../lib/text';
+import { formatBytes, runtimeText } from '../../../../packages/core/client/media-text.js';
 import { Chip, Icon, IconButton, MediaArt, Pill, ProgressBar, Row, Sheet, styles as t } from '../components/Matro';
 import type { ArtProps } from '../components/LibraryParts';
 import { SmartKeep } from '../components/SmartSaves';
@@ -53,7 +54,7 @@ export default function TitleScreen({ data, items, onBack, onPlay, onEnqueue, on
   const inSeason = items.filter(i => seasonKey(i) === season);
   // From the episode Play would start now to the end of its season.
   const rest = items.filter(i => seasonKey(i) === seasonKey(target) && compareEpisodes(i, target) >= 0);
-  const facts = [m.year, m.genres?.slice(0, 3).join(' · '), show ? `${plural(new Set(items.map(seasonOf)).size, 'season')} · ${plural(items.length, 'episode')}` : m.runtime ? runtimeText(m.runtime) : '', item.format].filter(Boolean).join(' · ');
+  const facts = [m.year, m.genres?.slice(0, 3).join(' · '), show ? `${plural(new Set(items.map(seasonOf)).size, 'season')} · ${plural(items.length, 'episode')}` : runtimeText(m.runtime), item.format].filter(Boolean).join(' · ');
   const state = (id: string) => savedIds?.has(id) ? 'saved' : savingIds?.has(id) ? 'saving' : unavailableIds?.has(id) ? 'unavailable' : 'idle';
   const saveLabel = (id: string) => ({ saved: 'Saved offline', saving: 'Saving…', unavailable: 'Unavailable', idle: 'Save offline' })[state(id)];
   const close = (run: () => void) => { setMenu(null); run(); };
@@ -96,8 +97,7 @@ export default function TitleScreen({ data, items, onBack, onPlay, onEnqueue, on
     {editions && <View style={{ marginTop: 24, gap: 8 }}>
       <Text accessibilityRole="header" style={t.sectionTitle}>Editions</Text>
       {items.map(edition => {
-        const progress = data.progress[edition.id], bytes = edition.size;
-        const size = bytes ? bytes >= 1e9 ? (bytes / 1e9).toFixed(1) + ' GB' : Math.ceil(bytes / 1e6) + ' MB' : null;
+        const progress = data.progress[edition.id], size = formatBytes(edition.size || undefined);
         const position = progress?.position > 0 && !progress.completed ? 'Resume at ' + formatTime(progress.position) : null;
         const label = [edition.editionLabel || edition.title, edition.format, size, position].filter(Boolean).join(' · ');
         return <Pill key={edition.id} label={label} icon="play" onPress={() => onPlay(edition)} />;
@@ -119,7 +119,7 @@ export default function TitleScreen({ data, items, onBack, onPlay, onEnqueue, on
         return <View style={s.episodeEntry}>
           <Pressable onPress={() => onPlay(ep)} onLongPress={() => setMenu({ episode: ep })} accessibilityLabel={`Play ${label}`} accessibilityHint="Long press for more actions" style={s.episodeRow}>
             <MediaArt {...art} quiet path={e?.still} title={name} style={s.episodeStill}><LinearGradient colors={[colors.clear, overArt.shade]} style={StyleSheet.absoluteFill} /><Text style={s.episodeCode}>{episodeCode(ep)}</Text>{progress?.duration > 0 && !watched && <View style={s.episodeProgress}><ProgressBar onArt value={progress.position / progress.duration} /></View>}</MediaArt>
-            <View style={{ flex: 1, gap: 4 }}><Text style={[t.text, { fontFamily: fonts.medium, lineHeight: 20 }, watched && { color: colors.dim }]} numberOfLines={2}>{episodeHeading(ep, label)}</Text><Text style={[t.dim, { fontSize: 11 }]}>{[e?.runtime ? e.runtime + 'm' : '', watched ? 'Watched' : progress?.position ? formatTime(progress.position) + ' watched' : '', state(ep.id) !== 'idle' ? saveLabel(ep.id) : ''].filter(Boolean).join(' · ')}</Text>{e?.overview && <Text numberOfLines={2} style={[t.dim, { fontSize: 11, lineHeight: 17 }]}>{e.overview}</Text>}</View>
+            <View style={{ flex: 1, gap: 4 }}><Text style={[t.text, { fontFamily: fonts.medium, lineHeight: 20 }, watched && { color: colors.dim }]} numberOfLines={2}>{episodeHeading(ep, label)}</Text><Text style={[t.dim, { fontSize: 11 }]}>{[runtimeText(e?.runtime), watched ? 'Watched' : progress?.position ? formatTime(progress.position) + ' watched' : '', state(ep.id) !== 'idle' ? saveLabel(ep.id) : ''].filter(Boolean).join(' · ')}</Text>{e?.overview && <Text numberOfLines={2} style={[t.dim, { fontSize: 11, lineHeight: 17 }]}>{e.overview}</Text>}</View>
           </Pressable>
           <IconButton name="more" label={`More actions for ${label}`} onPress={() => setMenu({ episode: ep })} />
         </View>;

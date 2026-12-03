@@ -1,0 +1,43 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { searchText } = require('../packages/core/client/library-browse.js');
+const { formatBytes, runtimeText } = require('../packages/core/client/media-text.js');
+const { coverSeed } = require('../packages/core/client/cover-seed.js');
+
+test('library search indexes group, metadata, people, episode titles and file paths', () => {
+  const items = [
+    { group: 'Folder Group', title: 'The Pilot', path: 'D:\\Library\\pilot.1080p.mkv' },
+    { group: 'Folder Group', title: 'Second Episode', path: '/media/Series/episode-two.mkv' },
+  ];
+  const text = searchText(items, { title: 'Official Title', people: ['Actor Name', 'Another Actor'] });
+  for (const match of ['folder group', 'official title', 'actor name', 'another actor', 'the pilot',
+    'second episode', 'pilot.1080p.mkv', '/media/series/episode-two.mkv']) assert.ok(text.includes(match), match);
+});
+
+test('library search skips missing metadata and paths', () => {
+  assert.equal(searchText([{ group: 'Show', title: 'Pilot' }], null), 'show pilot');
+  assert.equal(searchText([]), '');
+});
+
+test('runtime text uses compact hours and minutes and omits zero minutes after an hour', () => {
+  assert.equal(runtimeText(125), '2h 5m');
+  assert.equal(runtimeText(45), '45m');
+  assert.equal(runtimeText(120), '2h');
+  assert.equal(runtimeText(59.6), '1h');
+  for (const missing of [undefined, null, 0, 0.4, -1, NaN, Infinity]) assert.equal(runtimeText(missing), '');
+});
+
+test('file sizes use decimal units and omit missing sizes', () => {
+  assert.equal(formatBytes(512_000_001), '513 MB');
+  assert.equal(formatBytes(1_000_000_000), '1.0 GB');
+  assert.equal(formatBytes(1_500_000_000), '1.5 GB');
+  assert.equal(formatBytes(0), '0 B');
+  for (const missing of [undefined, null, -1, NaN, Infinity]) assert.equal(formatBytes(missing), '');
+});
+
+test('cover seeds preserve the library hash, including Unicode and overflow', () => {
+  assert.deepEqual(coverSeed(''), { hue: 7, variant: 3 });
+  assert.deepEqual(coverSeed('movie:603'), { hue: 120, variant: 0 });
+  assert.deepEqual(coverSeed('🌙'), { hue: 186, variant: 2 });
+  assert.deepEqual(coverSeed('archive/av1/directors-cut'), { hue: 205, variant: 1 });
+});

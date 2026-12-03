@@ -2,15 +2,17 @@ import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
 import { FocusPressable as Pressable } from './TvFocus';
 import { colors, fonts, radius, themed } from '../theme';
 import { MOBILE_QUALITIES, type MobileQuality } from '../lib/stream-choice';
-import { formatBytes, meterFill } from '../lib/storage-meter';
+import { meterFill } from '../lib/storage-meter';
+import { formatBytes } from '../../../../packages/core/client/media-text.js';
 import { canForget, type SavedServer } from '../lib/server-history';
 import { Icon, IconButton, styles as t } from './Matro';
 
 /** MobileServer artboard: how much of this phone's space saved titles take. Read-only. */
 export function StorageMeter({ saved, free }: { saved: number; free: number }) {
-  return <View accessible accessibilityLabel={`Saved titles use ${formatBytes(saved)}. ${formatBytes(free)} free on this phone.`} style={{ gap: 6 }}>
+  const savedSize = formatBytes(saved), freeSize = formatBytes(free);
+  return <View accessible accessibilityLabel={`Saved titles use ${savedSize}. ${freeSize} free on this phone.`} style={{ gap: 6 }}>
     <View style={s.track}><View style={[s.fill, { width: `${Math.round(meterFill(saved, free) * 100)}%` }]} /></View>
-    <View style={[t.row, { justifyContent: 'space-between', flexWrap: 'wrap' }]}><Text style={t.dim}>{formatBytes(saved)} saved on this phone</Text><Text style={t.dim}>{formatBytes(free)} free</Text></View>
+    <View style={[t.row, { justifyContent: 'space-between', flexWrap: 'wrap' }]}><Text style={t.dim}>{savedSize} saved on this phone</Text><Text style={t.dim}>{freeSize} free</Text></View>
   </View>;
 }
 

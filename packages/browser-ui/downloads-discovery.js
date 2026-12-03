@@ -33,12 +33,3 @@ export function previewTitle(source, kind) {
   const type = kind === 'anime' && source.releases?.every(release => !release.canChooseDownloadKind) ? (source.downloadKind === 'movie' ? 'movie' : 'tv') : undefined;
   return { kind, title: source.title, year: source.year, tmdbId: source.tmdbId, imdbId: source.imdbId, type };
 }
-
-export function episodeLabel(release) {
-  const season = release.season == null ? '' : `S${String(release.season).padStart(2, '0')}`;
-  if (release.pack) return season ? `${season} batch` : 'Batch';
-  if (release.episode != null && season) return `${season}E${String(release.episode).padStart(2, '0')}`;
-  if (release.absoluteEpisode != null) return `Episode ${release.absoluteEpisode} (absolute)`;
-  if (release.episode != null) return `Episode ${release.episode}`;
-  return season ? `${season} · unnumbered episode` : release.downloadKind === 'show' && !release.canChooseDownloadKind ? 'Episode unnumbered' : '';
-}

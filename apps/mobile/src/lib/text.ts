@@ -22,6 +22,3 @@ export function rememberQuery(list: string[], query: string, limit = 6) {
   if (text.length < 2) return list;
   return [text, ...list.filter(entry => entry.toLowerCase() !== text.toLowerCase())].slice(0, limit);
 }
-
-/** 112 -> "1 h 52 m", 44 -> "44 min". */
-export const runtimeText = (minutes: number) => { const h = Math.floor(minutes / 60), m = Math.round(minutes % 60); return h ? `${h} h ${m} m` : `${m} min`; };

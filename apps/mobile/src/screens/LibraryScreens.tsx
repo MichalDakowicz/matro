@@ -5,7 +5,7 @@ import { request, type Item, type Library, type ScannerStatus } from '../lib/ser
 import { loadRecents, saveRecents } from '../lib/storage';
 import { plural, rememberQuery } from '../lib/text';
 import { jumpIndex, letterStarts } from '../lib/letters';
-import { compareTitles } from '../../../../packages/core/client/library-browse.js';
+import { compareTitles, searchText } from '../../../../packages/core/client/library-browse.js';
 import { packCollections, titleShelves } from '../../../../packages/core/client/title-shelves.js';
 import { metadataFor, nameFor, statusOf, titleKey } from '../../../../packages/core/client/library';
 import { colors, dock, fonts, radius, themed, useSceneActive } from '../theme';
@@ -125,7 +125,7 @@ export function SearchView({ data, groups, layout, onOpen, ...art }: ArtProps & 
   const kinds = searchKinds.filter(([id]) => id === 'all' || groups.some(items => items[0].kind === id));
   const text = query.toLowerCase().trim(), searching = !!text || kind !== 'all' || unwatched;
   const results = useMemo(() => !searching ? [] : groups.filter(items => (kind === 'all' || items[0].kind === kind) && (!unwatched || statusOf(data, items) === 'new')
-    && (!text || `${nameFor(data, items[0])} ${metadataFor(data, items[0]).people?.join(' ')} ${items.map(i => i.title + ' ' + i.path).join(' ')}`.toLowerCase().includes(text))), [groups, data, kind, unwatched, text, searching]);
+    && (!text || searchText(items, metadataFor(data, items[0])).includes(text))), [groups, data, kind, unwatched, text, searching]);
   const open = (items: Item[]) => { remember(query); onOpen(items); };
   const meta = (items: Item[]) => { const item = items[0], m = metadataFor(data, item); return [item.kind === 'show' ? 'Series' : 'Movie', m.year, item.kind === 'show' ? plural(new Set(items.map(i => i.season)).size, 'season') : ''].filter(Boolean).join(' · '); };
   const tags = (items: Item[]) => [...new Set(items.map(i => i.format))].slice(0, 3).concat(statusOf(data, items) === 'new' ? ['Unwatched'] : statusOf(data, items) === 'done' ? ['Watched'] : ['In progress']);

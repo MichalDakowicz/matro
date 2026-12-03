@@ -4,7 +4,8 @@ import { Paths } from 'expo-file-system';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { activeDownloads, cancelBatch, isSaved, loadWifiOnly, pauseBatch, pauseOffline, pendingDownload, removeOffline, resumeBatch, savedBytes, savedTitles, setWifiOnly, waitingForWifi, watchOffline, type OfflineRecord } from '../lib/offline';
 import { WIFI_WAIT } from '../lib/offline-network';
-import { formatBytes as size, meterFill, totalSavedBytes } from '../lib/storage-meter';
+import { meterFill, totalSavedBytes } from '../lib/storage-meter';
+import { formatBytes as size } from '../../../../packages/core/client/media-text.js';
 import type { Item, Library } from '../lib/server';
 import { groupLibrary, metadataFor, nameFor, titleKey } from '../../../../packages/core/client/library';
 import { IconButton, MediaArt, Pill, ProgressBar, styles as t } from '../components/Matro';
@@ -82,8 +83,9 @@ export default function OfflineScreen({ data, offline, smart, onResume, onOpenTi
     { text: 'Cancel', style: 'cancel' }, { text: 'Remove', style: 'destructive', onPress: () => remove(id) },
   ]);
   const shelves = shelvesOf.map(shelf => ({ ...shelf, groups: saved.filter(items => items[0].kind === shelf.kind) })).filter(shelf => shelf.groups.length);
+  const savedSize = size(bytes), freeSize = size(free);
   return <FlatList data={rows} keyExtractor={id => id} contentContainerStyle={{ paddingTop: insets.top + 74, paddingBottom: insets.bottom + 100, paddingHorizontal: 18, gap: 14 }}
-    ListHeaderComponent={<View style={{ gap: 8 }}><Text style={t.heading}>Saved for offline</Text><Text style={t.dim}>{done.size} saved · {size(bytes)} on this device</Text>{free > 0 ? <View accessible accessibilityLabel={`Saved titles use ${size(bytes)}. ${size(free)} free on this phone.`} style={{ gap: 6, marginTop: 2 }}><ProgressBar value={meterFill(bytes, free)} /><Text style={t.dim}>{size(free)} free on this phone</Text></View> : null}
+    ListHeaderComponent={<View style={{ gap: 8 }}><Text style={t.heading}>Saved for offline</Text><Text style={t.dim}>{done.size} saved · {savedSize} on this device</Text>{free > 0 ? <View accessible accessibilityLabel={`Saved titles use ${savedSize}. ${freeSize} free on this phone.`} style={{ gap: 6, marginTop: 2 }}><ProgressBar value={meterFill(bytes, free)} /><Text style={t.dim}>{freeSize} free on this phone</Text></View> : null}
       {Platform.OS === 'android' && <SwitchRow label="Only download on Wi-Fi" value={wifiOnly === true} disabled={wifiOnly === null} onChange={changeWifi} />}
       {error ? <Text style={t.text}>{error}</Text> : null}{smart.capped > 0 && !offline ? <Text style={t.dim}>Storage cap reached: {smart.capped} {smart.capped === 1 ? 'episode was' : 'episodes were'} not saved. Free space or raise the cap.</Text> : null}<SmartSaves settings={smart.settings} names={names} batches={batchesOf(downloads)} offline={offline} onCap={smart.onCap} onStop={smart.onStop} onPause={id => void pauseBatch(base, user, id).catch(fail)} onResume={id => void resumeBatch(base, user, id).catch(fail)} onCancel={cancel} /></View>}
     ListFooterComponent={<View style={{ gap: 26, marginTop: 14 }}>
@@ -94,12 +96,15 @@ export default function OfflineScreen({ data, offline, smart, onResume, onOpenTi
       </View>)}
       {!!unavailable.length && <View>
         <View style={t.sectionHeading}><Text style={t.sectionTitle}>Unavailable</Text><Text style={t.dim}>{unavailable.length}</Text></View>
-        {unavailable.map(record => <View key={record.id} style={{ gap: 8, paddingVertical: 10 }}>
-          <Text style={t.text}>{record.title || data.items.find(item => item.id === record.id)?.title || record.id}</Text>
-          {record.unreadable ? null : <Text style={t.dim}>{size(savedBytes(record))} on this device</Text>}
-          {record.error ? <Text style={t.dim}>{record.error}</Text> : null}
-          <View style={t.row}><Pill label="Remove" compact onPress={() => record.unreadable ? confirmRemove(record.id, record.title || record.id) : remove(record.id)} /></View>
-        </View>)}
+        {unavailable.map(record => {
+          const recordSize = size(savedBytes(record) || undefined);
+          return <View key={record.id} style={{ gap: 8, paddingVertical: 10 }}>
+            <Text style={t.text}>{record.title || data.items.find(item => item.id === record.id)?.title || record.id}</Text>
+            {!record.unreadable && recordSize ? <Text style={t.dim}>{recordSize} on this device</Text> : null}
+            {record.error ? <Text style={t.dim}>{record.error}</Text> : null}
+            <View style={t.row}><Pill label="Remove" compact onPress={() => record.unreadable ? confirmRemove(record.id, record.title || record.id) : remove(record.id)} /></View>
+          </View>;
+        })}
       </View>}
       {!shelves.length && !rows.length && !unavailable.length ? <Text style={t.muted}>Save a movie or episode to watch it without a connection.</Text> : null}
     </View>}
@@ -107,7 +112,8 @@ export default function OfflineScreen({ data, offline, smart, onResume, onOpenTi
       const job = active.get(id), record = stored.get(id), percent = job?.size ? job.have / job.size : job?.prepared ?? 0;
       const queued = record?.state === 'queued' && !record.paused && !record.error;
       const networkPaused = wifiWaiting && !record?.paused;
-      const status = networkPaused ? WIFI_WAIT : job ? job.size ? `${size(job.have)} of ${size(job.size)}` : job.prepared === null ? 'Preparing on the server…' : `Preparing on the server · ${Math.round(job.prepared * 100)}%`
+      const jobSize = size(job?.size || undefined), recordSize = size(record?.size || undefined);
+      const status = networkPaused ? WIFI_WAIT : job ? jobSize ? `${size(job.have)} of ${jobSize}` : job.prepared === null ? 'Preparing on the server…' : `Preparing on the server · ${Math.round(job.prepared * 100)}%`
         : queued ? offline ? 'Waiting for a connection' : 'Waiting for a free slot'
         : record?.state === 'preparing' && !record.paused ? `Preparation pending${record.prepared === undefined ? '' : ` · ${Math.round(record.prepared * 100)}%`}`
         : record?.error ? record.paused ? 'Download stopped' : 'Waiting to retry'
@@ -116,7 +122,7 @@ export default function OfflineScreen({ data, offline, smart, onResume, onOpenTi
       return <View style={{ flexDirection: 'row', gap: 14, paddingVertical: 10 }}>
         <MediaArt {...art} path={item ? metadataFor(data, item).poster : undefined} title={name} style={{ width: 56, height: 84, borderRadius: 6 }} />
         <View style={{ flex: 1, gap: 8 }}><Text style={t.text} numberOfLines={2}>{name}</Text>
-        <Text style={t.dim}>{status}{!job && !!record?.size ? ` · ${size(savedBytes(record))} of ${size(record.size)}` : ''}</Text>
+        <Text style={t.dim}>{status}{!job && record && recordSize ? ` · ${size(savedBytes(record))} of ${recordSize}` : ''}</Text>
         {!job && record?.error ? <Text style={t.dim}>{record.error}</Text> : null}
         {!!job && (!!job.size || job.prepared !== null) && <ProgressBar value={percent} />}
         <View style={[t.row, { gap: 8 }]}>
