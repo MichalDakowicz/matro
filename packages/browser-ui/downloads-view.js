@@ -58,8 +58,8 @@ const removeButton = (hash, title) => `<button type="button" class="xfer-remove"
 export function transferCard(item, job, seedLabel) {
   const percent = Math.round(item.progress * 100), done = ['ready', 'complete'].includes(job?.phase);
   const { title } = releaseName(item.name ?? '');
-  const state = transferLabel(item.state || (item.progress >= 1 ? 'Complete' : 'queuedDL'));
-  return `<div class="download-transfer xfer art${item.progress >= 1 ? ' done' : ''}" data-hue="${coverSeed(item.name).hue}">${banner(item)}<div class="xfer-state"><b>${esc(state)}</b><span class="mono">${item.progress < 1 && item.speed ? transferRate(item.speed) : ''}</span>${removeButton(item.hash, job?.title || item.title || title)}</div>
+  const state = transferLabel(item.state, item.progress);
+  return `<div class="download-transfer xfer art${item.progress >= 1 ? ' done' : ''}" data-hue="${coverSeed(item.name).hue}">${banner(item)}<div class="xfer-state"><b>${esc(state)}</b><span class="mono">${item.progress < 1 ? transferRate(item.speed) : ''}</span>${removeButton(item.hash, job?.title || item.title || title)}</div>
     <div class="xfer-text"><div class="xfer-line"><span class="card-name">${esc(title)}</span><span class="card-meta mono">${percent}%</span></div><span class="progress-track" role="progressbar" aria-label="${esc(title)} download progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${percent}"><span class="progress-fill" data-p="${percent}"></span></span>
     <span class="xfer-path mono">Final: ${esc(job?.finalRoot || item.savePath)}</span>${item.temporaryPath && item.temporaryPath !== item.savePath ? `<span class="xfer-path mono">Temporary: ${esc(item.temporaryPath)}</span>` : ''}${job ? `<span class="xfer-path">${esc(seedLabel(job))}${done ? ` · ${job.selected} media/subtitle files · ${job.skipped} extras skipped` : ''}</span>` : ''}</div></div>`;
 }

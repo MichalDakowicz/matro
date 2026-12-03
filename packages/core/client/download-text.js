@@ -18,18 +18,20 @@ export function releaseName(raw = '') {
 }
 
 /** qBittorrent state names in plain words. */
-export function transferLabel(state) {
+export function transferLabel(state, progress) {
   if (/^(downloading|forcedDL|metaDL|forcedMetaDL|allocating)$/.test(state)) return 'Downloading';
   if (state === 'stalledDL') return 'Waiting for sources';
+  if (progress >= 1 && /^(paused|stopped)UP$/.test(state)) return 'Complete';
   if (/^(pausedDL|stoppedDL|pausedUP|stoppedUP)$/.test(state)) return 'Paused';
   if (/^(queuedDL|queuedUP)$/.test(state)) return 'Queued';
   if (/^(checking|moving)/.test(state)) return 'Checking files';
   if (/^(error|missingFiles|unknown)$/.test(state)) return 'Needs attention';
-  if (/UP$/.test(state)) return 'Seeding';
-  return state;
+  if (state === 'uploading' || /UP$/.test(state)) return 'Seeding';
+  return state || (progress >= 1 ? 'Complete' : 'Queued');
 }
 
 export function transferRate(value) {
+  if (!Number.isFinite(value) || value <= 0) return '';
   return value >= 1024 ** 2 ? `${(value / 1024 ** 2).toFixed(1)} MiB/s` : `${Math.round(value / 1024)} KiB/s`;
 }
 

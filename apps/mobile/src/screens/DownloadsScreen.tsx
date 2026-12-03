@@ -181,7 +181,7 @@ export default function DownloadsScreen({ base, headers, initialRequest }: ArtPr
       </MediaArt>;
     })}
     {active.map(tr => {
-      const name = releaseName(tr.name), line = [transferLabel(tr.state), name.detail, tr.speed ? transferRate(tr.speed) : ''].filter(Boolean).join(' · ');
+      const name = releaseName(tr.name), line = [transferLabel(tr.state, tr.progress), name.detail, transferRate(tr.speed)].filter(Boolean).join(' · ');
       return <MediaArt key={tr.hash} base={base} headers={headers} path={tr.banner} style={s.transfer}>
         <LinearGradient colors={[overArt.card, overArt.cardDeep]} style={StyleSheet.absoluteFill} /><View style={s.transferTop}><Text style={[t.dim, { color: colors.text }]}>{line}</Text><IconButton name="close" label={`Remove ${name.title}`} size={44} onPress={() => remove(tr.hash)} /></View><View style={s.transferBody}><View style={[t.row, { justifyContent: 'space-between', marginBottom: 12 }]}><Text numberOfLines={2} style={[t.text, { flex: 1 }]}>{name.title}</Text><Text style={t.mono}>{Math.round(tr.progress * 100)}%</Text></View><ProgressBar value={tr.progress} /></View>
       </MediaArt>;
@@ -192,7 +192,7 @@ export default function DownloadsScreen({ base, headers, initialRequest }: ArtPr
       </Pressable>
       {showDone && done.map(tr => {
         const name = releaseName(tr.name), where = jobs.find(job => job.hash === tr.hash)?.finalRoot || tr.savePath;
-        return <View key={tr.hash} style={s.doneRow}><View style={{ flex: 1, gap: 2 }}><Text numberOfLines={2} style={t.text}>{name.title}</Text><Text numberOfLines={1} style={t.dim}>{[name.detail, where ? `Saved to ${folderName(where)}` : ''].filter(Boolean).join(' · ')}</Text></View><IconButton name="trash" label={`Remove ${name.title}`} onPress={() => remove(tr.hash)} /></View>;
+        return <View key={tr.hash} style={s.doneRow}><View style={{ flex: 1, gap: 2 }}><Text numberOfLines={2} style={t.text}>{name.title}</Text><Text numberOfLines={1} style={t.dim}>{[transferLabel(tr.state, tr.progress), name.detail, where ? `Saved to ${folderName(where)}` : ''].filter(Boolean).join(' · ')}</Text></View><IconButton name="trash" label={`Remove ${name.title}`} onPress={() => remove(tr.hash)} /></View>;
       })}
     </View> : null}
   </View>;

@@ -20,6 +20,7 @@ test('a name with no markers is returned as is', () => {
 test('qBittorrent states read as plain words', () => {
   assert.equal(transferLabel('stalledDL'), 'Waiting for sources');
   assert.equal(transferLabel('stalledUP'), 'Seeding');
+  assert.equal(transferLabel('uploading', 1), 'Seeding');
   assert.equal(transferLabel('missingFiles'), 'Needs attention');
   assert.equal(transferLabel('pausedDL'), 'Paused');
   assert.equal(transferLabel('queuedUP'), 'Queued');
@@ -27,10 +28,22 @@ test('qBittorrent states read as plain words', () => {
   assert.equal(transferLabel('customState'), 'customState');
 });
 
+test('finished transfers that stop seeding are complete', () => {
+  for (const state of ['pausedUP', 'stoppedUP']) {
+    assert.equal(transferLabel(state, 1), 'Complete');
+    assert.equal(transferLabel(state, 0.9), 'Paused');
+  }
+  assert.equal(transferLabel('pausedDL', 1), 'Paused');
+});
+
 test('transfer rates use binary units on both sides of one MiB per second', () => {
   assert.equal(transferRate(512 * 1024), '512 KiB/s');
   assert.equal(transferRate(1024 ** 2), '1.0 MiB/s');
   assert.equal(transferRate(1.5 * 1024 ** 2), '1.5 MiB/s');
+});
+
+test('zero or invalid transfer rates have no label', () => {
+  for (const rate of [0, -1, NaN, Infinity, undefined]) assert.equal(transferRate(rate), '');
 });
 
 test('episode labels keep the catalog numbering and distinguish unnumbered releases', () => {
@@ -51,4 +64,5 @@ test('download cards use the shared title, state and rate', () => {
   assert.match(card, /class="card-name">Dune Part Two \(2024\)</);
   assert.match(card, />Waiting for sources</);
   assert.match(card, />512 KiB\/s</);
+  assert.match(transferCard({ name: 'Dune', state: 'stoppedUP', progress: 1 }, null), />Complete</);
 });
