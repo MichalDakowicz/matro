@@ -1,6 +1,6 @@
 import { savedPlayback as savedDiagnostics } from '../core/client/playback-info.js';
 import { scanMessage } from '../core/client/scan-status.js';
-import { browseTitles } from '../core/client/library-browse.js';
+import { browseTitles, searchText } from '../core/client/library-browse.js';
 import { collectionShelves, listChoices, packCollections, titleShelves } from '../core/client/title-shelves.js';
 import icons from './icons.json' with { type: 'json' };
 import { createDownloadBrowser } from './downloads.js';
@@ -186,7 +186,6 @@ const listedEpisode = item => item.seasonGroup || item.prelude ? null : meta(ite
 const episodeName = item => listedEpisode(item)?.name || plainEpisodeName(item);
 const hash = text => { let h = 7; for (const c of String(text)) h = (h * 31 + c.codePointAt(0)) >>> 0; return h; };
 const artFor = item => `art v${hash(metaKey(item)) % 4}" data-hue="${hash(metaKey(item)) % 360}`;
-const searchText = items => `${items[0].group} ${meta(items[0])?.title || ''} ${(meta(items[0])?.people || []).join(' ')} ${items.map(i => i.title).join(' ')}`.toLowerCase();
 function applyStyles(scope = document) {
   scope.querySelectorAll('[data-hue]').forEach(el => el.style.setProperty('--h', el.dataset.hue));
   scope.querySelectorAll('[data-progress]').forEach(el => { el.style.width = `${el.dataset.progress}%`; });
@@ -300,7 +299,7 @@ function groups(kind) {
   const words = tab === 'search' ? query.trim().toLowerCase() : '';
   return groupTitles(library.items.filter(i => i.kind === kind && (!folderFilter || i.root === folderFilter)))
     .map(items => items[0].editionGroup ? items.sort(compareEditions) : items)
-    .filter(items => searchText(items).includes(words));
+    .filter(items => !words || searchText(items, meta(items[0])).includes(words));
 }
 const groupStatus = items => (items[0].editionGroup ? items.some(i => completed(i.id)) : items.every(i => completed(i.id))) ? 'done' : items.some(i => completed(i.id) || library.progress[i.id]?.position > 0) ? 'progress' : 'new';
 // A prelude is stored as episode 0 of the first season but is always labelled as the prelude.

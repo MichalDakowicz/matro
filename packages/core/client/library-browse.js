@@ -10,6 +10,12 @@ export const sortKey = name => String(name ?? '').trim().replace(/^(?:the|an?)\s
 export const keyLetter = key => /^[a-z]/.test(key) ? key[0].toUpperCase() : '#';
 export const titleLetter = name => keyLetter(sortKey(name));
 
+/** Search labels and file paths for all items grouped under a library title. */
+export function searchText(items, metadata) {
+  return [items[0]?.group, metadata?.title, ...(metadata?.people || []),
+    ...items.flatMap(item => [item.title, item.path])].filter(Boolean).join(' ').toLowerCase();
+}
+
 /** Title order shared by every client: the "#" titles first as one block, then A–Z by the folded key. */
 export function compareTitles(a, b) {
   const left = sortKey(a), right = sortKey(b);
