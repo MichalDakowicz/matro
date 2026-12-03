@@ -20,7 +20,7 @@ export function createMnemoUi({ api, getLibrary, esc, toast }) {
   const linked = () => available() && !!status()?.linked;
   // `edits` only ever grows: a read that started before an edit is stale even after that edit's save has settled. `dirty` holds
   // the fields changed since the last request, because only those are sent; the server patches the rest of the scorecard.
-  const timers = new Map(), chains = new Map(), versions = new Map(), confirmed = new Map(), edits = new Map(), dirty = new Map(), expanded = new Set(), seasonOf = new Map();
+  const timers = new Map(), answers = new Map(), chains = new Map(), versions = new Map(), confirmed = new Map(), edits = new Map(), dirty = new Map(), expanded = new Set(), seasonOf = new Map();
   let lastLink = null, lastRefresh = { key: '', at: 0 };
 
   // Same keys as the server: movie:603, tv:1399, season tv:1399:s1. A title without a TMDB match has none.
@@ -135,7 +135,8 @@ export function createMnemoUi({ api, getLibrary, esc, toast }) {
     try {
       const result = await run;
       // null: an earlier request already carried this edit.
-      if (!result) { if (versions.get(key) === version) confirmed.delete(key); }
+      if (result) answers.set(key, result.rating);
+      if (!result) { if (versions.get(key) === version) { if (answers.has(key)) ratings()[key] = answers.get(key); confirmed.delete(key); } }
       else if (versions.get(key) === version) { ratings()[key] = result.rating; confirmed.delete(key); }
       else { const { rating } = result; confirmed.set(key, Object.fromEntries(FIELDS.map(field => [field, Number(field === 'overall' ? rating?.overall ?? rating?.value : rating?.[field]) || 0]))); }
     } catch (error) {
@@ -147,7 +148,7 @@ export function createMnemoUi({ api, getLibrary, esc, toast }) {
         toast(error.message || 'Could not save your rating.');
       }
     }
-    if (versions.get(key) === version) { versions.delete(key); chains.delete(key); }
+    if (versions.get(key) === version) { versions.delete(key); chains.delete(key); answers.delete(key); }
     paint();
   }
   const pending = key => timers.has(key) || versions.has(key);

@@ -22,7 +22,7 @@ export function createWatchSheet({ api, getLibrary, esc, cover, textCover, displ
       if (watchAction === 'retry') void load(false);
       if (watchAction === 'cancel') cancel();
       // Nothing is left to exclude, so think again from the whole library; the prepared picks may be the ones just seen.
-      if (watchAction === 'again') { seen = new Set(); void load(true); }
+      if (watchAction === 'again') void load(true, true);
     });
     return box;
   }
@@ -77,7 +77,8 @@ export function createWatchSheet({ api, getLibrary, esc, cover, textCover, displ
     if (before) show(before); else { unavailable('Stopped. Nothing was changed.', true); sheet().querySelector('[data-watch-action=retry]')?.focus({ focusVisible: false }); }
   }
 
-  async function load(another) {
+  // reset: Start over. Nothing is excluded, and what was seen is forgotten only once the fresh run answers, so a failed one can be tried again.
+  async function load(another, reset = false) {
     const id = ++run, previous = current;
     before = previous;
     controller?.abort(); controller = new AbortController();
@@ -92,8 +93,9 @@ export function createWatchSheet({ api, getLibrary, esc, cover, textCover, displ
       }
     }, another ? 0 : 250);
     try {
-      const data = await api.mnemo.whatToWatch(another ? [...seen].slice(-SEEN_LIMIT) : [], another, signal);
+      const data = await api.mnemo.whatToWatch(another && !reset ? [...seen].slice(-SEEN_LIMIT) : [], another, signal);
       clearTimeout(later);
+      if (reset && id === run) seen = new Set();
       if (id === run && sheet().open) show(data);
     } catch (error) {
       clearTimeout(later);

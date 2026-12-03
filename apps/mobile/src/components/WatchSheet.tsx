@@ -24,7 +24,8 @@ export function WatchSheet({ visible, onClose, data, onOpen, onSearch, onRequest
   const [notice, setNotice] = useState(''), [failure, setFailure] = useState<{ message: string; stopped: boolean } | null>(null);
   const run = useRef(0), controller = useRef<AbortController | null>(null), seen = useRef(new Set<string>()), current = useRef<WatchSuggestions | null>(null);
 
-  async function load(another: boolean) {
+  // reset: Start over. Nothing is excluded, and what was seen is forgotten only once the fresh run answers, so a failed one can be tried again.
+  async function load(another: boolean, reset = false) {
     const id = ++run.current, previous = current.current;
     controller.current?.abort(); controller.current = new AbortController();
     const { signal } = controller.current;
@@ -32,10 +33,11 @@ export function WatchSheet({ visible, onClose, data, onOpen, onSearch, onRequest
     // Prepared picks come back at once; only a slow answer earns a thinking state, so a quick open does not flash one.
     const later = setTimeout(() => { if (id === run.current) setThinking(another && previous ? 'another' : 'first'); }, another ? 0 : 250);
     try {
-      const body = another ? { another: true, exclude: [...seen.current].slice(-SEEN_LIMIT) } : {};
+      const body = another ? { another: true, exclude: reset ? [] : [...seen.current].slice(-SEEN_LIMIT) } : {};
       const result: WatchSuggestions = await request(art.base, '/api/what-to-watch', { method: 'POST', body, signal, accountId: data.user.id }, 35000);
       clearTimeout(later);
       if (id !== run.current) return;
+      if (reset) seen.current = new Set();
       for (const pick of [...result.picks, ...result.discover]) seen.current.add(pick.key);
       current.current = result; setShown(result); setThinking(null);
     } catch (error) {
@@ -84,7 +86,7 @@ export function WatchSheet({ visible, onClose, data, onOpen, onSearch, onRequest
       </View>)}</>}
       <View style={s.foot}>
         <Text style={[t.dim, { flex: 1 }]}>{shown.source === 'fallback' ? 'Picked by simple rules this time. The suggestion model was not available.' : shown.cached && shown.generatedAt ? `Prepared ${ago(shown.generatedAt)}.` : ''}</Text>
-        {empty ? (seen.current.size > 1 ? <Pill label="Start over" disabled={busy} focusable={!busy} onPress={() => { seen.current = new Set(); void load(true); }} /> : null) : <Pill label="Another" disabled={busy} focusable={!busy} onPress={() => void load(true)} />}
+        {empty ? (seen.current.size > 1 ? <Pill label="Start over" disabled={busy} focusable={!busy} onPress={() => void load(true, true)} /> : null) : <Pill label="Another" disabled={busy} focusable={!busy} onPress={() => void load(true)} />}
       </View>
     </View>}
   </Sheet>;

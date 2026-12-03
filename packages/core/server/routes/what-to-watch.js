@@ -12,6 +12,7 @@ function register(app, options) {
       throw new HttpError(400, 'Bad title exclusions.');
     }
     if (typeof another !== 'boolean') throw new HttpError(400, 'Bad suggestion refresh.');
+    if (gone.signal.aborted) throw new HttpError(499, 'The request was cancelled.', 'suggestions-cancelled');
     return whatToWatch.get(ctx.user, exclude, another, gone.signal);
   });
 }
