@@ -1,6 +1,6 @@
 {
   "name": "matro",
-  "version": "0.8.3",
+  "version": "0.9.0",
   "description": "Matro desktop, web and native mobile media player monorepo.",
   "main": "apps/desktop/main.cjs",
   "scripts": {
