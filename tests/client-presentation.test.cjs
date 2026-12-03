@@ -2,6 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { searchText } = require('../packages/core/client/library-browse.js');
 const { formatBytes, runtimeText } = require('../packages/core/client/media-text.js');
+const { coverSeed } = require('../packages/core/client/cover-seed.js');
 
 test('library search indexes group, metadata, people, episode titles and file paths', () => {
   const items = [
@@ -31,4 +32,11 @@ test('file sizes use decimal units and omit missing sizes', () => {
   assert.equal(formatBytes(1_000_000_000), '1.0 GB');
   assert.equal(formatBytes(1_500_000_000), '1.5 GB');
   for (const missing of [undefined, null, 0, -1, NaN, Infinity]) assert.equal(formatBytes(missing), '');
+});
+
+test('cover seeds preserve the library hash, including Unicode and overflow', () => {
+  assert.deepEqual(coverSeed(''), { hue: 7, variant: 3 });
+  assert.deepEqual(coverSeed('movie:603'), { hue: 120, variant: 0 });
+  assert.deepEqual(coverSeed('🌙'), { hue: 186, variant: 2 });
+  assert.deepEqual(coverSeed('archive/av1/directors-cut'), { hue: 205, variant: 1 });
 });

@@ -3,6 +3,7 @@
 import { seedText } from './downloads-discovery.js';
 import { episodeLabel, releaseName, transferLabel, transferRate } from '../core/client/download-text.js';
 import { runtimeText } from '../core/client/media-text.js';
+import { coverSeed } from '../core/client/cover-seed.js';
 export const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const svg = body => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`;
 export const icons = {
@@ -11,12 +12,10 @@ export const icons = {
   search: svg('<circle cx="11" cy="11" r="6.5"/><path d="m20 20-4.2-4.2"/>'),
   check: svg('<path d="m5 12.5 4.5 4.5L19 7.5"/>')
 };
-export const hueOf = title => { let hue = 0; for (const char of String(title)) hue = (hue * 31 + char.charCodeAt(0)) % 360; return hue; };
 export const paint = root => {
   root.querySelectorAll('[data-hue]').forEach(node => node.style.setProperty('--h', node.dataset.hue));
   root.querySelectorAll('[data-p]').forEach(node => { node.style.width = node.dataset.p + '%'; });
 };
-const variant = index => index % 4 ? ` v${index % 4}` : '';
 const plural = (count, word) => `${count} ${word}${count === 1 ? '' : 's'}`;
 const artworkPath = value => /^(?:\/api\/)?artwork\/(?:movie|tv)-\d+-(?:backdrop|poster)\.jpg$/.test(value || '');
 function loadPoster(container, src, className) {
@@ -40,16 +39,19 @@ export function setCardPreview(card, metadata) {
   loadPoster(cover, metadata.poster, 'download-poster');
 }
 
-export function movieCard(movie, index, added) {
+export function movieCard(movie, added) {
   const best = movie.torrents[0]?.quality;
-  return `<button class="card download-movie" data-open-movie="${esc(movie.id)}" data-title-year="${esc(movie.year)}"><span class="cover art${variant(index)}" data-hue="${hueOf(movie.title)}" aria-hidden="true">${best ? `<span class="format-badge">${esc(best.toUpperCase())}</span>` : ''}${added ? `<span class="status-badge" title="Added">${icons.check}</span>` : ''}<span class="cover-title">${esc(movie.title)}</span></span><span class="card-name">${esc(movie.title)}</span><span class="card-meta">${esc([movie.year, plural(movie.torrents.length, 'release')].filter(Boolean).join(' · '))}</span></button>`;
+  const { hue, variant } = coverSeed(movie.title);
+  return `<button class="card download-movie" data-open-movie="${esc(movie.id)}" data-title-year="${esc(movie.year)}"><span class="cover art v${variant}" data-hue="${hue}" aria-hidden="true">${best ? `<span class="format-badge">${esc(best.toUpperCase())}</span>` : ''}${added ? `<span class="status-badge" title="Added">${icons.check}</span>` : ''}<span class="cover-title">${esc(movie.title)}</span></span><span class="card-name">${esc(movie.title)}</span><span class="card-meta">${esc([movie.year, plural(movie.torrents.length, 'release')].filter(Boolean).join(' · '))}</span></button>`;
 }
-export function showCard(show, index) {
-  return `<button class="card download-series" data-open-show="${esc(show.id)}" data-title-year="${esc(show.year)}"><span class="cover art${variant(index)}" data-hue="${hueOf(show.title)}" aria-hidden="true">${show.indexed ? '' : '<span class="format-badge">NO INDEX</span>'}<span class="cover-title">${esc(show.title)}</span></span><span class="card-name">${esc(show.title)}</span><span class="card-meta">${esc([show.year, show.status, !show.indexed && 'No release index'].filter(Boolean).join(' · '))}</span></button>`;
+export function showCard(show) {
+  const { hue, variant } = coverSeed(show.title);
+  return `<button class="card download-series" data-open-show="${esc(show.id)}" data-title-year="${esc(show.year)}"><span class="cover art v${variant}" data-hue="${hue}" aria-hidden="true">${show.indexed ? '' : '<span class="format-badge">NO INDEX</span>'}<span class="cover-title">${esc(show.title)}</span></span><span class="card-name">${esc(show.title)}</span><span class="card-meta">${esc([show.year, show.status, !show.indexed && 'No release index'].filter(Boolean).join(' · '))}</span></button>`;
 }
-export function discoveryCard(group, index) {
+export function discoveryCard(group) {
   const best = group.releases[0];
-  return `<button class="card download-discovery" data-open-discovery="${esc(group.key)}" data-title-year="${esc(group.year)}"><span class="cover art${variant(index)}" data-hue="${hueOf(group.title)}" aria-hidden="true"><span class="cover-title">${esc(group.title)}</span></span><span class="card-name">${esc(group.title)}</span><span class="card-meta">${esc([group.year, plural(group.releases.length, 'release'), seedText(best.seeds)].filter(Boolean).join(' · '))}</span></button>`;
+  const { hue, variant } = coverSeed(group.title);
+  return `<button class="card download-discovery" data-open-discovery="${esc(group.key)}" data-title-year="${esc(group.year)}"><span class="cover art v${variant}" data-hue="${hue}" aria-hidden="true"><span class="cover-title">${esc(group.title)}</span></span><span class="card-name">${esc(group.title)}</span><span class="card-meta">${esc([group.year, plural(group.releases.length, 'release'), seedText(best.seeds)].filter(Boolean).join(' · '))}</span></button>`;
 }
 const banner = item => artworkPath(item?.banner) ? `<img class="xfer-banner" src="${esc(item.banner)}" alt="" draggable="false">` : '';
 const removeButton = (hash, title) => `<button type="button" class="xfer-remove" data-remove-download="${esc(hash)}" aria-label="Remove ${esc(title)} from downloads" title="Remove download (keep files)">×</button>`;
@@ -57,7 +59,7 @@ export function transferCard(item, job, seedLabel) {
   const percent = Math.round(item.progress * 100), done = ['ready', 'complete'].includes(job?.phase);
   const { title } = releaseName(item.name ?? '');
   const state = transferLabel(item.state || (item.progress >= 1 ? 'Complete' : 'queuedDL'));
-  return `<div class="download-transfer xfer art${item.progress >= 1 ? ' done' : ''}" data-hue="${hueOf(item.name)}">${banner(item)}<div class="xfer-state"><b>${esc(state)}</b><span class="mono">${item.progress < 1 && item.speed ? transferRate(item.speed) : ''}</span>${removeButton(item.hash, job?.title || item.title || title)}</div>
+  return `<div class="download-transfer xfer art${item.progress >= 1 ? ' done' : ''}" data-hue="${coverSeed(item.name).hue}">${banner(item)}<div class="xfer-state"><b>${esc(state)}</b><span class="mono">${item.progress < 1 && item.speed ? transferRate(item.speed) : ''}</span>${removeButton(item.hash, job?.title || item.title || title)}</div>
     <div class="xfer-text"><div class="xfer-line"><span class="card-name">${esc(title)}</span><span class="card-meta mono">${percent}%</span></div><span class="progress-track" role="progressbar" aria-label="${esc(title)} download progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${percent}"><span class="progress-fill" data-p="${percent}"></span></span>
     <span class="xfer-path mono">Final: ${esc(job?.finalRoot || item.savePath)}</span>${item.temporaryPath && item.temporaryPath !== item.savePath ? `<span class="xfer-path mono">Temporary: ${esc(item.temporaryPath)}</span>` : ''}${job ? `<span class="xfer-path">${esc(seedLabel(job))}${done ? ` · ${job.selected} media/subtitle files · ${job.skipped} extras skipped` : ''}</span>` : ''}</div></div>`;
 }
@@ -67,7 +69,7 @@ export function jobCard(job) {
   const state = { error: 'Error', reconnecting: 'Reconnecting', queued: 'Queued' }[job.phase] || 'Preparing';
   const note = job.phase === 'reconnecting' ? 'Connection interrupted. Preparation will continue automatically when the server is available.'
     : job.error || (job.phase === 'queued' ? 'Waiting for a season download slot.' : 'Fetching metadata, selecting media and arranging files…');
-  return `<div class="download-job xfer art" data-hue="${hueOf(job.title)}">${banner(job)}<div class="xfer-state"><b>${state}</b>${removeButton(job.hash, title)}</div><div class="xfer-text"><div class="xfer-line"><span class="card-name">${esc(title)}</span></div><span class="xfer-path">${esc(note)}</span>${job.phase === 'error' ? `<button class="pill small" data-retry-job="${esc(job.id)}">Retry preparation</button>` : ''}</div></div>`;
+  return `<div class="download-job xfer art" data-hue="${coverSeed(job.title).hue}">${banner(job)}<div class="xfer-state"><b>${state}</b>${removeButton(job.hash, title)}</div><div class="xfer-text"><div class="xfer-line"><span class="card-name">${esc(title)}</span></div><span class="xfer-path">${esc(note)}</span>${job.phase === 'error' ? `<button class="pill small" data-retry-job="${esc(job.id)}">Retry preparation</button>` : ''}</div></div>`;
 }
 
 const dialogHead = (title, year) => `<div class="section-heading"><h2 id="download-detail-title"><span data-preview-title>${esc(title)}</span> <span class="dim year" data-preview-year>${esc(year)}</span></h2><button class="icon-button" data-close-detail aria-label="Close">×</button></div>`;

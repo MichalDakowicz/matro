@@ -2,6 +2,7 @@ import { savedPlayback as savedDiagnostics } from '../core/client/playback-info.
 import { scanMessage } from '../core/client/scan-status.js';
 import { browseTitles, searchText } from '../core/client/library-browse.js';
 import { formatBytes, runtimeText } from '../core/client/media-text.js';
+import { coverSeed } from '../core/client/cover-seed.js';
 import { collectionShelves, listChoices, packCollections, titleShelves } from '../core/client/title-shelves.js';
 import icons from './icons.json' with { type: 'json' };
 import { createDownloadBrowser } from './downloads.js';
@@ -185,8 +186,11 @@ const plainEpisodeName = item => {
 // Folder groups ("Director's Cut", files numbered by name) and preludes do not match the show's listed episodes.
 const listedEpisode = item => item.seasonGroup || item.prelude ? null : meta(item)?.episodes?.[item.season]?.[item.episode] || null;
 const episodeName = item => listedEpisode(item)?.name || plainEpisodeName(item);
-const hash = text => { let h = 7; for (const c of String(text)) h = (h * 31 + c.codePointAt(0)) >>> 0; return h; };
-const artFor = item => `art v${hash(metaKey(item)) % 4}" data-hue="${hash(metaKey(item)) % 360}`;
+const artForKey = key => {
+  const { hue, variant } = coverSeed(key);
+  return `art v${variant}" data-hue="${hue}`;
+};
+const artFor = item => artForKey(metaKey(item));
 function applyStyles(scope = document) {
   scope.querySelectorAll('[data-hue]').forEach(el => el.style.setProperty('--h', el.dataset.hue));
   scope.querySelectorAll('[data-progress]').forEach(el => { el.style.width = `${el.dataset.progress}%`; });
@@ -739,7 +743,7 @@ function showSeasons(items, m) {
   const last = Math.max(0, Number(m?.seasonCount) || 0, ...rated.filter(Number.isInteger), ...seasonKeys(items).filter(s => typeof s === 'number'));
   return Array.from({ length: last }, (_, i) => i + 1);
 }
-const textCover = (key, title) => `<span class="cover art v${hash(key) % 4}" data-hue="${hash(key) % 360}"><span class="cover-title">${esc(title)}</span></span>`;
+const textCover = (key, title) => `<span class="cover ${artForKey(key)}"><span class="cover-title">${esc(title)}</span></span>`;
 const watchSheet = createWatchSheet({ api, getLibrary: () => library, esc, cover, textCover, displayName, applyStyles,
   onOpen: id => void attempt(async () => openDetail(id)), onPlay: id => void attempt(() => play(id)),
   onSearch: pick => { downloads.openTitleSearch(pick.title, pick.year ? String(pick.year) : '', pick.key.startsWith('tv:')); goTab('downloads'); },
@@ -795,7 +799,7 @@ function offlineActions(items, target) {
   return `<span class="menu split" role="group" aria-label="Save offline">${button(actions[0]).replace('class="pill"', 'class="pill split-main"')}${menuToggle('pill', 'More save options', icon('chevron'))}<span class="menu-items" role="menu">${actions.slice(1).map(a => button(a, ' role="menuitem"')).join('')}</span></span>`;
 }
 // Cast and production come from TMDB; a missing portrait gets the generated cover, like missing posters do.
-const castPanel = m => m?.cast?.length ? `<section class="panel flat cast-panel" aria-labelledby="cast-h"><div class="panel-head"><h3 id="cast-h">Cast</h3></div><div class="cast-grid">${m.cast.map(c => `<div class="cast-member"><span class="cast-photo art" data-hue="${hash(c.name) % 360}">${c.photo ? `<img src="${esc(c.photo)}" alt="" loading="lazy" draggable="false">` : icon('person')}</span><strong>${esc(c.name)}</strong>${c.role ? `<small>${esc(c.role)}</small>` : ''}</div>`).join('')}</div></section>` : '';
+const castPanel = m => m?.cast?.length ? `<section class="panel flat cast-panel" aria-labelledby="cast-h"><div class="panel-head"><h3 id="cast-h">Cast</h3></div><div class="cast-grid">${m.cast.map(c => `<div class="cast-member"><span class="cast-photo art" data-hue="${coverSeed(c.name).hue}">${c.photo ? `<img src="${esc(c.photo)}" alt="" loading="lazy" draggable="false">` : icon('person')}</span><strong>${esc(c.name)}</strong>${c.role ? `<small>${esc(c.role)}</small>` : ''}</div>`).join('')}</div></section>` : '';
 // Where the file lives and what it is; it sits flat on the page like the other sections.
 const filePanel = (item, m) => `<section class="panel flat file" aria-labelledby="file-h"><div class="panel-head"><h3 id="file-h">File</h3></div><div class="facts"><div><p>Format</p><strong>${esc(item.format)}</strong><small>${item.kind === 'show' ? 'Series' : item.kind === 'audio' ? 'Audio' : 'Movie'}</small></div><div><p>Source</p><strong>${esc(item.root ? base(item.root) : 'Opened file')}</strong><small>${sshSource(item.path) ? 'SSH media' : 'Local file'}</small></div>${m?.cast?.length ? `<div><p>Starring</p><strong>${esc(m.cast.slice(0, 2).map(c => c.name).join(', '))}</strong>${m.cast[2] ? `<small>${esc(m.cast.slice(2, 5).map(c => c.name).join(', '))}</small>` : ''}</div>` : ''}</div><div class="path-box">${icon('folder')}<span class="mono">${esc(sourcePath(item.path))}</span></div><p class="note">Audio tracks, subtitles and chapters appear when playback starts. HDR plays as HDR on an HDR display when the file allows it, otherwise it is tone-mapped. 5.1 is kept when the output supports it.</p></section>`;
 const money = n => n >= 1e9 ? `$${(n / 1e9).toFixed(1)}B` : n >= 1e6 ? `$${Math.round(n / 1e6)}M` : n >= 1e3 ? `$${Math.round(n / 1e3)}K` : '';
@@ -980,7 +984,7 @@ async function runMatchSearch() {
   try { results = await api.searchMetadata({ kind: matchItem.kind, query: $('#match-query').value }); } catch (error) { if (run === matchRun) list.innerHTML = `<p class="scan-note">${esc(error.message)}</p>`; return; }
   if (run !== matchRun) return;
   const currentId = meta(matchItem)?.tmdbId;
-  list.innerHTML = results.length ? results.map(r => `<button class="match-row" data-match-pick="${r.id}">${r.thumb ? `<img src="${esc(r.thumb)}" alt="">` : `<span class="match-thumb art" data-hue="${hash(r.title) % 360}"></span>`}<span class="min"><strong>${esc(r.title)}</strong>${r.year ? ` <small>${esc(r.year)}</small>` : ''}<span class="match-overview">${esc(r.overview || 'No description on TMDB.')}</span></span>${r.id === currentId ? '<span class="match-current">Current</span>' : ''}</button>`).join('') : '<p class="scan-note">No results. Try a shorter title or the original-language name.</p>';
+  list.innerHTML = results.length ? results.map(r => `<button class="match-row" data-match-pick="${r.id}">${r.thumb ? `<img src="${esc(r.thumb)}" alt="">` : `<span class="match-thumb art" data-hue="${coverSeed(r.title).hue}"></span>`}<span class="min"><strong>${esc(r.title)}</strong>${r.year ? ` <small>${esc(r.year)}</small>` : ''}<span class="match-overview">${esc(r.overview || 'No description on TMDB.')}</span></span>${r.id === currentId ? '<span class="match-current">Current</span>' : ''}</button>`).join('') : '<p class="scan-note">No results. Try a shorter title or the original-language name.</p>';
   applyStyles(list);
 }
 async function assignMatch(tmdbId) {
