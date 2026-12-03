@@ -1509,3 +1509,52 @@ test('the head account sets and removes a show prelude on web while viewers only
     await fs.rm(root, { recursive: true, force: true, maxRetries: 8, retryDelay: 100 });
   }
 });
+
+test('web touch: a double tap on a side of the picture seeks 10 seconds and a single tap still pauses', async () => {
+  const f = await fixtures(), root = await fs.mkdtemp(path.join(f.dir, 'web-tap-'));
+  const media = path.join(root, 'media'); await fs.mkdir(media);
+  await run(ffmpeg, ['-y', '-v', 'error', '-stream_loop', '4', '-i', f.mkv, '-map', '0', '-c', 'copy', path.join(media, 'Northbound.mkv')]);
+  const { app, server, db, library } = createApp({ dataDir: path.join(root, 'data'), tmdb: { env: {} } });
+  let browser;
+  try {
+    await app.createUser('head', 'fixture-web-tap', 'admin');
+    await library.addFolder(media);
+    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+    const env = { ...process.env, MATRO_USER_DATA: path.join(root, 'profile'), MATRO_WEB_URL: `http://127.0.0.1:${server.address().port}`, MATRO_METADATA: 'off' };
+    delete env.ELECTRON_RUN_AS_NODE;
+    browser = await electron.launch({ args: [path.resolve(__dirname, 'web-host.cjs')], env });
+    const page = await browser.firstWindow();
+    await page.setViewportSize({ width: 375, height: 800 });
+    await page.getByLabel('Username', { exact: true }).fill('head');
+    await page.getByLabel('Password', { exact: true }).fill('fixture-web-tap');
+    await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+    await page.getByRole('button', { name: 'Open Northbound', exact: true }).click();
+    await page.getByRole('button', { name: 'Play now', exact: true }).click();
+    const video = page.locator('video'), elapsed = async () => Number((await page.locator('#position').textContent()).split(':').at(-1));
+    await expect.poll(() => video.evaluate(v => v.currentTime)).toBeGreaterThan(.3);
+    const cdp = await page.context().newCDPSession(page);
+    const box = await video.boundingBox();
+    // Sent without waiting for each reply: a hidden window answers too slowly for two taps to count as a pair.
+    const tap = (fraction, times = 1) => {
+      const touchPoints = [{ x: box.x + box.width * fraction, y: box.y + box.height / 2 }];
+      return Promise.all(Array.from({ length: times }, () => [
+        cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints }),
+        cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }),
+      ]).flat());
+    };
+    const before = await elapsed();
+    await tap(.85, 2);
+    await expect.poll(elapsed).toBeGreaterThanOrEqual(before + 10);
+    expect(await video.evaluate(v => v.paused)).toBe(false);
+    await tap(.15, 2);
+    await expect.poll(elapsed).toBeLessThan(before + 10);
+    await page.waitForTimeout(400);
+    await tap(.15);
+    await expect.poll(() => video.evaluate(v => v.paused)).toBe(true);
+    expect(await page.evaluate(() => document.fullscreenElement)).toBeNull();
+  } finally {
+    await browser?.close();
+    server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); db.close();
+    await fs.rm(root, { recursive: true, force: true, maxRetries: 8, retryDelay: 100 });
+  }
+});

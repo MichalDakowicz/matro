@@ -1201,3 +1201,97 @@ test('standalone can add a title to Watch Later and a manual list and keeps both
     await expect(next.getByRole('heading', { name: 'Weekend', exact: true })).toBeVisible();
   } finally { await app.close(); }
 });
+
+test('player keeps the speed over a reload, names chapters, resets subtitle choices and stops at the ends of the queue', async () => {
+  const f = await fixtures(), folder = path.join(f.dir, `player-parity-${Date.now()}`), profile = path.join(folder, 'profile'); await fs.mkdir(profile, { recursive: true });
+  const chapters = path.join(folder, 'chapters.txt');
+  await fs.writeFile(chapters, ';FFMETADATA1\n[CHAPTER]\nTIMEBASE=1/1000\nSTART=0\nEND=6000\n[CHAPTER]\nTIMEBASE=1/1000\nSTART=6000\nEND=12000\ntitle=The thaw\n');
+  const first = path.join(folder, 'Northbound.S01E01.mkv'), second = path.join(folder, 'Northbound.S01E02.mkv');
+  await run(ffmpeg, ['-y', '-v', 'error', '-i', f.mkv, '-i', chapters, '-map', '0', '-map_chapters', '1', '-c', 'copy', first]);
+  await fs.copyFile(first, second);
+  await fs.writeFile(path.join(profile, 'library.json'), JSON.stringify({ libraryVersion: 2, items: [describe(first), describe(second)], folders: [], queue: [], progress: {}, preferences: { autoplay: false, volume: .3, motion: 'off' } }));
+  const app = await electron.launch(launchOptions(profile)), page = await app.firstWindow();
+  try {
+    await page.getByRole('button', { name: 'Open Northbound', exact: true }).click();
+    await page.getByRole('button', { name: 'Play now', exact: true }).click();
+    const video = page.locator('video');
+    await expect.poll(() => video.evaluate(v => v.currentTime)).toBeGreaterThan(.2);
+    await expect(page.getByRole('button', { name: 'Previous in queue' })).toBeDisabled();
+    await expect(page.getByRole('button', { name: 'Next in queue' })).toBeEnabled();
+    await page.getByRole('button', { name: 'Change playback speed' }).press('Enter');
+    await expect.poll(() => video.evaluate(v => v.playbackRate)).toBe(1.25);
+
+    await page.getByRole('button', { name: 'Audio and subtitles', exact: true }).click();
+    await expect(page.locator('.track-option[data-audio]').first()).toContainText('1 channel');
+    await expect(page.getByRole('heading', { name: 'Chapters' })).toBeVisible();
+    const chapter = page.locator('.chapter-button');
+    await expect(chapter).toHaveText(['Chapter 1 · 0:00', 'The thaw · 0:06']);
+    await expect(chapter.first()).toHaveAttribute('aria-current', 'true');
+    await chapter.nth(1).press('Enter');
+    await expect(chapter.nth(1)).toHaveAttribute('aria-current', 'true');
+    await expect(chapter.first()).not.toHaveAttribute('aria-current', 'true');
+
+    const sample = page.getByText('Sample caption', { exact: true }), size = page.getByRole('slider', { name: 'Subtitle size' });
+    const resetSize = page.getByRole('button', { name: 'Reset size' });
+    await expect(sample).toHaveCSS('font-size', '20px');
+    await expect(resetSize).toBeHidden();
+    await size.press('End');
+    await expect(sample).toHaveCSS('font-size', '40px');
+    await resetSize.press('Enter');
+    await expect(size).toHaveValue('1');
+    await expect(sample).toHaveCSS('font-size', '20px');
+
+    const resetDelay = page.getByRole('button', { name: 'Reset subtitle delay' });
+    await expect(resetDelay).toHaveCount(0);
+    await page.getByRole('button', { name: 'Subtitles later by 0.1 seconds' }).click();
+    await resetDelay.press('Enter');
+    await expect(page.locator('.delay-controls output')).toHaveText('0.0 s');
+
+    // A new audio track loads a new stream into the same element.
+    const source = await video.getAttribute('src');
+    await page.locator('.track-option[data-audio]').nth(1).click();
+    await expect(video).not.toHaveAttribute('src', source);
+    await expect.poll(() => video.evaluate(v => v.currentTime)).toBeGreaterThan(.1);
+    expect(await video.evaluate(v => v.playbackRate)).toBe(1.25);
+
+    await page.getByRole('button', { name: 'Close audio and subtitles' }).click();
+    await page.getByRole('button', { name: 'Next in queue' }).click();
+    await expect(page.getByRole('button', { name: 'Next in queue' })).toBeDisabled();
+    await expect(page.getByRole('button', { name: 'Previous in queue' })).toBeEnabled();
+  } finally { await app.close(); }
+});
+
+test('a file that cannot open offers details, Try again and Back, and a slow one can be cancelled', async () => {
+  const f = await fixtures(), folder = path.join(f.dir, `player-status-${Date.now()}`), profile = path.join(folder, 'profile'); await fs.mkdir(profile, { recursive: true });
+  const broken = path.join(folder, 'Broken.mkv'); await fs.writeFile(broken, 'not a video');
+  await fs.writeFile(path.join(profile, 'library.json'), JSON.stringify({ libraryVersion: 2, items: [describe(broken)], folders: [], queue: [], progress: {}, preferences: { autoplay: false, volume: .3, motion: 'off' } }));
+  const app = await electron.launch(launchOptions(profile)), page = await app.firstWindow();
+  try {
+    const open = async () => {
+      await page.getByRole('button', { name: 'Open Broken', exact: true }).click();
+      await page.getByRole('button', { name: 'Play now', exact: true }).click();
+    };
+    await open();
+    const card = page.getByRole('alert');
+    await expect(card.getByRole('heading', { name: 'Couldn’t play this file.' })).toBeVisible();
+    await expect(card).not.toContainText('Error invoking remote method');
+    const details = card.getByRole('button', { name: 'Show details' });
+    if (await details.count()) {
+      await details.press('Enter');
+      await expect(card.getByRole('button', { name: 'Hide details' })).toHaveAttribute('aria-expanded', 'true');
+      await expect(card.locator('.stage-details')).toBeVisible();
+    }
+    await card.getByRole('button', { name: 'Try again' }).press('Enter');
+    await expect(card.getByRole('button', { name: 'Try again' })).toBeVisible();
+    await card.getByRole('button', { name: 'Back to library', exact: true }).press('Enter');
+    await expect(page.locator('.player-layout')).toHaveCount(0);
+
+    await app.evaluate(({ ipcMain }) => { ipcMain.removeHandler('media:inspect'); ipcMain.handle('media:inspect', () => new Promise(() => {})); });
+    await page.reload();
+    await open();
+    await expect(page.getByRole('status').filter({ hasText: 'Preparing playback' })).toBeVisible();
+    await expect(page.locator('.stage-clock')).toHaveText('· 0:02');
+    await page.getByRole('button', { name: 'Cancel and go back' }).press('Enter');
+    await expect(page.locator('.player-layout')).toHaveCount(0);
+  } finally { await app.close(); }
+});
