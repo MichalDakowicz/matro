@@ -10,6 +10,14 @@ const titlePullInterval = 60_000;
 const fullPullInterval = 24 * 60 * 60_000;
 const rpcErrors = new Set(['invalid_link', 'invalid_input', 'invalid_code', 'code_expired', 'scope_denied', 'not_authenticated', 'rate_limited', 'link_revoked']);
 
+// A film's length, or a show's typical episode, in whole minutes from probed files (lower median, so
+// a stray sample or a double episode does not move it); null when no file has a duration yet.
+function titleMinutes(seconds) {
+  const known = seconds.filter(value => value > 0).sort((a, b) => a - b);
+  const minutes = known.length ? Math.round(known[Math.floor((known.length - 1) / 2)] / 60) : 0;
+  return minutes >= 1 && minutes <= 1440 ? minutes : null;
+}
+
 function createMnemo(db, userState, catalog, tmdb, {
   url = config.mnemoUrl, anonKey = config.mnemoAnonKey, webUrl = config.mnemoWeb, fetchImpl = fetch, clock = Date.now, onChanged
 } = {}) {
@@ -31,7 +39,8 @@ function createMnemo(db, userState, catalog, tmdb, {
     resetCursor: db.prepare('UPDATE mnemo_links SET pull_cursor = NULL WHERE user_id = ? AND token = ?'),
     pulled: db.prepare(`UPDATE mnemo_links SET pull_cursor = ?, last_pull = ?, remote_items = ?,
       last_full_pull = COALESCE(?, last_full_pull) WHERE user_id = ? AND token = ?`),
-    remove: db.prepare('DELETE FROM mnemo_links WHERE user_id = ?')
+    remove: db.prepare('DELETE FROM mnemo_links WHERE user_id = ?'),
+    durations: db.prepare('SELECT id, duration FROM active_items WHERE duration > 0')
   };
   const actions = new Map(), pulls = new Map(), publications = new Map(), published = new Map(), lastPullStarted = new Map();
   const lifetime = new AbortController();
@@ -236,12 +245,13 @@ function createMnemo(db, userState, catalog, tmdb, {
     try {
       await tmdb.loaded;
       while (currentLink(userId, row.token)) {
-        const keys = [...catalog.read().matches.keys()].sort(), signature = keys.join(',');
-        if (published.get(row.account_key) === signature) return;
-        const items = keys.map(key => {
-          const { type, tmdbId } = parseTitleKey(key);
-          return { type, tmdb_id: tmdbId };
+        const { matches } = catalog.read(), durations = new Map(q.durations.all().map(item => [item.id, item.duration]));
+        const items = [...matches.keys()].sort().map(key => {
+          const { type, tmdbId } = parseTitleKey(key), minutes = titleMinutes(matches.get(key).map(item => durations.get(item.id)));
+          return minutes ? { type, tmdb_id: tmdbId, minutes } : { type, tmdb_id: tmdbId };
         });
+        const signature = JSON.stringify(items);
+        if (published.get(row.account_key) === signature) return;
         const result = await rpc('link_set_library', { p_token: row.token, p_items: items });
         if (!currentLink(userId, row.token) || result?.count !== items.length) return;
         const previous = published.get(row.account_key);

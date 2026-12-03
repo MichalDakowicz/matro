@@ -25,7 +25,7 @@ async function sourceStat(file) {
 }
 
 // `autoProbe: false` is for one-shot tools such as the CLI, which should exit instead of probing every file.
-function createLibrary(db, { autoProbe = true, excludedFiles, onChange, onScan, onScanned, probeFile = probe } = {}) {
+function createLibrary(db, { autoProbe = true, excludedFiles, onChange, onScan, onScanned, onProbed, probeFile = probe } = {}) {
   const q = {
     folders: db.prepare('SELECT id, path, added, (SELECT COUNT(*) FROM active_items WHERE folder_id = f.id) AS items FROM active_folders f ORDER BY path'),
     roots: db.prepare('SELECT id, path, canonical_path FROM active_folders ORDER BY length(path), path'),
@@ -245,11 +245,12 @@ function createLibrary(db, { autoProbe = true, excludedFiles, onChange, onScan, 
       // An already-due row is tried once per pass. A stale file otherwise
       // keeps its old deadline until the next rescan notices the change.
       const started = Date.now();
-      let cursor = 0;
+      let cursor = 0, probed = false;
       for (let row; (row = q.unprobed.get(cursor, started));) {
         cursor = row.rowid;
-        try { await probeItem(row); } catch { /* A failed probe can be retried after its backoff. */ }
+        try { await probeItem(row); probed = true; } catch { /* A failed probe can be retried after its backoff. */ }
       }
+      if (probed) onProbed?.();
       const { at } = q.nextRetry.get(started);
       if (at !== null) retryTimer = setTimeout(probeSoon, Math.max(0, at - Date.now())).unref();
     })().catch(() => { /* The database can close during a background probe. */ }).finally(() => {
