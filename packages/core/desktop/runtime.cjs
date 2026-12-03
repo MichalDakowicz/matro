@@ -1,6 +1,6 @@
 const { app, BrowserWindow, ipcMain, dialog, protocol, net, session, shell, safeStorage } = require('electron');
 const fs = require('node:fs/promises');
-const { watchFolders } = require('./folder-watcher.cjs');
+const { watchFolders } = require('../folder-watcher.cjs');
 const { createTorrents } = require('./torrents.cjs');
 const { createPathChecker, destinationFile } = require('./download-files.cjs');
 const { createMovieUpgrades } = require('./movie-upgrades.cjs');

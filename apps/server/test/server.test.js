@@ -190,6 +190,7 @@ test('library scans publish local art and NFO details with TMDB disabled', async
   t.after(() => { app.downloads.close(); app.scanner.close(); server.close(); db.close(); });
   const { id } = await library.addFolder(media);
   const item = db.prepare('SELECT id FROM active_items').get();
+  await waitFor(() => app.tmdb.snapshot()[item.id]?.poster);
   let meta = app.tmdb.snapshot()[item.id];
   assert.equal(meta.title, 'My Film');
   assert.equal(meta.overview, 'A & B');
@@ -201,6 +202,7 @@ test('library scans publish local art and NFO details with TMDB disabled', async
   const revision = library.state.revision;
   fs.writeFileSync(nfo, '<movie><title>Renamed Film</title></movie>');
   await library.rescan(id);
+  await waitFor(() => app.tmdb.snapshot()[item.id]?.title === 'Renamed Film');
   assert.notEqual(library.state.revision, revision);
   meta = app.tmdb.snapshot()[item.id];
   assert.equal(meta.title, 'Renamed Film');
@@ -266,11 +268,13 @@ test('a folder scan reads only that folder and drops copies of art that changed'
   const a = await library.addFolder(media), b = await library.addFolder(other);
   const idOf = title => db.prepare('SELECT id FROM active_items WHERE title LIKE ?').get(title + '%').id;
   const posters = () => ({ a: scoped.tmdb.snapshot()[idOf('Film A')]?.poster, b: scoped.tmdb.snapshot()[idOf('Film B')]?.poster });
+  await waitFor(() => posters().a && posters().b);
   const before = posters();
   assert.ok(before.a && before.b);
   reads.length = 0;
   fs.writeFileSync(path.join(aFolder, 'poster.jpg'), jpeg(3));
   await library.rescan(a.id);
+  await waitFor(() => posters().a && posters().a !== before.a);
   assert.equal(reads.length, 1);
   assert.deepEqual(reads[0].paths, [path.join(aFolder, 'Film A (2020).mp4')]);
   assert.equal(reads[0].all, true);

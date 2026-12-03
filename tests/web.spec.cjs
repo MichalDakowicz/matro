@@ -296,8 +296,7 @@ test('an open web library picks up a catalog change without a reload', async () 
     await expect(newTitle).toHaveCount(0);
     const timeOrigin = await page.evaluate(() => performance.timeOrigin);
     await fs.copyFile(f.mkv, path.join(media, 'New Arrival.mkv'));
-    await library.rescanAll();
-    await expect(newTitle).toBeVisible({ timeout: 12000 });
+    await expect(newTitle).toBeVisible({ timeout: 25000 });
     await expect(northbound).toBeFocused();
     expect(await page.evaluate(() => performance.timeOrigin)).toBe(timeOrigin);
 

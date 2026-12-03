@@ -13,6 +13,7 @@ const contains = (root, file) => {
 };
 const maxRemovedShare = 0.25;
 const minute = 60 * 1000;
+const scanTimedOut = 'Folder scan timed out. Existing titles were kept.';
 const probeUnavailable = failures => failures >= 3
   ? new HttpError(422, 'This file could not be read. It may be damaged or unsupported.')
   : new HttpError(503, 'This file is temporarily unreadable. Try again in a moment.');
@@ -25,7 +26,9 @@ async function sourceStat(file) {
 }
 
 // `autoProbe: false` is for one-shot tools such as the CLI, which should exit instead of probing every file.
-function createLibrary(db, { autoProbe = true, excludedFiles, onChange, onScan, onScanned, onProbed, probeFile = probe } = {}) {
+function createLibrary(db, {
+  autoProbe = true, excludedFiles, onChange, onFoldersChanged, onScan, onScanned, onProbed, probeFile = probe, scanTimeoutMs = minute
+} = {}) {
   const q = {
     folders: db.prepare('SELECT id, path, added, (SELECT COUNT(*) FROM active_items WHERE folder_id = f.id) AS items FROM active_folders f ORDER BY path'),
     roots: db.prepare('SELECT id, path, canonical_path FROM active_folders ORDER BY length(path), path'),
@@ -75,22 +78,61 @@ function createLibrary(db, { autoProbe = true, excludedFiles, onChange, onScan, 
       WHERE removed = 0 AND (probe IS NULL OR probe_stale = 1) AND retry_probe_after > ?`)
   };
   const state = { scanning: false, probing: false, lastScan: null, revision: randomUUID() };
-  const pending = new Map(), folderScans = new Map(), scanErrors = new Map();
+  const pending = new Map(), queuedScans = new Map(), scanErrors = new Map();
+  const reading = new Set();
+  let scanQueue = Promise.resolve(), scanningFolder = false;
   let allFoldersScan, folderAdds = Promise.resolve(), probeAgain = false, retryTimer;
   const changed = () => { state.revision = randomUUID(); onChange?.(); };
+
+  async function readSnapshot(root, knownShows) {
+    // A native read can remain blocked after our deadline. Leave at most one
+    // such read per root behind in the filesystem thread pool.
+    if (reading.has(root)) throw new Error(scanTimedOut);
+    reading.add(root);
+    const controller = new AbortController(), { signal } = controller;
+    let timer;
+    const deadline = new Promise((_, reject) => {
+      timer = setTimeout(() => {
+        const error = new Error(scanTimedOut);
+        controller.abort(error);
+        reject(error);
+      }, scanTimeoutMs).unref();
+    });
+    const progress = () => {
+      signal.throwIfAborted();
+      timer.refresh();
+    };
+    const read = (async () => {
+      const rows = await scan(root, excludedFiles, knownShows, {
+        signal, readdir: (dir, options) => { progress(); return fs.readdir(dir, options); }
+      });
+      const live = [];
+      for (const row of rows) {
+        progress();
+        const stat = await sourceStat(row.path).catch(() => null);
+        if (stat) live.push([row, stat]);
+      }
+      return { rows, live };
+    })().finally(() => reading.delete(root));
+    try { return await Promise.race([read, deadline]); }
+    finally { clearTimeout(timer); }
+  }
+
+  async function refreshScannedMetadata(folderId) {
+    if (await onScan?.(folderId).catch(() => false)) changed();
+    onScanned?.();
+  }
 
   async function scanFolder(folderId) {
     const folder = q.folder.get(folderId);
     if (!folder) return { ok: false, error: 'Folder was removed from the library.' };
-    let rows;
+    let rows, live;
     const knownShows = new Set(q.showGroups.all(folderId).map(row => row.group_id));
-    try { rows = await scan(folder.path, excludedFiles, knownShows); }
+    try { ({ rows, live } = await readSnapshot(folder.path, knownShows)); }
     catch (error) { return { folder: folder.path, ok: false, error: error.code === 'ENOENT' ? 'Folder is not available.' : error.message }; }
     const known = new Set(q.existing.all(folderId).map(row => row.id));
     const previousCount = known.size;
     const now = Date.now();
-    const stats = await Promise.all(rows.map(row => sourceStat(row.path).catch(() => null)));
-    const live = rows.map((row, i) => [row, stats[i]]).filter(([, stat]) => stat);
     if (q.folder.get(folderId)?.added !== folder.added) return { folder: folder.path, ok: false, error: 'Folder was removed from the library.' };
     for (const [row] of live) known.delete(row.id);
     let error;
@@ -106,16 +148,22 @@ function createLibrary(db, { autoProbe = true, excludedFiles, onChange, onScan, 
       }
       if (!error) for (const id of known) { q.dropItem.run(id); catalogChanged = true; }
     });
-    const metadataChanged = !error && await onScan?.(folderId).catch(() => false);
-    if (catalogChanged || metadataChanged) changed();
+    if (catalogChanged) changed();
     if (autoProbe) probeSoon();
     if (error) return { folder: folder.path, ok: false, error, items: q.existing.all(folderId).length, removed: 0 };
-    onScanned?.();
+    void refreshScannedMetadata(folderId).catch(() => {});
     return { folder: folder.path, ok: true, items: live.length, removed: known.size };
   }
   function rescan(folderId) {
-    const prior = folderScans.get(folderId) || Promise.resolve();
-    const task = prior.catch(() => {}).then(() => scanFolder(folderId)).then(result => {
+    const queued = queuedScans.get(folderId);
+    if (queued) return queued;
+    // Calls can share a scan that has not read the folder yet. A change during
+    // an active scan can queue one follow-up to catch changes to its snapshot.
+    const task = scanQueue.then(() => {
+      queuedScans.delete(folderId);
+      scanningFolder = true;
+      return scanFolder(folderId);
+    }).then(result => {
       if (q.folder.get(folderId)) {
         if (result.ok) scanErrors.delete(folderId);
         else scanErrors.set(folderId, { folder: result.folder, error: result.error });
@@ -127,10 +175,9 @@ function createLibrary(db, { autoProbe = true, excludedFiles, onChange, onScan, 
       if (folder) scanErrors.set(folderId, { folder: folder.path, error: 'Unexpected error while scanning folder.' });
       state.lastScanAt = Date.now();
       throw error;
-    }).finally(() => {
-      if (folderScans.get(folderId) === task) folderScans.delete(folderId);
-    });
-    folderScans.set(folderId, task);
+    }).finally(() => { scanningFolder = false; });
+    queuedScans.set(folderId, task);
+    scanQueue = task.catch(() => {});
     return task;
   }
   function rescanAll() {
@@ -173,6 +220,7 @@ function createLibrary(db, { autoProbe = true, excludedFiles, onChange, onScan, 
     });
     folderAdds = added.catch(() => {});
     const { id } = await added;
+    onFoldersChanged?.();
     changed();
     return { id, ...await rescan(id) };
   }
@@ -197,7 +245,7 @@ function createLibrary(db, { autoProbe = true, excludedFiles, onChange, onScan, 
       }
       return true;
     });
-    if (removed) { scanErrors.delete(id); changed(); }
+    if (removed) { scanErrors.delete(id); onFoldersChanged?.(); changed(); }
   }
 
   // Durations and codecs come from ffprobe, filled in one file at a time so a big scan does not starve playback.
@@ -318,7 +366,7 @@ function createLibrary(db, { autoProbe = true, excludedFiles, onChange, onScan, 
     return { groupId, cleared: true };
   }
   function scanStatus(admin) {
-    return { scanning: state.scanning || folderScans.size > 0, lastScanAt: state.lastScanAt || null,
+    return { scanning: state.scanning || scanningFolder || queuedScans.size > 0, lastScanAt: state.lastScanAt || null,
       errors: [...scanErrors.values()].map(row => admin ? row : { folder: path.basename(row.folder || ''), error: 'Folder could not be scanned completely.' }) };
   }
   return { scanStatus, changed, folders: () => q.folders.all(), addFolder, removeFolder, rescan, rescanAll, item, episodes, preludes, setPrelude, clearPrelude, info, probeSoon, state,
