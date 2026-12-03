@@ -425,6 +425,24 @@ test('an MKV is direct-playable for Android only when its video and first audio 
   assert.equal(canDirectPlayMkv('cover.mkv', withCoverArt), true, 'attached cover art does not count as a second video stream');
 });
 
+test('duration correction compares track ends on the container timeline', () => {
+  const picture = { codec_type: 'video', start_time: '105', duration: '700' };
+  const audio = { codec_type: 'audio', start_time: '150', duration: '680' };
+  const subtitles = { codec_type: 'subtitle', start_time: '600', duration: '500' };
+  const length = (format, streams) => parseProbe({ format, streams }).duration;
+  const format = { format_name: 'mov,mp4', start_time: '100', duration: '1000' };
+  assert.equal(length(format, [picture, audio, subtitles]), 730);
+  assert.equal(length(format, [{ ...picture, duration: '940' }, audio, subtitles]), 1000);
+  assert.equal(length({ ...format, start_time: '0' }, [{ ...picture, start_time: '0', duration: '1010' }, { ...subtitles, start_time: '0', duration: '1100' }]), 1000);
+  const matroska = { format_name: 'matroska,webm', duration: '1000' };
+  const pg = { codec_type: 'subtitle', start_time: '400', duration: '1000', tags: { DURATION: '00:10:00.000' } };
+  assert.equal(length(matroska, [picture, audio, pg]), 830);
+  // FFmpeg writes end timestamps as tags. Adding audiovisual delay again makes a different file length.
+  assert.equal(length({ ...matroska, tags: { ENCODER: 'Lavf60.16.100' } }, [
+    { ...picture, duration: undefined, tags: { DURATION: '00:13:00.000' } }, { ...pg, tags: { DURATION: '00:16:40.000' } },
+  ]), 780);
+});
+
 test('a stray subtitle cue past the film does not lengthen it, and time left uses the probed length over a stale saved one', async () => {
   // Shaped like ffprobe's report of a real file: Matroska subtitles carry the container length in `duration`.
   const film = { codec_type: 'video', codec_name: 'hevc', tags: { 'DURATION-eng': '02:12:13.759000000' } };
