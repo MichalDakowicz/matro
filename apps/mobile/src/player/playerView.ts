@@ -1,3 +1,5 @@
+import { runtimeText } from '../../../../packages/core/client/media-text.js';
+
 /** Playback speeds offered in the speed sheet. */
 export const speeds = [.75, 1, 1.25, 1.5, 2];
 export const speedLabel = (rate: number) => `${rate}×`;
@@ -5,11 +7,10 @@ export const speedLabel = (rate: number) => `${rate}×`;
 /** Audio and subtitle tracks without a language read "Track 2", not "Unknown language". */
 export const trackName = (language: string | undefined, position: number, nameOf: (language: string) => string) => !language || language === 'und' ? `Track ${position}` : nameOf(language);
 
-export const runtimeLabel = (minutes: number) => `${Math.floor(minutes / 60) ? Math.floor(minutes / 60) + 'h ' : ''}${Math.round(minutes % 60)}m`;
 /** Player subtitle for a movie: "2019 · 1h 52m". Falls back to the kind when nothing is known. */
 export function movieFacts({ year, runtime, duration, kind }: { year?: string | number; runtime?: number; duration?: number; kind: string }) {
   const minutes = runtime || (duration ? Math.round(duration / 60) : 0);
-  return [year, minutes ? runtimeLabel(minutes) : ''].filter(Boolean).join(' · ') || (kind === 'audio' ? 'Audio' : 'Movie');
+  return [year, runtimeText(minutes)].filter(Boolean).join(' · ') || (kind === 'audio' ? 'Audio' : 'Movie');
 }
 
 export const delayLabel = (delay: number) => `${delay >= 0 ? '+' : '−'}${Math.abs(delay).toFixed(1)} s`;

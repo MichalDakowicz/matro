@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { captionLift, delayLabel, holdDelay, movieFacts, playbackError, preparingLabel, previewFontSize, runtimeLabel, sizeLabel, speeds, trackName } from '../player/playerView.ts';
+import { captionLift, delayLabel, holdDelay, movieFacts, playbackError, preparingLabel, previewFontSize, sizeLabel, speeds, trackName } from '../player/playerView.ts';
 import { DOUBLE_TAP_SECONDS } from '../player/playerTools.ts';
 
 const name = (language: string) => ({ eng: 'English' })[language as 'eng'] || language;
@@ -17,7 +17,7 @@ test('a movie subtitle is year and runtime, never the container format', () => {
   assert.equal(movieFacts({ runtime: 45, kind: 'movie' }), '45m');
   assert.equal(movieFacts({ kind: 'movie' }), 'Movie');
   assert.equal(movieFacts({ kind: 'audio' }), 'Audio');
-  assert.equal(runtimeLabel(120), '2h 0m');
+  assert.equal(movieFacts({ runtime: 120, kind: 'movie' }), '2h');
 });
 
 test('a held stepper waits, then repeats faster and never faster than the floor', () => {

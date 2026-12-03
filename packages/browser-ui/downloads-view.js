@@ -1,6 +1,7 @@
 // Markup for the download browser. Dynamic hues and progress are applied by paint():
 // the page's content security policy blocks inline style attributes.
 import { episodeLabel, seedText } from './downloads-discovery.js';
+import { runtimeText } from '../core/client/media-text.js';
 export const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const svg = body => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`;
 export const icons = {
@@ -78,7 +79,7 @@ export function setDetailPreview(dialog, metadata, source) {
   dialog.querySelector('[data-preview-title]').textContent = metadata.title;
   dialog.querySelector('[data-preview-year]').textContent = metadata.year || source.year || '';
   const aliases = [...new Set([metadata.originalTitle, ...(metadata.aliases || [])])].filter(title => title && title !== metadata.title);
-  const facts = [ ...(metadata.genres || []), metadata.rating != null && `TMDB ${metadata.rating}/10`, metadata.runtime && `${metadata.runtime} min`, metadata.seasonCount && plural(metadata.seasonCount, 'season') ].filter(Boolean);
+  const facts = [ ...(metadata.genres || []), metadata.rating != null && `TMDB ${metadata.rating}/10`, runtimeText(metadata.runtime), metadata.seasonCount && plural(metadata.seasonCount, 'season') ].filter(Boolean);
   const slot = dialog.querySelector('[data-preview-detail]');
   slot.classList.remove('has-download-poster');
   slot.innerHTML = `<div>${facts.length ? `<p class="dlg-meta">${esc(facts.join(' · '))}</p>` : ''}<p class="muted lede">${esc(metadata.overview || source.overview || source.summary || 'No description available.')}</p>${aliases.length ? `<p class="dlg-meta download-aliases">Also known as ${esc(aliases.slice(0, 6).join(' · '))}</p>` : ''}${metadata.cast?.length ? `<p class="dlg-meta">Cast · ${esc(metadata.cast.slice(0, 5).map(person => person.name).join(', '))}</p>` : ''}<p class="dlg-meta download-credit">Metadata${metadata.poster ? ' and artwork' : ''} from TMDB</p></div>`;

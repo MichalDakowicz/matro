@@ -1,6 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { searchText } = require('../packages/core/client/library-browse.js');
+const { formatBytes, runtimeText } = require('../packages/core/client/media-text.js');
 
 test('library search indexes group, metadata, people, episode titles and file paths', () => {
   const items = [
@@ -15,4 +16,19 @@ test('library search indexes group, metadata, people, episode titles and file pa
 test('library search skips missing metadata and paths', () => {
   assert.equal(searchText([{ group: 'Show', title: 'Pilot' }], null), 'show pilot');
   assert.equal(searchText([]), '');
+});
+
+test('runtime text uses compact hours and minutes and omits zero minutes after an hour', () => {
+  assert.equal(runtimeText(125), '2h 5m');
+  assert.equal(runtimeText(45), '45m');
+  assert.equal(runtimeText(120), '2h');
+  assert.equal(runtimeText(59.6), '1h');
+  assert.equal(runtimeText(undefined), '');
+});
+
+test('file sizes use decimal units and omit missing sizes', () => {
+  assert.equal(formatBytes(512_000_001), '513 MB');
+  assert.equal(formatBytes(1_000_000_000), '1.0 GB');
+  assert.equal(formatBytes(1_500_000_000), '1.5 GB');
+  for (const missing of [undefined, null, 0, -1, NaN, Infinity]) assert.equal(formatBytes(missing), '');
 });
