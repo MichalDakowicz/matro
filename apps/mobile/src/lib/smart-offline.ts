@@ -1,6 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { recoveryScope } from './storage';
-import { offlineAccount, smartKey } from './offline-storage';
+import { editSmart, offlineAccount, smartKey } from './offline-storage';
 import { isSaved, removeOffline, saveOfflineBatch, savedBytes, savedTitles } from './offline';
 import { planSmart, NO_SMART, type SmartSettings } from '../../../../packages/core/client/smart-plan.js';
 import type { Library, MatroUser } from './server';
@@ -14,10 +14,14 @@ export async function loadSmart(base: string, user: MatroUser): Promise<SmartSet
   } catch { /* A damaged setting is the same as no setting. */ }
   return NO_SMART;
 }
-export const saveSmart = async (base: string, user: MatroUser, settings: SmartSettings) => {
-  const previous = JSON.parse(await AsyncStorage.getItem(key(base, user)) || '{}');
-  await AsyncStorage.setItem(key(base, user), JSON.stringify({ ...settings, skipped: previous.skipped }));
-};
+export const saveSmart = (base: string, user: MatroUser, settings: SmartSettings) => editSmart(AsyncStorage, offlineAccount(base, user), previous => {
+  // As on the web, changing or stopping a show's rule brings its cancelled episodes back; the cap leaves them skipped.
+  const unchanged = ([, batch]: [string, string]) => {
+    const show = batch.slice('smart:'.length);
+    return JSON.stringify(previous.rules?.[show]) === JSON.stringify(settings.rules[show]);
+  };
+  return { ...settings, skipped: Object.fromEntries(Object.entries(previous.skipped ?? {}).filter(unchanged)) };
+});
 
 const running = new Map<string, Promise<{ capped: number }>>();
 /** Applies the "keep the next episodes" rules to the library the server just sent. Safe to call often: it only adds what is missing and removes what is watched. */
@@ -33,7 +37,7 @@ export function reconcileSmart(base: string, data: Library, settings: SmartSetti
     });
     const cappedSize = new Map(records.flatMap(record => record.capped ? [[record.id, record.size] as const] : []));
     const shows = Object.fromEntries(groupLibrary(data.items).filter(group => group[0].kind === 'show').map(group => [titleKey(group[0]), group]));
-    const stored = JSON.parse(await AsyncStorage.getItem(key(base, data.user)) || '{}');
+    const stored = await editSmart(AsyncStorage, offlineAccount(base, data.user));
     const plan = planSmart({ shows, progress: data.progress, settings, held, skipped: new Set<string>(Object.keys(stored.skipped || {})), estimate: item => cappedSize.get(item.id) });
     for (const id of plan.remove) {
       if (!active()) return { capped: 0 };
@@ -42,7 +46,7 @@ export function reconcileSmart(base: string, data: Library, settings: SmartSetti
     for (const group of groupLibrary(plan.save)) {
       if (!active()) return { capped: 0 };
       const batch = { id: `smart:${titleKey(group[0])}`, label: `Keeping ${group[0].group} ready` };
-      await saveOfflineBatch(base, data.user, group, item => item.title, { batch });
+      await saveOfflineBatch(base, data.user, group, item => item.title, { batch, retrying: cappedSize });
     }
     return { capped: plan.capped };
   }).finally(() => { if (running.get(scope) === pending) running.delete(scope); });

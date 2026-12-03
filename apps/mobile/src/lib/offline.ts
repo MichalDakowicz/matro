@@ -6,7 +6,7 @@ import { Directory, File, Paths } from 'expo-file-system';
 import { fetch } from 'expo/fetch';
 import { inspect, mediaHeaders, request, type Info, type Item, type Library, type MatroUser } from './server';
 import { cachedLibrary, forgetOfflineAccount as forgetStoredAccount, loadServer, progressRecovery, recoveryScope } from './storage';
-import { offlineAccount as account, offlineKeepKey as keepKey, offlineMediaPrefix as prefix, offlineScopes, oversizedRow as oversized, serializeOfflineWrites, smartKey, wifiOnlyKey } from './offline-storage';
+import { editSmart, offlineAccount as account, offlineKeepKey as keepKey, offlineMediaPrefix as prefix, offlineScopes, oversizedRow as oversized, serializeOfflineWrites, smartKey, wifiOnlyKey } from './offline-storage';
 import { holdService, offlineNotice, watchServiceTimeout } from './offline-notifications';
 import { WIFI_WAIT, cancelWifiResume, onUnmeteredWifi, scheduleWifiResume, watchWifi } from './offline-network';
 
@@ -271,6 +271,8 @@ function compareQueueOrder(a: DownloadRecord, b: DownloadRecord) {
   const bOrder = typeof b.queueOrder === 'number' && Number.isFinite(b.queueOrder) ? b.queueOrder : Infinity;
   return aOrder === bOrder ? 0 : aOrder < bOrder ? -1 : 1;
 }
+/** The unfinished downloads of these rows, in the order the queue takes them. */
+export const pendingInQueueOrder = (records: OfflineRecord[]) => records.flatMap(record => pendingDownload(record) ?? []).sort(compareQueueOrder);
 function editQueue<T>(run: () => Promise<T>) {
   const next = queueEdit.then(run);
   queueEdit = next.then(() => {}, () => {});
@@ -420,7 +422,7 @@ export type Batch = { id: string; label: string };
 const choiceChanged = (previous: OfflineChoice | undefined, choice: OfflineChoice) =>
   (previous?.audio ?? null) !== choice.audio || (previous?.burn ?? null) !== choice.burn || (previous?.quality || '') !== choice.quality;
 /** Resolves to the ids it skipped because their row can't be read on this version. */
-export function saveOfflineBatch(base: string, user: MatroUser, items: Item[], nameOf: (item: Item) => string, { batch, choices }: { batch?: Batch; choices?: ReadonlyMap<string, OfflineChoice> } = {}) {
+export function saveOfflineBatch(base: string, user: MatroUser, items: Item[], nameOf: (item: Item) => string, { batch, choices, retrying: retried }: { batch?: Batch; choices?: ReadonlyMap<string, OfflineChoice>; retrying?: { has(id: string): boolean } } = {}) {
   const scope = account(base, user);
   const batchInfo = batch ?? (items.length > 1 ? { id: `b${Date.now().toString(36)}`, label: items[0].group } : undefined);
   const smart = isSmartBatch(batchInfo?.id), release = holdService();
@@ -445,6 +447,8 @@ export function saveOfflineBatch(base: string, user: MatroUser, items: Item[], n
         if (!smart) activeUpdates.push(job.makeManual(batchInfo));
         continue;
       }
+      // A capped row cancelled or removed after the smart plan was made stays gone.
+      if (!previous && retried?.has(item.id)) continue;
       // Smart saves only take back a row that is still theirs and waiting under the cap.
       if (previous && smart && !(previous.capped && isSmartBatch(previous.batch))) continue;
       const wasSmart = isSmartBatch(previous?.batch);
@@ -511,10 +515,8 @@ async function discardReplacement(scope: string, scopes: string[], saved: Offlin
 }
 async function skipSmartRecords(scope: string, records: DownloadRecord[]) {
   if (!records.some(record => isSmartBatch(record.batch))) return;
-  const key = smartKey(scope), settings = decode<Record<string, any>>(await AsyncStorage.getItem(key)) ?? {};
-  const skipped = { ...settings.skipped };
-  for (const record of records) if (isSmartBatch(record.batch)) skipped[record.id] = record.batch;
-  await AsyncStorage.setItem(key, JSON.stringify({ ...settings, skipped }));
+  const added = Object.fromEntries(records.flatMap(record => isSmartBatch(record.batch) ? [[record.id, record.batch!]] : []));
+  await editSmart(AsyncStorage, scope, row => ({ ...row, skipped: { ...row.skipped, ...added } }));
 }
 export const cancelBatch = (base: string, user: MatroUser, batch: string) => stopBatch(base, user, batch, async (scope, records) => {
   if (isSmartBatch(batch)) await skipSmartRecords(scope, records.map(({ record }) => record));
@@ -550,7 +552,9 @@ export function removeOffline(base: string, user: MatroUser, id: string, { smart
     await job?.task;
     const record = await readRecord(scope, key);
     if (smartOnly && (!record || record.replacement || !isSmartBatch(record.batch) || !isSaved(record))) return;
-    if (!smartOnly && !cancel && record) await skipSmartRecords(scope, [pendingDownload(record) ?? record]);
+    // Whatever the user drops stays dropped: the whole save, or with Cancel on a finished video only its replacement.
+    const dropped = cancel && record?.complete ? record.replacement : record && (pendingDownload(record) ?? record);
+    if (!smartOnly && dropped) await skipSmartRecords(scope, [dropped]);
     unsavedRetry.delete(key);
     // A migrated video stays in its earlier account's folder, so an unreadable row's video is looked for in each of the account's folders.
     const scopes = offlineScopes(base, user);

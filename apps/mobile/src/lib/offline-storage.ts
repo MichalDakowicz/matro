@@ -20,6 +20,21 @@ export const savesNeedingAttention = (records: (DownloadStatus & { replacement?:
 // Android cannot read a row over its 2 MB CursorWindow, and 0.8.0 kept every caption inline.
 export const oversizedRow = (error: unknown) => /too big|CursorWindow|Row too big/i.test(String(error));
 
+type SmartRow = { rules?: Record<string, unknown>; capBytes?: number | null; skipped?: Record<string, string> };
+/**
+ * The smart rules and the skip list share one row, so every read and edit of it takes its turn and none overwrites another.
+ * A damaged row counts as empty.
+ */
+export function editSmart(storage: { getItem(key: string): Promise<string | null>; setItem(key: string, value: string): Promise<unknown> }, scope: string, edit?: (row: SmartRow) => object) {
+  return serializeOfflineWrites(async () => {
+    const raw = await storage.getItem(smartKey(scope));
+    let row: SmartRow = {};
+    try { row = JSON.parse(raw || '{}') ?? {}; } catch { /* Damaged. */ }
+    if (edit) await storage.setItem(smartKey(scope), JSON.stringify(edit(row)));
+    return row;
+  });
+}
+
 type ScopeStorage = {
   getAllKeys: () => Promise<readonly string[]>;
   getItem: (key: string) => Promise<string | null>;

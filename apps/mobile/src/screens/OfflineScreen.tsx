@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Alert, FlatList, Platform, Text, View, useWindowDimensions } from 'react-native';
 import { Paths } from 'expo-file-system';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { activeDownloads, cancelBatch, isSaved, loadWifiOnly, pauseBatch, pauseOffline, pendingDownload, removeOffline, resumeBatch, savedBytes, savedTitles, setWifiOnly, waitingForWifi, watchOffline, type OfflineRecord } from '../lib/offline';
+import { activeDownloads, cancelBatch, isSaved, loadWifiOnly, pauseBatch, pauseOffline, pendingInQueueOrder, removeOffline, resumeBatch, savedBytes, savedTitles, setWifiOnly, waitingForWifi, watchOffline, type OfflineRecord } from '../lib/offline';
 import { WIFI_WAIT } from '../lib/offline-network';
 import { formatBytes as size, meterFill, totalSavedBytes } from '../lib/storage-meter';
 import type { Item, Library } from '../lib/server';
@@ -46,7 +46,7 @@ export default function OfflineScreen({ data, offline, smart, onResume, onOpenTi
     return () => { active = false; };
   }, [base, user.accountKey, user.id, user.username]);
   const free = (() => { try { return Paths.availableDiskSpace; } catch { return 0; } })();
-  const downloads = records.flatMap(record => pendingDownload(record) ?? []).sort((a, b) => (a.queueOrder ?? Infinity) - (b.queueOrder ?? Infinity));
+  const downloads = pendingInQueueOrder(records);
   const active = new Map(jobs.map(job => [job.id, job])), stored = new Map(downloads.map(record => [record.id, record]));
   const { done, saved, unavailable, bytes } = useMemo(() => {
     const catalog = new Set(data.catalogIds ?? data.items.map(item => item.id));
