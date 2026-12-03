@@ -40,6 +40,16 @@ test('recovery ignores corrupt checkpoints and drains local writes before restor
   assert.deepEqual((await recovery.snapshot('account', [movie], {})).progress, {});
 });
 
+test('an offline explicit mark is ready to sync after relaunch even without a probed duration', async () => {
+  const { storage } = memory();
+  const mark = { position: 0, duration: 0, completed: true, manual: true, updated: 2 };
+  await createProgressRecovery(storage).write('account', movie.id, mark);
+  const reopened = createProgressRecovery(storage);
+  assert.deepEqual((await reopened.snapshot('account', [movie], {}, true)).pending.progress, { movie: mark });
+  await reopened.confirm('account', { movie: { ...mark, manual: false } }, { movie: mark });
+  assert.deepEqual((await reopened.snapshot('account', [movie], {}, true)).pending.progress, { movie: mark });
+});
+
 test('recovery migrates once, replays a separate dismissal and preserves newer unsynced playback', async () => {
   const { disk, reads, storage } = memory(), scope = 'account';
   const first = { ...movie, kind: 'show', groupId: 'show', id: 'first' };

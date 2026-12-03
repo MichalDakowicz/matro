@@ -940,6 +940,7 @@ test('a receiver plays saved media during an outage and syncs offline changes af
     expect(await page.evaluate(async () => Object.values((await window.matro.load()).progress)[0].completed)).toBe(true);
     await page.getByRole('button', { name: 'Mark incomplete', exact: true }).click();
     await expect(page.getByRole('button', { name: 'Mark complete', exact: true })).toBeVisible();
+    expect(await page.evaluate(async () => Object.values((await window.matro.load()).progress)[0].manual)).toBe(true);
     await page.keyboard.press('Escape');
     const removeContinue = page.getByRole('button', { name: 'Remove Northbound from Continue watching' });
     await removeContinue.click();
@@ -963,7 +964,7 @@ test('a receiver plays saved media during an outage and syncs offline changes af
     await expect(page.getByRole('button', { name: 'Open Northbound', exact: true })).toBeVisible();
     await expect.poll(() => db.prepare('SELECT count(*) AS total FROM subtitles').get().total).toBe(1);
     const progress = await page.evaluate(async () => Object.values((await (await fetch('/api/library')).json()).progress)[0]);
-    expect(progress).toMatchObject({ completed: false, hidden: true });
+    expect(progress).toMatchObject({ completed: false, hidden: true, manual: true });
     await page.setViewportSize({ width: 375, height: 800 });
     await page.evaluate(() => window.matroTheme.set('light'));
     await page.getByRole('button', { name: 'Profile: head' }).click();

@@ -698,18 +698,43 @@ test('watch state is saved per person and merged into the catalog they load', as
   assert.equal((await call(null, 'PUT', '/api/state', state)).status, 401);
 });
 
-test('a corrected file length completes a checkpoint at its end, and an explicit mark is saved with it', async () => {
-  const { groups } = await catalog('eve');
+test('a corrected file length completes only a known playback checkpoint', async () => {
+  const { groups, user } = await catalog('eve');
   const movie = groups[0][0];
   const previous = app.library.item(movie.id).duration;
-  app.db.prepare('UPDATE items SET duration = 7934 WHERE id = ?').run(movie.id);
+  const duration = seconds => app.db.prepare('UPDATE items SET duration = ? WHERE id = ?').run(seconds, movie.id);
+  const read = async () => (await catalog('eve')).progress[movie.id];
+  const checkpoint = { position: 7930, duration: 11508, completed: false, updated: 100 };
+  const headers = { 'x-matro-account': String(user.id) };
+  const put = async entry => {
+    const saved = await call('eve', 'PUT', '/api/state', { progress: { [movie.id]: entry } }, headers);
+    assert.equal(saved.status, 200);
+    return saved.data.progress[movie.id];
+  };
   try {
-    await call('eve', 'PUT', '/api/state', { progress: { [movie.id]: { position: 7930, duration: 11508, completed: false, updated: 100 } } });
-    assert.equal((await catalog('eve')).progress[movie.id].completed, true);
-    const marked = await call('eve', 'PATCH', `/api/items/${movie.id}/progress`, { completed: false });
-    assert.deepEqual([marked.data.progress[movie.id].duration, marked.data.progress[movie.id].completed], [7934, false]);
-    assert.equal((await catalog('eve')).progress[movie.id].completed, false);
-  } finally { app.db.prepare('UPDATE items SET duration = ? WHERE id = ?').run(previous, movie.id); }
+    duration(7934);
+    await put(checkpoint);
+    assert.equal((await read()).completed, false);
+    assert.equal((await put({ ...checkpoint, manual: false, updated: 101 })).manual, false);
+    assert.equal((await read()).completed, true);
+
+    duration(checkpoint.duration);
+    const mark = async completed => (await call('eve', 'PATCH', `/api/items/${movie.id}/progress`, { completed }, headers)).data.progress[movie.id];
+    await mark(true);
+    const marked = await mark(false);
+    assert.deepEqual([marked.duration, marked.completed, marked.manual], [checkpoint.duration, false, true]);
+    duration(7934);
+    assert.deepEqual(await read(), marked);
+
+    // Both clients replay an offline mark over PUT. It can differ from playback only in intent.
+    duration(checkpoint.duration);
+    const playback = await put({ ...checkpoint, manual: false, updated: Date.now() + 1 });
+    assert.equal(playback.manual, false);
+    const pending = await put({ ...playback, manual: true, updated: Date.now() + 1 });
+    duration(7934);
+    assert.equal(pending.manual, true);
+    assert.deepEqual(await read(), pending);
+  } finally { duration(previous); }
 });
 
 test('saving progress never drops or rewinds a title another page already saved', async () => {
@@ -773,11 +798,11 @@ test('dismissing a show from an older client preserves current playback and othe
   assert.equal((await call('eve', 'PATCH', route, { dismiss: true })).status, 200);
   const staleToggle = await call('eve', 'PATCH', `/api/items/${first}/progress`, { completed: false, checkpoint: older[first] });
   assert.equal(staleToggle.status, 200);
-  assert.deepEqual({ ...staleToggle.data.progress[first], updated: hidden[first].updated }, { ...hidden[first], completed: false });
+  assert.deepEqual({ ...staleToggle.data.progress[first], updated: hidden[first].updated }, { ...hidden[first], completed: false, manual: true });
   const recovered = { position: 55, duration: 100, hidden: false, updated: 530 };
   const newerToggle = await call('eve', 'PATCH', route, { completed: true, checkpoint: recovered });
   assert.equal(newerToggle.status, 200);
-  assert.deepEqual({ ...newerToggle.data.progress[second], updated: 530 }, { ...recovered, completed: true, hidden: true });
+  assert.deepEqual({ ...newerToggle.data.progress[second], updated: 530 }, { ...recovered, completed: true, hidden: true, manual: true });
   assert.deepEqual((await catalog('eve')).progress, { ...staleToggle.data.progress, ...newerToggle.data.progress, [movie]: movieProgress });
 
   // A stale client can seek in an episode with no existing progress row.

@@ -475,8 +475,10 @@ test('a stray subtitle cue past the film does not lengthen it, and time left use
   const { markedProgress, reconcileProgress, resumeTarget } = await import('../packages/core/client/watch-progress.js');
   const item = { id: 'film', kind: 'movie', title: 'Film', duration: 7934 };
   const judge = (entry, of = item) => reconcileProgress({ film: entry }, [of]).film.completed;
-  const stale = { position: 7930, duration: 11508.693, completed: false, updated: 1 };
+  const stale = { position: 7930, duration: 11508.693, completed: false, manual: false, updated: 1 };
   assert.equal(judge(stale), true);
+  assert.equal(judge({ ...stale, manual: undefined }), false, 'legacy playback and marks are indistinguishable');
+  assert.equal(judge({ ...stale, manual: true }), false, 'an explicit mark survives reprobe');
   assert.equal(judge({ ...stale, position: 39 }), false);
   assert.equal(judge({ ...stale, position: 9000 }), false, 'past the end of this file');
   assert.equal(judge({ ...stale, duration: 7934 }), false, 'saved with the right length, so "not finished" stands');

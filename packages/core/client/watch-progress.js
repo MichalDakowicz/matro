@@ -83,8 +83,7 @@ const seconds = value => value && value > 0 && Number.isFinite(value) ? value : 
 export const playedLength = (item, entry) => entry && (entry.position > 0 || entry.duration > 0) ? seconds(item?.duration) || seconds(entry.duration) : 0;
 
 /**
- * A saved length that a probe has since corrected could not see the film end, so its "not finished" is judged again.
- * An explicit "not finished" saves the probed length (or resets the position), so it stays as it is.
+ * A checkpoint at the corrected film end can be completed. Older entries without a known origin stay as saved.
  * @param {ProgressMap} progress @param {Item[]} items
  */
 export function reconcileProgress(progress, items) {
@@ -92,7 +91,8 @@ export function reconcileProgress(progress, items) {
   return Object.fromEntries(Object.entries(progress).map(([id, entry]) => {
     const length = lengths.get(id);
     // A position well past the file's end belongs to some other length, so it proves nothing.
-    const atEnd = length && entry && reachedPlaybackEnd(entry.position, length) && entry.position <= length + Math.min(10, length * .05);
+    const atEnd = length && entry?.manual === false && !isCompleted(entry) && reachedPlaybackEnd(entry.position, length)
+      && entry.position <= length + Math.min(10, length * .05);
     return [id, atEnd && entry.duration - length > 60 ? { ...entry, completed: true } : entry];
   }));
 }
@@ -172,7 +172,7 @@ export function markedProgress(items, progress, completed, { now = Date.now(), e
     const previous = progress[item.id];
     if (isCompleted(previous) === completed) continue;
     const hidden = item.kind === 'show' && (!!previous?.hidden || isContinueDismissed(episodesOf(item), progress));
-    patch[item.id] = { ...previous, position: completed ? previous?.position ?? 0 : 0, duration: previous?.duration || durationOf(item) || 0, completed, hidden,
+    patch[item.id] = { ...previous, position: completed ? previous?.position ?? 0 : 0, duration: previous?.duration || durationOf(item) || 0, completed, hidden, manual: true,
       updated: Math.max(now, (previous?.updated || 0) + 1) };
   }
   return patch;

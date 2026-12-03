@@ -76,7 +76,7 @@ export function usePlayback({ base, data, item, initialPosition, saved, offline 
       ? (previous?.hidden || isContinueDismissed(items.filter(i => i.kind === 'show' && titleKey(i) === titleKey(item)), progress) || undefined)
       : false;
     const reachedEnd = !waitingForPlayback && reachedCompletion(position, duration, markersRef.current);
-    let entry: Progress = { ...previous, position, duration, hidden, completed: (!rewatching.current && !!previous?.completed) || reachedEnd, updated: Date.now() };
+    let entry: Progress = { ...previous, position, duration, hidden, completed: (!rewatching.current && !!previous?.completed) || reachedEnd, manual: false, updated: Date.now() };
     if (savedEntry.current?.position === entry.position && savedEntry.current.duration === entry.duration && savedEntry.current.completed === entry.completed && savedEntry.current.hidden === hidden) entry = savedEntry.current;
     if (confirmedEntry.current === entry) return;
     savedEntry.current = entry;
