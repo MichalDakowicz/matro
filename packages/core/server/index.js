@@ -21,6 +21,7 @@ function createApp({ dataDir = config.dataDir, tmdb: tmdbOptions, downloads: dow
     excludedFiles: root => app.downloads.pendingLibraryFiles(root),
     onScan: folderId => app.tmdb.refreshLocal(folderId),
     onScanned: () => app.mnemo.publishAll(),
+    onProbed: () => app.mnemo.publishAll(),
     onChange: () => { app.scanner?.invalidate(); catalogChanged(); }
   });
   let closed = false;

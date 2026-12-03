@@ -149,6 +149,17 @@ test('links start, poll, claim and revoke within the signed-in account', async t
   assert.deepEqual(published()[0].body.p_items, [
     { type: 'movie', tmdb_id: 329865 }, { type: 'movie', tmdb_id: 348 }, { type: 'movie', tmdb_id: 603 }, { type: 'tv', tmdb_id: 1399 }
   ]);
+  // probed lengths go out with the next publish: a film's median edition, a show's median episode
+  const setDuration = db.prepare('UPDATE items SET duration = ? WHERE id = ?');
+  setDuration.run(8160, 'matrix'); setDuration.run(8400, 'matrix-alt'); setDuration.run(3300, 'thrones-1'); setDuration.run(3420, 'thrones-2');
+  app.mnemo.publishAll();
+  await eventually(() => published().length === 2);
+  assert.deepEqual(published()[1].body.p_items, [
+    { type: 'movie', tmdb_id: 329865 }, { type: 'movie', tmdb_id: 348 }, { type: 'movie', tmdb_id: 603, minutes: 136 }, { type: 'tv', tmdb_id: 1399, minutes: 55 }
+  ]);
+  app.mnemo.publishAll();
+  await app.mnemo.pull(ownerId);
+  assert.equal(published().length, 2);
   const emptyFolder = path.join(app.dataDir, 'empty');
   await fs.mkdir(emptyFolder);
   const previous = published().length;
