@@ -2,7 +2,6 @@ import { createSettingsDialog } from './downloads-settings.js';
 import { esc, icons, paint, movieCard, showCard, discoveryCard, transferCard, jobCard, movieDetail, seriesDetail, discoveryDetail, setCardPreview, setDetailPreview, upgradePanel } from './downloads-view.js';
 import { groupReleases, kinds, previewTitle } from './downloads-discovery.js';
 const posterBatch = 24;
-const rate = value => value >= 1048576 ? `${(value / 1048576).toFixed(1)} MiB/s` : `${Math.round(value / 1024)} KiB/s`;
 const qualityHeight = value => /4k/i.test(value) ? 2160 : +(String(value).match(/(\d{3,4})p/i)?.[1] || 0);
 const seedLabel = job => job.seed ? 'Seed after completion' : 'Stop after completion';
 const temporaryConnectionError = error => /Could not reach the service|qBittorrent (?:returned|login returned) HTTP (?:408|429|5\d\d)\b/.test(error?.message || '');
@@ -180,7 +179,7 @@ export function createDownloadBrowser(api, { play = () => {} } = {}) {
   function drawList() {
     const section = container.querySelector('#download-activity'), node = container.querySelector('#download-transfers');
     const preparing = jobs.filter(job => !['ready', 'complete'].includes(job.phase));
-    const cards = config[target] ? preparing.map(jobCard).concat(listError && !listRetryable ? [] : list.filter(item => !preparing.some(job => job.hash === item.hash)).map(item => transferCard(item, jobs.find(job => job.hash === item.hash), rate, seedLabel))) : [];
+    const cards = config[target] ? preparing.map(jobCard).concat(listError && !listRetryable ? [] : list.filter(item => !preparing.some(job => job.hash === item.hash)).map(item => transferCard(item, jobs.find(job => job.hash === item.hash), seedLabel))) : [];
     section.hidden = !cards.length && !listError;
     node.innerHTML = cards.join('') + (listError ? `<p class="${listRetryable ? 'note' : 'download-error'}" role="status">${listRetryable ? 'Connection interrupted. Reconnecting automatically…' : esc(listError)}</p>` : '');
     paint(node);

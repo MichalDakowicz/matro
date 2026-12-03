@@ -1,6 +1,7 @@
 // Markup for the download browser. Dynamic hues and progress are applied by paint():
 // the page's content security policy blocks inline style attributes.
-import { episodeLabel, seedText } from './downloads-discovery.js';
+import { seedText } from './downloads-discovery.js';
+import { episodeLabel, releaseName, transferLabel, transferRate } from '../core/client/download-text.js';
 import { runtimeText } from '../core/client/media-text.js';
 export const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const svg = body => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`;
@@ -50,17 +51,18 @@ export function discoveryCard(group, index) {
   const best = group.releases[0];
   return `<button class="card download-discovery" data-open-discovery="${esc(group.key)}" data-title-year="${esc(group.year)}"><span class="cover art${variant(index)}" data-hue="${hueOf(group.title)}" aria-hidden="true"><span class="cover-title">${esc(group.title)}</span></span><span class="card-name">${esc(group.title)}</span><span class="card-meta">${esc([group.year, plural(group.releases.length, 'release'), seedText(best.seeds)].filter(Boolean).join(' · '))}</span></button>`;
 }
-const stateText = item => item.progress >= 1 ? 'Complete' : String(item.state || 'queued');
 const banner = item => artworkPath(item?.banner) ? `<img class="xfer-banner" src="${esc(item.banner)}" alt="" draggable="false">` : '';
 const removeButton = (hash, title) => `<button type="button" class="xfer-remove" data-remove-download="${esc(hash)}" aria-label="Remove ${esc(title)} from downloads" title="Remove download (keep files)">×</button>`;
-export function transferCard(item, job, rate, seedLabel) {
+export function transferCard(item, job, seedLabel) {
   const percent = Math.round(item.progress * 100), done = ['ready', 'complete'].includes(job?.phase);
-  return `<div class="download-transfer xfer art${item.progress >= 1 ? ' done' : ''}" data-hue="${hueOf(item.name)}">${banner(item)}<div class="xfer-state"><b>${esc(stateText(item))}</b><span class="mono">${item.progress < 1 && item.speed ? rate(item.speed) : ''}</span>${removeButton(item.hash, job?.title || item.title || item.name)}</div>
-    <div class="xfer-text"><div class="xfer-line"><span class="card-name">${esc(item.name)}</span><span class="card-meta mono">${percent}%</span></div><span class="progress-track" role="progressbar" aria-label="${esc(item.name)} download progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${percent}"><span class="progress-fill" data-p="${percent}"></span></span>
+  const { title } = releaseName(item.name ?? '');
+  const state = transferLabel(item.state || (item.progress >= 1 ? 'Complete' : 'queuedDL'));
+  return `<div class="download-transfer xfer art${item.progress >= 1 ? ' done' : ''}" data-hue="${hueOf(item.name)}">${banner(item)}<div class="xfer-state"><b>${esc(state)}</b><span class="mono">${item.progress < 1 && item.speed ? transferRate(item.speed) : ''}</span>${removeButton(item.hash, job?.title || item.title || title)}</div>
+    <div class="xfer-text"><div class="xfer-line"><span class="card-name">${esc(title)}</span><span class="card-meta mono">${percent}%</span></div><span class="progress-track" role="progressbar" aria-label="${esc(title)} download progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${percent}"><span class="progress-fill" data-p="${percent}"></span></span>
     <span class="xfer-path mono">Final: ${esc(job?.finalRoot || item.savePath)}</span>${item.temporaryPath && item.temporaryPath !== item.savePath ? `<span class="xfer-path mono">Temporary: ${esc(item.temporaryPath)}</span>` : ''}${job ? `<span class="xfer-path">${esc(seedLabel(job))}${done ? ` · ${job.selected} media/subtitle files · ${job.skipped} extras skipped` : ''}</span>` : ''}</div></div>`;
 }
 export function jobCard(job) {
-  const code = job.kind === 'show' && job.episode > 0 ? ` · S${String(job.season).padStart(2, '0')}E${String(job.episode).padStart(2, '0')}` : '';
+  const code = job.kind === 'show' && job.episode > 0 ? ` · ${episodeLabel(job)}` : '';
   const title = job.title + code;
   const state = { error: 'Error', reconnecting: 'Reconnecting', queued: 'Queued' }[job.phase] || 'Preparing';
   const note = job.phase === 'reconnecting' ? 'Connection interrupted. Preparation will continue automatically when the server is available.'
@@ -125,7 +127,7 @@ export function seriesDetail(show, data, filters, context) {
   if (!show.indexed) return `${intro}<p class="muted detail-note">No release index is available for this series. You can add a series magnet on the Downloads page.</p>${credit}`;
   const qualities = ['480p', '720p', '1080p', '1440p', '2160p'];
   const rows = data ? (data.releases.length ? data.releases.map(item => {
-    const key = `${target}:${item.hash}`, code = item.season !== null ? `S${String(item.season).padStart(2, '0')}${item.episode > 0 ? `E${String(item.episode).padStart(2, '0')}` : ' · season pack / unnumbered'}` : 'Episode unnumbered';
+    const key = `${target}:${item.hash}`, code = episodeLabel(item, { seriesIndex: true });
     return releaseRow({ label: `${esc(code)}${episodeName(item)} · ${esc(item.quality)} ${esc(item.codec)}`, hash: item.hash, note: `<small class="series-release-title">${esc(item.title)}</small><small>${esc(item.size)} · ${item.seeds} seeds · ${item.peers} peers</small>`, cls: ' series-release', disabled: !configured || sending.has(key) || sent.has(key) || searching, text: sent.has(key) ? 'Added' : sending.has(key) ? 'Sending…' : `Download to ${label}` });
   }).join('') : '<p class="muted detail-note">No matching releases on the scanned pages. Try More releases or relax the filters.</p>') : `<p class="muted detail-note">${searching ? 'Loading series releases…' : 'Could not load releases. Retry with Apply series filters.'}</p>`;
   return `${intro}

@@ -4,7 +4,7 @@ const SOURCE = /\b(blu-?ray|bdrip|brrip|web-?dl|web-?rip|hdtv|dvdrip|hdrip|remux
 const QUALITY = /\b(480p|576p|720p|1080p|2160p|4k)\b/i;
 const MARKER = /\b(?:(?:19|20)\d{2}|S\d{1,2}(?:E\d{1,3})?|\d{3,4}p|4k|blu-?ray|bdrip|brrip|web-?dl|web-?rip|hdtv|dvdrip|hdrip|remux)\b/i;
 
-export function releaseName(raw: string): { title: string; detail: string } {
+export function releaseName(raw = '') {
   let name = raw.trim()
     .replace(/^\[[^\]]+\]\s*/, '')
     .replace(/^(?:www\.)?[\w-]+(?:\.[\w-]+)*\.(?:org|com|net|to|cc|io|me|ws)\s*[-–—]\s*/i, '');
@@ -18,7 +18,7 @@ export function releaseName(raw: string): { title: string; detail: string } {
 }
 
 /** qBittorrent state names in plain words. */
-export function transferLabel(state: string) {
+export function transferLabel(state) {
   if (/^(downloading|forcedDL|metaDL|forcedMetaDL|allocating)$/.test(state)) return 'Downloading';
   if (state === 'stalledDL') return 'Waiting for sources';
   if (/^(pausedDL|stoppedDL|pausedUP|stoppedUP)$/.test(state)) return 'Paused';
@@ -27,4 +27,21 @@ export function transferLabel(state: string) {
   if (/^(error|missingFiles|unknown)$/.test(state)) return 'Needs attention';
   if (/UP$/.test(state)) return 'Seeding';
   return state;
+}
+
+export function transferRate(value) {
+  return value >= 1024 ** 2 ? `${(value / 1024 ** 2).toFixed(1)} MiB/s` : `${Math.round(value / 1024)} KiB/s`;
+}
+
+export function episodeLabel(release, { seriesIndex = false } = {}) {
+  const season = release.season == null ? '' : `S${String(release.season).padStart(2, '0')}`;
+  if (seriesIndex) {
+    if (!season) return 'Episode unnumbered';
+    return release.episode > 0 ? `${season}E${String(release.episode).padStart(2, '0')}` : `${season} · season pack / unnumbered`;
+  }
+  if (release.pack) return season ? `${season} batch` : 'Batch';
+  if (release.episode != null && season) return `${season}E${String(release.episode).padStart(2, '0')}`;
+  if (release.absoluteEpisode != null) return `Episode ${release.absoluteEpisode} (absolute)`;
+  if (release.episode != null) return `Episode ${release.episode}`;
+  return season ? `${season} · unnumbered episode` : release.downloadKind === 'show' && !release.canChooseDownloadKind ? 'Episode unnumbered' : '';
 }
