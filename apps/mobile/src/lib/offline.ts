@@ -273,7 +273,7 @@ function compareQueueOrder(a: DownloadRecord, b: DownloadRecord) {
 }
 /** The unfinished downloads of these rows, in the order the queue takes them. */
 export const pendingInQueueOrder = (records: OfflineRecord[]) => records.flatMap(record => pendingDownload(record) ?? []).sort(compareQueueOrder);
-function editQueue<T>(run: () => Promise<T>) {
+export function editQueue<T>(run: () => Promise<T>) {
   const next = queueEdit.then(run);
   queueEdit = next.then(() => {}, () => {});
   return next;
@@ -419,10 +419,11 @@ export function retryInterrupted(base: string, user: MatroUser) {
 }
 
 export type Batch = { id: string; label: string };
+type SmartCheck = () => Promise<(id: string) => boolean>;
 const choiceChanged = (previous: OfflineChoice | undefined, choice: OfflineChoice) =>
   (previous?.audio ?? null) !== choice.audio || (previous?.burn ?? null) !== choice.burn || (previous?.quality || '') !== choice.quality;
 /** Resolves to the ids it skipped because their row can't be read on this version. */
-export function saveOfflineBatch(base: string, user: MatroUser, items: Item[], nameOf: (item: Item) => string, { batch, choices, retrying: retried }: { batch?: Batch; choices?: ReadonlyMap<string, OfflineChoice>; retrying?: { has(id: string): boolean } } = {}) {
+export function saveOfflineBatch(base: string, user: MatroUser, items: Item[], nameOf: (item: Item) => string, { batch, choices, retrying: retried, checkSmart }: { batch?: Batch; choices?: ReadonlyMap<string, OfflineChoice>; retrying?: { has(id: string): boolean }; checkSmart?: SmartCheck } = {}) {
   const scope = account(base, user);
   const batchInfo = batch ?? (items.length > 1 ? { id: `b${Date.now().toString(36)}`, label: items[0].group } : undefined);
   const smart = isSmartBatch(batchInfo?.id), release = holdService();
@@ -440,7 +441,9 @@ export function saveOfflineBatch(base: string, user: MatroUser, items: Item[], n
     };
     const entries: [string, OfflineRecord][] = [], unreadable: string[] = [];
     const activeUpdates: Promise<void>[] = [];
+    const allowed = await checkSmart?.();
     for (const item of items) {
+      if (allowed && !allowed(item.id)) continue;
       const key = recordKey(scope, item.id), previous = records.get(item.id), job = jobs.get(key);
       if (previous?.unreadable) { unreadable.push(item.id); continue; }
       if (job) {
@@ -544,7 +547,7 @@ export function resumeBatch(base: string, user: MatroUser, batch: string) {
     await drain(base, user);
   }).finally(release);
 }
-export function removeOffline(base: string, user: MatroUser, id: string, { smartOnly = false, cancel = false } = {}) {
+export function removeOffline(base: string, user: MatroUser, id: string, { smartOnly = false, cancel = false, checkSmart }: { smartOnly?: boolean; cancel?: boolean; checkSmart?: SmartCheck } = {}) {
   return editQueue(async () => {
     const scope = account(base, user), key = recordKey(scope, id), job = jobs.get(key);
     if (smartOnly && job) return;
@@ -552,6 +555,7 @@ export function removeOffline(base: string, user: MatroUser, id: string, { smart
     await job?.task;
     const record = await readRecord(scope, key);
     if (smartOnly && (!record || record.replacement || !isSmartBatch(record.batch) || !isSaved(record))) return;
+    if (checkSmart && !(await checkSmart())(id)) return;
     // Whatever the user drops stays dropped: the whole save, or with Cancel on a finished video only its replacement.
     const dropped = cancel && record?.complete ? record.replacement : record && (pendingDownload(record) ?? record);
     if (!smartOnly && dropped) await skipSmartRecords(scope, [dropped]);

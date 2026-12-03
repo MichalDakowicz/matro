@@ -2189,3 +2189,40 @@ test('a capped smart save cancelled while smart saves are planning it again stay
   await cancelled;
   assert.deepEqual([await ids(records), skippedIds(entries)], [[], ['e1']]);
 });
+
+test('a queued smart cleanup keeps a watched video when its rule changes', async () => {
+  const { offline, fixture, smart, records } = setup();
+  const settings = { rules: { show: { keep: 1, removeWatched: true } }, capBytes: null };
+  await smart.saveSmart(base, user, settings);
+  await smart.reconcileSmart(base, libraryOf('e1'), settings, () => true);
+  await until(async () => (await records())[0]?.complete && !fixture.holds);
+  const watched = { ...libraryOf('e1'), progress: { e1: { completed: true } } } as client.Library;
+
+  const gate = Promise.withResolvers<void>();
+  const blocked = offline.editQueue(() => gate.promise);
+  const update = smart.saveSmart(base, user, keep(1));
+  let checks = 0;
+  const reconcile = smart.reconcileSmart(base, watched, settings, () => { checks++; return true; });
+  await until(() => checks >= 2); // The stale plan has reached the queue.
+  gate.resolve();
+  await Promise.all([blocked, update, reconcile]);
+  assert.ok(await offline.savedTitle(base, user, 'e1'));
+});
+
+test('a queued smart save skips the planned episodes when the rule is stopped', async () => {
+  const { offline, fixture, smart, records } = setup();
+  fixture.request = hang;
+  const settings = keep(2);
+  await smart.saveSmart(base, user, settings);
+
+  const gate = Promise.withResolvers<void>();
+  const blocked = offline.editQueue(() => gate.promise);
+  const stopped = smart.saveSmart(base, user, { rules: {}, capBytes: null });
+  let checks = 0;
+  const reconcile = smart.reconcileSmart(base, libraryOf('e1', 'e2'), settings, () => { checks++; return true; });
+  await until(() => checks >= 2);
+  gate.resolve();
+  await Promise.all([blocked, stopped, reconcile]);
+  assert.deepEqual(await ids(records), []);
+  await offline.cancelBatch(base, user, 'smart:show');
+});
