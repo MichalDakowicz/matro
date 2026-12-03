@@ -1,6 +1,7 @@
 const fs = require('node:fs');
 const fsp = require('node:fs/promises');
 const path = require('node:path');
+const { candidates } = require('../client/server-address.js');
 
 function origin(value) {
   const url = new URL(value);
@@ -18,11 +19,8 @@ async function saveSource(dir, value) {
   return data;
 }
 async function findServer(input, fetchImpl = fetch) {
-  const raw = String(input || '').trim().replace(/\/+$/, '');
-  if (!raw) throw Error('Enter your Matro server address.');
-  const privateHost = /^(localhost|127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|\[|[^.:/]+(?::\d+)?$|.*\.(local|lan|home)(?::\d+)?$)/i.test(raw);
-  const candidates = /^https?:\/\//i.test(raw) ? [raw] : privateHost ? [`http://${raw}`, `https://${raw}`] : [`https://${raw}`, `http://${raw}`];
-  const addresses = candidates.map(origin);
+  const addresses = candidates(input).map(origin);
+  if (!addresses.length) throw Error('Enter your Matro server address.');
   for (const address of addresses) {
     try {
       const response = await fetchImpl(address + '/api/status', { redirect: 'error', signal: AbortSignal.timeout(8000) });

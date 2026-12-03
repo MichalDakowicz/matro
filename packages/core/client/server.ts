@@ -2,24 +2,15 @@
 // media requests carry the same revocable bearer session as API requests.
 
 import { fetchWithDeadline } from './offline-rules.js';
+import { candidates } from './server-address.js';
 export { fetchWithDeadline } from './offline-rules.js';
+export { candidates };
 
 export type MatroUser = { id: number; accountKey?: string; legacyScope?: true; username: string; role: string };
 export type Status = { setup: boolean; user: MatroUser | null; api?: number };
 /** Servers up to 0.7.12 send no `api` level: no batch progress, queue changes, preference patches, stream or offline quality,
  * audio delay, remote devices or request decisions. Clients keep the old request shapes and hide those features for them. */
 export const legacyServer = (value: { api?: number } | null | undefined) => !((value?.api ?? 0) >= 2);
-
-const PRIVATE_HOST = /^(localhost|127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|[^.]+$|.*\.(local|lan|home)$)/i;
-
-/** "matro.dakowicz.xyz" -> ["https://matro.dakowicz.xyz"]; "192.168.1.5:8484" -> ["http://192.168.1.5:8484"]. */
-export function candidates(input: string): string[] {
-  const raw = input.trim().replace(/\/+$/, '');
-  if (!raw) return [];
-  if (/^https?:\/\//i.test(raw)) return [raw];
-  const host = raw.split('/')[0].split(':')[0];
-  return PRIVATE_HOST.test(host) ? [`http://${raw}`, `https://${raw}`] : [`https://${raw}`, `http://${raw}`];
-}
 
 export class ServerError extends Error {
   status?: number;
