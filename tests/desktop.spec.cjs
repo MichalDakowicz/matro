@@ -480,7 +480,7 @@ test('series repairs mixed saved queue, preserves removals and stops before othe
     await expect.poll(() => page.locator('video').evaluate(v => v.currentTime)).toBeGreaterThan(.1);
     await page.getByRole('button', { name: 'Pause', exact: true }).click();
     await expect(page.locator('#queue .queue-row')).toHaveCount(2);
-    await page.getByRole('button', { name: 'Next in queue', exact: true }).click();
+    await expect(page.getByRole('button', { name: 'Next in queue', exact: true })).toBeDisabled();
     await page.locator('video').evaluate(v => v.dispatchEvent(new Event('ended')));
     await expect(page.locator('.player-heading h1')).toHaveText('Queue');
     await expect(page.locator('.player-heading p')).toHaveText('Northbound · S2 E1');
