@@ -1,6 +1,7 @@
 const { execFile } = require('node:child_process');
 const config = require('./config');
 const { hdrColor } = require('../playback/color.cjs');
+const { mediaDuration } = require('../playback/duration.cjs');
 
 function run(binary, args, { timeout = 30000, input, maxBuffer = 32 * 1024 * 1024, encoding = 'utf8' } = {}) {
   return new Promise((resolve, reject) => {
@@ -20,7 +21,8 @@ function parseProbe(data) {
   const dovi = !!video?.side_data_list?.some(d => d.side_data_type === 'DOVI configuration record');
   return {
     colorVersion: 2,
-    duration: Number(data.format?.duration) || 0,
+    lengthVersion: 2,
+    duration: mediaDuration(data),
     videoStreams: videos.length,
     video: video ? { codec: video.codec_name, width: video.width, height: video.height, pixelFormat: video.pix_fmt, ...(hdr ? { hdr } : {}), ...(dovi ? { dovi: true } : {}) } : null,
     audio: streams.filter(s => s.codec_type === 'audio').map(s => ({ index: s.index, language: s.tags?.language || 'und', title: s.tags?.title || '', codec: s.codec_name, channels: s.channels, default: !!s.disposition?.default })),

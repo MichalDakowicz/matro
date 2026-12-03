@@ -1,6 +1,6 @@
 import { Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import type { Item, Library } from '../lib/server';
-import { episodeCode, episodeMeta, episodeName, formatTime, isPrelude, metadataFor, nameFor } from '../../../../packages/core/client/library';
+import { episodeCode, episodeMeta, episodeName, formatTime, isPrelude, metadataFor, nameFor, playedLength } from '../../../../packages/core/client/library';
 import { cleanEpisodeName, plural, runtimeText } from '../lib/text';
 import { colors, fonts, radius, themed } from '../theme';
 import { IconButton, MediaArt, Pill, ProgressBar, styles as t } from '../components/Matro';
@@ -16,7 +16,7 @@ export default function QueueScreen({ data, layout, onPlay, onQueue, onAutoplay,
   const title = (item: Item) => item.kind === 'show' ? (isPrelude(item) ? item.title : cleanEpisodeName(episodeName(data, item), nameFor(data, item), item.episode)) : nameFor(data, item);
   const length = (item: Item) => {
     const progress = data.progress[item.id], m = metadataFor(data, item), minutes = item.kind === 'show' ? episodeMeta(data, item)?.runtime : m.runtime;
-    return progress?.duration > 0 && progress.position > 0 && !progress.completed ? `${formatTime(progress.duration - progress.position)} left` : minutes ? runtimeText(minutes) : item.format;
+    return playedLength(item, progress) && progress.position > 0 && !progress.completed ? `${formatTime(Math.max(0, playedLength(item, progress) - progress.position))} left` : minutes ? runtimeText(minutes) : item.format;
   };
   const clear = () => Alert.alert('Clear the queue?', 'Everything waiting in Up next is removed. Your library and watch progress are not touched.', [{ text: 'Cancel', style: 'cancel' }, { text: 'Clear', style: 'destructive', onPress: () => onQueue([]) }], { cancelable: true });
   const progress = next && data.progress[next.id], resume = !!progress && progress.position > 0 && !progress.completed;
@@ -29,7 +29,7 @@ export default function QueueScreen({ data, layout, onPlay, onQueue, onAutoplay,
       <MediaArt {...art} sheen path={artFor(next)} title={nameFor(data, next)} style={{ height: 170 }} />
       <View style={{ padding: 18, gap: 12 }}>
         <View style={{ gap: 2 }}><Text style={t.muted} numberOfLines={1}>{resume ? 'Resume · ' : 'Next · '}{kicker(next)}</Text><Text style={[t.sectionTitle, { fontSize: 20 }]} numberOfLines={2}>{title(next)}</Text></View>
-        {resume && <ProgressBar value={progress!.position / progress!.duration} />}
+        {resume && <ProgressBar value={progress!.position / playedLength(next, progress)} />}
         <Pill label={resume ? 'Resume' : 'Play'} icon="play" primary onPress={() => onPlay(next)} />
       </View>
     </View>}

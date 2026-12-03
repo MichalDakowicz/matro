@@ -252,6 +252,24 @@ test('probes back off after errors and recover after repeated failures', async t
   assert.equal(library.item(id).probe_failures, 0);
 });
 
+test('opening a catalog drops stored probes that may carry a subtitle track length, so the files are read again', async t => {
+  const root = await temporaryDirectory(t);
+  const media = path.join(root, 'Film.mkv'), file = path.join(root, 'matro.db');
+  await fs.writeFile(media, 'film');
+  let db = open(file);
+  await createLibrary(db, { autoProbe: false }).addFolder(root);
+  const probeAfterReopen = probe => {
+    db.prepare('UPDATE items SET probe = ? WHERE id = ?').run(JSON.stringify(probe), idFor(media));
+    db.close();
+    db = open(file);
+    return db.prepare('SELECT probe FROM items WHERE id = ?').get(idFor(media)).probe;
+  };
+  assert.equal(probeAfterReopen({ duration: 11508, subtitles: [{ index: 2 }] }), null);
+  assert.notEqual(probeAfterReopen({ duration: 7933, lengthVersion: 2, subtitles: [{ index: 2 }] }), null);
+  assert.notEqual(probeAfterReopen({ duration: 7933, subtitles: [] }), null);
+  db.close(); // before the temporary directory is removed
+});
+
 test('an older probe is kept while its HDR refresh fails or backs off', async t => {
   const root = await temporaryDirectory(t);
   const file = path.join(root, 'Film.mkv'), id = idFor(file);

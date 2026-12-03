@@ -72,6 +72,13 @@ export function reachedCompletion(position, duration, markers = []) {
   return reachedPlaybackEnd(position, duration) || reachedOutro(position, duration, markers);
 }
 
+/**
+ * Seconds a played title runs: the probed file length when the library has one (a saved one can be stale), else the saved one.
+ * 0 when nothing was saved.
+ * @param {Item | undefined} item @param {Progress | undefined} entry
+ */
+export const playedLength = (item, entry) => entry && entry.duration > 0 ? item?.duration || entry.duration : 0;
+
 /** @param {Progress | undefined} entry */
 export function isCompleted(entry) {
   if (!entry) return false;

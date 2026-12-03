@@ -145,6 +145,8 @@ function open(file) {
         db.exec("UPDATE items SET probe = NULL, duration = NULL WHERE json_extract(CASE WHEN json_valid(probe) THEN probe END, '$.broken') = 1");
       }
     }
+    // Probes from before track lengths were read may report a subtitle track's length; the background pass reads those files again.
+    db.exec("UPDATE items SET probe = NULL WHERE json_extract(CASE WHEN json_valid(probe) THEN probe END, '$.lengthVersion') IS NULL AND json_array_length(CASE WHEN json_valid(probe) THEN probe END, '$.subtitles') > 0");
     db.exec("UPDATE mnemo_outbox SET unknown_since = next_at WHERE state = 'unknown' AND unknown_since IS NULL");
     // Earlier builds included the device and change time in the fingerprint.
     const previousFingerprints = db.prepare("SELECT id, fingerprint FROM items WHERE fingerprint GLOB '*:*:*:*:*'").all();

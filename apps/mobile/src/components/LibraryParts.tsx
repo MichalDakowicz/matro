@@ -4,7 +4,7 @@ import { Animated, FlatList, PanResponder, ScrollView, StyleSheet, Text, View, u
 import { FocusPressable as Pressable, isAndroidTv } from './TvFocus';
 import { LinearGradient } from 'expo-linear-gradient';
 import type { Item, Library } from '../lib/server';
-import { episodeCode, formatTime, metadataFor, nameFor, resumeItem, statusOf } from '../../../../packages/core/client/library';
+import { episodeCode, formatTime, metadataFor, nameFor, playedLength, resumeItem, statusOf } from '../../../../packages/core/client/library';
 import { randomReelStart } from '../../../../packages/core/client/reel-start';
 import { titleMeta } from '../lib/text';
 import { letterAt } from '../lib/letters';
@@ -73,7 +73,7 @@ export const PosterCard = memo(function PosterCard({ data, items, width, onPress
   return <Lift accessibilityRole="button" accessibilityLabel={`Open ${nameFor(data, item)}`} onPress={onPress} style={{ width, marginBottom: 22 }}>
     <MediaArt {...art} sheen path={m.poster} title={nameFor(data, item)} style={{ width, height: width * 1.5, borderRadius: radius.poster }}>
       {status === 'done' && <View style={s.watched}><Icon name="check" size={13} color={overArt.text} /></View>}
-      {status === 'progress' && progress?.duration > 0 && <View style={s.posterProgress}><ProgressBar onArt value={progress.position / progress.duration} /></View>}
+      {status === 'progress' && progress?.duration > 0 && <View style={s.posterProgress}><ProgressBar onArt value={progress.position / playedLength(item, progress)} /></View>}
     </MediaArt>
     <Text numberOfLines={2} style={[s.cardName, text.name]}>{nameFor(data, item)}</Text>
     <Text numberOfLines={1} style={[s.cardMeta, text.meta]}>{meta}</Text>
@@ -220,9 +220,9 @@ export function ContinueRow({ data, items, onPlay, onRemove, ...art }: ArtProps 
   if (!items.length) return null;
   return <View style={t.section}><View style={t.sectionHeading}><Text accessibilityRole="header" style={t.sectionTitle}>Continue watching</Text><Text style={t.dim}>{items.length} in progress</Text></View>
     <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginHorizontal: -18 }} contentContainerStyle={{ paddingHorizontal: 18, gap: 12 }}>
-      {items.map((item, index) => { const m = metadataFor(data, item), progress = data.progress[item.id], known = progress?.duration > 0; return <View key={item.id} style={{ width: 240, marginBottom: isAndroidTv ? 30 : 0 }}><Lift hasTVPreferredFocus={isAndroidTv && index === 0} accessibilityRole="button" accessibilityLabel={`Resume ${nameFor(data, item)}`} onPress={() => onPlay(item)}><MediaArt {...art} quiet sheen path={m.backdrop || m.poster} title={nameFor(data, item)} style={{ width: 240, height: 138, borderRadius: radius.panel }}>
+      {items.map((item, index) => { const m = metadataFor(data, item), progress = data.progress[item.id], length = playedLength(item, progress), known = length > 0; return <View key={item.id} style={{ width: 240, marginBottom: isAndroidTv ? 30 : 0 }}><Lift hasTVPreferredFocus={isAndroidTv && index === 0} accessibilityRole="button" accessibilityLabel={`Resume ${nameFor(data, item)}`} onPress={() => onPlay(item)}><MediaArt {...art} quiet sheen path={m.backdrop || m.poster} title={nameFor(data, item)} style={{ width: 240, height: 138, borderRadius: radius.panel }}>
         <LinearGradient colors={[colors.clear, overArt.shadeDeep]} style={StyleSheet.absoluteFill} />
-        <View style={s.cwPlay}><Icon name="play" size={19} color={overArt.text} /></View><View style={s.cwText}><Text numberOfLines={1} style={[t.text, t.onArt, { fontSize: 13, fontFamily: fonts.medium }]}>{nameFor(data, item)}{item.kind === 'show' ? ` · ${episodeCode(item)}` : ''}</Text><Text style={[t.dim, t.onArtDim, { fontSize: 11 }]}>{known ? `${formatTime(progress.duration - progress.position)} left` : 'Up next'}</Text>{known && <ProgressBar onArt value={progress.position / progress.duration} />}</View>
+        <View style={s.cwPlay}><Icon name="play" size={19} color={overArt.text} /></View><View style={s.cwText}><Text numberOfLines={1} style={[t.text, t.onArt, { fontSize: 13, fontFamily: fonts.medium }]}>{nameFor(data, item)}{item.kind === 'show' ? ` · ${episodeCode(item)}` : ''}</Text><Text style={[t.dim, t.onArtDim, { fontSize: 11 }]}>{known ? `${formatTime(Math.max(0, length - progress.position))} left` : 'Up next'}</Text>{known && <ProgressBar onArt value={progress.position / length} />}</View>
       </MediaArt></Lift><Pressable accessibilityRole="button" accessibilityLabel={`Remove ${nameFor(data, item)} from Continue watching`} onPress={() => onRemove(item)} hitSlop={8} style={[s.remove, isAndroidTv && { top: undefined, bottom: -26 }]}><Icon name="close" size={14} color={overArt.text} /></Pressable></View>; })}
     </ScrollView>
   </View>;

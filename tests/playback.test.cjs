@@ -424,3 +424,18 @@ test('an MKV is direct-playable for Android only when its video and first audio 
   assert.equal(withCoverArt.videoStreams, 1);
   assert.equal(canDirectPlayMkv('cover.mkv', withCoverArt), true, 'attached cover art does not count as a second video stream');
 });
+
+test('a stray subtitle cue past the film does not lengthen it, and time left uses the probed length over a stale saved one', async () => {
+  const film = { codec_type: 'video', codec_name: 'hevc', tags: { 'DURATION-eng': '02:12:13.759000000' } };
+  const audio = { codec_type: 'audio', codec_name: 'ac3', tags: { 'DURATION-eng': '02:12:05.760000000' } };
+  const subtitle = { codec_type: 'subtitle', codec_name: 'hdmv_pgs_subtitle', duration: '11508.693000' };
+  const format = { duration: '11508.693000' };
+  assert.equal(parseProbe({ format, streams: [film, audio, subtitle] }).duration, 7933.759);
+  // Without a length for the picture, a short audio track must not stand in for it.
+  assert.equal(parseProbe({ format, streams: [{ codec_type: 'video' }, audio, subtitle] }).duration, 11508.693);
+  assert.equal(parseProbe({ format, streams: [film, audio] }).duration, 11508.693);
+  const { playedLength } = await import('../packages/core/client/watch-progress.js');
+  assert.equal(playedLength({ duration: 7933.759 }, { position: 39, duration: 11508.693 }), 7933.759);
+  assert.equal(playedLength({ duration: null }, { position: 39, duration: 6000 }), 6000);
+  assert.equal(playedLength({ duration: 7933.759 }, { position: 0, duration: 0 }), 0);
+});
