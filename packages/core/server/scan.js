@@ -3,10 +3,12 @@ const path = require('node:path');
 const { movieEditions } = require('./movie-editions');
 const { VIDEO, idFor, describe, walk, locateTitles, groupVideos } = require('../media-scan.cjs');
 
-async function scan(root, exclude, knownShows) {
+async function scan(root, exclude, knownShows, { signal, readdir = fs.readdir } = {}) {
   root = path.resolve(root);
-  const walked = await walk(fs, root, VIDEO);
+  const walked = await walk({ readdir }, root, VIDEO, { signal });
+  signal?.throwIfAborted();
   const excluded = await exclude?.(root);
+  signal?.throwIfAborted();
   const files = excluded ? walked.filter(file => !excluded.has(file)) : walked;
   const wasShow = folder => knownShows?.has(idFor(`dir:${folder}`));
   const entries = locateTitles(root, files, wasShow).map(entry => ({ ...entry, root }));

@@ -48,9 +48,10 @@ function describe(file) {
   };
 }
 
-async function walk(fs, root, extensions, { allowHiddenFiles = false, onDirectoryError } = {}) {
+async function walk(fs, root, extensions, { allowHiddenFiles = false, onDirectoryError, signal } = {}) {
   const files = [];
   async function visit(dir) {
+    signal?.throwIfAborted();
     let entries;
     try { entries = await fs.readdir(dir, { withFileTypes: true }); }
     catch (error) {
@@ -58,6 +59,7 @@ async function walk(fs, root, extensions, { allowHiddenFiles = false, onDirector
       onDirectoryError(error, dir);
       return;
     }
+    signal?.throwIfAborted();
     for (const entry of entries) {
       if (entry.name.startsWith('.') && (entry.isDirectory() || !allowHiddenFiles)) continue;
       const file = path.join(dir, entry.name);
