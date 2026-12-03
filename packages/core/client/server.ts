@@ -132,7 +132,7 @@ export const unregisterMovieRequestDevice = (base: string, owner: boolean): Prom
 export const testMovieRequestAlert = (base: string, owner: boolean): Promise<unknown> =>
   request(base, movieRequestDevicePath(owner) + '/test', { method: 'POST' });
 
-export type Item = { id: string; groupId: string; title: string; group: string; kind: string; season: number | null; episode: number | null; format: string; root?: string; path?: string; added?: number; editionGroup?: string; editionLabel?: string; size?: number; seasonGroup?: string };
+export type Item = { id: string; groupId: string; title: string; group: string; kind: string; season: number | null; episode: number | null; prelude?: boolean; format: string; root?: string; path?: string; added?: number; editionGroup?: string; editionLabel?: string; size?: number; seasonGroup?: string };
 export type Progress = { position: number; duration: number; completed?: boolean; hidden?: boolean; updated: number };
 export type Metadata = { tmdbId?: number; imdbId?: string | null; type?: 'movie' | 'tv'; collection?: { id: number; name: string }; title?: string; poster?: string; backdrop?: string; overview?: string; tagline?: string; year?: string | number; genres?: string[]; runtime?: number; rating?: number; votes?: number; people?: string[]; peopleLabel?: string; cast?: { name: string; role?: string; photo?: string }[]; episodes?: Record<string, Record<string, { name?: string; overview?: string; still?: string; runtime?: number }>> };
 export type TrackChoice = { language: string; title: string; codec?: string; channels?: number };
@@ -149,7 +149,7 @@ export type ListChange =
 export type LibraryScanStatus = { scanning: boolean; lastScanAt: number | null; errors: { folder: string; error: string }[] };
 export type Library = { api?: number; lists?: TitleList[]; scanStatus?: LibraryScanStatus; markers?: Record<string, Segment[]>; scanner?: ScannerStatus; user: MatroUser; items: Item[]; folders?: string[]; progress: Record<string, Progress>; queue: string[]; preferences: Preferences; metadata: Record<string, Metadata>; catalogRevision?: string; movieRequestsEnabled?: boolean; movieRequestPushEnabled?: boolean; metadataEnabled?: boolean; requestUpdates?: { id: number; title: string; outcome: 'ready' | 'declined' }[]; mnemo?: MnemoStatus; ratings?: Record<string, Rating>; whatToWatchEnabled?: boolean };
 export type Track = { index: number; language: string; title: string; bitmap?: boolean; text?: boolean; codec?: string; channels?: number; default?: boolean };
-export type Info = { duration: number; bitrate?: number; directPlay: boolean; hdrToneMap?: boolean; video?: { codec: string; height: number; width: number } | null; chapters?: { start: number; title: string }[]; audio: Track[]; embedded: Track[]; uploaded: { id: number; language: string; name: string; kind?: string }[]; files?: { id: number; language: string; title: string; codec: string; forced: boolean; sdh: boolean }[] };
+export type Info = { duration: number; bitrate?: number; directPlay: boolean; mkvDirect?: boolean; hdrToneMap?: boolean; video?: { codec: string; height: number; width: number } | null; chapters?: { start: number; title: string }[]; audio: Track[]; embedded: Track[]; uploaded: { id: number; language: string; name: string; kind?: string }[]; files?: { id: number; language: string; title: string; codec: string; forced: boolean; sdh: boolean }[] };
 export const library = async (base: string, accountId?: number): Promise<Library> => { await ensureNativeSession(base); return request(base, '/api/library', { accountId }); };
 
 export type TitleKey = `movie:${number}` | `tv:${number}` | `tv:${number}:s${number}`;
@@ -203,14 +203,16 @@ type PlaybackOptions = {
   session?: string;
   quality?: string;
   audioDelay?: number;
+  /** This client plays the original MKV itself (Android); the server says in info.mkvDirect whether the file qualifies. */
+  mkv?: boolean;
 };
 
-export function playbackPath(id: string, info: Info, { position, audio = null, burn = null, subtitleDelay = 0, session, quality, audioDelay = 0 }: PlaybackOptions) {
+export function playbackPath(id: string, info: Info, { position, audio = null, burn = null, subtitleDelay = 0, session, quality, audioDelay = 0, mkv = false }: PlaybackOptions) {
   const root = `/api/items/${encodeURIComponent(id)}`;
   const q = new URLSearchParams();
   if (session) q.set('session', session);
   const tier = info.video && quality && quality !== 'original' ? quality : null;
-  if (!tier && !audioDelay && info.directPlay && burn === null && (audio === null || audio === info.audio[0]?.index)) return { path: root + '/direct' + (session ? '?' + q : ''), offset: 0, start: position };
+  if (!tier && !audioDelay && (info.directPlay || (mkv && info.mkvDirect)) && burn === null && (audio === null || audio === info.audio[0]?.index)) return { path: root + '/direct' + (session ? '?' + q : ''), offset: 0, start: position };
   q.set('t', String(position));
   if (audio !== null) q.set('audio', String(audio));
   if (tier) q.set('quality', tier);

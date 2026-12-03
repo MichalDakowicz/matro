@@ -14,6 +14,7 @@ import {
   CHUNK, DOWNLOAD_SLOTS, PREFETCH_PIECES, RETRY_DELAY_MS, RetryableDownloadError, chunkRange,
   fetchPiece, isTextCaption, keptAudio, offlinePath, optionalCaption, prepareDownload, retrying, withChoice,
 } from '../../../../packages/core/client/offline-rules.js';
+import { legacyUploadSubtitleIndex, sidecarSubtitleIndex, uploadSubtitleIndex } from '../../../../packages/core/client/subtitle-index.js';
 const recordKey = (scope: string, id: string) => prefix(scope) + id;
 const decode = <T>(raw: string | null): T | null => {
   try { return raw ? JSON.parse(raw) as T : null; } catch { return null; }
@@ -245,7 +246,13 @@ export async function savedTitle(base: string, user: MatroUser, id: string) {
 /** Reads one caption track of a saved copy, so playback never holds every track at once. */
 export async function savedCaption(saved: SavedMedia, index: number) {
   if (typeof saved.text[index] === 'string') return saved.text[index]; // Saves from 0.8.0 keep captions in the row until compacted.
-  return await readWhole(captionFile(saved.uri, index), vtt => vtt.length > 0) ?? '';
+  const current = await readWhole(captionFile(saved.uri, index), vtt => vtt.length > 0);
+  if (current !== undefined) return current;
+  // Earlier builds stored uploaded captions at 10000 + id. Only fall back when no sidecar owns that legacy index.
+  const legacy = legacyUploadSubtitleIndex(index);
+  if (legacy === null || (saved.info.files ?? []).some(track => sidecarSubtitleIndex(track.id) === legacy)) return '';
+  if (typeof saved.text[legacy] === 'string') return saved.text[legacy];
+  return await readWhole(captionFile(saved.uri, legacy), vtt => vtt.length > 0) ?? '';
 }
 export async function offlineLibrary(base: string): Promise<(Library & { catalogIds: string[] }) | null> {
   const data = await cachedLibrary(base);
@@ -724,8 +731,8 @@ function startDownload(base: string, user: MatroUser, saved: OfflineRecord) {
       return vtt !== undefined;
     };
     for (const track of info.embedded) if (isTextCaption(track) && await caption('e' + track.index, track.index)) captions.push(track);
-    for (const track of info.uploaded) if (await caption('u' + track.id, 10000 + track.id)) uploads.push(track);
-    for (const track of info.files ?? []) if (await caption('f' + track.id, 20000 + track.id)) files.push(track);
+    for (const track of info.uploaded) if (await caption('u' + track.id, uploadSubtitleIndex(track.id))) uploads.push(track);
+    for (const track of info.files ?? []) if (await caption('f' + track.id, sidecarSubtitleIndex(track.id))) files.push(track);
     if (signal.aborted) return;
     const kept = { ...info, embedded: captions, uploaded: uploads, files, audio: keptAudio(info.audio, record.choice) };
     writeWhole(infoFile(file.uri), JSON.stringify(kept));

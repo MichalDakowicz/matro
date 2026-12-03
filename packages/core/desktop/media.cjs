@@ -1,6 +1,6 @@
 const path = require('node:path');
 const { mediaFS: fs, remote } = require('./ssh-media.cjs');
-const { VIDEO, idFor, describe: describeName, walk, locateTitles, groupVideos } = require('../media-scan.cjs');
+const { VIDEO, idFor, describe: describeName, walk, locateTitles, groupVideos, applyPreludes: applyShowPreludes } = require('../media-scan.cjs');
 const { execFile } = require('node:child_process');
 const os = require('node:os');
 const ffprobe = require('ffprobe-static').path.replace('app.asar', 'app.asar.unpacked');
@@ -52,18 +52,10 @@ async function run(binary, args, options = {}) {
 }
 // A prelude is any file the user picked for a show, whatever its name or location: it plays first, as episode 0 of the
 // first season. Files outside the show's folders are added to the show. `preludes` maps a show's groupId to a file path.
-function applyPreludes(items, preludes = {}) {
-  const picked = new Set(Object.values(preludes));
-  for (const item of items) if (item.prelude && !picked.has(item.path)) delete item.prelude;
-  for (const [groupId, file] of Object.entries(preludes)) {
-    const show = items.filter(i => i.kind === 'show' && i.groupId === groupId && i.path !== file);
-    if (!show.length || typeof file !== 'string') continue;
-    let item = items.find(i => i.path === file);
-    if (!item) { item = describe(file, show[0].root); items.push(item); }
-    Object.assign(item, { groupId, group: show[0].group, kind: 'show', season: Math.min(...show.map(i => i.season)), episode: 0, prelude: true });
-  }
-  return items;
-}
+const applyPreludes = (items, preludes = {}) => applyShowPreludes(items, preludes, {
+  key: 'path',
+  createMissing: (file, first) => describe(file, first.root)
+});
 // Subtitle files next to a video that share its name (Show.S01E01.srt, Show.S01E01.en.srt, Show.S01E01.pl.forced.ass)
 // are offered as tracks. Their indexes start at SIDECAR so they can never collide with stream indexes.
 const SIDECAR = 10000, subtitleExtensions = new Set(['srt', 'vtt', 'ass', 'ssa']);
@@ -98,10 +90,12 @@ async function keepSidecar(video, subtitle, language = '') {
 }
 async function probe(file) {
   const data = JSON.parse(await run(ffprobe, ['-v', 'error', '-show_format', '-show_streams', '-show_chapters', '-of', 'json', file]));
-  const video = data.streams.find(s => s.codec_type === 'video' && !s.disposition?.attached_pic);
+  const videos = data.streams.filter(s => s.codec_type === 'video' && !s.disposition?.attached_pic);
+  const video = videos[0];
   const hdr = video && hdrColor(video);
-  const picture = video ? { codec: video.codec_name, width: video.width, height: video.height, pixelFormat: video.pix_fmt, ...(hdr ? { hdr } : {}) } : null;
-  return { duration: Number(data.format?.duration) || 0, video: picture, hdrDirectMime: hdrDirectType(file, { video: picture }),
+  const dovi = !!video?.side_data_list?.some(d => d.side_data_type === 'DOVI configuration record');
+  const picture = video ? { codec: video.codec_name, width: video.width, height: video.height, pixelFormat: video.pix_fmt, ...(hdr ? { hdr } : {}), ...(dovi ? { dovi: true } : {}) } : null;
+  return { colorVersion: 2, duration: Number(data.format?.duration) || 0, videoStreams: videos.length, video: picture, hdrDirectMime: hdrDirectType(file, { video: picture }),
     audio: data.streams.filter(s => s.codec_type === 'audio').map(s => ({ index: s.index, language: s.tags?.language || 'und', title: s.tags?.title || '', codec: s.codec_name, channels: s.channels, default: !!s.disposition?.default })),
     subtitles: data.streams.filter(s => s.codec_type === 'subtitle').map(s => ({ index: s.index, language: s.tags?.language || 'und', title: s.tags?.title || '', codec: s.codec_name, forced: !!s.disposition?.forced,
       text: ['subrip', 'ass', 'ssa', 'webvtt', 'mov_text', 'text'].includes(s.codec_name), bitmap: ['hdmv_pgs_subtitle', 'dvd_subtitle', 'dvb_subtitle', 'xsub'].includes(s.codec_name) })),

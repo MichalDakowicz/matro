@@ -3,6 +3,7 @@ const { API_LEVEL, HttpError, readJson, sendFile } = require('../http');
 const { tx } = require('../db');
 const { isCompleted, isContinueDismissed, markedProgress } = require('../../client/watch-progress.js');
 const { mergePreferences } = require('../../client/track-preferences.js');
+const { applyPreludes, firstSeasonOf } = require('../../media-scan.cjs');
 
 const isObject = value => value && typeof value === 'object' && !Array.isArray(value);
 const sameMarker = (first, second) => first?.type === second.type && first.start === second.start && first.end === second.end;
@@ -26,7 +27,6 @@ function register(app) {
   const { router, db, library, tmdb, scanner, mnemo, userState } = app;
   const q = {
     items: db.prepare('SELECT i.id, i.path, i.title, i.group_id, i.group_title, i.kind, i.season, i.episode, i.added, i.duration, i.size, i.edition_group, i.edition_label, i.season_group, f.path AS folder FROM active_items i JOIN active_folders f ON f.id = i.folder_id ORDER BY i.path'),
-    episodes: db.prepare("SELECT id FROM active_items WHERE kind = 'show' AND group_id = ?"),
     folders: db.prepare('SELECT path FROM active_folders ORDER BY path')
   };
   const stateOf = userState.read;
@@ -52,8 +52,16 @@ function register(app) {
     tmdb.sync(); // new titles are matched in the background; the page polls /api/metadata for them
     const admin = ctx.user.role === 'admin', label = folder => admin ? folder : path.basename(folder);
     // Viewers see folder names and paths relative to them, never where the files live on the server.
-    const items = q.items.all().map(r => ({ id: r.id, path: admin ? r.path : path.relative(r.folder, r.path), root: label(r.folder), title: r.title, group: r.group_title,
-      groupId: r.group_id, titlePath: r.group_id, kind: r.kind, season: r.season, episode: r.episode, format: path.extname(r.path).slice(1).toUpperCase(), added: r.added, duration: r.duration, ...(r.edition_group ? { editionGroup: r.edition_group, editionLabel: r.edition_label, size: r.size } : {}), ...(r.season_group ? { seasonGroup: r.season_group } : {}) }));
+    const items = applyPreludes(q.items.all().map(r => ({ id: r.id, path: admin ? r.path : path.relative(r.folder, r.path), root: label(r.folder), title: r.title, group: r.group_title,
+      groupId: r.group_id, titlePath: r.group_id, kind: r.kind, season: r.season, episode: r.episode, format: path.extname(r.path).slice(1).toUpperCase(), added: r.added, duration: r.duration, ...(r.edition_group ? { editionGroup: r.edition_group, editionLabel: r.edition_label, size: r.size } : {}), ...(r.season_group ? { seasonGroup: r.season_group } : {}) })), library.preludes(), { key: 'id' });
+    for (const item of items) {
+      if (!item.prelude) continue;
+      item.titlePath = item.groupId;
+      item.season = firstSeasonOf(items.filter(other => other.kind === 'show' && other.groupId === item.groupId && !other.prelude));
+      delete item.editionGroup;
+      delete item.editionLabel;
+      delete item.seasonGroup;
+    }
     const { progressTimes, queueEdited, ...state } = stateOf(ctx.user.id); scanner.refresh();
     return { api: API_LEVEL, user: ctx.user, folders: [...new Set(q.folders.all().map(f => label(f.path)))], items, ...state, markers: scanner.markers(state.markers, state.markerDismissals),
       lists: app.titleLists.read(ctx.user.id), scanStatus: library.scanStatus(admin), scanner: scanner.snapshot(), metadata: tmdb.snapshot(), metadataEnabled: tmdb.enabled, catalogRevision: library.state.revision, movieRequestsEnabled: true, mnemo: mnemo.status(ctx.user.id),
@@ -141,7 +149,7 @@ function register(app) {
         if (typeof entry.hidden === 'boolean') next.hidden = entry.hidden;
         // A first paused checkpoint can belong to a show dismissed on another device.
         const item = !previous && next.hidden === undefined ? library.item(id) : null;
-        if (next.hidden === undefined && (previous?.hidden || item?.kind === 'show' && isContinueDismissed(q.episodes.all(item.group_id), state.progress))) next.hidden = true;
+        if (next.hidden === undefined && (previous?.hidden || item?.kind === 'show' && isContinueDismissed(library.episodes(item.group_id), state.progress))) next.hidden = true;
         // Preserve recency on retries and on a visibility-only dismissal.
         if (!isObject(previous) || !sameCheckpoint(previous, next)) {
           if (previous && order === 0 && next.hidden) next.updated = previous.updated ?? now;
@@ -159,7 +167,7 @@ function register(app) {
     const item = library.item(ctx.params.id);
     if (!item) throw new HttpError(404, 'No such title.');
     if (!isObject(body) || (body.dismiss === true) === (typeof body.completed === 'boolean')) throw new HttpError(400, 'Bad progress change.');
-    const state = stateOf(ctx.user.id), siblings = item.kind === 'show' ? q.episodes.all(item.group_id) : [item], now = Date.now();
+    const state = stateOf(ctx.user.id), siblings = item.kind === 'show' ? library.episodes(item.group_id) : [item], now = Date.now();
     let progress;
     const completed = new Map();
     if (body.dismiss === true) {
@@ -189,7 +197,7 @@ function register(app) {
     const state = stateOf(ctx.user.id), rows = [...new Set(ids)].map(id => library.item(id)).filter(Boolean);
     const known = Object.fromEntries(Object.entries(state.progress).filter(([, entry]) => isObject(entry)));
     const now = Date.now();
-    const progress = markedProgress(rows, known, completed, { now, episodesOf: row => row.kind === 'show' ? q.episodes.all(row.group_id) : [row], durationOf: row => row.duration || 0 });
+    const progress = markedProgress(rows, known, completed, { now, episodesOf: row => row.kind === 'show' ? library.episodes(row.group_id) : [row], durationOf: row => row.duration || 0 });
     for (const [id, entry] of Object.entries(progress)) {
       entry.updated = now;
       state.progressTimes[id] = now;

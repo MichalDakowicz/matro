@@ -69,3 +69,93 @@ test('one rule decides whether a saved copy has the tracks a title opens with', 
   assert.equal(savedServes(saved, full, { audioDelay: .3 }, {}), false);
   assert.equal(savedServes(saved, full, { audioDelay: 0 }, {}), true);
 });
+
+test('embedded, sidecar and uploaded subtitle indexes never collide across full id ranges', async () => {
+  const {
+    SIDECAR_SUBTITLE_OFFSET, UPLOAD_SUBTITLE_OFFSET,
+    sidecarSubtitleIndex, uploadSubtitleIndex, subtitleRouteKey,
+  } = await import('../packages/core/client/subtitle-index.js');
+
+  const maxEmbedded = 10_000;
+  const maxSidecarId = 2 ** 24;
+  const maxUploadId = 2 ** 31;
+
+  assert.ok(maxEmbedded < sidecarSubtitleIndex(0));
+  assert.ok(sidecarSubtitleIndex(maxSidecarId) < uploadSubtitleIndex(1));
+  assert.equal(SIDECAR_SUBTITLE_OFFSET, 20_000);
+  assert.ok(Number.isSafeInteger(uploadSubtitleIndex(maxUploadId)));
+
+  const embeddedIds = [0, 1, 99, 9_999, maxEmbedded];
+  const sidecarIds = [0, 1, 42, 9_999, 10_000, 10_042, 0xfffffe, 0xffffff, maxSidecarId];
+  const uploadIds = [1, 5, 9_999, 10_000, 10_042, 20_000, 0xffffff, 2 ** 24, 100_000_000, maxUploadId - 1, maxUploadId];
+
+  const all = [
+    ...embeddedIds.map(id => [id, `e${id}`]),
+    ...sidecarIds.map(id => [sidecarSubtitleIndex(id), `f${id}`]),
+    ...uploadIds.map(id => [uploadSubtitleIndex(id), `u${id}`]),
+  ];
+  assert.equal(new Set(all.map(([index]) => index)).size, all.length);
+  for (const [index, route] of all) assert.equal(subtitleRouteKey(index), route);
+});
+
+test('remembered subtitle choices and older web saved copies map legacy upload indexes without switching tracks', async () => {
+  const { initialTracks, savedServes } = await load();
+  const {
+    normalizeSavedWebSubtitles, sidecarSubtitleIndex, subtitleRouteKey, uploadSubtitleIndex,
+  } = await import('../packages/core/client/subtitle-index.js');
+
+  const uploadedHigh = { index: uploadSubtitleIndex(10_042), language: 'pl', title: 'Polish upload', codec: 'vtt', text: true, uploaded: true, uploadId: 10_042 };
+  const sidecarSameLow = { index: sidecarSubtitleIndex(42), language: 'en', title: 'Subtitle file', codec: 'srt', text: true, sidecar: true };
+  const embeddedPl = { index: 2, language: 'pl', title: 'Embedded', codec: 'subrip', text: true };
+  const fullHigh = { audio: [audio[0]], subtitles: [embeddedPl, uploadedHigh, sidecarSameLow] };
+
+  // Remembered choice for an upload whose old 10000+id would have landed on sidecar 20042.
+  const picked = initialTracks(fullHigh, { subtitle: { language: 'pl', title: 'Polish upload', codec: 'vtt' } }, {});
+  assert.equal(picked.subtitle, uploadSubtitleIndex(10_042));
+  assert.equal(subtitleRouteKey(picked.subtitle), 'u10042');
+  assert.equal(subtitleRouteKey(sidecarSameLow.index), 'f42');
+
+  // An older saved web copy stored upload id 5 at legacy index 10005.
+  const legacySaved = {
+    info: {
+      audio: [audio[0]],
+      subtitles: [
+        { index: 1, language: 'en', title: 'Embedded', codec: 'subrip', text: true },
+        { index: 10005, language: 'pl', title: 'Polish', codec: 'vtt', text: true, sidecar: true, uploaded: true, uploadId: 5 },
+        { index: 20042, language: 'en', title: 'Subtitle file', codec: 'srt', text: true, sidecar: true },
+      ],
+    },
+    subtitles: { 1: 'WEBVTT embedded', 10005: 'WEBVTT old upload', 20042: 'WEBVTT sidecar' },
+  };
+  const currentFull = {
+    audio: [audio[0]],
+    subtitles: [
+      { index: 1, language: 'en', title: 'Embedded', codec: 'subrip', text: true },
+      { index: uploadSubtitleIndex(5), language: 'pl', title: 'Polish', codec: 'vtt', text: true, sidecar: true, uploaded: true, uploadId: 5 },
+      { index: uploadSubtitleIndex(9), language: 'fr', title: 'New upload', codec: 'vtt', text: true, sidecar: true, uploaded: true, uploadId: 9 },
+      { index: sidecarSubtitleIndex(42), language: 'en', title: 'Subtitle file', codec: 'srt', text: true, sidecar: true },
+    ],
+  };
+  const choice = { subtitle: { language: 'pl', title: 'Polish', codec: 'vtt' } };
+  assert.equal(savedServes(legacySaved.info, currentFull, choice, {}), true);
+  assert.equal(savedServes(legacySaved.info, currentFull, { subtitle: { language: 'fr', title: 'New upload', codec: 'vtt' } }, {}), false);
+
+  const normalized = normalizeSavedWebSubtitles(legacySaved);
+  assert.deepEqual(normalized.info.subtitles.map(t => t.index), [1, uploadSubtitleIndex(5), sidecarSubtitleIndex(42)]);
+  assert.equal(normalized.subtitles[uploadSubtitleIndex(5)], 'WEBVTT old upload');
+  assert.equal(normalized.subtitles[sidecarSubtitleIndex(42)], 'WEBVTT sidecar');
+  assert.equal(normalized.subtitles[1], 'WEBVTT embedded');
+
+  // If an old broken record had an upload colliding on the exact same index as a sidecar, do not copy the sidecar's text onto the upload.
+  const collided = normalizeSavedWebSubtitles({
+    info: {
+      subtitles: [
+        { index: 20042, language: 'pl', title: 'Collided upload', codec: 'vtt', text: true, uploaded: true, uploadId: 10_042 },
+        { index: 20042, language: 'en', title: 'Sidecar', codec: 'srt', text: true, sidecar: true },
+      ],
+    },
+    subtitles: { 20042: 'WEBVTT sidecar' },
+  });
+  assert.equal(collided.subtitles[uploadSubtitleIndex(10_042)], undefined);
+  assert.equal(collided.subtitles[20042], 'WEBVTT sidecar');
+});

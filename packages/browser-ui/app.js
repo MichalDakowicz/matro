@@ -181,8 +181,8 @@ const plainEpisodeName = item => {
   const rest = item.title.replace(item.group ?? '', '').replace(/\bS\d{1,2}\s?E\d{1,3}\b/i, '').replace(/[._]+/g, ' ').replace(/^[\s\-–·:]+|[\s\-–·:]+$/g, '');
   return rest || item.title;
 };
-// Folder groups ("Director's Cut", files numbered by name) do not match the show's listed episodes.
-const listedEpisode = item => item.seasonGroup ? null : meta(item)?.episodes?.[item.season]?.[item.episode] || null;
+// Folder groups ("Director's Cut", files numbered by name) and preludes do not match the show's listed episodes.
+const listedEpisode = item => item.seasonGroup || item.prelude ? null : meta(item)?.episodes?.[item.season]?.[item.episode] || null;
 const episodeName = item => listedEpisode(item)?.name || plainEpisodeName(item);
 const hash = text => { let h = 7; for (const c of String(text)) h = (h * 31 + c.codePointAt(0)) >>> 0; return h; };
 const artFor = item => `art v${hash(metaKey(item)) % 4}" data-hue="${hash(metaKey(item)) % 360}`;
@@ -886,11 +886,11 @@ function episodesPanel(selected, items, resume, target) {
   return `<section class="panel wide episodes" aria-labelledby="episodes-h"><div class="panel-head"><h3 id="episodes-h">Episodes</h3>${seasons.length > 1 ? `<div class="chip-row season-tabs" role="tablist" aria-label="Seasons">${seasons.map(s => { const { eps, watched } = stats(s); return `<button class="chip" role="tab" data-season-tab="${esc(s)}" aria-selected="${s === open}" aria-pressed="${s === open}">${esc(seasonLabel(s))}<span class="season-count">${watched}/${eps.length}</span></button>`; }).join('')}</div>` : ''}<span class="panel-actions">${preludeActions(items)}<button class="text-button" data-mark-show>${items.every(i => completed(i.id)) ? 'Mark show unwatched' : 'Mark show watched'}</button><button class="text-button" data-enqueue-show="${selected.id}">Queue all</button></span></div>${seasons.map(s => { const { eps, watched } = stats(s); return `<section class="season" data-season-panel="${esc(s)}" ${s === open ? '' : 'hidden'}><div class="season-bar"><h3 class="season-heading">${esc(seasonLabel(s))} · ${eps.length} ${eps.length === 1 ? 'episode' : 'episodes'} · ${watched} watched</h3><button class="text-button" data-mark-season="${esc(s)}">${watched === eps.length ? 'Mark season unwatched' : 'Mark season watched'}</button></div><div class="episode-grid">${eps.map(i => episodeCard(i, resume, firstUnwatched(s))).join('')}</div></section>`; }).join('')}</section>`;
 }
 // Any file can be the prelude, whatever it is called: the picker opens in the show's folder.
-const preludeActions = items => items.some(i => i.prelude) ? `<button class="text-button" data-action="pick-prelude">Change prelude…</button><button class="text-button" data-action="clear-prelude">Remove prelude</button>` : '<button class="text-button" data-action="pick-prelude">Add prelude…</button>';
+const preludeActions = items => api.canEditPrelude === false ? '' : items.some(i => i.prelude) ? `<button class="text-button" data-action="pick-prelude">Change prelude…</button><button class="text-button" data-action="clear-prelude">Remove prelude</button>` : '<button class="text-button" data-action="pick-prelude">Add prelude…</button>';
 async function setPrelude(clear) {
   const key = selected?.groupId; if (!key) return;
   const updated = await api.setPrelude({ key, clear }); if (!updated) return;
-  library = updated; toast(clear ? 'Prelude removed.' : 'Prelude set. It plays before episode 1.');
+  library = updated; if (updated.metadata) metadata = updated.metadata; toast(clear ? 'Prelude removed.' : 'Prelude set. It plays before episode 1.');
   const reopen = library.items.find(i => i.groupId === key && i.kind === 'show' && !i.prelude) || library.items.find(i => i.groupId === key);
   selected = reopen || null; rerender();
 }

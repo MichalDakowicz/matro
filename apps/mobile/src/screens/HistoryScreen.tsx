@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import type { Item, Library } from '../lib/server';
-import { episodeMeta, episodeName, formatTime, metadataFor, nameFor } from '../../../../packages/core/client/library';
+import { episodeCode, episodeMeta, episodeName, formatTime, isPrelude, metadataFor, nameFor } from '../../../../packages/core/client/library';
 import { dayLabel, watchHistory } from '../../../../packages/core/client/watch-progress.js';
 import { cleanEpisodeName, plural } from '../lib/text';
 import { colors, fonts, radius, themed } from '../theme';
@@ -23,14 +23,14 @@ export default function HistoryScreen({ data, layout, onOpen, ...art }: Props) {
     <View style={[t.row, { gap: 8, marginTop: 16 }]}>{PERIODS.map(([value, label]) => <Chip key={value} small label={label} selected={days === value} onPress={() => setDays(value)} />)}</View>
     {rows.map(({ item, entry, at }) => {
       const label = dayLabel(at), heading = label !== last ? <SectionLabel>{label}</SectionLabel> : null; last = label;
-      const name = nameFor(data, item), title = item.kind === 'show' ? cleanEpisodeName(episodeName(data, item), name, item.episode) : name;
+      const name = nameFor(data, item), title = item.kind === 'show' ? (isPrelude(item) ? item.title : cleanEpisodeName(episodeName(data, item), name, item.episode)) : name;
       const when = new Date(at).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
       const state = entry.completed ? 'Finished' : `Stopped at ${formatTime(entry.position)}`;
       return <View key={item.id}>{heading}
         <Pressable onPress={() => onOpen(item)} accessibilityRole="button" accessibilityLabel={`Open ${name}`} style={({ pressed }) => [s.row, pressed && { opacity: .7 }]}>
           <MediaArt {...art} quiet path={artFor(item)} title={name} style={{ width: 96, height: 54, borderRadius: radius.poster }} />
           <View style={{ flex: 1, gap: 2 }}>
-            <Text style={[t.dim, { fontFamily: fonts.medium }]} numberOfLines={1}>{item.kind === 'show' ? `${name} · S${item.season} E${item.episode}` : 'Movie'}</Text>
+            <Text style={[t.dim, { fontFamily: fonts.medium }]} numberOfLines={1}>{item.kind === 'show' ? `${name} · ${episodeCode(item)}` : 'Movie'}</Text>
             <Text style={[t.text, { fontSize: 15, fontFamily: fonts.semibold }]} numberOfLines={1}>{title}</Text>
             <Text style={t.dim}>{when} · {state}</Text>
           </View>

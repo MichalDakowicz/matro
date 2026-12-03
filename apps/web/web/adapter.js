@@ -1,6 +1,6 @@
 // window.matro for the browser: the desktop renderer calls this object where Electron would call its main process.
 // Everything here turns those calls into requests to the server.
-import { get, post, del, api } from './http.js';
+import { get, post, put, del, api } from './http.js';
 import { h, say, dialog, languageName, languageSelect } from './dom.js';
 import { accountScope, createOffline, mergeProgress, networkLost } from './offline.js';
 import { newRequestId, toVtt } from './offline-store.js';
@@ -12,9 +12,8 @@ import { describePlayback, savedPlayback as savedDiagnostics } from '../../../pa
 import { playbackQualities, qualityOptions, qualityPreference, streamQuality } from '../../../packages/core/client/quality.js';
 import { matchOfflineTrack } from '../../../packages/core/client/offline-rules.js';
 import { offlineStart, offlineTrackPatch } from '../../../packages/core/client/track-preferences.js';
+import { normalizeSavedWebSubtitles, sidecarSubtitleIndex, subtitleRouteKey, uploadSubtitleIndex } from '../../../packages/core/client/subtitle-index.js';
 
-const FILE = 20000; // subtitle files found next to the video on the server get indexes from here up
-const SIDECAR = 10000; // uploaded subtitle tracks get indexes from here up, as sidecar files do on the desktop
 const KIND = { full: '', forced: ' (forced)', sdh: ' (SDH)' };
 const sizeText = bytes => bytes > 1e9 ? `${(bytes / 1e9).toFixed(1)} GB` : `${Math.round(bytes / 1e6)} MB`;
 
@@ -146,7 +145,7 @@ export function createAdapter(session, remote = null) {
       }
     })();
   }
-  const savedPlayback = id => offline.playback(id).catch(() => null);
+  const savedPlayback = id => offline.playback(id).then(normalizeSavedWebSubtitles, () => null);
   // Online, the server's info lists every track; the player decides with savedServes whether the saved copy has them.
   async function inspect(id) {
     const saved = await savedPlayback(id);
@@ -164,11 +163,11 @@ export function createAdapter(session, remote = null) {
   async function inspectRemote(id, { signal, deadline } = {}) {
     const info = await api('GET', `/api/items/${id}/info`, undefined, { signal, deadline });
     const result = { duration: info.duration, bitrate: info.bitrate, video: info.video, audio: info.audio, chapters: info.chapters, directPlay: info.directPlay, hdrDirectMime: info.hdrDirectMime, hdrToneMap: info.hdrToneMap, qualities: playbackQualities(info.video),
-      subtitles: [...info.embedded, ...info.uploaded.map(u => track(u)), ...(info.files || []).map(f => ({ index: FILE + f.id, language: f.language, title: f.title, codec: f.codec, text: true, bitmap: false, sidecar: true, forced: f.forced, sdh: f.sdh }))] };
+      subtitles: [...info.embedded, ...info.uploaded.map(u => track(u)), ...(info.files || []).map(f => ({ index: sidecarSubtitleIndex(f.id), language: f.language, title: f.title, codec: f.codec, text: true, bitmap: false, sidecar: true, forced: f.forced, sdh: f.sdh }))] };
     details.set(id, result);
     return result;
   }
-  const track = u => ({ index: SIDECAR + u.id, language: u.language, title: `${u.name}${KIND[u.kind] || ''}`, codec: 'vtt', text: true, bitmap: false, sidecar: true, uploaded: true, uploadId: u.id, addedBy: u.addedBy, forced: u.kind === 'forced', sdh: u.kind === 'sdh' });
+  const track = u => ({ index: uploadSubtitleIndex(u.id), language: u.language, title: `${u.name}${KIND[u.kind] || ''}`, codec: 'vtt', text: true, bitmap: false, sidecar: true, uploaded: true, uploadId: u.id, addedBy: u.addedBy, forced: u.kind === 'forced', sdh: u.kind === 'sdh' });
   function sendSubtitle({ id, query, body }) {
     return stateRequest('POST', `/api/items/${id}/subtitles?${query}`, body);
   }
@@ -218,7 +217,7 @@ export function createAdapter(session, remote = null) {
   }
   async function subtitles(options) {
     const { id, index } = options;
-    const text = async () => (await offline.store.meta(id).catch(() => null))?.subtitles?.[index];
+    const text = async () => normalizeSavedWebSubtitles(await offline.store.meta(id).catch(() => null))?.subtitles?.[index];
     const saved = await text();
     if (saved !== undefined || session.offline) return saved || '';
     try { return await fetchSubtitles(options); }
@@ -229,7 +228,7 @@ export function createAdapter(session, remote = null) {
     }
   }
   function subtitlePath(id, index) {
-    return `/api/items/${id}/subtitles/${index >= FILE ? `f${index - FILE}` : index >= SIDECAR ? `u${index - SIDECAR}` : `e${index}`}`;
+    return `/api/items/${id}/subtitles/${subtitleRouteKey(index)}`;
   }
   async function fetchSubtitles({ id, index, signal }) {
     const res = await fetch(subtitlePath(id, index), { credentials: 'same-origin', signal });
@@ -285,6 +284,68 @@ export function createAdapter(session, remote = null) {
     }
     box = dialog('Choose a folder on the server', body); open('');
     return box.done;
+  }
+  async function choosePrelude(groupId) {
+    const items = latest?.items || [];
+    const showItems = items.filter(i => i.kind === 'show' && i.groupId === groupId);
+    const current = showItems.find(i => i.prelude);
+    const regular = showItems.filter(i => !i.prelude);
+    const regularCounts = new Map();
+    for (const item of items) {
+      if (item.kind === 'show' && !item.prelude) regularCounts.set(item.groupId, (regularCounts.get(item.groupId) || 0) + 1);
+    }
+    const showTitle = latest?.metadata?.[groupId]?.title || regular[0]?.group || showItems[0]?.group || 'show';
+    const labelFor = item => {
+      if (item.kind === 'show') {
+        const name = latest?.metadata?.[item.groupId]?.title || item.group;
+        return `${name} · ${item.prelude ? 'Prelude' : `S${item.season} E${item.episode}`} · ${item.format}`;
+      }
+      return ['Movie', item.editionLabel, item.format].filter(Boolean).join(' · ');
+    };
+    const candidates = items
+      .filter(item => item.kind !== 'audio'
+        && !(item.prelude && item.groupId !== groupId)
+        && !(item.kind === 'show' && !item.prelude && (regularCounts.get(item.groupId) || 0) <= 1))
+      .sort((a, b) => Number(b.id === current?.id) - Number(a.id === current?.id)
+        || a.title.localeCompare(b.title, undefined, { numeric: true })
+        || (a.path || '').localeCompare(b.path || '', undefined, { numeric: true }));
+    const search = h('input', { type: 'search', placeholder: 'Filter videos…', 'aria-label': 'Filter videos', autocomplete: 'off' });
+    const list = h('div', { class: 'picker' });
+    let box;
+    const render = () => {
+      const query = search.value.trim().toLowerCase();
+      const matches = query ? candidates.filter(item => {
+        const metaTitle = latest?.metadata?.[item.kind === 'show' ? item.groupId : item.editionGroup || item.id]?.title || '';
+        return `${item.title} ${item.group} ${metaTitle} ${item.path || ''}`.toLowerCase().includes(query);
+      }) : candidates;
+      list.replaceChildren(...(matches.length ? matches.map(item => h('button', {
+        type: 'button', class: 'match-row history-row', onclick: () => box.close(item.id)
+      }, h('span', { class: 'min', style: { flex: '1' } }, h('strong', {}, item.title), h('small', {}, labelFor(item))),
+      item.id === current?.id ? h('span', { class: 'match-current' }, 'Current') : null))
+        : [h('p', { class: 'muted' }, candidates.length ? 'No matching videos in the library.' : 'No other videos are available in the library.')]));
+    };
+    search.addEventListener('input', render);
+    const body = h('div', { class: 'web-picker' },
+      h('p', { class: 'muted' }, 'Pick any video in the library to play before episode 1.'),
+      h('div', { class: 'search-field small' }, search),
+      list,
+      h('div', { class: 'show-actions' }, h('button', { class: 'pill', type: 'button', onclick: () => box.close(null) }, 'Cancel')));
+    render();
+    box = dialog(`Choose a prelude for ${showTitle}`, body);
+    search.focus();
+    return box.done;
+  }
+  async function setPrelude({ key, clear } = {}) {
+    headOnly('Only the head account can set a show prelude.');
+    if (session.offline) throw new Error('Reconnect to change preludes.');
+    if (clear) {
+      await del(`/api/admin/shows/${encodeURIComponent(key)}/prelude`);
+      return load();
+    }
+    const itemId = await choosePrelude(key);
+    if (!itemId) return null;
+    await put(`/api/admin/shows/${encodeURIComponent(key)}/prelude`, { itemId });
+    return load();
   }
   const send = (file, folder = '') => new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
@@ -543,7 +604,7 @@ export function createAdapter(session, remote = null) {
       const url = site === 'imdb' && /^tt\d{5,12}$/.test(imdbId || '') ? `https://www.imdb.com/title/${imdbId}/` : site === 'tmdb' && Number.isInteger(Number(tmdbId)) ? `https://www.themoviedb.org/${type === 'tv' ? 'tv' : 'movie'}/${Number(tmdbId)}` : null;
       if (url) window.open(url, '_blank', 'noopener');
     },
-    connectSSH: unsupported('SSH sources'), setPrelude: unsupported('Preludes'),
+    connectSSH: unsupported('SSH sources'), setPrelude,
     downloadHostOnly: true,
     get movieRequests() {
       if (session.offline) return null;
@@ -558,6 +619,7 @@ export function createAdapter(session, remote = null) {
     hiddenTabs: session.user.role === 'admin' && !session.offline ? [] : ['folders', 'downloads'],
     canCompareEditions: false,
     canEditMetadata: session.user.role === 'admin' && !session.offline,
+    get canEditPrelude() { return session.user?.role === 'admin' && !session.offline; },
     downloadSeriesSearch: value => download('series-search', value), downloadSeriesReleases: value => download('series-releases', value),
     downloadSeriesSource: async () => { say('Release information is provided by EZTV.'); },
     downloadUpgrade: unsupported('Edition upgrades'), downloadFavorite: unsupported('Edition favorites'),

@@ -262,10 +262,10 @@ test('an older probe is kept while its HDR refresh fails or backs off', async t 
   const library = createLibrary(db, { autoProbe: false, probeFile: async () => {
     attempts++;
     if (fail) throw new Error('Temporary I/O error');
-    return { duration: 30, video: { codec: 'hevc' }, colorVersion: 1 };
+    return { duration: 30, video: { codec: 'hevc' }, colorVersion: 2 };
   } });
   await library.addFolder(root);
-  db.prepare('UPDATE items SET probe = ? WHERE id = ?').run(JSON.stringify({ duration: 20, video: { codec: 'h264' } }), id);
+  db.prepare('UPDATE items SET probe = ? WHERE id = ?').run(JSON.stringify({ duration: 20, video: { codec: 'h264' }, colorVersion: 1 }), id);
   const info = () => library.info(library.item(id));
   assert.equal((await info()).duration, 20);
   assert.equal(library.item(id).probe_failures, 1);
@@ -274,6 +274,8 @@ test('an older probe is kept while its HDR refresh fails or backs off', async t 
   fail = false;
   db.prepare('UPDATE items SET retry_probe_after = NULL WHERE id = ?').run(id);
   assert.equal((await info()).duration, 30);
+  assert.equal((await info()).duration, 30);
+  assert.equal(attempts, 2, 'a version 2 probe is reused without re-probing');
 });
 
 test('cuts and encodes of one movie in a folder become editions of a single movie, not a show', async t => {

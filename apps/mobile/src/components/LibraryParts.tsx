@@ -4,7 +4,7 @@ import { Animated, FlatList, PanResponder, ScrollView, StyleSheet, Text, View, u
 import { FocusPressable as Pressable, isAndroidTv } from './TvFocus';
 import { LinearGradient } from 'expo-linear-gradient';
 import type { Item, Library } from '../lib/server';
-import { formatTime, metadataFor, nameFor, resumeItem, statusOf } from '../../../../packages/core/client/library';
+import { episodeCode, formatTime, metadataFor, nameFor, resumeItem, statusOf } from '../../../../packages/core/client/library';
 import { randomReelStart } from '../../../../packages/core/client/reel-start';
 import { titleMeta } from '../lib/text';
 import { letterAt } from '../lib/letters';
@@ -222,7 +222,7 @@ export function ContinueRow({ data, items, onPlay, onRemove, ...art }: ArtProps 
     <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginHorizontal: -18 }} contentContainerStyle={{ paddingHorizontal: 18, gap: 12 }}>
       {items.map((item, index) => { const m = metadataFor(data, item), progress = data.progress[item.id], known = progress?.duration > 0; return <View key={item.id} style={{ width: 240, marginBottom: isAndroidTv ? 30 : 0 }}><Lift hasTVPreferredFocus={isAndroidTv && index === 0} accessibilityRole="button" accessibilityLabel={`Resume ${nameFor(data, item)}`} onPress={() => onPlay(item)}><MediaArt {...art} quiet sheen path={m.backdrop || m.poster} title={nameFor(data, item)} style={{ width: 240, height: 138, borderRadius: radius.panel }}>
         <LinearGradient colors={[colors.clear, overArt.shadeDeep]} style={StyleSheet.absoluteFill} />
-        <View style={s.cwPlay}><Icon name="play" size={19} color={overArt.text} /></View><View style={s.cwText}><Text numberOfLines={1} style={[t.text, t.onArt, { fontSize: 13, fontFamily: fonts.medium }]}>{nameFor(data, item)}{item.kind === 'show' ? ` · S${item.season} E${item.episode}` : ''}</Text><Text style={[t.dim, t.onArtDim, { fontSize: 11 }]}>{known ? `${formatTime(progress.duration - progress.position)} left` : 'Up next'}</Text>{known && <ProgressBar onArt value={progress.position / progress.duration} />}</View>
+        <View style={s.cwPlay}><Icon name="play" size={19} color={overArt.text} /></View><View style={s.cwText}><Text numberOfLines={1} style={[t.text, t.onArt, { fontSize: 13, fontFamily: fonts.medium }]}>{nameFor(data, item)}{item.kind === 'show' ? ` · ${episodeCode(item)}` : ''}</Text><Text style={[t.dim, t.onArtDim, { fontSize: 11 }]}>{known ? `${formatTime(progress.duration - progress.position)} left` : 'Up next'}</Text>{known && <ProgressBar onArt value={progress.position / progress.duration} />}</View>
       </MediaArt></Lift><Pressable accessibilityRole="button" accessibilityLabel={`Remove ${nameFor(data, item)} from Continue watching`} onPress={() => onRemove(item)} hitSlop={8} style={[s.remove, isAndroidTv && { top: undefined, bottom: -26 }]}><Icon name="close" size={14} color={overArt.text} /></Pressable></View>; })}
     </ScrollView>
   </View>;

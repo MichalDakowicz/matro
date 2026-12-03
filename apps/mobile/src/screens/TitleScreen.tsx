@@ -6,7 +6,7 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { File } from 'expo-file-system';
 import type { Item, Library, ListChange, Metadata } from '../lib/server';
 import { compareEpisodes, sameRun, seasonKey, seasonKeys, seasonLabel, seasonOf } from '../../../../packages/core/client/watch-progress.js';
-import { episodeMeta, episodeName, formatTime, metadataFor, nameFor, resumeItem, titleKey } from '../../../../packages/core/client/library';
+import { episodeCode, episodeHeading, episodeMeta, episodeName, formatTime, isPrelude, metadataFor, nameFor, resumeItem, titleKey } from '../../../../packages/core/client/library';
 import { listChoices } from '../../../../packages/core/client/title-shelves.js';
 import { cleanEpisodeName, plural, runtimeText } from '../lib/text';
 import { Chip, Icon, IconButton, MediaArt, Pill, ProgressBar, Row, Sheet, styles as t } from '../components/Matro';
@@ -63,7 +63,7 @@ export default function TitleScreen({ data, items, onBack, onPlay, onEnqueue, on
       if (!result.canceled) setPicked({ item: target, file: result.result });
     } catch { online?.notify('Couldn’t open the file picker.'); }
   };
-  const episodeTitle = (episode: Item) => cleanEpisodeName(episodeName(data, episode), name, episode.episode);
+  const episodeTitle = (episode: Item) => isPrelude(episode) ? episode.title : cleanEpisodeName(episodeName(data, episode), name, episode.episode);
 
   const header = <View>
     <MediaArt {...art} quiet path={m.backdrop || m.poster} title={name} style={{ position: 'absolute', top: 0, left: -18, right: -18, height: 420 + insets.top }}><LinearGradient colors={[colors.veil, colors.clear, colors.heroFade, colors.ground]} locations={[0, .24, .58, .96]} style={StyleSheet.absoluteFill} /></MediaArt>
@@ -118,8 +118,8 @@ export default function TitleScreen({ data, items, onBack, onPlay, onEnqueue, on
         const e = episodeMeta(data, ep), progress = data.progress[ep.id], watched = progress?.completed, label = episodeTitle(ep);
         return <View style={s.episodeEntry}>
           <Pressable onPress={() => onPlay(ep)} onLongPress={() => setMenu({ episode: ep })} accessibilityLabel={`Play ${label}`} accessibilityHint="Long press for more actions" style={s.episodeRow}>
-            <MediaArt {...art} quiet path={e?.still} title={name} style={s.episodeStill}><LinearGradient colors={[colors.clear, overArt.shade]} style={StyleSheet.absoluteFill} /><Text style={s.episodeCode}>S{ep.season} E{ep.episode}</Text>{progress?.duration > 0 && !watched && <View style={s.episodeProgress}><ProgressBar onArt value={progress.position / progress.duration} /></View>}</MediaArt>
-            <View style={{ flex: 1, gap: 4 }}><Text style={[t.text, { fontFamily: fonts.medium, lineHeight: 20 }, watched && { color: colors.dim }]} numberOfLines={2}>{ep.episode}. {label}</Text><Text style={[t.dim, { fontSize: 11 }]}>{[e?.runtime ? e.runtime + 'm' : '', watched ? 'Watched' : progress?.position ? formatTime(progress.position) + ' watched' : '', state(ep.id) !== 'idle' ? saveLabel(ep.id) : ''].filter(Boolean).join(' · ')}</Text>{e?.overview && <Text numberOfLines={2} style={[t.dim, { fontSize: 11, lineHeight: 17 }]}>{e.overview}</Text>}</View>
+            <MediaArt {...art} quiet path={e?.still} title={name} style={s.episodeStill}><LinearGradient colors={[colors.clear, overArt.shade]} style={StyleSheet.absoluteFill} /><Text style={s.episodeCode}>{episodeCode(ep)}</Text>{progress?.duration > 0 && !watched && <View style={s.episodeProgress}><ProgressBar onArt value={progress.position / progress.duration} /></View>}</MediaArt>
+            <View style={{ flex: 1, gap: 4 }}><Text style={[t.text, { fontFamily: fonts.medium, lineHeight: 20 }, watched && { color: colors.dim }]} numberOfLines={2}>{episodeHeading(ep, label)}</Text><Text style={[t.dim, { fontSize: 11 }]}>{[e?.runtime ? e.runtime + 'm' : '', watched ? 'Watched' : progress?.position ? formatTime(progress.position) + ' watched' : '', state(ep.id) !== 'idle' ? saveLabel(ep.id) : ''].filter(Boolean).join(' · ')}</Text>{e?.overview && <Text numberOfLines={2} style={[t.dim, { fontSize: 11, lineHeight: 17 }]}>{e.overview}</Text>}</View>
           </Pressable>
           <IconButton name="more" label={`More actions for ${label}`} onPress={() => setMenu({ episode: ep })} />
         </View>;
@@ -149,11 +149,11 @@ export default function TitleScreen({ data, items, onBack, onPlay, onEnqueue, on
     <Sheet visible={menu === 'save'} onClose={() => setMenu(null)} title="Save offline">
       {smart && <SmartKeep rule={smart.rule} onChange={smart.onChange} />}
       <Row icon="download" label={seasonLabel(season)} detail={`${plural(inSeason.length, 'episode')} · saved two at a time`} last={rest.length <= 1} onPress={() => close(() => onSaveMany?.(inSeason))} />
-      {rest.length > 1 && <Row icon="download" label={`From S${seasonOf(target)} E${target.episode} to ${target.seasonGroup ? `the end of ${target.seasonGroup}` : 'season end'}`} detail={plural(rest.length, 'episode')} last onPress={() => close(() => onSaveMany?.(rest))} />}
+      {rest.length > 1 && <Row icon="download" label={`From ${episodeCode(target)} to ${target.seasonGroup ? `the end of ${target.seasonGroup}` : 'season end'}`} detail={plural(rest.length, 'episode')} last onPress={() => close(() => onSaveMany?.(rest))} />}
     </Sheet>
     {online && <SubtitleSheet base={art.base} picked={picked} onClose={() => setPicked(null)} onDone={online.notify} />}
     {online?.admin && online.tmdb && <MetadataSheet {...art} visible={menu === 'metadata'} items={items} name={name} onClose={() => setMenu(null)} onChanged={(metadata, message) => { online.onMetadata(metadata); online.notify(message); }} />}
-    <Sheet visible={!!episode} onClose={() => setMenu(null)} title={episode ? `${episode.episode}. ${episodeTitle(episode)}` : 'Episode'}>
+    <Sheet visible={!!episode} onClose={() => setMenu(null)} title={episode ? episodeHeading(episode, episodeTitle(episode)) : 'Episode'}>
       {episode && <>
         <Row icon="play" label="Play" onPress={() => close(() => onPlay(episode))} />
         <Row icon="check" label={data.progress[episode.id]?.completed ? 'Mark unwatched' : 'Mark watched'} onPress={() => close(() => onMark([episode], !data.progress[episode.id]?.completed))} />

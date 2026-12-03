@@ -4,6 +4,7 @@ import { Paths } from 'expo-file-system';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { activeDownloads, cancelBatch, isSaved, loadWifiOnly, pauseBatch, pauseOffline, pendingDownload, removeOffline, resumeBatch, savedBytes, savedTitles, setWifiOnly, waitingForWifi, watchOffline, type OfflineRecord } from '../lib/offline';
 import { WIFI_WAIT } from '../lib/offline-network';
+import { formatBytes as size, meterFill, totalSavedBytes } from '../lib/storage-meter';
 import type { Item, Library } from '../lib/server';
 import { groupLibrary, metadataFor, nameFor, titleKey } from '../../../../packages/core/client/library';
 import { IconButton, MediaArt, Pill, ProgressBar, styles as t } from '../components/Matro';
@@ -13,7 +14,6 @@ import { PosterCard, type ArtProps } from '../components/LibraryParts';
 import { useSceneActive } from '../theme';
 import { SwitchRow } from '../player/sheetParts';
 
-const size = (bytes: number) => bytes >= 1024 ** 3 ? `${(bytes / 1024 ** 3).toFixed(1)} GB` : `${(bytes / 1024 ** 2).toFixed(1)} MB`;
 const shelvesOf = [{ kind: 'show', title: 'Shows' }, { kind: 'movie', title: 'Movies' }];
 // Saved titles are browsed like the rest of the library (posters grouped into shows and movies); only
 // downloads that are still running, waiting or paused are listed as rows above them.
@@ -57,8 +57,7 @@ export default function OfflineScreen({ data, offline, smart, onResume, onOpenTi
       unavailable: records.filter(record => (
         !catalog.has(record.id) || record.unreadable || (record.complete && !done.has(record.id))
       )),
-      bytes: records.reduce((total, record) => total + savedBytes(record)
-        + (record.replacement && record.replacement.uri !== record.uri ? savedBytes(record.replacement) : 0), 0),
+      bytes: totalSavedBytes(records, savedBytes),
     };
   }, [records, data.items, data.catalogIds]);
   const unavailableIds = new Set(unavailable.map(record => record.id));
@@ -84,7 +83,7 @@ export default function OfflineScreen({ data, offline, smart, onResume, onOpenTi
   ]);
   const shelves = shelvesOf.map(shelf => ({ ...shelf, groups: saved.filter(items => items[0].kind === shelf.kind) })).filter(shelf => shelf.groups.length);
   return <FlatList data={rows} keyExtractor={id => id} contentContainerStyle={{ paddingTop: insets.top + 74, paddingBottom: insets.bottom + 100, paddingHorizontal: 18, gap: 14 }}
-    ListHeaderComponent={<View style={{ gap: 8 }}><Text style={t.heading}>Saved for offline</Text><Text style={t.dim}>{done.size} saved · {size(bytes)} on this device</Text>{free > 0 ? <View accessible accessibilityLabel={`Saved titles use ${size(bytes)}. ${size(free)} free on this phone.`} style={{ gap: 6, marginTop: 2 }}><ProgressBar value={bytes / (bytes + free)} /><Text style={t.dim}>{size(free)} free on this phone</Text></View> : null}
+    ListHeaderComponent={<View style={{ gap: 8 }}><Text style={t.heading}>Saved for offline</Text><Text style={t.dim}>{done.size} saved · {size(bytes)} on this device</Text>{free > 0 ? <View accessible accessibilityLabel={`Saved titles use ${size(bytes)}. ${size(free)} free on this phone.`} style={{ gap: 6, marginTop: 2 }}><ProgressBar value={meterFill(bytes, free)} /><Text style={t.dim}>{size(free)} free on this phone</Text></View> : null}
       {Platform.OS === 'android' && <SwitchRow label="Only download on Wi-Fi" value={wifiOnly === true} disabled={wifiOnly === null} onChange={changeWifi} />}
       {error ? <Text style={t.text}>{error}</Text> : null}{smart.capped > 0 && !offline ? <Text style={t.dim}>Storage cap reached: {smart.capped} {smart.capped === 1 ? 'episode was' : 'episodes were'} not saved. Free space or raise the cap.</Text> : null}<SmartSaves settings={smart.settings} names={names} batches={batchesOf(downloads)} offline={offline} onCap={smart.onCap} onStop={smart.onStop} onPause={id => void pauseBatch(base, user, id).catch(fail)} onResume={id => void resumeBatch(base, user, id).catch(fail)} onCancel={cancel} /></View>}
     ListFooterComponent={<View style={{ gap: 26, marginTop: 14 }}>

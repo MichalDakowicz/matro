@@ -9,7 +9,7 @@ import * as ScreenOrientation from 'expo-screen-orientation';
 import { setStatusBarHidden } from 'expo-status-bar';
 import { NavigationBar } from 'expo-navigation-bar';
 import type { Item, Library, Preferences } from '../lib/server';
-import { episodeName, metadataFor, nameFor, subtitleTracks } from '../../../../packages/core/client/library';
+import { episodeCode, episodeName, metadataFor, nameFor, subtitleTracks } from '../../../../packages/core/client/library';
 import { usePlayback } from '../player/usePlayback';
 import { usePinchToFill } from '../player/usePinchToFill';
 import { useSubtitlePosition } from '../player/SubtitlePositionControls';
@@ -190,7 +190,7 @@ export default function NativePlayer({ base, headers, item, data, initialPositio
   const allSubs = p.info ? subtitleTracks(p.info) : [];
   const open = (panel: NonNullable<typeof sheet>) => { setControls(true); setSheet(panel); };
   const meta = metadataFor(data, item);
-  const subtitle = item.kind === 'show' ? `${nameFor(data, item)} · S${item.season} E${item.episode}` : movieFacts({ year: meta.year, runtime: meta.runtime, duration, kind: item.kind });
+  const subtitle = item.kind === 'show' ? `${nameFor(data, item)} · ${episodeCode(item)}` : movieFacts({ year: meta.year, runtime: meta.runtime, duration, kind: item.kind });
   return <View style={s.fill}>
     <VideoView ref={videoView} player={p.player} nativeControls={false} contentFit={fit} fullscreenOptions={{ enable: false }} focusable={isAndroidTv ? false : undefined} style={StyleSheet.absoluteFill}
       allowsPictureInPicture={p.allowPiP} startsPictureInPictureAutomatically={p.autoPiP}

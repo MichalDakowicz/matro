@@ -3,12 +3,14 @@ import { AppState, Platform } from 'react-native';
 import { useVideoPlayer } from 'expo-video';
 import { inspect, legacyServer, mediaHeaders, playbackPath, playbackState, request, saveProgress, stopPlayback, updateWatchOptions, type Info, type Item, type Library, type Preferences, type Progress, type Track, type TrackPreference } from '../lib/server';
 import { initialTracks, savedServes, subtitleTracks, titleKey, trackKey } from '../../../../packages/core/client/library';
+import { sidecarSubtitleIndex, subtitleRouteKey, uploadSubtitleIndex } from '../../../../packages/core/client/subtitle-index.js';
 import { isContinueDismissed, reachedCompletion, reachedPlaybackEnd } from '../../../../packages/core/client/watch-progress.js';
 import { createAutoSkip } from '../../../../packages/core/client/auto-skip.js';
 import { parseVtt, type Cue } from '../../../../packages/core/client/subtitles';
 import { downloadPlayback } from './diskBuffer';
 import { createPictureInPictureLifecycle } from './pictureInPicture';
-import { loadQuality, progressRecovery, recoveryScope, saveQuality } from '../lib/storage';
+import { progressRecovery, recoveryScope, saveQuality } from '../lib/storage';
+import { loadStreamSettings, onMeteredNetwork } from '../lib/stream-settings';
 import { playbackQualities, streamQuality } from '../../../../packages/core/client/quality.js';
 import { savedCaption, savedTitle, type SavedMedia } from '../lib/offline';
 import { describePlayback, savedPlayback } from '../../../../packages/core/client/playback-info.js';
@@ -34,7 +36,7 @@ export function usePlayback({ base, data, item, initialPosition, saved, offline 
   const offlineRef = useRef(offline), recovering = useRef(false);
   const disk = useRef<{ uri: string; offset: number; audio: number | null; burn: number | null; delay: number; audioDelay: number; quality: string; diagnostics: typeof savedPlayback } | null>(null), cancelDownload = useRef<(() => void) | null>(null);
   dataRef.current = data; endRef.current = onEnd; offlineRef.current = offline;
-  const at = useRef(initial), offset = useRef(0), direct = useRef(false), replacing = useRef(true), mounted = useRef(true), intent = useRef(true), generation = useRef(0), subtitleRun = useRef(0), retries = useRef(0), moved = useRef(Date.now()), lastSaved = useRef(0), forceTranscode = useRef(false), cues = useRef<Cue[]>([]), prefTimer = useRef<ReturnType<typeof setTimeout> | null>(null), bitmapTimer = useRef<ReturnType<typeof setTimeout> | null>(null), rateRef = useRef(1);
+  const at = useRef(initial), offset = useRef(0), direct = useRef(false), replacing = useRef(true), mounted = useRef(true), intent = useRef(true), generation = useRef(0), subtitleRun = useRef(0), retries = useRef(0), moved = useRef(Date.now()), lastSaved = useRef(0), forceTranscode = useRef(false), mkvAllowed = useRef(true), mkvDirect = useRef(false), cues = useRef<Cue[]>([]), prefTimer = useRef<ReturnType<typeof setTimeout> | null>(null), bitmapTimer = useRef<ReturnType<typeof setTimeout> | null>(null), rateRef = useRef(1);
   const player = useVideoPlayer(null, p => {
     p.timeUpdateEventInterval = .25;
     p.keepScreenOnWhilePlaying = true;
@@ -131,7 +133,7 @@ export function usePlayback({ base, data, item, initialPosition, saved, offline 
     const run = ++subtitleRun.current; cues.current = []; setCaption('');
     if (index === null || infoRef.current?.embedded.find(t => t.index === index)?.bitmap) return;
     if (savedCopy) { const parsed = parseVtt(await savedCaption(savedCopy, index)); if (mounted.current && run === subtitleRun.current) cues.current = parsed; return; }
-    const headers = await mediaHeaders(base), route = index >= 20000 ? `f${index - 20000}` : index >= 10000 ? `u${index - 10000}` : `e${index}`;
+    const headers = await mediaHeaders(base), route = subtitleRouteKey(index);
     const controller = new AbortController(), timer = setTimeout(() => controller.abort(), 15000);
     try {
       const response = await fetch(`${base}/api/items/${encodeURIComponent(item.id)}/subtitles/${route}`, { headers, signal: controller.signal });
@@ -143,30 +145,35 @@ export function usePlayback({ base, data, item, initialPosition, saved, offline 
   const load = useCallback(async (position: number, shouldPlay = intent.current) => {
     const details = infoRef.current; if (!details) return;
     playbackStart.current = null;
+    let mkvOnly = false;
     const run = ++generation.current; replacing.current = true; sourceReady.current = false; advanced.current = false; intent.current = shouldPlay; at.current = position; setPosition(position); setCaption(''); setBusy(true); setError(''); moved.current = Date.now();
     player.pause();
     if (!disk.current) { cancelDownload.current?.(); cancelDownload.current = null; }
     try {
       const headers = savedCopy ? undefined : await mediaHeaders(base), burn = details.embedded.find(t => t.index === choices.current.subtitle && t.bitmap)?.index ?? null;
-      const compatible = forceTranscode.current || (Platform.OS === 'ios' && item.format === 'WEBM') ? { ...details, directPlay: false } : details;
+      const compatible = forceTranscode.current || (Platform.OS === 'ios' && item.format === 'WEBM') ? { ...details, directPlay: false, mkvDirect: false } : details;
       const { audio, delay: subtitleDelay, quality: preference, audioDelay } = choices.current;
       const quality = savedCopy ? 'original' : streamQuality(preference, details, new URL(base).hostname);
-      const streamOptions = { position, audio, burn, subtitleDelay, session, quality, audioDelay };
+      const streamOptions = { position, audio, burn, subtitleDelay, session, quality, audioDelay, mkv: mkvAllowed.current && Platform.OS === 'android' };
       const source = savedCopy ? { path: '', start: position, offset: 0 } : playbackPath(item.id, compatible, streamOptions);
       if (!mounted.current || run !== generation.current) return;
       const diskCopy = disk.current;
       const local = savedCopy ? { uri: savedCopy.uri, offset: 0, diagnostics: savedPlayback } : diskCopy && position >= diskCopy.offset && diskCopy.audio === audio && diskCopy.burn === burn && diskCopy.delay === subtitleDelay && diskCopy.audioDelay === audioDelay && diskCopy.quality === quality ? diskCopy : null;
       const sourceDirect = source.path.split('?')[0].endsWith('/direct');
-      const description = local?.diagnostics ?? describePlayback(details, { direct: sourceDirect, audio, burn, offset: source.offset, quality, audioDelay, toneMap: details.hdrToneMap, force: !compatible.directPlay && details.directPlay });
+      const description = local?.diagnostics ?? describePlayback(details, { direct: sourceDirect, audio, burn, offset: source.offset, quality, audioDelay, toneMap: details.hdrToneMap, force: compatible !== details && (details.directPlay || !!details.mkvDirect) });
+      // An MKV played as stored: only ExoPlayer decides whether it can decode it, so a failure falls back to the transcode below.
+      mkvOnly = sourceDirect && !local && !details.directPlay;
       const start = local ? position - local.offset : source.start;
       if (!local) { cancelDownload.current?.(); cancelDownload.current = null; disk.current = null; }
       // Native source replacements cannot be cancelled. Let an in-flight one
       // finish, then apply only the latest requested source and its timeline.
       const apply = replacement.current.catch(() => {}).then(async () => {
         if (!mounted.current || run !== generation.current) return;
-        offset.current = local ? local.offset : source.offset; direct.current = !!local || sourceDirect; localSource.current = !!local;
+        offset.current = local ? local.offset : source.offset; direct.current = !!local || sourceDirect; localSource.current = !!local; mkvDirect.current = mkvOnly;
         setDiagnostics(description);
         await player.replaceAsync({ uri: local?.uri || base + source.path, headers: local ? undefined : headers, contentType: 'progressive', metadata: { title: item.title, artist: item.group } });
+        // The app draws subtitles itself; ExoPlayer would also show a default-flagged track inside the MKV.
+        if (mkvOnly) player.subtitleTrack = null;
         if (!mounted.current || run !== generation.current) return;
         pendingStart.current = { time: start, since: Date.now() };
         player.currentTime = start; player.playbackRate = rateRef.current; replacing.current = false; sourceReady.current = true;
@@ -183,6 +190,7 @@ export function usePlayback({ base, data, item, initialPosition, saved, offline 
         // seek/retry instead of interrupting playback when a download finishes.
       });
     } catch (e) {
+      if (mkvOnly && !forceTranscode.current && mounted.current && run === generation.current) { forceTranscode.current = true; void load(position, intent.current); return; }
       if (mounted.current && run === generation.current && !await trySavedCopy(run, true)) {
         replacing.current = false; setBusy(false); setError(e instanceof Error ? e.message : 'Could not play this file.');
       }
@@ -207,8 +215,8 @@ export function usePlayback({ base, data, item, initialPosition, saved, offline 
     void (async () => {
       try {
         const details = savedCopy?.info || await inspect(base, item.id); if (!mounted.current || run !== generation.current) return;
-        const savedQuality = legacy ? 'original' : await loadQuality(); if (!mounted.current || run !== generation.current) return;
-        choices.current.quality = savedQuality; setQualityValue(savedQuality);
+        const stream = legacy ? { quality: 'original', mkv: false } : await loadStreamSettings(); const startQuality = stream.quality; mkvAllowed.current = stream.mkv; if (!mounted.current || run !== generation.current) return;
+        choices.current.quality = startQuality; setQualityValue(startQuality);
         infoRef.current = details; setInfo(details);
         const preferences = dataRef.current.preferences;
         const { audio: a, subtitle: sub } = initialTracks({ audio: details.audio, subtitles: subtitleTracks(details) }, preferences.tracks?.[trackKey(item)], preferences);
@@ -267,8 +275,19 @@ export function usePlayback({ base, data, item, initialPosition, saved, offline 
     const status = player.addListener('statusChange', event => {
       setBusy(event.status === 'loading');
       if (event.status === 'loading' && intent.current && (AppState.currentState === 'active' || pictureInPicture.isFloating() || backgroundRef.current)) reportActivity(true, true);
-      if (event.status === 'readyToPlay') { setError(''); moved.current = Date.now(); }
+      if (event.status === 'readyToPlay') {
+        setError(''); moved.current = Date.now();
+        // An MKV without Cues ignores seeks and starts at 0 silently; fall back to the transcode once.
+        if (mkvDirect.current && !replacing.current && !forceTranscode.current && pendingStart.current && pendingStart.current.time > 5 && player.currentTime < 1) {
+          forceTranscode.current = true;
+          void load(at.current, intent.current);
+        }
+      }
       if (event.status === 'error' && !replacing.current) recover();
+    });
+    // Without a pinned track ExoPlayer may start the loudest audio track of an MKV, not the one the app shows and reports.
+    const audioTracks = player.addListener('availableAudioTracksChange', ({ availableAudioTracks: tracks }) => {
+      if (mkvDirect.current && tracks.length > 1 && tracks.length === infoRef.current?.audio.length && player.audioTrack?.id !== tracks[0].id) player.audioTrack = tracks[0];
     });
     const playing = player.addListener('playingChange', event => {
       if (!event.isPlaying) playbackStart.current = null;
@@ -297,8 +316,8 @@ export function usePlayback({ base, data, item, initialPosition, saved, offline 
       if ((AppState.currentState === 'active' || pictureInPicture.isFloating() || backgroundRef.current) && intent.current && (player.playing || buffering)) reportActivity(true, buffering);
       else reportActivity(false);
     }, 20000);
-    return () => { clearInterval(heartbeat); clearInterval(checkpoint); time.remove(); status.remove(); playing.remove(); end.remove(); appState.remove(); pictureInPicture.dispose(); clearInterval(timer); };
-  }, [player, persist, recover, pictureInPicture, reportActivity]);
+    return () => { clearInterval(heartbeat); clearInterval(checkpoint); time.remove(); status.remove(); audioTracks.remove(); playing.remove(); end.remove(); appState.remove(); pictureInPicture.dispose(); clearInterval(timer); };
+  }, [player, persist, recover, load, pictureInPicture, reportActivity]);
   const seek = useCallback((value: number, automatic = false) => {
     const duration = infoRef.current?.duration || 0; if (!duration) return;
     playbackStart.current = null;
@@ -316,9 +335,9 @@ export function usePlayback({ base, data, item, initialPosition, saved, offline 
   const chooseSubtitle = (index: number | null) => {
     const previousBurn = infoRef.current?.embedded.find(t => t.index === choices.current.subtitle && t.bitmap)?.index ?? null;
     choices.current.subtitle = index; setSubtitle(index);
-    const sidecar = infoRef.current?.uploaded.find(t => 10000 + t.id === index);
-    const file = infoRef.current?.files?.find(t => 20000 + t.id === index);
-    remember({ subtitle: file ? { title: file.title, language: file.language, codec: file.codec } : sidecar ? { title: sidecar.name, language: sidecar.language } : choice(infoRef.current?.embedded.find(t => t.index === index)), off: index === null });
+    const uploaded = infoRef.current?.uploaded.find(t => uploadSubtitleIndex(t.id) === index);
+    const file = infoRef.current?.files?.find(t => sidecarSubtitleIndex(t.id) === index);
+    remember({ subtitle: file ? { title: file.title, language: file.language, codec: file.codec } : uploaded ? { title: uploaded.name, language: uploaded.language, codec: 'vtt' } : choice(infoRef.current?.embedded.find(t => t.index === index)), off: index === null });
     const nextBurn = infoRef.current?.embedded.find(t => t.index === index && t.bitmap)?.index ?? null;
     void loadText(index).catch(e => setError(e.message));
     if (previousBurn !== nextBurn) void load(at.current);
@@ -332,9 +351,12 @@ export function usePlayback({ base, data, item, initialPosition, saved, offline 
     const next = Math.max(-10, Math.min(10, Math.round(value * 10) / 10)); choices.current.audioDelay = next; setAudioDelayValue(next); remember({ audioDelay: next });
     if (bitmapTimer.current) clearTimeout(bitmapTimer.current); bitmapTimer.current = setTimeout(() => void load(at.current), 400);
   };
+  // Re-check the current network so a mid-playback handoff to mobile data never overwrites the Wi-Fi quality.
   const chooseQuality = (id: string) => {
     if (id === choices.current.quality) return;
-    choices.current.quality = id; setQualityValue(id); void saveQuality(id); void load(at.current);
+    choices.current.quality = id; setQualityValue(id);
+    void onMeteredNetwork().then(metered => { if (!metered && choices.current.quality === id) void saveQuality(id); }).catch(() => {});
+    void load(at.current);
   };
   const setSubtitleSize = (value: number) => { choices.current.size = value; setSubtitleSizeValue(value); remember({ size: value }); };
   const setVolume = (value: number) => { const next = clampVolume(value, maxVolume); player.volume = Math.min(1, next); setVolumeValue(next); return next; };
