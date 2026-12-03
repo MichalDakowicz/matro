@@ -48,7 +48,7 @@ export function createStore(backend) {
   async function list(tx = backend) {
     const out = [];
     for (const key of await tx.keys('meta:')) { const record = await tx.get(key); if (record) out.push(record); }
-    return out.sort((a, b) => !a.complete && !b.complete ? (a.queuedAt ?? 0) - (b.queuedAt ?? 0) || (a.order ?? 0) - (b.order ?? 0) : Number(a.complete) - Number(b.complete) || (b.savedAt ?? 0) - (a.savedAt ?? 0));
+    return out.sort((a, b) => !a.complete && !b.complete ? (a.queuedAt ?? 0) - (b.queuedAt ?? 0) || (a.order ?? 0) - (b.order ?? 0) : Number(!!a.complete) - Number(!!b.complete) || (b.savedAt ?? 0) - (a.savedAt ?? 0));
   }
   const update = (id, edit) => backend.transaction('readwrite', async tx => {
     const key = metaKey(id), previous = await tx.get(key), next = edit(previous);

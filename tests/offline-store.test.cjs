@@ -29,7 +29,8 @@ test('waiting saves list in queue order, ahead of finished saves with the newest
     { id: 'second', complete: false, queuedAt: 10, order: 1, savedAt: 99 }, { id: 'new', complete: true, savedAt: 2 },
     { id: 'first', complete: false, queuedAt: 10, order: 0 },
   ]) await backend.set(`meta:${record.id}`, record);
-  assert.deepEqual(ids(await store.list()), ['first', 'second', 'later', 'new', 'old']);
+  await store.enqueue([{ id: 'queued', title: 'Queued' }]);
+  assert.deepEqual(ids(await store.list()), ['first', 'second', 'later', 'queued', 'new', 'old']);
 });
 
 test('cancelling a smart batch keeps its episodes out until the show rule changes', async () => {
