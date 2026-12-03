@@ -49,3 +49,13 @@ test('only groups of two or more unfinished saves are batches, with paused ones 
   const record = (title: string, over: object = {}) => ({ title, complete: false, batch: 'b1', batchLabel: 'Show', ...over });
   assert.deepEqual(batchesOf([record('a'), record('b', { paused: true }), record('c', { complete: true }), record('solo', { batch: 'b2' }), { title: 'loose', complete: false }]), [{ id: 'b1', label: 'Show', waiting: 1, paused: 1 }]);
 });
+
+test('a single waiting save is a batch when the minimum is one', () => {
+  assert.deepEqual(batchesOf([{ title: 'one', complete: false, batch: 'smart:show', batchLabel: 'Show' }], 1), [{ id: 'smart:show', label: 'Show', waiting: 1, paused: 0 }]);
+});
+
+test('skipped episodes are not saved at any keep count, nor replaced by later ones', () => {
+  const state = { shows: show(items), progress: {}, held: [], skipped: new Set(['show-1']) };
+  assert.deepEqual(ids(planSmart({ ...state, settings: keep(2) }).save), ['show-2']);
+  assert.deepEqual(ids(planSmart({ ...state, settings: keep(3) }).save), ['show-2', 'show-3']);
+});

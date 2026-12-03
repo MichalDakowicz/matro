@@ -19,8 +19,8 @@ export function SmartKeep({ rule, onChange }: { rule?: SmartRule; onChange: (rul
 
 const count = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
 /** On the Saved screen: the storage cap, the shows being kept ready, and controls for whole batches. */
-export function SmartSaves({ settings, names, batches, offline, onCap, onStop, onPause, onResume, onCancel }: {
-  settings: SmartSettings; names: Record<string, string>; batches: Batch[]; offline: boolean;
+export function SmartSaves({ settings, names, batches, resumableBatches, offline, onCap, onStop, onPause, onResume, onCancel }: {
+  settings: SmartSettings; names: Record<string, string>; batches: Batch[]; resumableBatches: ReadonlySet<string>; offline: boolean;
   onCap: (bytes: number | null) => void; onStop: (key: string) => void; onPause: (id: string) => void; onResume: (id: string) => void; onCancel: (id: string) => void;
 }) {
   const rules = Object.entries(settings.rules);
@@ -33,7 +33,7 @@ export function SmartSaves({ settings, names, batches, offline, onCap, onStop, o
         <Text style={t.dim}>{[batch.waiting && `${batch.waiting} saving or waiting`, batch.paused && `${batch.paused} paused`].filter(Boolean).join(' · ')}</Text>
         <View style={[t.row, { flexWrap: 'wrap', gap: 8 }]}>
           {batch.waiting > 0 && <Pill label="Pause all" accessibilityLabel={`Pause batch: ${batch.label}`} style={choice} onPress={() => onPause(batch.id)} />}
-          {batch.paused > 0 && <Pill label="Resume all" accessibilityLabel={`Resume batch: ${batch.label}`} style={choice} disabled={offline} onPress={() => onResume(batch.id)} />}
+          {batch.paused > 0 && <Pill label="Resume all" accessibilityLabel={`Resume batch: ${batch.label}`} style={choice} disabled={offline || !resumableBatches.has(batch.id)} onPress={() => onResume(batch.id)} />}
           <Pill label="Cancel all" accessibilityLabel={`Cancel batch: ${batch.label}`} style={choice} onPress={() => onCancel(batch.id)} />
         </View>
       </View>)}
