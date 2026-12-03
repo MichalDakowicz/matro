@@ -65,14 +65,14 @@ function createLibrary(db, { autoProbe = true, excludedFiles, onChange, onScan, 
       ON CONFLICT(group_id) DO UPDATE SET item_id = excluded.item_id, created = excluded.created`),
     deletePrelude: db.prepare('DELETE FROM show_preludes WHERE group_id = ?'),
     deletePreludeByItem: db.prepare('DELETE FROM show_preludes WHERE item_id = ? AND group_id != ?'),
-    setProbe: db.prepare(`UPDATE items SET probe = ?, duration = ?, probe_failures = 0, probe_error = NULL, probed_at = ?, retry_probe_after = NULL
+    setProbe: db.prepare(`UPDATE items SET probe = ?, duration = ?, probe_stale = 0, probe_failures = 0, probe_error = NULL, probed_at = ?, retry_probe_after = NULL
       WHERE id = ? AND fingerprint IS ? AND removed = 0`),
     setProbeFailure: db.prepare(`UPDATE items SET probe_failures = ?, probe_error = ?, probed_at = ?, retry_probe_after = ?
       WHERE id = ? AND fingerprint IS ? AND removed = 0`),
     unprobed: db.prepare(`SELECT rowid, id, path, fingerprint, probe_failures FROM items
-      WHERE rowid > ? AND removed = 0 AND probe IS NULL AND COALESCE(retry_probe_after, 0) <= ? ORDER BY rowid LIMIT 1`),
+      WHERE rowid > ? AND removed = 0 AND (probe IS NULL OR probe_stale = 1) AND COALESCE(retry_probe_after, 0) <= ? ORDER BY rowid LIMIT 1`),
     nextRetry: db.prepare(`SELECT MIN(retry_probe_after) AS at FROM items
-      WHERE removed = 0 AND probe IS NULL AND retry_probe_after > ?`)
+      WHERE removed = 0 AND (probe IS NULL OR probe_stale = 1) AND retry_probe_after > ?`)
   };
   const state = { scanning: false, probing: false, lastScan: null, revision: randomUUID() };
   const pending = new Map(), folderScans = new Map(), scanErrors = new Map();
@@ -232,8 +232,8 @@ function createLibrary(db, { autoProbe = true, excludedFiles, onChange, onScan, 
     item = q.item.get(item.id);
     if (!item) throw new HttpError(404, 'That title is not in the library.');
     const cached = item.probe ? JSON.parse(item.probe) : null;
-    if (cached && (!cached.video || cached.colorVersion === 2)) return cached;
-    // A probe from before HDR/Dolby Vision detection still plays, so it stands in while a refresh is failing or backing off.
+    if (cached && !item.probe_stale && (!cached.video || cached.colorVersion === 2)) return cached;
+    // A probe from before HDR/Dolby Vision or track length detection still plays, so it stands in while a refresh is failing or backing off.
     if (item.retry_probe_after > Date.now()) { if (cached) return cached; throw probeUnavailable(item.probe_failures); }
     try { return await probeItem(item); } catch (error) { if (cached) return cached; throw error; }
   }

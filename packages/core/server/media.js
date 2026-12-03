@@ -21,7 +21,6 @@ function parseProbe(data) {
   const dovi = !!video?.side_data_list?.some(d => d.side_data_type === 'DOVI configuration record');
   return {
     colorVersion: 2,
-    lengthVersion: 2,
     duration: mediaDuration(data),
     videoStreams: videos.length,
     video: video ? { codec: video.codec_name, width: video.width, height: video.height, pixelFormat: video.pix_fmt, ...(hdr ? { hdr } : {}), ...(dovi ? { dovi: true } : {}) } : null,
