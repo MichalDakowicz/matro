@@ -82,6 +82,21 @@ const seconds = value => value && value > 0 && Number.isFinite(value) ? value : 
  */
 export const playedLength = (item, entry) => entry && (entry.position > 0 || entry.duration > 0) ? seconds(item?.duration) || seconds(entry.duration) : 0;
 
+/**
+ * A saved length that a probe has since corrected could not see the film end, so its "not finished" is judged again.
+ * An explicit "not finished" saves the probed length (or resets the position), so it stays as it is.
+ * @param {ProgressMap} progress @param {Item[]} items
+ */
+export function reconcileProgress(progress, items) {
+  const lengths = new Map(items.map(item => [item.id, seconds(item.duration)]));
+  return Object.fromEntries(Object.entries(progress).map(([id, entry]) => {
+    const length = lengths.get(id);
+    // A position well past the file's end belongs to some other length, so it proves nothing.
+    const atEnd = length && entry && reachedPlaybackEnd(entry.position, length) && entry.position <= length + Math.min(10, length * .05);
+    return [id, atEnd && entry.duration - length > 60 ? { ...entry, completed: true } : entry];
+  }));
+}
+
 /** @param {Progress | undefined} entry */
 export function isCompleted(entry) {
   if (!entry) return false;

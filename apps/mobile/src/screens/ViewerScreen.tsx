@@ -10,7 +10,7 @@ import type { RateProps } from '../components/TitleLinks';
 import { progressRecovery, recoveryScope, rememberProgress } from '../lib/storage';
 import { savesNeedingAttention } from '../lib/offline-storage';
 import { continueItems, groupLibrary, metadataFor, nameFor, savedServes, titleKey, trackKey } from '../../../../packages/core/client/library';
-import { markedProgress, normalizeProgress, queueChange, sameRun, seasonOf } from '../../../../packages/core/client/watch-progress.js';
+import { markedProgress, normalizeProgress, playedLength, queueChange, sameRun, seasonOf } from '../../../../packages/core/client/watch-progress.js';
 import { applyDismissals } from '../../../../packages/core/client/recovery';
 import { colors, dock, setSceneOverride, themed } from '../theme';
 import { collectionShelves, titleShelves } from '../../../../packages/core/client/title-shelves.js';
@@ -249,7 +249,7 @@ export default function ViewerScreen({ base, onSignedOut, onChangeServer, onSwit
         return;
       }
       if (offline) {
-        const duration = checkpoint?.duration || (await savedTitle(base, data.user, item.id))?.info.duration || 0;
+        const duration = playedLength(item, checkpoint) || (await savedTitle(base, data.user, item.id))?.info.duration || 0;
         const entry = { ...checkpoint, position: checkpoint?.position || 0, duration, completed: !checkpoint?.completed, updated: Date.now() };
         await progressRecovery.write(scope, item.id, entry);
         setData(latest => latest?.user.id === data.user.id ? { ...latest, progress: { ...latest.progress, [item.id]: entry } } : latest);

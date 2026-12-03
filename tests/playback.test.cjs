@@ -454,4 +454,20 @@ test('a stray subtitle cue past the film does not lengthen it, and time left use
   assert.equal(playedLength({ duration: 7933.759 }, { position: 39, duration: 0 }), 7933.759);
   assert.equal(playedLength({ duration: Infinity }, { position: 39, duration: NaN }), 0);
   assert.equal(playedLength({ duration: 7933.759 }, undefined), 0);
+  const { markedProgress, reconcileProgress, resumeTarget } = await import('../packages/core/client/watch-progress.js');
+  const item = { id: 'film', kind: 'movie', title: 'Film', duration: 7934 };
+  const judge = (entry, of = item) => reconcileProgress({ film: entry }, [of]).film.completed;
+  const stale = { position: 7930, duration: 11508.693, completed: false, updated: 1 };
+  assert.equal(judge(stale), true);
+  assert.equal(judge({ ...stale, position: 39 }), false);
+  assert.equal(judge({ ...stale, position: 9000 }), false, 'past the end of this file');
+  assert.equal(judge({ ...stale, duration: 7934 }), false, 'saved with the right length, so "not finished" stands');
+  assert.equal(judge({ ...stale, completed: true, position: 39 }), true, 'a watched mark stays');
+  assert.equal(judge(stale, { ...item, duration: null }), false);
+  assert.equal(resumeTarget([item], reconcileProgress({ film: stale }, [item])).id, 'film');
+  // A bulk unmark resets the position, so it is not judged again.
+  const watched = markedProgress([item], { film: stale }, true).film;
+  assert.equal(watched.completed, true);
+  const unwatched = markedProgress([item], { film: watched }, false).film;
+  assert.equal(judge(unwatched), false);
 });
