@@ -70,6 +70,8 @@ dialog.web-dialog .muted{margin:10px 0}
 @media(max-width:720px),(pointer:coarse) and (max-height:480px){.web-back{left:12px}.web-fields{grid-template-columns:1fr}.web-who{gap:16px}}
 /* The player owns the whole window. */
 body.in-player .web-profile,body.fullscreen .web-profile{display:none}
+/* Two quick taps seek; they must not zoom the page. */
+.stage video{touch-action:manipulation}
 .web-code{margin:18px 0 8px;padding:18px;border-radius:12px;background:rgb(var(--ink) / 0.05);border:1px solid var(--line);font-size:28px;letter-spacing:.12em;text-align:center;user-select:all}
 .web-sub{margin:26px 0 12px;font-size:12px;color:var(--dim);font-weight:600}
 .web-link{user-select:all;cursor:text}.web-code{cursor:text}
