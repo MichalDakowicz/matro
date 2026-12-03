@@ -5,6 +5,7 @@ import { h, say, dialog, languageName, languageSelect } from './dom.js';
 import { accountScope, createOffline, mergeProgress, networkLost } from './offline.js';
 import { newRequestId, toVtt } from './offline-store.js';
 import { mountMovieRequests } from './movie-requests.js';
+import { searchText } from '../../../packages/core/client/library-browse.js';
 import { formatBytes } from '../../../packages/core/client/media-text.js';
 import { dismissedProgress, isCompleted, isContinueDismissed } from '../../../packages/core/client/watch-progress.js';
 import { KEEP_CHOICES } from '../../../packages/core/client/smart-plan.js';
@@ -315,8 +316,8 @@ export function createAdapter(session, remote = null) {
     const render = () => {
       const query = search.value.trim().toLowerCase();
       const matches = query ? candidates.filter(item => {
-        const metaTitle = latest?.metadata?.[item.kind === 'show' ? item.groupId : item.editionGroup || item.id]?.title || '';
-        return `${item.title} ${item.group} ${metaTitle} ${item.path || ''}`.toLowerCase().includes(query);
+        const metadata = latest?.metadata?.[item.kind === 'show' ? item.groupId : item.editionGroup || item.id];
+        return searchText([item], metadata).includes(query);
       }) : candidates;
       list.replaceChildren(...(matches.length ? matches.map(item => h('button', {
         type: 'button', class: 'match-row history-row', onclick: () => box.close(item.id)
