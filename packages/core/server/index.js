@@ -29,7 +29,10 @@ function createApp({ dataDir = config.dataDir, watchLibrary = config.watchLibrar
   const folderWatcher = watchLibrary ? watchFolders(root => {
     const folder = library.byPath(root);
     if (folder) return library.rescan(folder.id);
-  }, { delay: 2000 }) : null;
+  }, {
+    delay: 15_000, maxDelay: 5 * 60_000, pollRoots: true,
+    onError: (root, dir, code) => console.warn(`library watch ${root}: ${code} (${dir})`)
+  }) : null;
   const syncFolderWatcher = () => {
     if (server.listening) folderWatcher?.sync(library.folders().map(folder => folder.path));
   };
@@ -56,9 +59,18 @@ function createApp({ dataDir = config.dataDir, watchLibrary = config.watchLibrar
   require('./routes/mnemo').register(app, mnemoOptions);
   require('./routes/what-to-watch').register(app, ollamaOptions);
   const server = createServer({ router, publicDir: config.publicDir, authenticate: token => auth.session(token), config });
-  server.on('listening', () => { syncFolderWatcher(); app.movieRequests.start(); app.whatToWatch.start(); mnemo.start(); });
+  let scanTimer;
+  server.on('listening', () => {
+    syncFolderWatcher();
+    scanTimer = setInterval(() => {
+      syncFolderWatcher();
+      library.rescanAll().then(() => app.tmdb.sync()).catch(() => {});
+    }, 30 * 60_000).unref();
+    app.movieRequests.start(); app.whatToWatch.start(); mnemo.start();
+  });
   server.on('close', () => {
     closed = true;
+    clearInterval(scanTimer);
     folderWatcher?.close();
     app.whatToWatch.close(); mnemo.close(); app.scanner.close(); app.downloads.close(); app.movieRequests.close(); app.closePlayback?.();
   });
@@ -82,12 +94,10 @@ async function main() {
   app.tmdb.sync();
   app.downloads.start();
   app.scanner.refresh();
-  const scanTimer = setInterval(() => library.rescanAll().then(() => app.tmdb.sync()).catch(() => {}), 30 * 60 * 1000).unref();
   const shutdown = () => { server.close(); server.closeAllConnections(); };
   process.once('SIGINT', shutdown);
   process.once('SIGTERM', shutdown);
   server.once('close', () => {
-    clearInterval(scanTimer);
     process.off('SIGINT', shutdown);
     process.off('SIGTERM', shutdown);
     db.close();

@@ -20,11 +20,11 @@ async function fixture(t, options) {
   });
   const media = path.join(root, 'media');
   await fs.promises.mkdir(media);
-  return { app, server, library, root, media, stop };
+  return { app, server, db, library, root, media, stop };
 }
 
-async function until(check, description) {
-  const deadline = Date.now() + 8000;
+async function until(check, description, ms = 5000) {
+  const deadline = Date.now() + ms;
   while (Date.now() < deadline) {
     const result = await check();
     if (result) return result;
@@ -33,14 +33,12 @@ async function until(check, description) {
   assert.fail(description);
 }
 
-test('file changes update the client catalog revision and admin folder edits update watches', { timeout: 15000 }, async t => {
+test('file changes update the client catalog revision and admin folder edits update watches', { timeout: 30000 }, async t => {
   const active = new Map(), nativeWatch = fs.watch;
   t.mock.method(fs, 'watch', (folder, options, listener) => {
     const handle = nativeWatch(folder, options, listener);
-    if (options.recursive) {
-      active.set(folder, handle);
-      handle.once('close', () => active.delete(folder));
-    }
+    active.set(folder, handle);
+    handle.once('close', () => active.delete(folder));
     return handle;
   });
 
@@ -70,7 +68,7 @@ test('file changes update the client catalog revision and admin folder edits upd
   await until(async () => {
     const next = await request(viewer, 'GET', '/api/library/revision');
     return next.catalogRevision !== before.catalogRevision && !next.scanStatus.scanning;
-  }, 'The viewer should see a completed scan and a new catalog revision.');
+  }, 'The viewer should see a completed scan and a new catalog revision.', 22000);
   const refreshed = await request(viewer, 'GET', '/api/library');
   assert.deepEqual(refreshed.items.map(item => item.title), ['New film']);
 
@@ -100,4 +98,20 @@ test('disabling library watching skips subscriptions and keeps manual rescans', 
 
   const { results } = await library.rescanAll();
   assert.equal(results.find(row => row.folder === media).items, 1);
+});
+
+test('the periodic rescan also watches folders registered outside the running app', async t => {
+  const { createLibrary } = require('../../../packages/core/server/library');
+  const watch = t.mock.method(fs, 'watch');
+  const interval = t.mock.method(global, 'setInterval');
+  const { server, db, library, media } = await fixture(t);
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+
+  await createLibrary(db, { autoProbe: false }).addFolder(media);
+  assert.equal(watch.mock.callCount(), 0);
+  const periodic = interval.mock.calls.find(call => call.arguments[1] === 30 * 60_000);
+  periodic.arguments[0]();
+  await until(() => watch.mock.calls.some(call => call.arguments[0] === media), 'The periodic scan should attach the new watch.');
+  await library.rescanAll();
 });

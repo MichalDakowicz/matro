@@ -1,47 +1,76 @@
 const fs = require('node:fs');
+const { watchDirectory, watchTree } = require('./directory-watcher.cjs');
 
-function watchFolders(onChange, { watch = fs.watch, stat = fs.promises.stat, delay = 750, retry = 30000 } = {}) {
+function watchFolders(onChange, {
+  watch = fs.watch, stat = fs.promises.stat, readdir = fs.promises.readdir, platform = process.platform,
+  delay = 750, maxDelay, retry = 30000, pollRoots = false, onError = () => {}
+} = {}) {
   const watchers = new Map();
-  function detach(entry) {
+  function clearDebounce(entry) {
     clearTimeout(entry.debounce);
-    const handle = entry.handle;
-    entry.handle = null;
-    handle?.close();
+    clearTimeout(entry.deadline);
+    entry.deadline = null;
+  }
+
+  function detach(entry) {
+    clearDebounce(entry);
+    entry.close?.();
+    entry.close = null;
   }
 
   function changed(root, entry) {
     clearTimeout(entry.debounce);
-    entry.debounce = setTimeout(() => {
+    const flush = () => {
+      clearDebounce(entry);
       void Promise.resolve().then(() => onChange(root)).catch(() => {});
-    }, delay).unref();
+    };
+    entry.debounce = setTimeout(flush, delay).unref();
+    if (maxDelay && !entry.deadline) entry.deadline = setTimeout(flush, maxDelay).unref();
   }
 
-  async function check(root, entry) {
-    const info = await stat(root, { bigint: true }).catch(() => null);
-    if (watchers.get(root) !== entry) return;
+  function report(root, entry, error, dir = root) {
+    const code = error.code || 'UNKNOWN';
+    if ((dir !== root && code === 'ENOENT') || entry.reported.has(code)) return;
+    entry.reported.add(code);
+    onError(root, dir, code, error);
+  }
 
-    // A watch can stay bound to the old directory after a root is moved or remounted.
-    const identity = info?.isDirectory() ? `${info.dev}:${info.ino}` : null;
-    if (identity !== entry.identity) detach(entry);
-    entry.identity = identity;
-    if (identity && !entry.handle) attach(root, entry);
-    entry.checked = true;
+  function scheduleCheck(root, entry) {
+    clearTimeout(entry.checkTimer);
     entry.checkTimer = setTimeout(() => void check(root, entry), retry).unref();
   }
 
+  async function check(root, entry) {
+    if (pollRoots) {
+      let info, failure;
+      try { info = await stat(root, { bigint: true }); } catch (error) { failure = error; }
+      if (watchers.get(root) !== entry) return;
+      if (failure) report(root, entry, failure);
+      // The old handle can survive a move or a remount.
+      const identity = info?.isDirectory() ? `${info.dev}:${info.ino}:${info.birthtimeNs}` : null;
+      if (identity !== entry.identity) detach(entry);
+      entry.identity = identity;
+    }
+    if ((!pollRoots || entry.identity) && !entry.close) attach(root, entry);
+    entry.checked = true;
+    if (pollRoots || !entry.close) scheduleCheck(root, entry);
+  }
+
   function attach(root, entry) {
+    const onClose = () => {
+      detach(entry);
+      if (!pollRoots) scheduleCheck(root, entry);
+    };
+    const onError = (error, dir) => report(root, entry, error, dir);
     try {
-      const handle = watch(root, { persistent: false, recursive: true }, (_event, file) => {
-        if (entry.handle !== handle) return;
-        if (String(file || '').split(/[\\/]/).some(name => name.toLowerCase() === '.matro-pending')) return;
-        changed(root, entry);
-      });
-      entry.handle = handle;
-      const lost = () => { if (entry.handle === handle) detach(entry); };
-      handle.on('error', lost);
-      handle.on('close', lost);
+      entry.close = platform === 'linux'
+        ? watchTree(root, { watch, readdir, onChange: () => changed(root, entry), onError, onClose })
+        : watchDirectory(watch, root, true, (_event, file) => {
+          if (String(file || '').split(/[\\/]/).some(name => name.toLowerCase() === '.matro-pending')) return;
+          changed(root, entry);
+        }, onError, onClose);
       if (entry.checked) changed(root, entry);
-    } catch { detach(entry); }
+    } catch (error) { onError(error, root); }
   }
 
   function sync(roots) {
@@ -52,7 +81,7 @@ function watchFolders(onChange, { watch = fs.watch, stat = fs.promises.stat, del
       detach(entry);
     }
     for (const root of wanted) if (!watchers.has(root)) {
-      const entry = {};
+      const entry = { reported: new Set() };
       watchers.set(root, entry);
       void check(root, entry);
     }
