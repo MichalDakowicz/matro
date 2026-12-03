@@ -12,6 +12,7 @@ import { initialTracks, LANGUAGES, savedServes, SUBTITLE_MODES, trackDefaults } 
 import { createAutoSkip } from '../core/client/auto-skip.js';
 import { createMnemoUi } from './mnemo-ui.js';
 import { createWatchSheet } from './watch-sheet.js';
+import { createPlayerStatus } from './player-status.js';
 const api = window.matro;
 if (api?.chooseSource && !document.querySelector('.desktop-source-button')) {
   const button = document.createElement('button'); button.className = 'pill desktop-source-button'; button.textContent = 'Server'; button.setAttribute('aria-label', 'Playback source');
@@ -62,6 +63,7 @@ let tab = 'home', query = '', view = 'library', selected = null, folderFilter = 
 let current = null, info = null, video = null, offset = 0, audio = null, subtitle = null, subtitleText = null, subtitleUrl = null, delay = 0, audioDelay = 0;
 let queueOpen = false, sidePanel = null, generation = 0, lastSave = 0, idleTimer, toastTimer, subtitleGeneration = 0;
 let loading = false, playbackError = '', trackCues = [];
+const playerStatus = createPlayerStatus({ esc, fmt });
 let audioDelayTimer, playIntent = true, streamId = null, pendingStream = null, diagnostics = null, playerEvents;
 let sleepMode = 'off', sleepTimer, sleepDeadline = 0;
 let showPlaybackAdvanced = false, rewatchingShow = false, dismissedShow = false;
@@ -1092,7 +1094,7 @@ async function play(id, keepQueue = false, compareEdition = false, remotePositio
     if (saved) void attempt(save);
     else await save();
     if (token === generation && !saved) void detectMarkers(id);
-  } catch (error) { if (token === generation) { loading = false; playbackError = error.message; showMessage(); } }
+  } catch (error) { if (token === generation) playbackFailed(error); }
 }
 function chooseTracks(item, details) {
   const choice = library.preferences.tracks?.[titleKey(item)];
@@ -1134,7 +1136,7 @@ async function prepareNext(position) {
 async function adoptStream(ready, token) {
   diagnostics = ready.diagnostics; renderTracks();
   offset = ready.offset; streamId = current.id; pendingStream = null; applySubtitle(); updateTime(); showMessage(); updateToggle();
-  if (playIntent) try { await video.play(); } catch (error) { if (token === generation && error.name !== 'AbortError') { loading = false; playbackError = error.message; showMessage(); } }
+  if (playIntent) try { await video.play(); } catch (error) { if (token === generation && error.name !== 'AbortError') playbackFailed(error); }
 }
 const inPictureInPicture = player => !!player && document.pictureInPictureElement === player;
 const canPictureInPicture = player => !!(document.pictureInPictureEnabled && player?.videoWidth && !player.disablePictureInPicture && typeof player.requestPictureInPicture === 'function');
@@ -1169,11 +1171,11 @@ function renderPlayer(adopt = null) {
     clearTimeout(recoveryTimer);
     if (video !== player || view !== 'player' || !playIntent) return;
     if (recoveryAttempts++ >= 2) {
-      loading = false; playbackError = 'The media service stopped responding. Check the connection, then retry playback.'; showMessage(); return;
+      playbackFailed(new Error('The media service stopped responding. Check the connection, then try again.')); return;
     }
     if (player.error) player.dataset.forceTranscode = 'true';
     const at = pendingStream?.id === current?.id ? pendingStream.position : offset + (player.currentTime || 0), token = ++generation;
-    void loadStream(at, true, token).catch(error => { if (token === generation) { loading = false; playbackError = error.message; showMessage(); } });
+    void loadStream(at, true, token).catch(error => { if (token === generation) playbackFailed(error); });
   };
   const watchBuffering = () => { clearTimeout(recoveryTimer); const token = generation; recoveryTimer = setTimeout(() => { if (token === generation) recover(); }, 25000); };
   const listen = (name, callback) => player.addEventListener(name, event => { if (video === player && view === 'player') callback(event); }, { signal: events.signal });
@@ -1284,7 +1286,7 @@ async function loadStream(position, shouldPlay = true, token = generation, saved
   player.addEventListener('timeupdate', settle);
   releaseBuffer(video);
   video.src = result.progressive ? result.url : bufferPlayback(video, result.url, info.duration - offset, !!info.video); video.load(); applySubtitle(); updateTime();
-  if (playIntent) { try { await video.play(); } catch (error) { if (token === generation && error.name !== 'AbortError') { loading = false; playbackError = error.message; showMessage(); } } }
+  if (playIntent) { try { await video.play(); } catch (error) { if (token === generation && error.name !== 'AbortError') playbackFailed(error); } }
   // A paused stream only gets its first frame now; re-apply cue timings so the subtitle for this moment appears without pressing play.
   else { video.addEventListener('loadeddata', () => { loading = false; showMessage(); adjustCues(); }, { once: true }); }
 }
@@ -1423,9 +1425,16 @@ function stopMediaSession() {
 function setVolume(value) { if (!video) return; const volume = Math.round(Math.max(0, Math.min(MAX_VOLUME, value)) * 100) / 100; applyVolume(volume); video.muted = false; library.preferences.volume = volume; updateVolume(); const btn = document.querySelector('[data-action="mute"]'); if (btn) btn.innerHTML = icon('volume'); void attempt(() => savePreferences({ volume })); }
 function showMessage() {
   const message = $('#stage-message'); if (!message) return;
-  message.classList.toggle('error', !!playbackError);
-  message.innerHTML = playbackError ? `<h2>Couldn’t play this file.</h2><p>${esc(playbackError)}</p><button class="pill" data-action="retry">Try again</button>` : loading ? '<span class="eyebrow">Getting your file ready</span><p>Preparing playback…</p>' : !info.video ? `<div class="audio-art ${artFor(current)}">${icon('music')}</div><h2>${esc(current.group)}</h2><p>${esc(current.format)} · Audio</p>` : '';
+  playerStatus(message, { error: playbackError, loading, idle: !info.video ? `<div class="audio-art ${artFor(current)}">${icon('music')}</div><h2>${esc(current.group)}</h2><p>${esc(current.format)} · Audio</p>` : '' });
   applyStyles(message);
+}
+function playbackFailed(error) { loading = false; playbackError = error.message || String(error); showMessage(); }
+async function retryPlayback() {
+  // Nothing was inspected yet, so there is no stream to ask for again: start the title over.
+  if (!info.duration) return play(current.id, true);
+  const token = ++generation;
+  try { await loadStream(pendingStream?.id === current.id ? pendingStream.position : offset + video.currentTime, true, token); }
+  catch (error) { if (token === generation) playbackFailed(error); }
 }
 function renderQueue() {
   const panel = $('#queue'); if (!panel) return; const visible = fullscreenActive ? fullscreenQueueOpen : queueOpen; panel.hidden = !visible;
@@ -1924,7 +1933,7 @@ const actions = {
   'skip-segment': () => { const marker = activeMarker(offset + video.currentTime); if (marker) return seek(marker.end); },
   'complete-current': () => markComplete(current.id),
   'detect-segments': () => detectMarkers(current.id, true),
-  retry: () => loadStream(offset + video.currentTime)
+  retry: retryPlayback
 };
 // Mnemo's "Watch in Matro" link: #/title/movie/603 (or tv/1399, tv/1399/s1). The address is consumed so a reload does not reopen it.
 // The same grammar as the server's title keys (no leading zeros, a season only on a show, 0-999), so a link the server would reject is ignored here.

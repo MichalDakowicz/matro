@@ -7,7 +7,8 @@ document.addEventListener('pointerdown', event => {
   if (event.pointerType === 'mouse') return;
   const stage = event.target.closest?.('.stage');
   if (!stage) return;
-  swallow = stage.classList.contains('idle');
+  // The loading pill and error card stay on screen while the controls are hidden, so their buttons act on the first tap.
+  swallow = stage.classList.contains('idle') && !event.target.closest('.stage-message');
   clearTimeout(timer); timer = setTimeout(() => { swallow = false; }, 700);
   stage.dispatchEvent(new MouseEvent('mousemove', { bubbles: true }));
 }, true);
