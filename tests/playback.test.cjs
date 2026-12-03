@@ -424,3 +424,14 @@ test('an MKV is direct-playable for Android only when its video and first audio 
   assert.equal(withCoverArt.videoStreams, 1);
   assert.equal(canDirectPlayMkv('cover.mkv', withCoverArt), true, 'attached cover art does not count as a second video stream');
 });
+
+test('browser code avoids APIs missing on plain-http servers', async () => {
+  // Self-hosted servers are often reached over http, where crypto.randomUUID is undefined.
+  for (const dir of ['packages/browser-ui', 'apps/web/web', 'packages/core/client']) {
+    for (const name of await fs.readdir(path.join(__dirname, '..', dir))) {
+      if (!name.endsWith('.js')) continue;
+      const source = await fs.readFile(path.join(__dirname, '..', dir, name), 'utf8');
+      assert.doesNotMatch(source, /crypto\.randomUUID/, `${dir}/${name}`);
+    }
+  }
+});

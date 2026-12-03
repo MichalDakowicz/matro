@@ -9,7 +9,8 @@ export function bufferPlayback(video, source, duration, hasVideo) {
   releaseBuffer(video);
   if (source.startsWith('blob:') || !supportsFullBuffer(hasVideo)) return source;
   const media = new MediaSource(), url = URL.createObjectURL(media), controller = new AbortController();
-  const name = `matro-buffer-${crypto.randomUUID()}`;
+  // randomUUID needs a secure context; plain-http servers lack it.
+  const name = `matro-buffer-${crypto.getRandomValues(new Uint32Array(4)).join('-')}`;
   let db, stopped = false, fetched = 0, appended = 0, complete = false, pumping = false, buffer, bytes = 0;
   const open = new Promise((resolve, reject) => {
     const request = indexedDB.open(name, 1);
