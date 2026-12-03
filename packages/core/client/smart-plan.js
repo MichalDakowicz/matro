@@ -9,6 +9,8 @@
 export const isSmartBatch = batch => batch?.startsWith('smart:') === true;
 /** @type {SmartSettings} */
 export const NO_SMART = { rules: {}, capBytes: null };
+/** @param {SmartRule} [a] @param {SmartRule} [b] */
+export const sameSmartRule = (a, b) => a?.keep === b?.keep && a?.removeWatched === b?.removeWatched;
 export const KEEP_CHOICES = [1, 3, 5, 10];
 /** @type {[label: string, bytes: number | null][]} */
 export const CAP_CHOICES = [['No cap', null], ['5 GB', 5 * 1024 ** 3], ['10 GB', 10 * 1024 ** 3], ['25 GB', 25 * 1024 ** 3], ['50 GB', 50 * 1024 ** 3]];

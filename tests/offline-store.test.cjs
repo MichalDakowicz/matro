@@ -40,6 +40,10 @@ test('cancelling a smart batch keeps its episodes out until the show rule change
 
   await store.updateSmart({ capBytes: 1000 });
   assert.deepEqual(await skipped(store), ['e1', 'e2']);
+  await store.updateSmart({ key: 'show', rule: { keep: 2, removeWatched: false } });
+  assert.deepEqual(await skipped(store), ['e1', 'e2']);
+  await store.updateSmart({ key: 'show', rule: { removeWatched: false, keep: 2 } });
+  assert.deepEqual(await skipped(store), ['e1', 'e2']);
   await store.updateSmart({ key: 'show', rule: { keep: 3, removeWatched: false } });
   assert.deepEqual(await skipped(store), []);
   assert.deepEqual(ids((await store.reconcileSmart(show)).records), ['e1', 'e2', 'e3']);

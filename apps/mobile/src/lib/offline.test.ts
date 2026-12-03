@@ -2105,6 +2105,8 @@ test('a cap change keeps skipped episodes, while changing or stopping the show r
 
   await smart.saveSmart(base, user, keep(2, ROOM));
   assert.deepEqual(skippedIds(entries), ['e1', 'e2', 'other']);
+  await smart.saveSmart(base, user, { rules: { show: { removeWatched: false, keep: 2 } }, capBytes: ROOM });
+  assert.deepEqual(skippedIds(entries), ['e1', 'e2', 'other']);
   await reconcile(keep(2, ROOM));
   assert.deepEqual(await ids(records), []);
 

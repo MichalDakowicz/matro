@@ -2,7 +2,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { recoveryScope } from './storage';
 import { editSmart, offlineAccount, smartKey } from './offline-storage';
 import { isSaved, removeOffline, saveOfflineBatch, savedBytes, savedTitles } from './offline';
-import { planSmart, NO_SMART, type SmartSettings } from '../../../../packages/core/client/smart-plan.js';
+import { planSmart, NO_SMART, sameSmartRule, type SmartSettings } from '../../../../packages/core/client/smart-plan.js';
 import type { Library, MatroUser } from './server';
 import { groupLibrary, titleKey } from '../../../../packages/core/client/library';
 
@@ -18,7 +18,7 @@ export const saveSmart = (base: string, user: MatroUser, settings: SmartSettings
   // As on the web, changing or stopping a show's rule brings its cancelled episodes back; the cap leaves them skipped.
   const unchanged = ([, batch]: [string, string]) => {
     const show = batch.slice('smart:'.length);
-    return JSON.stringify(previous.rules?.[show]) === JSON.stringify(settings.rules[show]);
+    return sameSmartRule(previous.rules?.[show], settings.rules[show]);
   };
   return { ...settings, skipped: Object.fromEntries(Object.entries(previous.skipped ?? {}).filter(unchanged)) };
 });

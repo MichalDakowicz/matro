@@ -2,7 +2,7 @@
 // record per title plus its pieces. A file is pulled in CHUNK-sized byte ranges, so a dropped connection resumes where it
 // stopped instead of starting over, and nothing larger than one piece is ever held in memory while downloading.
 import { CHUNK, PREFETCH_PIECES, chunkCount, chunkRange } from '../../../packages/core/client/offline-rules.js';
-import { NO_SMART, isSmartBatch, planSmart } from '../../../packages/core/client/smart-plan.js';
+import { NO_SMART, isSmartBatch, planSmart, sameSmartRule } from '../../../packages/core/client/smart-plan.js';
 import { compareEpisodes, groupTitles, normalizeProgress } from '../../../packages/core/client/watch-progress.js';
 export { CHUNK, chunkCount, chunkRange };
 export const newRequestId = () => Array.from(crypto.getRandomValues(new Uint32Array(4))).join('-');
@@ -83,7 +83,9 @@ export function createStore(backend) {
     if (key !== undefined) {
       if (rule) next.rules = { ...next.rules, [key]: rule };
       else delete next.rules[key];
-      next.skipped = Object.fromEntries(Object.entries(current.skipped || {}).filter(([, batch]) => batch !== smartBatch(key)));
+      if (!sameSmartRule(current.rules[key], next.rules[key])) {
+        next.skipped = Object.fromEntries(Object.entries(current.skipped || {}).filter(([, batch]) => batch !== smartBatch(key)));
+      }
     }
     await tx.set(SMART_SETTINGS, next);
   });
