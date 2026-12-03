@@ -5,6 +5,7 @@ import { createRequire } from 'node:module';
 import { setImmediate } from 'node:timers/promises';
 import vm from 'node:vm';
 import * as smartPlan from '../../../../packages/core/client/smart-plan.js';
+import { offlineRows } from '../../../../packages/core/client/offline-rows.js';
 import * as client from '../../../../packages/core/client/server.ts';
 import * as library from '../../../../packages/core/client/library.ts';
 import { subtitleTracks } from '../../../../packages/core/client/library.ts';
@@ -2085,6 +2086,17 @@ test('a replacement takes its own place in the queue order, and a row without an
   const row = (id: string, queueOrder?: number) => ({ id, title: id, size: 0, have: 0, complete: false, queueOrder });
   const rows = [row('old'), row('second', 2), { ...row('movie'), complete: true, replacement: row('movie', 1) }, { ...row('done'), complete: true }];
   assert.deepEqual(plain(offline.pendingInQueueOrder(rows).map(record => record.id)), ['movie', 'second', 'old']);
+});
+
+test('mobile download rows overlay jobs in queue order and append jobs awaiting a stored row', () => {
+  const { offline } = setup();
+  const row = (id: string, queueOrder: number) => ({ id, title: id, size: 0, have: 0, complete: false, queueOrder });
+  const downloads = offline.pendingInQueueOrder([row('newer', 2), row('older', 1)]);
+  const job = { id: 'newer', have: 5 }, jobOnly = { id: 'newest', have: 0 };
+  const rows = offlineRows(downloads, [jobOnly, job], job => job.id);
+  assert.deepEqual(plain(rows.map(row => row.id)), ['older', 'newer', 'newest']);
+  assert.equal(rows[1].job, job);
+  assert.equal(rows[2].record, undefined);
 });
 
 test('cancelling a smart batch skips its episodes, so smart saves do not bring them back', async () => {

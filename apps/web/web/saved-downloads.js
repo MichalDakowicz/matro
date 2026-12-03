@@ -1,6 +1,7 @@
 import { h, dialog, say } from './dom.js';
 import { CHUNK, resumable } from './offline-store.js';
 import { CAP_CHOICES, batchesOf } from '../../../packages/core/client/smart-plan.js';
+import { offlineRows } from '../../../packages/core/client/offline-rows.js';
 
 const size = bytes => bytes >= 1024 ** 3 ? `${(bytes / 1024 ** 3).toFixed(1)} GB` : `${(bytes / 1024 ** 2).toFixed(1)} MB`;
 const button = (text, onclick, disabled = false) => h('button', { class: 'pill small', type: 'button', onclick, disabled }, text);
@@ -51,9 +52,7 @@ export function savedDownloads({ offline, matro, state, onOpenTitle }) {
       return h('section', { class: 'saved-download-row' }, h('strong', {}, name),
         h('p', { class: 'dim' }, `Keep next ${rule.keep} unwatched${rule.removeWatched ? ' · Removes watched episodes' : ''}`), stop);
     });
-    const jobs = [...offline.jobs.values()];
-    const busy = new Set(jobs.map(job => job.item.id));
-    const rows = jobs.map(job => {
+    const jobRow = job => {
       const speed = (job.have - job.initial) / Math.max(1, (Date.now() - job.started) / 1000);
       const elapsed = speed > 0 ? ` · ${size(speed)}/s · ${Math.ceil((job.size - job.have) / speed)} s left` : '';
       return h('section', { class: 'saved-download-row' }, h('strong', {}, job.item.title),
@@ -62,17 +61,17 @@ export function savedDownloads({ offline, matro, state, onOpenTitle }) {
         job.size ? h('progress', { value: job.have, max: job.size, 'aria-label': `Saving ${job.item.title}` })
           : job.prepared === null ? null : h('progress', { value: job.prepared, max: 1, 'aria-label': `Preparing ${job.item.title}` }),
         button('Pause', act(() => offline.cancel(job.item.id))));
-    });
-    for (const record of records.filter(record => !busy.has(record.id))) {
-      rows.push(h('section', { class: 'saved-download-row' }, h('strong', {}, record.title),
+    };
+    const recordRow = record => h('section', { class: 'saved-download-row' }, h('strong', {}, record.title),
         h('p', { class: 'dim' }, record.complete ? size(record.size) : record.error
           || (record.state === 'capped' ? 'Waiting for space under the storage cap'
             : resumable(record) ? 'Waiting to resume' : record.size ? `${size(Math.min(record.have * CHUNK, record.size))} of ${size(record.size)} · Paused` : 'Paused')),
         h('div', { class: 'show-actions' },
           record.complete ? button('Open title', () => { box.close(); onOpenTitle(record.id); })
             : button('Resume', act(() => matro.offlineSave(record.id)), !matro.offlineSave || record.state === 'capped'),
-          button('Remove', act(async () => { await offline.remove(record.id); await matro.refreshOfflineSmart(); })))));
-    }
+          button('Remove', act(async () => { await offline.remove(record.id); await matro.refreshOfflineSmart(); }))));
+    const rows = offlineRows(records, [...offline.jobs.values()], job => job.item.id)
+      .map(({ job, record }) => job ? jobRow(job) : recordRow(record));
     const queued = uploads.filter(upload => !upload.error).length;
     const failed = uploads.filter(upload => upload.error);
     const focused = document.activeElement?.dataset;

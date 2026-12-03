@@ -33,6 +33,17 @@ test('waiting saves list in queue order, ahead of finished saves with the newest
   assert.deepEqual(ids(await store.list()), ['first', 'second', 'later', 'queued', 'new', 'old']);
 });
 
+test('web download rows overlay jobs in queue order and append jobs awaiting a stored row', async () => {
+  const { offlineRows } = await import('../packages/core/client/offline-rows.js');
+  const { store } = await setup();
+  await store.enqueue([{ id: 'older', title: 'Older' }, { id: 'newer', title: 'Newer' }]);
+  const job = { item: { id: 'newer' }, have: 5 }, jobOnly = { item: { id: 'newest' }, have: 0 };
+  const rows = offlineRows(await store.list(), [jobOnly, job], job => job.item.id);
+  assert.deepEqual(ids(rows), ['older', 'newer', 'newest']);
+  assert.equal(rows[1].job, job);
+  assert.equal(rows[2].record, undefined);
+});
+
 test('cancelling a smart batch keeps its episodes out until the show rule changes', async () => {
   const { store } = await smartQueue();
   await store.changeBatch('smart:show', 'cancel');
