@@ -13,6 +13,7 @@ import { createAutoSkip } from '../core/client/auto-skip.js';
 import { createMnemoUi } from './mnemo-ui.js';
 import { createWatchSheet } from './watch-sheet.js';
 import { createPlayerStatus } from './player-status.js';
+import { chapterIndex, chapterName } from '../core/client/playback-status.js';
 const api = window.matro;
 if (api?.chooseSource && !document.querySelector('.desktop-source-button')) {
   const button = document.createElement('button'); button.className = 'pill desktop-source-button'; button.textContent = 'Server'; button.setAttribute('aria-label', 'Playback source');
@@ -1362,10 +1363,14 @@ function updateTime() {
   showTimes(position); if (document.activeElement !== seek) seek.value = position;
   const loaded = video.dataset.bufferComplete === 'true' ? info.duration : offset + (video.buffered.length ? video.buffered.end(video.buffered.length - 1) : 0);
   seek.style.setProperty('--buffered', `${info.duration ? Math.min(100, loaded / info.duration * 100) : 0}%`);
-  fillRange(seek); updateSkip(position);
+  fillRange(seek); updateSkip(position); markChapter(position);
   if (Number.isFinite(info.duration) && info.duration > 0) navigator.mediaSession?.setPositionState?.({
     duration: info.duration, position: Math.min(info.duration, Math.max(0, pendingStream?.position ?? position)), playbackRate: video.playbackRate
   });
+}
+function markChapter(position) {
+  const here = chapterIndex(info.chapters, position);
+  document.querySelectorAll('[data-chapter]').forEach((button, index) => { if (index === here) button.setAttribute('aria-current', 'true'); else button.removeAttribute('aria-current'); });
 }
 function updateToggle() {
   const btn = $('#play-toggle'); if (!btn) return;
@@ -1502,7 +1507,8 @@ function sectionAt(time) {
   const marker = (library.markers?.[current?.id] || []).find(s => time >= s.start && time < s.end);
   if (marker) return sectionName(marker.type);
   const chapters = info?.chapters || [];
-  return chapters.length > 1 ? [...chapters].reverse().find(c => time >= c.start)?.title || '' : '';
+  const here = chapters.length > 1 ? chapterIndex(chapters, time) : -1;
+  return here < 0 ? '' : chapterName(chapters[here].title, here);
 }
 function renderSeekMarks() {
   const marks = $('#seek-marks'); if (!marks || !current) return;
@@ -1549,7 +1555,7 @@ function renderTracks() {
     return;
   }
   const bitmap = !!bitmapTrack();
-  const audioRows = info.audio.map(a => `<button class="track-option ${a.index === audio ? 'selected' : ''}" data-audio="${a.index}" aria-pressed="${a.index === audio}"><span class="radio"></span><span class="track-copy">${trackHeading(a)}<small>${esc(a.codec.toUpperCase())} · ${a.channels} ch${a.default ? ' · Default' : ''}</small></span></button>`).join('');
+  const audioRows = info.audio.map(a => `<button class="track-option ${a.index === audio ? 'selected' : ''}" data-audio="${a.index}" aria-pressed="${a.index === audio}"><span class="radio"></span><span class="track-copy">${trackHeading(a)}<small>${esc(a.codec.toUpperCase())} · ${count(a.channels, 'channels')}${a.default ? ' · Default' : ''}</small></span></button>`).join('');
   const subtitleRows = info.subtitles.map(s => `<button class="track-option ${s.index === subtitle ? 'selected' : ''}" data-subtitle="${s.index}" aria-pressed="${s.index === subtitle}" ${s.text || s.bitmap ? '' : 'disabled'}><span class="radio"></span><span class="track-copy">${trackHeading(s)}<small>${esc(s.codec.toUpperCase())} · ${s.sidecar ? 'File next to video' : s.bitmap ? 'Bitmap' : s.text ? 'Text' : 'Unsupported format'}</small></span></button>`).join('');
   panel.innerHTML = `<section class="tracks-panel" aria-label="Audio and subtitles">
     <div class="tracks-heading"><h3>Audio & subtitles</h3><button class="icon-button" data-action="tracks" aria-label="Close audio and subtitles">×</button></div>
@@ -1558,13 +1564,14 @@ function renderTracks() {
     <div><h3>Subtitles</h3><button class="track-option ${subtitle === null ? 'selected' : ''}" data-subtitle="off" aria-pressed="${subtitle === null}"><span class="radio"></span><span><strong>Off</strong><small>No subtitles</small></span></button>${subtitleRows}
     ${subtitle === 'external' ? '<button class="track-option selected" disabled><span class="radio"></span><span><strong>External file</strong><small>Loaded subtitles</small></span></button>' : ''}</div></div>
     ${qualityRow()}
-    <div class="track-bottom"><div class="delay-controls"><span>Sub delay</span><button class="icon-button" data-action="delay-down" aria-label="Subtitles earlier by 0.1 seconds">−</button><output>${delay > 0 ? '+' : ''}${delay.toFixed(1)} s</output><button class="icon-button" data-action="delay-up" aria-label="Subtitles later by 0.1 seconds">+</button></div>
+    <div class="track-bottom"><div class="delay-controls"><span>Sub delay</span><button class="icon-button" data-action="delay-down" aria-label="Subtitles earlier by 0.1 seconds">−</button><output>${delay > 0 ? '+' : ''}${delay.toFixed(1)} s</output><button class="icon-button" data-action="delay-up" aria-label="Subtitles later by 0.1 seconds">+</button>${delay ? '<button class="text-button" data-action="delay-reset" aria-label="Reset subtitle delay">Reset</button>' : ''}</div>
     <button class="text-button" data-action="subtitle-file">Load subtitle file…</button>${onlineSubtitles ? '<button class="text-button" data-action="find-subtitles">Find subtitles…</button>' : ''}</div>
     ${diagnostics?.mode === savedDiagnostics.mode ? '<p class="bitmap-note">Audio delay is not available while the saved copy plays.</p>' : `<div class="track-bottom"><div class="audio-delay"><span>Audio delay</span><button class="icon-button" data-action="audio-delay-down" aria-label="Audio earlier by 0.1 seconds">−</button><output>${audioDelay > 0 ? '+' : ''}${audioDelay.toFixed(1)} s</output><button class="icon-button" data-action="audio-delay-up" aria-label="Audio later by 0.1 seconds">+</button></div>${audioDelay ? '<button class="text-button" data-action="audio-delay-reset">Reset</button>' : ''}</div>`}
     ${subStylePanel(bitmap)}
     ${bitmap ? '<p class="bitmap-note">Bitmap subtitles are part of the picture. Track or delay changes briefly reload playback.</p>' : ''}
     <label class="player-setting"><span>Sleep timer</span><select id="sleep-timer"><option value="off">Off</option><option value="episode">End of episode</option><option value="15">15 minutes</option><option value="30">30 minutes</option><option value="60">60 minutes</option></select></label>
-    ${info.chapters.length ? `<div class="player-chapters">${info.chapters.map((c, index) => `<button class="chapter-button" data-chapter="${index}">${esc(c.title)} · ${fmt(c.start)}</button>`).join('')}</div>` : ''}</section>`;
+    ${info.chapters.length ? `<div class="player-chapters"><h3>Chapters</h3>${info.chapters.map((c, index) => `<button class="chapter-button" data-chapter="${index}">${esc(chapterName(c.title, index))} · ${fmt(c.start)}</button>`).join('')}</div>` : ''}</section>`;
+  markChapter(offset + (video?.currentTime || 0));
   const timer = $('#sleep-timer'); timer.value = sleepMode;
   timer.addEventListener('change', () => setSleepTimer(timer.value));
 }
@@ -1675,7 +1682,8 @@ function subStylePanel(bitmap) {
   const style = subStyle(), off = bitmap ? 'disabled title="Bitmap subtitles keep their original look"' : '';
   const chips = (label, key, options) => `<div class="size-options" role="group" aria-label="${label}">${options.map(([id, name]) => `<button class="${style[key] === id ? 'selected' : ''}" data-sub-style="${key}:${id}" aria-pressed="${style[key] === id}" ${off}>${name}</button>`).join('')}</div>`;
   const row = (label, body) => `<div class="sub-style-row"><span>${label}</span>${body}</div>`;
-  return `<div class="sub-style">${row('Size', `<input id="sub-size" class="volume" type="range" min=".5" max="2" step=".05" value="${style.size}" aria-label="Subtitle size" ${off}><output>${Math.round(style.size * 100)}%</output>`)}
+  return `<div class="sub-style">${row('Size', `<input id="sub-size" class="volume" type="range" min=".5" max="2" step=".05" value="${style.size}" aria-label="Subtitle size" ${off}><output>${Math.round(style.size * 100)}%</output>${bitmap ? '' : `<button class="text-button" data-action="size-reset" ${style.size === 1 ? 'hidden' : ''}>Reset size</button>`}`)}
+    ${bitmap ? '' : '<div class="sub-sample"><span>Sample caption</span></div>'}
     ${row('Font', chips('Subtitle font', 'font', SUB_FONTS))}${row('Background', chips('Subtitle background', 'background', SUB_BACKGROUNDS))}
     ${row('Style', `<div class="size-options" role="group" aria-label="Subtitle text style">${[['bold', 'Bold'], ['italic', 'Italic']].map(([key, name]) => `<button class="${style[key] ? 'selected' : ''}" data-sub-style="${key}:on" aria-pressed="${style[key]}" ${off}>${name}</button>`).join('')}</div>${chips('Subtitle edge', 'edge', SUB_EDGES)}`)}
     ${row('Position', `<div class="size-options" role="group" aria-label="Subtitle position presets">${Object.keys(SUBTITLE_PRESETS).map(name => `<button data-sub-position="${name}" aria-pressed="${atSubtitlePreset(name)}" ${off}>${name}</button>`).join('')}</div><button class="text-button" data-sub-position="Reset" ${off}>Reset position</button>`)}
@@ -1732,6 +1740,7 @@ document.addEventListener('input', event => {
   if (axis) { setSubtitlePosition({ ...subtitlePosition, [axis]: Number(event.target.value) }); return; }
   if (event.target.id !== 'sub-size') return;
   const size = Number(event.target.value); event.target.nextElementSibling.textContent = `${Math.round(size * 100)}%`; fillRange(event.target); setSubStyle({ size }, false);
+  const reset = $('[data-action="size-reset"]'); if (reset) reset.hidden = size === 1;
 });
 function dropSubtitleTrack() {
   const old = $('#subtitle-track'), textTrack = old?.track;
@@ -1900,6 +1909,8 @@ const actions = {
   'audio-delay-reset': () => changeAudioDelay(0, true),
   'delay-down': () => changeSubtitleDelay(-.1),
   'delay-up': () => changeSubtitleDelay(.1),
+  'delay-reset': () => changeSubtitleDelay(-delay),
+  'size-reset': () => { setSubStyle({ size: 1 }); $('#sub-size')?.focus(); },
   'find-subtitles': findOnlineSubtitles,
   'subtitle-search-settings': configureSubtitleSearch,
   'subtitle-file': async () => {
