@@ -10,6 +10,8 @@ import { randomReelStart } from '../core/client/reel-start.js';
 import { compareEditions, compareEpisodes, continueWatching, dayLabel, dismissedProgress, groupTitles, isCompleted, isContinueDismissed, markedProgress, normalizeProgress, queueChange, reachedCompletion, reachedOutro, reachedPlaybackEnd, resumeTarget, sameRun, seasonKey, seasonKeys, seasonLabel, watchHistory } from '../core/client/watch-progress.js';
 import { initialTracks, LANGUAGES, savedServes, SUBTITLE_MODES, trackDefaults } from '../core/client/track-preferences.js';
 import { createAutoSkip } from '../core/client/auto-skip.js';
+import { createMnemoUi } from './mnemo-ui.js';
+import { createWatchSheet } from './watch-sheet.js';
 const api = window.matro;
 if (api?.chooseSource && !document.querySelector('.desktop-source-button')) {
   const button = document.createElement('button'); button.className = 'pill desktop-source-button'; button.textContent = 'Server'; button.setAttribute('aria-label', 'Playback source');
@@ -370,6 +372,7 @@ function landingPage() {
   return `${folderFilter ? `<div class="page-head"><div><h1 class="page-title">${esc(base(folderFilter))}</h1><p class="page-sub">${esc(folderFilter)}</p></div><button class="text-button" data-action="all-folders">Show all folders</button></div>` : ''}
     ${continues.length ? `<section class="section"><div class="section-heading"><h2>Continue watching</h2><span>${continues.length} in progress</span></div><div class="cw-row">${continues.map(continueCard).join('')}</div></section>` : ''}
     ${featured.length ? reelMarkup(featured) : ''}
+    ${api.mnemo && library.whatToWatchEnabled ? `<div class="landing-tools"><button class="pill" data-action="what-to-watch">${icon('play')}What to watch</button></div>` : ''}
     ${!folderFilter ? titleShelves(groupTitles(library.items), library.lists, metaKey).map(shelf => sectionGrid(shelf.name, shelf.groups, shelf.groups.length + ' titles')).join('') : ''}
     ${kinds.map(([kind, title, noun]) => { const items = groups(kind); return sectionGrid(title, items, count(items.length, noun), folderFilter ? '' : kind); }).join('')}`;
 }
@@ -727,6 +730,20 @@ function setupReel() {
   el.addEventListener('pointerleave', () => { if (reel.hover && !reel.drag) { reel.hover = null; updateReel(); } });
 }
 window.addEventListener('resize', () => { if (view === 'library') updateReel(); });
+const mnemoUi = createMnemoUi({ api, getLibrary: () => library, esc, toast });
+// Seasons you can rate for a show, as Mnemo lists them: up to the last of TMDB's season count, the seasons you own and any season
+// that already has a synced rating, with every gap filled.
+function showSeasons(items, m) {
+  if (selected?.kind !== 'show') return [];
+  const base = mnemoUi.keyFor(m, 'show'), rated = base ? Object.keys(library.ratings || {}).filter(key => key.startsWith(`${base}:s`)).map(key => Number(key.slice(base.length + 2))) : [];
+  const last = Math.max(0, Number(m?.seasonCount) || 0, ...rated.filter(Number.isInteger), ...seasonKeys(items).filter(s => typeof s === 'number'));
+  return Array.from({ length: last }, (_, i) => i + 1);
+}
+const textCover = (key, title) => `<span class="cover art v${hash(key) % 4}" data-hue="${hash(key) % 360}"><span class="cover-title">${esc(title)}</span></span>`;
+const watchSheet = createWatchSheet({ api, getLibrary: () => library, esc, cover, textCover, displayName, applyStyles,
+  onOpen: id => void attempt(async () => openDetail(id)), onPlay: id => void attempt(() => play(id)),
+  onSearch: pick => { downloads.openTitleSearch(pick.title, pick.year ? String(pick.year) : '', pick.key.startsWith('tv:')); goTab('downloads'); },
+  onRequest: pick => { api.movieRequests.prefill?.({ title: pick.title, year: pick.year ? String(pick.year) : '', kind: pick.key.startsWith('tv:') ? 'series' : 'movie', tmdbId: Number(pick.key.split(':')[1]) }); goTab('movie-requests'); } });
 const openTitlePage = site => { const m = selected && meta(selected); if (m) void api.openTitlePage({ site, type: m.type || (selected.kind === 'show' ? 'tv' : 'movie'), tmdbId: m.tmdbId, imdbId: m.imdbId }); };
 // Opening and closing a title hands focus to the Back button or the card so the keyboard keeps its place, without the
 // focus ring: nobody pointed at it, so it only looks like a stray selection. Tab still shows the ring as usual.
@@ -748,12 +765,14 @@ function detail(id, focus = true) {
       ${m?.overview ? `<p class="detail-overview">${esc(m.overview)}</p>` : ''}
       <div class="detail-actions"><button class="pill primary" data-play="${target.id}">${icon('play')}${resume ? `Resume<span class="resume-time" aria-hidden="true">${resume !== selected && selected.kind === 'show' ? `${code(resume)} · ` : ''}${fmt(p.position)}</span>${p.duration ? `<span class="resume-bar" aria-hidden="true"><span data-progress="${Math.min(100, p.position / p.duration * 100)}"></span></span>` : ''}` : 'Play now'}</button>
       ${api.remote ? `<button class="pill remote-device-button" data-remote-title="${target.id}">Play on device</button>` : ''}${resume ? `<button class="pill" data-restart="${resume.id}">${icon('restart')}Play from start</button>` : ''}${offlineActions(items, target)}${api.editLists && api.canEditLists !== false ? '<button class="pill" data-action="title-lists">' + icon('plus') + 'Add to list</button>' : ''}<button class="pill" data-enqueue="${target.id}">${icon('plus')}Add to queue</button><button class="pill" data-complete="${target.id}">${icon('check')}${completed(target.id) ? 'Mark incomplete' : 'Mark complete'}</button></div>
+      ${mnemoUi.panel(m, selected.kind, name, showSeasons(items, m))}
       ${m?.rating ? `<div class="ratings"><div><p class="rating-label">TMDB</p><strong>${m.rating.toFixed(1)}</strong><small>/10 · ${m.votes.toLocaleString()} votes</small></div></div>` : ''}</div>
     <div class="detail-panels">${selected.kind === 'show' && items.length > 1 ? episodesPanel(selected, items, resume, target) : ''}
       ${selected.editionGroup && items.length > 1 ? editionsPanel(items) : ''}
       ${castPanel(m)}${productionPanel(m)}${filePanel(selected, m)}</div></div>`;
   $('#title-links').hidden = !m?.tmdbId; $('#imdb-link').hidden = !m?.imdbId;
   document.querySelectorAll('.detail').forEach(old => old.remove()); root.append(overlay); applyStyles(overlay);
+  mnemoUi.paint(overlay); mnemoUi.syncLink(m, selected.kind); void mnemoUi.refresh(m, selected.kind, showSeasons(items, m));
   if (focus) restoreFocus($('.dock-back'));
 }
 // A phone action menu: the toggle shows on phones only, and on wider screens the buttons inside sit in the row as plain buttons (the CSS decides).
@@ -1846,7 +1865,7 @@ const actions = {
   rescan: async () => { toast('Refreshing your folders…'); library = await api.rescan(); renderLibrary(); toast(library.warnings?.join('\n') || 'Library is up to date.'); },
   'all-folders': () => { folderFilter = null; renderLibrary(); }, 'all-movies': () => { const id = collectionFilter; collectionFilter = null; renderLibrary(); root.querySelector(`[data-collection="${CSS.escape(id)}"]`)?.focus(); }, 'close-detail': closeDetail,
   about: () => { footerOpen = !footerOpen; $('#library-footer')?.classList.toggle('open', footerOpen); $('.help-button')?.setAttribute('aria-expanded', String(footerOpen)); },
-  'fix-match': () => openMatch(selected), 'open-tmdb': () => openTitlePage('tmdb'), 'open-imdb': () => openTitlePage('imdb'), 'pick-prelude': () => setPrelude(false), 'clear-prelude': () => setPrelude(true), 'close-match': () => { $('#match-dialog')?.close(); matchItem = null; },
+  'fix-match': () => openMatch(selected), 'open-tmdb': () => openTitlePage('tmdb'), 'open-imdb': () => openTitlePage('imdb'), 'open-mnemo': () => mnemoUi.open(selected && meta(selected), selected?.kind), 'what-to-watch': () => watchSheet.open(), 'pick-prelude': () => setPrelude(false), 'clear-prelude': () => setPrelude(true), 'close-match': () => { $('#match-dialog')?.close(); matchItem = null; },
   'spoiler-safe': async () => {
     library.preferences.spoilerSafe = library.preferences.spoilerSafe !== true;
     rerender();
@@ -1905,6 +1924,32 @@ const actions = {
   'detect-segments': () => detectMarkers(current.id, true),
   retry: () => loadStream(offset + video.currentTime)
 };
+// Mnemo's "Watch in Matro" link: #/title/movie/603 (or tv/1399, tv/1399/s1). The address is consumed so a reload does not reopen it.
+// The same grammar as the server's title keys (no leading zeros, a season only on a show, 0-999), so a link the server would reject is ignored here.
+const DEEP_LINK = /^#\/title\/(movie|tv)\/([1-9]\d{0,8})(?:\/s(0|[1-9]\d{0,2}))?$/;
+let deepRun = 0;
+async function openDeepLink() {
+  const match = DEEP_LINK.exec(location.hash); if (!match || !api.mnemo || view !== 'library') return;
+  const [, type, id, season] = match;
+  if (season !== undefined && type !== 'tv') return;
+  const key = `${type}:${id}${season === undefined ? '' : `:s${season}`}`, hash = location.hash, mine = ++deepRun;
+  const { itemIds } = await api.mnemo.resolve(key);
+  // A newer link, or another page, took over while Mnemo's answer was on its way. A failed lookup leaves the address for a reload.
+  if (mine !== deepRun || location.hash !== hash || view !== 'library') return;
+  history.replaceState(history.state, '', location.pathname + location.search);
+  const items = itemIds.map(itemId => library.items.find(item => item.id === itemId)).filter(Boolean);
+  if (!items.length) return toast('That title is not in this library.');
+  const groups = new Map(items.map(item => [metaKey(item), item]));
+  const open = item => { if (season !== undefined) detailSeason = { key: titleKey(item), season }; openDetail(item.id); };
+  if (groups.size === 1) return open(items[0]);
+  // Different titles share the TMDB id (two folders, say): ask which one. Editions and episodes of one title open together.
+  let box = $('#choose-dialog');
+  if (!box) { box = document.createElement('dialog'); box.id = 'choose-dialog'; box.className = 'match-dialog'; box.setAttribute('aria-labelledby', 'choose-title'); document.body.append(box); }
+  box.innerHTML = `<div class="section-heading"><h2 id="choose-title">Which one?</h2><button class="icon-button" data-action="close-choose" aria-label="Close">×</button></div><div class="match-results"><p class="match-note">Matro has more than one match for this title.</p>${[...groups.values()].map((item, index) => `<button class="match-row" data-choose="${index}"><span class="min"><strong>${esc(displayName(item))}</strong><small>${esc(groupMeta(groupTitles(library.items).find(group => group.some(other => other.id === item.id)) || [item]))}</small></span></button>`).join('')}</div>`;
+  box.onclick = event => { const pick = event.target.closest('[data-choose]'); if (!pick) { if (event.target.closest('[data-action=close-choose]')) box.close(); return; } box.close(); open([...groups.values()][Number(pick.dataset.choose)]); };
+  box.showModal();
+}
+addEventListener('hashchange', () => void attempt(openDeepLink));
 document.addEventListener('matro:saved-title', event => {
   if (!library.items.some(item => item.id === event.detail)) { toast('That title is no longer in this library.'); return; }
   void attempt(async () => { if (view === 'player') await backToLibrary(); detail(event.detail); });
@@ -2021,7 +2066,7 @@ document.addEventListener('keydown', event => {
   event.stopPropagation(); closeMenus(); open.querySelector('[data-menu]').focus();
 }, true);
 document.addEventListener('keydown', event => {
-  if (document.querySelector('dialog[open] .remote-device')) return;
+  if (document.querySelector('dialog[open] .remote-device, #watch-dialog[open]')) return;
   const typing = /INPUT|TEXTAREA|SELECT/.test(event.target.tagName) && (event.target.type !== 'range' || event.target.dataset.subPositionAxis);
   if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'o') { event.preventDefault(); void attempt(actions.files); return; }
   if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k' && view === 'library') { event.preventDefault(); if (tab !== 'search') goTab('search'); $('#search')?.focus(); return; }
@@ -2077,4 +2122,4 @@ else void attempt(async () => { library = await api.load();
   api.remote?.attach({ playback: remotePlayback, receive: receiveRemote });
   if (api.movieRequests?.openOnLoad) tab = 'movie-requests';
   applyMotion(); renderLibrary(); if (restored.recovered) void attempt(save);
-  openReady = true; await playRequested(); });
+  openReady = true; await playRequested(); await openDeepLink(); });

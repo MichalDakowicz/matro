@@ -25,7 +25,7 @@ async function sourceStat(file) {
 }
 
 // `autoProbe: false` is for one-shot tools such as the CLI, which should exit instead of probing every file.
-function createLibrary(db, { autoProbe = true, excludedFiles, onChange, onScan, probeFile = probe } = {}) {
+function createLibrary(db, { autoProbe = true, excludedFiles, onChange, onScan, onScanned, probeFile = probe } = {}) {
   const q = {
     folders: db.prepare('SELECT id, path, added, (SELECT COUNT(*) FROM active_items WHERE folder_id = f.id) AS items FROM active_folders f ORDER BY path'),
     roots: db.prepare('SELECT id, path, canonical_path FROM active_folders ORDER BY length(path), path'),
@@ -110,6 +110,7 @@ function createLibrary(db, { autoProbe = true, excludedFiles, onChange, onScan, 
     if (catalogChanged || metadataChanged) changed();
     if (autoProbe) probeSoon();
     if (error) return { folder: folder.path, ok: false, error, items: q.existing.all(folderId).length, removed: 0 };
+    onScanned?.();
     return { folder: folder.path, ok: true, items: live.length, removed: known.size };
   }
   function rescan(folderId) {

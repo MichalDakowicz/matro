@@ -62,7 +62,8 @@ test('back up live state and restore it offline while keeping the replaced state
   const vtt = 'WEBVTT\n\n00:00:00.000 --> 00:00:01.000\nHello\n';
   const settings = '{"server":{"username":"qbittorrent"}}';
   try {
-    db.prepare('INSERT INTO user_state VALUES (1, ?, 0)').run(JSON.stringify(state));
+    db.prepare('INSERT INTO user_state (user_id, data, updated) VALUES (1, ?, 0)').run(JSON.stringify(state));
+    db.prepare("INSERT INTO mnemo_links (user_id, token, pull_cursor) VALUES (1, 'mnemo-test-token', '42')").run();
     db.prepare("INSERT INTO subtitles (item_id, user_id, name, language, vtt, created) VALUES (?, 1, 'English', 'eng', ?, 0)").run(item, vtt);
     fs.writeFileSync(path.join(dir, 'downloads.json'), settings);
     fs.writeFileSync(path.join(dir, 'downloads.key'), Buffer.alloc(32, 42));
@@ -71,7 +72,7 @@ test('back up live state and restore it offline while keeping the replaced state
     assert.equal(saved.status, 0, saved.stderr);
     assert.equal(cli(['backup', dest], undefined, dir).status, 1);
 
-    db.exec("UPDATE users SET username = 'changed'; DELETE FROM user_state; DELETE FROM subtitles;");
+    db.exec("UPDATE users SET username = 'changed'; DELETE FROM user_state; DELETE FROM subtitles; DELETE FROM mnemo_links;");
     fs.writeFileSync(path.join(dir, 'downloads.json'), '{}');
     fs.writeFileSync(path.join(dir, '.env'), 'TMDB_API_KEY=old');
     const unlock = lockData(dir);
@@ -97,6 +98,7 @@ test('back up live state and restore it offline while keeping the replaced state
     assert.equal(current.prepare('SELECT username FROM users').get().username, 'owner');
     assert.deepEqual(JSON.parse(current.prepare('SELECT data FROM user_state').get().data), state);
     assert.equal(current.prepare('SELECT vtt FROM subtitles').get().vtt, vtt);
+    assert.deepEqual({ ...current.prepare('SELECT token, pull_cursor FROM mnemo_links').get() }, { token: 'mnemo-test-token', pull_cursor: '42' });
   } finally {
     current.close();
   }

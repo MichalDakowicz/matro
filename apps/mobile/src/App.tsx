@@ -17,6 +17,8 @@ import { configureTokenStorage } from './lib/server';
 import { forgetOfflineAccount, offlineLibrary } from './lib/offline';
 import { forgetMovieRequestAlerts } from './lib/movie-request-alerts';
 import { clearPlaybackCache } from './player/diskBuffer';
+import { bindPendingLinks, clearPendingLink, watchTitleLinks } from './lib/pending-link';
+import { ratingStore } from './lib/useRatings';
 
 const tokenKey = (base: string) => 'matro.session.' + Array.from(base).map(c => c.charCodeAt(0).toString(16)).join('');
 configureTokenStorage({
@@ -42,6 +44,9 @@ export default function App() {
   const playerUp = useSceneActive(), mounted = useRef({ scheme, generation: 0 });
   if (needsRemount(mounted.current.scheme, scheme, playerUp)) mounted.current = { scheme, generation: mounted.current.generation + 1 };
   useEffect(() => { void loadThemeChoice().finally(() => setThemeReady(true)); }, []);
+  useEffect(() => watchTitleLinks(), []); // matro://title/... from Mnemo; held until the library is up
+  const linkBase = route.name === 'login' || route.name === 'viewer' ? route.base : route.name === 'server' ? route.returnTo ?? null : null;
+  useEffect(() => { bindPendingLinks(linkBase); }, [linkBase]); // a waiting link belongs to the server it arrived on
   // Native dialogs, the keyboard and the window background follow the choice too.
   useEffect(() => { Appearance.setColorScheme(choice === 'system' ? 'unspecified' : choice); }, [choice]);
   useEffect(() => { void SystemUI.setBackgroundColorAsync(colors.ground).catch(() => {}); }, [scheme]);
@@ -66,13 +71,15 @@ export default function App() {
   const rememberServers = async (...bases: (string | undefined)[]) => {
     for (const base of bases) if (base) await addServerToHistory(base);
   };
+  const endSession = () => { clearPendingLink(); ratingStore.clear(); };
   const connected = (base: string, s: Status, invite?: string, previous?: string) => {
+    if (previous && previous !== base) endSession();
     saveServer(base);
     void rememberServers(previous && previous !== base ? previous : undefined, base);
     if (previous && previous !== base) void forgetMovieRequestAlerts(previous, true).catch(() => {});
     navigate(s.user ? { name: 'viewer', base } : { name: 'login', base, setup: s.setup, invite });
   };
-  const changeServer = () => { forgetServer(); navigate({ name: 'server' }); };
+  const changeServer = () => { endSession(); forgetServer(); navigate({ name: 'server' }); };
   // Rejects when the other server cannot be reached, and then nothing changes. Offline saves and each server's sign-in stay where they are.
   const switchServer = async (from: string, to: string) => {
     const gen = ++routeGen.current;
@@ -83,7 +90,10 @@ export default function App() {
     await rememberServers(from !== next.base ? from : undefined, next.base);
     if (gen !== routeGen.current) return;
     saveServer(next.base);
-    if (next.base !== from) void forgetMovieRequestAlerts(from, true).catch(() => {});
+    if (next.base !== from) {
+      endSession();
+      void forgetMovieRequestAlerts(from, true).catch(() => {});
+    }
     navigate(next.status.user ? { name: 'viewer', base: next.base } : { name: 'login', base: next.base, setup: next.status.setup });
   };
 
@@ -112,7 +122,7 @@ export default function App() {
             key={route.base}
             base={route.base}
             onSwitchServer={to => switchServer(route.base, to)}
-            onSignedOut={() => { void forgetOfflineAccount(route.base).catch(() => {}); void forgetMovieRequestAlerts(route.base).catch(() => {}); logout(route.base).catch(() => {}); navigate({ name: 'login', base: route.base, setup: false }); }}
+            onSignedOut={() => { endSession(); void forgetOfflineAccount(route.base).catch(() => {}); void forgetMovieRequestAlerts(route.base).catch(() => {}); logout(route.base).catch(() => {}); navigate({ name: 'login', base: route.base, setup: false }); }}
             onChangeServer={() => navigate({ name: 'server', returnTo: route.base })}
           />
         );

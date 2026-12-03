@@ -2,6 +2,7 @@
 import { scanMessage } from '../../../packages/core/client/scan-status.js';
 import { get, post, put, patch, del } from './http.js';
 import { h, say, dialog, languageSelect, languageName, copyText, selectText } from './dom.js';
+import { mnemoPanel } from './mnemo-link.js';
 
 const hue = name => { let n = 2166136261; for (const c of name) n = Math.imul(n ^ c.codePointAt(0), 16777619); return (n >>> 0) % 360; };
 const avatar = (name, big) => h('span', { class: `web-avatar${big ? ' big' : ''}`, style: { '--h': String(hue(name)) }, 'aria-hidden': 'true' }, name.slice(0, 1).toUpperCase());
@@ -20,11 +21,12 @@ export function profileButton(session, open) {
 
 export function openProfile({ session, getState, forgetTracks, signOut, openSaved, openDevices }) {
   const layer = h('div', { class: 'web-layer', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Profile' });
-  const close = () => { layer.remove(); document.removeEventListener('keydown', onKey, true); document.body.classList.remove('web-layer-open'); };
+  const close = () => { mnemo?.dispose(); layer.remove(); document.removeEventListener('keydown', onKey, true); document.body.classList.remove('web-layer-open'); };
   const onKey = e => { if (e.key === 'Escape' && !document.querySelector('dialog[open]')) { e.stopPropagation(); close(); } };
   document.addEventListener('keydown', onKey, true);
 
   const user = session.user, admin = user.role === 'admin' && !session.offline, state = getState();
+  const mnemo = !session.offline && state?.mnemo?.enabled ? mnemoPanel(user, state) : null;
   const subtitleStatus = h('p', { class: 'muted', role: 'status' });
   const subtitleKey = h('input', { type: 'password', required: true, 'aria-label': 'OpenSubtitles API key', maxLength: 200, autocomplete: 'off' });
   const subtitleOff = h('button', { class: 'pill', type: 'button', hidden: true, onclick: () => configureSubtitles('') }, 'Turn off');
@@ -125,7 +127,7 @@ export function openProfile({ session, getState, forgetTracks, signOut, openSave
 
   layer.append(h('button', { class: 'web-back', type: 'button', 'aria-label': 'Close profile', title: 'Back (Esc)', onclick: close }, '←'),
     h('main', { class: 'page web-page' },
-      h('header', { class: 'page-head' }, h('div', { class: 'web-who' }, avatar(user.username, true), h('div', {}, h('h1', { class: 'page-title' }, user.username), h('p', { class: 'page-sub' }, admin ? 'Head account · looks after the library and everyone on it' : 'Viewer · watches and adds subtitles'))), h('button', { class: 'pill', type: 'button', onclick: signOut }, 'Sign out')),
+      h('header', { class: 'page-head' }, h('div', { class: 'web-who' }, avatar(user.username, true), h('div', {}, h('h1', { class: 'page-title' }, user.username), h('p', { class: 'page-sub' }, admin ? 'Head account · looks after the library and everyone on it' : 'Viewer · watches and adds subtitles'))), h('button', { class: 'pill', type: 'button', onclick: () => { mnemo?.dispose(); return signOut(); } }, 'Sign out')),
       section('Activity', null, stats),
       section('Watch history', null, h('p', { class: 'muted' }, 'What you played and when, newest first.'), h('button', { class: 'pill', type: 'button', onclick: () => { close(); document.dispatchEvent(new CustomEvent('matro:history')); } }, 'View watch history')),
       !session.offline && state?.scanStatus ? section('Library scan', null, h('p', { class: 'muted', role: 'status', 'data-library-scan-status': '' }, scanMessage(state.scanStatus)),
@@ -135,7 +137,7 @@ export function openProfile({ session, getState, forgetTracks, signOut, openSave
         openDevices && section('Remote playback', null, h('button', { class: 'pill remote-device-button', type: 'button', onclick: () => { close(); openDevices(); } }, 'Connected devices')),
         section('Saved for offline', null, h('button', { class: 'pill', type: 'button', onclick: () => { close(); openSaved(); } }, 'View offline downloads')),
         session.offline ? null : section('Subtitles you added', null, added)),
-      session.offline ? null : group('Account', section('Password', null, password)),
+      session.offline ? null : group('Account', mnemo ? section('Mnemo', null, mnemo) : null, section('Password', null, password)),
       admin ? group('People and host',
         section('Now playing', h('button', { class: 'pill small', type: 'button', onclick: refreshActivity }, 'Refresh activity'), activity),
         section('OpenSubtitles', null, subtitleSettings),

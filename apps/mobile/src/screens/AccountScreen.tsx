@@ -1,17 +1,18 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Alert, ScrollView, Share, StyleSheet, Text, View } from 'react-native';
-import type { Library } from '../lib/server';
+import type { Library, MnemoStatus } from '../lib/server';
+import { MnemoLinkPanel } from '../components/MnemoLinkPanel';
 import { changePassword, createInvite, listInvites, listPeople, removePerson, resetPassword, revokeInvite, type Invite, type Person } from '../lib/admin';
 import { colors, fonts, themed } from '../theme';
 import { Field } from '../ui';
 import { Pill, Row, SectionLabel, Sheet, styles as t } from '../components/Matro';
 
-type Props = { base: string; data: Library; layout: { top: number; bottom: number }; admin: boolean; onPasswordChanged: () => Promise<void>; notify: (text: string) => void };
+type Props = { base: string; data: Library; layout: { top: number; bottom: number }; admin: boolean; onPasswordChanged: () => Promise<void>; onMnemo?: (status: MnemoStatus) => void; /** False while something (a title page) covers this screen. */ focused?: boolean; notify: (text: string) => void };
 const day = (ms: number) => new Date(ms).toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
 const failure = (error: unknown, fallback: string) => error instanceof Error ? error.message : fallback;
 
 /** Mirrors the web profile: everyone can change their password; the head account also sees the people on the server and their invite codes. */
-export default function AccountScreen({ base, data, layout, admin, onPasswordChanged, notify }: Props) {
+export default function AccountScreen({ base, data, layout, admin, onPasswordChanged, onMnemo, focused = true, notify }: Props) {
   const [current, setCurrent] = useState(''), [fresh, setFresh] = useState(''), [busy, setBusy] = useState(false), [error, setError] = useState('');
   const [people, setPeople] = useState<Person[]>([]), [invites, setInvites] = useState<Invite[]>([]), [loadError, setLoadError] = useState('');
   const [resetFor, setResetFor] = useState<Person | null>(null), [reset, setReset] = useState(''), [code, setCode] = useState<{ code: string; expires: number } | null>(null);
@@ -47,6 +48,11 @@ export default function AccountScreen({ base, data, layout, admin, onPasswordCha
       {error ? <Text accessibilityRole="alert" style={[t.muted, { color: colors.warn }]}>{error}</Text> : null}
       <Pill label={busy ? 'Changing…' : 'Change password'} disabled={busy || !current || fresh.length < 8} onPress={() => void savePassword()} style={{ alignSelf: 'flex-start' }} />
     </View>
+
+    {data.mnemo?.enabled && onMnemo && <>
+      <SectionLabel>Mnemo</SectionLabel>
+      <MnemoLinkPanel focused={focused} base={base} accountId={data.user.id} status={data.mnemo} onStatus={onMnemo} notify={notify} />
+    </>}
 
     {admin && <>
       <SectionLabel>People</SectionLabel>

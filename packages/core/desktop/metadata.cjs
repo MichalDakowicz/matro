@@ -299,6 +299,16 @@ function createMetadata({ dir, fetch, auth, onUpdate, apiBase = API, imageBase =
     return Promise.all((data?.results || []).slice(0, 10).map(async r => ({ id: r.id, title: type === 'tv' ? r.name : r.title, year: (type === 'tv' ? r.first_air_date : r.release_date)?.slice(0, 4) || null,
       overview: (r.overview || '').slice(0, 180), thumb: await image(r.poster_path, 'w92', type + '-' + r.id + '-thumb.jpg').catch(() => null) })));
   }
+  async function recommendations(type, id) {
+    if (!auth || !['movie', 'tv'].includes(type) || !Number.isSafeInteger(id) || id < 1) return [];
+    const data = await api(`/${type}/${id}/recommendations`, {}, { redirect: 'error', signal: AbortSignal.timeout(4000) });
+    return (data?.results || []).flatMap(result => {
+      const title = type === 'tv' ? result.name : result.title;
+      if (!Number.isInteger(result.id) || result.id < 1 || result.id > 999999999 || !title) return [];
+      const date = type === 'tv' ? result.first_air_date : result.release_date;
+      return [{ key: `${type}:${result.id}`, title: title.slice(0, 180), year: Number(date?.slice(0, 4)) || null, overview: result.overview?.slice(0, 150) }];
+    });
+  }
   async function assign(items, tmdbId) {
     if (!auth) throw new Error('TMDB is not configured.');
     await loaded;
@@ -338,6 +348,6 @@ function createMetadata({ dir, fetch, auth, onUpdate, apiBase = API, imageBase =
     api: (route, params) => api(route, params, previewOptions()),
     image: (pathname, size, name) => image(pathname, size, name, previewOptions()),
   });
-  return { enabled: !!auth, sync, syncLocal, search, assign, setLanguage, preview, snapshot: () => snapshot(), loaded, artworkFile: name => artworkName.test(name) ? path.join(artwork, name) : null };
+  return { enabled: !!auth, sync, syncLocal, search, recommendations, assign, setLanguage, preview, snapshot: () => snapshot(), loaded, artworkFile: name => artworkName.test(name) ? path.join(artwork, name) : null };
 }
 module.exports = { readEnv, credentials, createMetadata, cleanQuery, yearOf, keyFor };

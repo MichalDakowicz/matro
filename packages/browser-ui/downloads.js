@@ -516,16 +516,24 @@ export function createDownloadBrowser(api, { play = () => {} } = {}) {
     if (episodeSeason !== '') void loadDetailPreview(Number(episodeSeason));
     else if (detailMetadata) { detailId++; detailMetadata = { ...detailMetadata, episodes: undefined }; applyDetailPreview(); }
   };
-  function prepareMovieSearch(title) {
-    kind = 'movie'; localStorage.setItem('download-kind', kind);
-    Object.assign(catalogs.movie, { mode: 'search', value: '', response: null, pending: false, error: '', aliases: [] });
-    query = title; results = null; message = ''; searchOnMount = true;
+  function prepareMovieSearch(title, searchKind = 'movie') {
+    kind = searchKind; localStorage.setItem('download-kind', kind);
+    Object.assign(catalogs[kind], { mode: 'search', value: '', response: null, pending: false, error: '', aliases: [] });
+    // The box shows the query of the catalog being opened: a series fills the series one, and what an earlier series search left is dropped.
+    if (searchKind === 'show') { seriesQuery = title; seriesShows = null; seriesSelected = null; seriesData = null; } else query = title;
+    searchText = ''; results = null; message = ''; searchOnMount = true;
   }
   return {
     openMovieSearch(title, year) {
       upgrade = null;
       requestedMovie = { title, year };
       prepareMovieSearch(title);
+    },
+    // A suggestion from What to watch: a film searches the movie catalog, a series the show catalog.
+    openTitleSearch(title, year, series) {
+      upgrade = null;
+      requestedMovie = series ? null : { title, year };
+      prepareMovieSearch(title, series ? 'show' : 'movie');
     },
     async openUpgrade(id) {
       upgrade = await api.downloadUpgrade(id);

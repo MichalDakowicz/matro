@@ -25,6 +25,8 @@ A temporary disk download continues to the end independently of the native buffe
 
 Plain HTTP is enabled for Android LAN servers; use HTTPS for remote access. iOS retains platform transport restrictions, so use an HTTPS server there. Native screens provide movie/series release search, host download management and administrator folder browsing/add/remove/rescan. Subtitle uploads remain available through the web app.
 
+Mnemo (only when the server has it on): Account links this Matro account to Mnemo with a code approved in Mnemo. Title pages gain IMDb and TMDB buttons, a Mnemo button for linked accounts, and "Your rating" with Mnemo's scales (overall 0–5 in 0.1 steps, Story / Acting / Ending / Enjoyment in half points, per season for shows); ratings work unlinked. `matro://title/movie/603` and `matro://title/tv/1399/s2` open that title from Mnemo, on a cold start or signed out too (the link waits for sign-in). Home has a What to watch sheet. On Android TV rating editing is hidden and only your score shows.
+
 Bundle validation without Android SDK:
 
 ```sh

@@ -1,10 +1,10 @@
 const path = require('node:path');
 const { API_LEVEL, HttpError, readJson, sendFile } = require('../http');
-const { isContinueDismissed, markedProgress } = require('../../client/watch-progress.js');
+const { tx } = require('../db');
+const { isCompleted, isContinueDismissed, markedProgress } = require('../../client/watch-progress.js');
 const { mergePreferences } = require('../../client/track-preferences.js');
 const { applyPreludes, firstSeasonOf } = require('../../media-scan.cjs');
 
-const DEFAULT_STATE = () => ({ progress: {}, queue: [], preferences: { autoplay: true, volume: 0.72 }, markers: {}, markerDismissals: {} });
 const isObject = value => value && typeof value === 'object' && !Array.isArray(value);
 const sameMarker = (first, second) => first?.type === second.type && first.start === second.start && first.end === second.end;
 const overlaps = (first, second) => first.start < second.end && first.end > second.start;
@@ -24,25 +24,29 @@ function dismissMarker(state, id, marker, legacyOnly = false) {
 
 // The catalog and each person's own state, in the shape the desktop renderer loads from its library file.
 function register(app) {
-  const { router, db, library, tmdb, scanner } = app;
+  const { router, db, library, tmdb, scanner, mnemo, userState } = app;
   const q = {
     items: db.prepare('SELECT i.id, i.path, i.title, i.group_id, i.group_title, i.kind, i.season, i.episode, i.added, i.duration, i.size, i.edition_group, i.edition_label, i.season_group, f.path AS folder FROM active_items i JOIN active_folders f ON f.id = i.folder_id ORDER BY i.path'),
-    folders: db.prepare('SELECT path FROM active_folders ORDER BY path'),
-    get: db.prepare('SELECT data, updated FROM user_state WHERE user_id = ?'),
-    set: db.prepare('INSERT INTO user_state (user_id, data, updated) VALUES (?, ?, ?) ON CONFLICT(user_id) DO UPDATE SET data = excluded.data, updated = excluded.updated')
+    folders: db.prepare('SELECT path FROM active_folders ORDER BY path')
   };
-  const stateOf = userId => {
-    const row = q.get.get(userId);
-    let state;
-    try { state = { ...DEFAULT_STATE(), ...(row ? JSON.parse(row.data) : {}) }; } catch { state = DEFAULT_STATE(); }
-    state.progress = Object.assign(Object.create(null), state.progress);
-    state.progressTimes = Object.assign(Object.create(null), state.progressTimes);
-    // Recover rows written before the server owned the public update timestamp.
-    for (const [id, entry] of Object.entries(state.progress)) {
-      if (isObject(entry) && entry.updated > row?.updated) entry.updated = row.updated;
-    }
-    return state;
-  };
+  const stateOf = userState.read;
+  function saveProgress(userId, state, now, completed) {
+    if (!completed.size) return userState.write(userId, state, now);
+    let queued = false;
+    const metadata = mnemo.enabled ? tmdb.snapshot() : null;
+    tx(db, () => {
+      userState.write(userId, state, now);
+      app.whatToWatch.invalidate(userId);
+      if (!metadata) return;
+      for (const [id, at] of completed) {
+        const row = library.item(id);
+        if (!row) continue;
+        const item = { ...row, groupId: row.group_id, editionGroup: row.edition_group };
+        if (mnemo.recordWatch(userId, item, at, metadata)) queued = true;
+      }
+    });
+    if (queued) void mnemo.flush(userId);
+  }
 
   router.add('GET', '/api/library', ctx => {
     tmdb.sync(); // new titles are matched in the background; the page polls /api/metadata for them
@@ -60,8 +64,8 @@ function register(app) {
     }
     const { progressTimes, queueEdited, ...state } = stateOf(ctx.user.id); scanner.refresh();
     return { api: API_LEVEL, user: ctx.user, folders: [...new Set(q.folders.all().map(f => label(f.path)))], items, ...state, markers: scanner.markers(state.markers, state.markerDismissals),
-      lists: app.titleLists.read(ctx.user.id), scanStatus: library.scanStatus(admin), scanner: scanner.snapshot(), metadata: tmdb.snapshot(), metadataEnabled: tmdb.enabled, catalogRevision: library.state.revision, movieRequestsEnabled: true,
-      movieRequestPushEnabled: app.movieRequests.push.enabled, requestUpdates: app.movieRequests.updates(ctx.user) };
+      lists: app.titleLists.read(ctx.user.id), scanStatus: library.scanStatus(admin), scanner: scanner.snapshot(), metadata: tmdb.snapshot(), metadataEnabled: tmdb.enabled, catalogRevision: library.state.revision, movieRequestsEnabled: true, mnemo: mnemo.status(ctx.user.id),
+      movieRequestPushEnabled: app.movieRequests.push.enabled, requestUpdates: app.movieRequests.updates(ctx.user), whatToWatchEnabled: true };
   });
   router.add('GET', '/api/library/revision', ctx => ({ catalogRevision: library.state.revision, scanStatus: library.scanStatus(ctx.user.role === 'admin') }));
 
@@ -83,7 +87,7 @@ function register(app) {
       });
       state.markers[id] = [...kept, ...edited];
     }
-    q.set.run(ctx.user.id, JSON.stringify(state), Date.now());
+    userState.write(ctx.user.id, state);
     const visible = scanner.markers(state.markers, state.markerDismissals);
     return { markers: Object.fromEntries(changes.map(({ id }) => [id, visible[id] || []])) };
   });
@@ -97,7 +101,7 @@ function register(app) {
       const manual = (state.markerDismissals[ctx.params.id] || []).filter(marker => marker.source !== 'automatic').map(marker => ({ ...marker, legacyOnly: true }));
       if (manual.length) state.markerDismissals[ctx.params.id] = manual;
       else delete state.markerDismissals[ctx.params.id];
-      q.set.run(ctx.user.id, JSON.stringify(state), Date.now());
+      userState.write(ctx.user.id, state);
     }
     await scanner.request(ctx.params.id, body.force === true);
     const state = stateOf(ctx.user.id);
@@ -111,7 +115,7 @@ function register(app) {
     state.markers[id] = kept.filter(value => !sameMarker(value, marker));
     const automatic = kept.length === state.markers[id].length && marker.source === 'automatic';
     dismissMarker(state, id, { ...manualMarker(marker), source: automatic ? 'automatic' : 'manual' });
-    q.set.run(ctx.user.id, JSON.stringify(state), Date.now());
+    userState.write(ctx.user.id, state);
     return { markers: scanner.markers(state.markers, state.markerDismissals)[id] || [] };
   });
   router.add('GET', '/api/metadata', () => ({ metadata: tmdb.snapshot() }));
@@ -130,7 +134,7 @@ function register(app) {
   const sameCheckpoint = (a, b) => a.position === b.position && a.duration === b.duration && a.completed === b.completed && !!a.hidden === !!b.hidden;
   // Without the account header the client is older: its `updated` is an echoed server time, not its own clock.
   const legacyRequest = ctx => ctx.req.headers['x-matro-account'] === undefined;
-  function mergeProgress(state, sent, now, legacy = false) {
+  function mergeProgress(state, sent, now, legacy, completed) {
     const confirmed = Object.create(null);
     for (const [id, entry] of Object.entries(sent)) {
       if (!validCheckpoint(entry)) continue;
@@ -151,6 +155,7 @@ function register(app) {
           if (previous && order === 0 && next.hidden) next.updated = previous.updated ?? now;
           state.progressTimes[id] = order === 0 && previous ? previousTime(state, id) : timestamp;
           state.progress[id] = next;
+          if (isCompleted(next) && !isCompleted(previous)) completed.set(id, timestamp || now);
         }
       }
       if (state.progress[id]) confirmed[id] = state.progress[id];
@@ -164,6 +169,7 @@ function register(app) {
     if (!isObject(body) || (body.dismiss === true) === (typeof body.completed === 'boolean')) throw new HttpError(400, 'Bad progress change.');
     const state = stateOf(ctx.user.id), siblings = item.kind === 'show' ? library.episodes(item.group_id) : [item], now = Date.now();
     let progress;
+    const completed = new Map();
     if (body.dismiss === true) {
       if (body.dismissedAt !== undefined && (!Number.isFinite(body.dismissedAt) || body.dismissedAt < 0)) throw new HttpError(400, 'Bad dismissal time.');
       const cutoff = Math.min(body.dismissedAt ?? now, now);
@@ -178,9 +184,10 @@ function register(app) {
       progress = { [item.id]: { ...previous, position: source.position ?? 0, duration: source.duration ?? 0, completed: body.completed,
         hidden, updated: now } };
       state.progressTimes[item.id] = now;
+      if (body.completed && !isCompleted(previous)) completed.set(item.id, now);
     }
     Object.assign(state.progress, progress);
-    q.set.run(ctx.user.id, JSON.stringify(state), Date.now());
+    saveProgress(ctx.user.id, state, now, completed);
     return { progress };
   });
   // Marks many titles watched or unwatched in one save (a season, a whole show, "earlier episodes"). Unknown ids are ignored.
@@ -196,16 +203,18 @@ function register(app) {
       state.progressTimes[id] = now;
       state.progress[id] = entry;
     }
-    if (Object.keys(progress).length) q.set.run(ctx.user.id, JSON.stringify(state), now);
+    const changed = Object.keys(progress);
+    if (changed.length) saveProgress(ctx.user.id, state, now, new Map(completed ? changed.map(id => [id, now]) : []));
     return { progress };
   });
   router.add('PUT', '/api/state', async ctx => {
     const body = await readJson(ctx.req, 4 * 1024 * 1024), state = stateOf(ctx.user.id);
     const now = Date.now();
     let progress;
+    const completed = new Map();
     if (body.progress !== undefined) {
       if (!isObject(body.progress)) throw new HttpError(400, 'Bad progress.');
-      progress = mergeProgress(state, body.progress, now, legacyRequest(ctx));
+      progress = mergeProgress(state, body.progress, now, legacyRequest(ctx), completed);
     }
     if (body.queue !== undefined && !validQueue(body.queue)) throw new HttpError(400, 'Bad queue.');
     if (body.queueChange !== undefined) {
@@ -238,7 +247,7 @@ function register(app) {
         if (kept.length) state.markers[id] = kept;
       }
     }
-    q.set.run(ctx.user.id, JSON.stringify(state), now);
+    saveProgress(ctx.user.id, state, now, completed);
     return progress ? { ok: true, progress } : undefined;
   });
 }
