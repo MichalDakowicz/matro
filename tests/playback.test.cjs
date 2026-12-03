@@ -426,14 +426,27 @@ test('an MKV is direct-playable for Android only when its video and first audio 
 });
 
 test('a stray subtitle cue past the film does not lengthen it, and time left uses the probed length over a stale saved one', async () => {
+  // Shaped like ffprobe's report of a real file: Matroska subtitles carry the container length in `duration`.
   const film = { codec_type: 'video', codec_name: 'hevc', tags: { 'DURATION-eng': '02:12:13.759000000' } };
   const audio = { codec_type: 'audio', codec_name: 'ac3', tags: { 'DURATION-eng': '02:12:05.760000000' } };
-  const subtitle = { codec_type: 'subtitle', codec_name: 'hdmv_pgs_subtitle', duration: '11508.693000' };
-  const format = { duration: '11508.693000' };
-  assert.equal(parseProbe({ format, streams: [film, audio, subtitle] }).duration, 7933.759);
-  // Without a length for the picture, a short audio track must not stand in for it.
-  assert.equal(parseProbe({ format, streams: [{ codec_type: 'video' }, audio, subtitle] }).duration, 11508.693);
-  assert.equal(parseProbe({ format, streams: [film, audio] }).duration, 11508.693);
+  const subtitle = (tag, duration = '11508.693000') => ({ codec_type: 'subtitle', codec_name: 'hdmv_pgs_subtitle', duration, tags: tag ? { 'DURATION-eng': tag } : {} });
+  const stray = subtitle('03:11:02.199000000'), matroska = { format_name: 'matroska,webm', duration: '11508.693000' };
+  const length = (streams, format = matroska) => parseProbe({ format, streams }).duration;
+  assert.equal(length([film, audio, subtitle('02:14:27.642000000'), stray]), 7933.759);
+  // Not enough evidence keeps the container length.
+  assert.equal(length([film, audio]), 11508.693, 'no subtitle track');
+  assert.equal(length([film, audio, subtitle('02:12:00.000000000')]), 11508.693, 'the subtitles end with the picture');
+  assert.equal(length([film, audio, subtitle()]), 11508.693, 'a copied container length says nothing about the track');
+  assert.equal(length([{ codec_type: 'video' }, audio, stray]), 11508.693, 'no picture length');
+  assert.equal(length([film, { codec_type: 'audio' }, stray]), 11508.693, 'one sound track has no length');
+  assert.equal(length([film, audio, { codec_type: 'video', duration: '11500' }, stray]), 11508.693, 'a later video track runs on');
+  // Outside Matroska the stream field is the track's own.
+  const mp4 = { format_name: 'mov,mp4', duration: '9000' }, picture = { codec_type: 'video', duration: '7000' };
+  assert.equal(length([picture, subtitle(null, '9000')], mp4), 7000);
+  assert.equal(length([picture, subtitle(null, '7000')], mp4), 9000);
+  // Invalid values: the tag stands in for a bad stream field, and an unknown container length stays unknown.
+  for (const duration of ['N/A', '-5', 'inf', 'Infinity']) assert.equal(length([{ ...film, duration }, audio, stray]), 7933.759, duration);
+  for (const duration of [undefined, 'N/A', 'inf', 'Infinity', '-1']) assert.equal(length([film, audio, stray], { ...matroska, duration }), 0, String(duration));
   const { playedLength } = await import('../packages/core/client/watch-progress.js');
   assert.equal(playedLength({ duration: 7933.759 }, { position: 39, duration: 11508.693 }), 7933.759);
   assert.equal(playedLength({ duration: null }, { position: 39, duration: 6000 }), 6000);
