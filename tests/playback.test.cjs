@@ -465,6 +465,13 @@ test('a stray subtitle cue past the film does not lengthen it, and time left use
   assert.equal(judge({ ...stale, completed: true, position: 39 }), true, 'a watched mark stays');
   assert.equal(judge(stale, { ...item, duration: null }), false);
   assert.equal(resumeTarget([item], reconcileProgress({ film: stale }, [item])).id, 'film');
+  // A saved copy of the file the library still has takes the probed length; any other copy keeps its own.
+  const { savedDuration } = await import('../packages/core/client/watch-progress.js');
+  const size = 15_000_000_000, info = { duration: 11508.693, bitrate: Math.round(size * 8 / 11508.693) };
+  assert.equal(savedDuration({ ...item, size }, info), 7934);
+  assert.equal(savedDuration({ ...item, size: size + 4_000_000 }, info), 11508.693);
+  assert.equal(savedDuration({ ...item, size: size + 4_000_000 }, info, 7000), 7000);
+  assert.equal(savedDuration(item, info, Infinity), 11508.693, 'no source size to match');
   // A bulk unmark resets the position, so it is not judged again.
   const watched = markedProgress([item], { film: stale }, true).film;
   assert.equal(watched.completed, true);

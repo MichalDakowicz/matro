@@ -4,7 +4,7 @@ import { useVideoPlayer } from 'expo-video';
 import { inspect, legacyServer, mediaHeaders, playbackPath, playbackState, request, saveProgress, stopPlayback, updateWatchOptions, type Info, type Item, type Library, type Preferences, type Progress, type Track, type TrackPreference } from '../lib/server';
 import { initialTracks, savedServes, subtitleTracks, titleKey, trackKey } from '../../../../packages/core/client/library';
 import { sidecarSubtitleIndex, subtitleRouteKey, uploadSubtitleIndex } from '../../../../packages/core/client/subtitle-index.js';
-import { isContinueDismissed, reachedCompletion, reachedPlaybackEnd } from '../../../../packages/core/client/watch-progress.js';
+import { isContinueDismissed, reachedCompletion, reachedPlaybackEnd, savedDuration } from '../../../../packages/core/client/watch-progress.js';
 import { createAutoSkip } from '../../../../packages/core/client/auto-skip.js';
 import { parseVtt, type Cue } from '../../../../packages/core/client/subtitles';
 import { downloadPlayback } from './diskBuffer';
@@ -214,7 +214,7 @@ export function usePlayback({ base, data, item, initialPosition, saved, offline 
     const run = generation.current;
     void (async () => {
       try {
-        const details = savedCopy?.info || await inspect(base, item.id); if (!mounted.current || run !== generation.current) return;
+        const details = savedCopy ? { ...savedCopy.info, duration: savedDuration(item, savedCopy.info) } : await inspect(base, item.id); if (!mounted.current || run !== generation.current) return;
         const stream = legacy ? { quality: 'original', mkv: false } : await loadStreamSettings(); const startQuality = stream.quality; mkvAllowed.current = stream.mkv; if (!mounted.current || run !== generation.current) return;
         choices.current.quality = startQuality; setQualityValue(startQuality);
         infoRef.current = details; setInfo(details);
@@ -296,6 +296,12 @@ export function usePlayback({ base, data, item, initialPosition, saved, offline 
       const buffering = active && intent.current && !event.isPlaying && player.status === 'loading';
       reportActivity((active && event.isPlaying) || buffering, buffering);
     });
+    // A saved copy of a file the library no longer has runs as long as it measures.
+    const loaded = player.addListener('sourceLoad', event => {
+      if (!savedCopy || !infoRef.current) return;
+      const duration = savedDuration(item, savedCopy.info, event.duration);
+      if (duration !== infoRef.current.duration) { infoRef.current = { ...infoRef.current, duration }; setInfo(infoRef.current); }
+    });
     const end = player.addListener('playToEnd', () => {
       // A player constructed with a null source can emit end before inspect /
       // replaceAsync finishes. It must never navigate away or mark a movie watched.
@@ -316,8 +322,8 @@ export function usePlayback({ base, data, item, initialPosition, saved, offline 
       if ((AppState.currentState === 'active' || pictureInPicture.isFloating() || backgroundRef.current) && intent.current && (player.playing || buffering)) reportActivity(true, buffering);
       else reportActivity(false);
     }, 20000);
-    return () => { clearInterval(heartbeat); clearInterval(checkpoint); time.remove(); status.remove(); audioTracks.remove(); playing.remove(); end.remove(); appState.remove(); pictureInPicture.dispose(); clearInterval(timer); };
-  }, [player, persist, recover, load, pictureInPicture, reportActivity]);
+    return () => { clearInterval(heartbeat); clearInterval(checkpoint); time.remove(); loaded.remove(); status.remove(); audioTracks.remove(); playing.remove(); end.remove(); appState.remove(); pictureInPicture.dispose(); clearInterval(timer); };
+  }, [player, persist, recover, load, pictureInPicture, reportActivity, savedCopy, item]);
   const seek = useCallback((value: number, automatic = false) => {
     const duration = infoRef.current?.duration || 0; if (!duration) return;
     playbackStart.current = null;

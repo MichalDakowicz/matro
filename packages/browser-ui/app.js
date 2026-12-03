@@ -7,7 +7,7 @@ import { createDownloadBrowser } from './downloads.js';
 import { bufferPlayback, releaseBuffer } from './playback-buffer.js';
 import { createRecovery } from './recovery.js';
 import { randomReelStart } from '../core/client/reel-start.js';
-import { compareEditions, compareEpisodes, continueWatching, dayLabel, dismissedProgress, groupTitles, isCompleted, isContinueDismissed, markedProgress, normalizeProgress, playedLength, reconcileProgress, queueChange, reachedCompletion, reachedOutro, reachedPlaybackEnd, resumeTarget, sameRun, seasonKey, seasonKeys, seasonLabel, watchHistory } from '../core/client/watch-progress.js';
+import { compareEditions, compareEpisodes, continueWatching, dayLabel, dismissedProgress, groupTitles, isCompleted, isContinueDismissed, markedProgress, normalizeProgress, playedLength, reconcileProgress, savedDuration, queueChange, reachedCompletion, reachedOutro, reachedPlaybackEnd, resumeTarget, sameRun, seasonKey, seasonKeys, seasonLabel, watchHistory } from '../core/client/watch-progress.js';
 import { initialTracks, LANGUAGES, savedServes, SUBTITLE_MODES, trackDefaults } from '../core/client/track-preferences.js';
 import { createAutoSkip } from '../core/client/auto-skip.js';
 import { createMnemoUi } from './mnemo-ui.js';
@@ -60,6 +60,7 @@ $('#ssh-form').addEventListener('submit', async event => {
 const browseOptions = new Map();
 let tab = 'home', query = '', view = 'library', selected = null, folderFilter = null, collectionFilter = null, statusFilter = 'all';
 let current = null, info = null, video = null, offset = 0, audio = null, subtitle = null, subtitleText = null, subtitleUrl = null, delay = 0, audioDelay = 0;
+let savedAsset = null; // the saved copy chosen for this title, if any
 let queueOpen = false, sidePanel = null, generation = 0, lastSave = 0, idleTimer, toastTimer, subtitleGeneration = 0;
 let loading = false, playbackError = '', trackCues = [];
 let audioDelayTimer, playIntent = true, streamId = null, pendingStream = null, diagnostics = null, playerEvents;
@@ -1050,7 +1051,7 @@ async function play(id, keepQueue = false, compareEdition = false, remotePositio
   resetPlayer(); playIntent = true;
   await stopPlayback(token, saved?.url || ready?.url, saved ? { background: true } : undefined);
   if (token !== generation) { if (ready) releaseBuffer(ready.element); return; }
-  current = item; view = 'player'; sidePanel = null; subtitle = null; subtitleText = null; delay = 0; audioDelay = 0; playbackError = ''; markerDraft = null; segmentStatus = '';
+  current = item; savedAsset = saved || null; view = 'player'; sidePanel = null; subtitle = null; subtitleText = null; delay = 0; audioDelay = 0; playbackError = ''; markerDraft = null; segmentStatus = '';
   const previousQueue = library.queue;
   if (compareEdition) library.queue = [id];
   else if (favorite) library.queue = [...new Set(library.queue.map(queued => editions.editions.includes(queued) ? id : queued))];
@@ -1080,6 +1081,7 @@ async function play(id, keepQueue = false, compareEdition = false, remotePositio
         if (text === null) subtitle = null;
       }
     }
+    if (saved) info = { ...info, duration: savedDuration(item, saved.info) };
     updateMetadata();
     const start = remotePosition === undefined ? startAt(item, info.duration) : Math.min(remotePosition, Math.max(0, info.duration - .1));
     // Starting an already watched title begins a new viewing session with a resumable position.
@@ -1131,9 +1133,15 @@ async function prepareNext(position) {
   } catch { /* Preloading only saves time; the next item still starts the regular way. */ }
   finally { if (preparing === run) preparing = null; }
 }
+// A saved copy of a file the library no longer has runs as long as it measures.
+function measureSaved() {
+  if (!savedAsset || video?.getAttribute('src')?.split('#')[0] !== savedAsset.url) return;
+  const duration = savedDuration(current, savedAsset.info, video.duration);
+  if (duration !== info.duration) { info = { ...info, duration }; updateMetadata(); }
+}
 async function adoptStream(ready, token) {
   diagnostics = ready.diagnostics; renderTracks();
-  offset = ready.offset; streamId = current.id; pendingStream = null; applySubtitle(); updateTime(); showMessage(); updateToggle();
+  offset = ready.offset; streamId = current.id; pendingStream = null; measureSaved(); applySubtitle(); updateTime(); showMessage(); updateToggle();
   if (playIntent) try { await video.play(); } catch (error) { if (token === generation && error.name !== 'AbortError') { loading = false; playbackError = error.message; showMessage(); } }
 }
 const inPictureInPicture = player => !!player && document.pictureInPictureElement === player;
@@ -1213,6 +1221,7 @@ function renderPlayer(adopt = null) {
     remember(); void attempt(save); if (!stop && library.preferences.autoplay) void step(1);
   });
   listen('error', recover);
+  listen('durationchange', measureSaved);
   listen('click', () => toggle());
   listen('dblclick', () => api.window('fullscreen'));
   $('#seek').addEventListener('input', e => { showTimes(Number(e.target.value)); fillRange(e.target); });

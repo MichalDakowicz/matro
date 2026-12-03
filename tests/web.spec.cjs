@@ -902,6 +902,22 @@ test('a receiver plays saved media during an outage and syncs offline changes af
     await expect.poll(() => page.locator('video').evaluate(v => v.currentTime)).toBeGreaterThan(.2);
     expect(await page.locator('video').evaluate(v => v.src.startsWith('blob:'))).toBe(true);
     expect(blocked.some(url => url.endsWith('/info'))).toBe(false);
+    // A copy made from some other file claims a wrong length: the player must measure the copy instead.
+    await page.evaluate(async () => {
+      for (const { name } of await indexedDB.databases()) {
+        const db = await new Promise(resolve => { indexedDB.open(name).onsuccess = event => resolve(event.target.result); });
+        for (const store of db.objectStoreNames) await new Promise(resolve => {
+          const transaction = db.transaction(store, 'readwrite');
+          transaction.objectStore(store).openCursor().onsuccess = event => {
+            const cursor = event.target.result; if (!cursor) return;
+            if (cursor.value?.info?.duration) cursor.update({ ...cursor.value, info: { ...cursor.value.info, duration: 5000 } });
+            cursor.continue();
+          };
+          transaction.oncomplete = resolve;
+        });
+        db.close();
+      }
+    });
     await browser.close(); browser = null;
 
     hangPlayback = false; disconnected = true;
@@ -916,6 +932,7 @@ test('a receiver plays saved media during an outage and syncs offline changes af
     const resumedAt = await page.locator('video').evaluate(v => v.currentTime);
     await expect.poll(() => page.locator('video').evaluate(v => v.currentTime)).toBeGreaterThan(resumedAt + .2);
     expect(await page.locator('video').evaluate(v => v.src.startsWith('blob:'))).toBe(true);
+    await expect(page.locator('#duration')).toHaveText('0:12');
     await page.getByRole('button', { name: 'Back to library (Esc)' }).click();
     await page.getByRole('button', { name: 'Open Northbound', exact: true }).click();
     await page.getByRole('button', { name: 'Mark complete', exact: true }).click();

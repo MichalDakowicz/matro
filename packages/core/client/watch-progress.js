@@ -97,6 +97,18 @@ export function reconcileProgress(progress, items) {
   }));
 }
 
+/**
+ * Seconds a saved copy runs: the probed length when the copy was made from the file the library still has, else what
+ * the copy itself measures (the length saved with it until that is known).
+ * @param {Item} item @param {{ duration: number, bitrate?: number }} info @param {number} [measured]
+ */
+export function savedDuration(item, info, measured) {
+  const length = seconds(item.duration);
+  // bitrate is the source's size * 8 / duration, rounded, so it gives that size back within duration / 16 bytes.
+  const sameSource = length && item.size && info.bitrate && Math.abs(info.bitrate * info.duration / 8 - item.size) <= info.duration;
+  return sameSource ? length : seconds(measured) || info.duration;
+}
+
 /** @param {Progress | undefined} entry */
 export function isCompleted(entry) {
   if (!entry) return false;
