@@ -855,6 +855,30 @@ test('Cancel batch clears a dropped row’s keep key, so a later smart save of t
   await offline.cancelBatch(base, user, 'smart:show');
 });
 
+test('a failed metadata removal leaves the video intact for a retry of Remove, Cancel, or Cancel batch', async () => {
+  for (const action of ['remove', 'cancel', 'batch']) {
+    const { offline, fixture, entries, files } = setup();
+    const scope = offlineStorage.offlineAccount(base, user), key = offlineStorage.offlineMediaPrefix(scope) + 'one';
+    const uri = `${savedFolder(scope)}/one-${prepared.version}.mp4`, batch = 'smart:show';
+    entries.set(key, JSON.stringify({ id: 'one', title: 'One', complete: false, paused: true, size: 3, have: 1, uri, batch, fileBatch: batch }));
+    files.set(uri, 1);
+    const { multiRemove } = fixture.storage;
+    fixture.storage.multiRemove = async () => { throw new Error('Storage write failed'); };
+    const remove = () => action === 'batch'
+      ? offline.cancelBatch(base, user, batch)
+      : offline.removeOffline(base, user, 'one', { cancel: action === 'cancel' });
+    await assert.rejects(remove(), /Storage write failed/);
+    assert.ok(files.has(uri), action);
+    assert.ok(entries.has(key), action);
+
+    fixture.storage.multiRemove = multiRemove;
+    await remove();
+    assert.equal(files.has(uri), false, action);
+    assert.equal(entries.has(key), false, action);
+    assert.deepEqual(skippedIds(entries), ['one']);
+  }
+});
+
 test('Remove of a migrated row that later can’t be read deletes its video from the earlier account’s folder', async () => {
   const context = setup(), { offline, fixture, entries, files, texts } = context;
   const legacy = encodeURIComponent(`${base}:account-v2:legacy:${user.id}:${user.username}`), folder = savedFolder(legacy);

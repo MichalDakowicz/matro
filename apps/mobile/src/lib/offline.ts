@@ -527,13 +527,15 @@ export const cancelBatch = (base: string, user: MatroUser, batch: string) => sto
   const unfinished = records.flatMap(({ saved, record }) => saved.replacement ? [] : [record]);
   // Only a partial file this batch created is deleted: a video saved before the title joined the batch only leaves the batch.
   const kept = unfinished.filter(record => record.uri && record.fileBatch !== batch), dropped = unfinished.filter(record => !kept.includes(record));
+  if (dropped.length) {
+    await AsyncStorage.multiRemove(dropped.flatMap(record => [recordKey(scope, record.id), keepKey(scope, record.id)]));
+    for (const { id, uri } of dropped) deleteOwnVideo(scopes, id, uri);
+  }
   for (const { saved } of records) {
     unsavedRetry.delete(recordKey(scope, saved.id));
     if (saved.replacement) await discardReplacement(scope, scopes, saved);
   }
-  for (const record of dropped) deleteOwnVideo(scopes, record.id, record.uri);
   await writeRecords(kept.map(record => [recordKey(scope, record.id), { ...pausedRecord(record), batch: undefined, batchLabel: undefined }]));
-  if (dropped.length) await AsyncStorage.multiRemove(dropped.flatMap(record => [recordKey(scope, record.id), keepKey(scope, record.id)]));
 });
 export function resumeBatch(base: string, user: MatroUser, batch: string) {
   const scope = account(base, user), release = holdService();
@@ -566,12 +568,9 @@ export function removeOffline(base: string, user: MatroUser, id: string, { smart
     if (cancel && record && (record.complete || record.unreadable)) {
       if (record.replacement) await discardReplacement(scope, scopes, record);
     } else {
-      if (record?.unreadable) videosOf(scopes, id).forEach(deleteSaved);
-      else {
-        deleteOwnVideo(scopes, id, record?.replacement?.uri);
-        deleteOwnVideo(scopes, id, record?.uri);
-      }
+      const paths = record?.unreadable ? videosOf(scopes, id) : [record?.replacement?.uri, record?.uri];
       await AsyncStorage.multiRemove([key, keepKey(scope, id)]);
+      for (const uri of paths) deleteOwnVideo(scopes, id, uri);
     }
     if (holds.has(scope) || wifiQueues.has(scope)) await drain(base, user); else changed();
   });
