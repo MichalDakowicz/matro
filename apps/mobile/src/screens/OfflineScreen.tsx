@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Alert, FlatList, Platform, Text, View, useWindowDimensions } from 'react-native';
 import { Paths } from 'expo-file-system';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { activeDownloads, cancelBatch, isSaved, loadWifiOnly, pauseBatch, pauseOffline, pendingInQueueOrder, removeOffline, resumeBatch, savedBytes, savedTitles, setWifiOnly, waitingForWifi, watchOffline, type OfflineRecord } from '../lib/offline';
+import { activeDownloads, cancelBatch, canResumeDownload, isSaved, loadWifiOnly, pauseBatch, pauseOffline, pendingInQueueOrder, removeOffline, resumeBatch, savedBytes, savedTitles, setWifiOnly, waitingForWifi, watchOffline, type OfflineRecord } from '../lib/offline';
 import { WIFI_WAIT } from '../lib/offline-network';
 import { formatBytes as size, meterFill, totalSavedBytes } from '../lib/storage-meter';
 import type { Item, Library } from '../lib/server';
@@ -48,6 +48,7 @@ export default function OfflineScreen({ data, offline, smart, onResume, onOpenTi
   }, [base, user.accountKey, user.id, user.username]);
   const free = (() => { try { return Paths.availableDiskSpace; } catch { return 0; } })();
   const downloads = pendingInQueueOrder(records);
+  const resumableBatches = new Set(downloads.flatMap(record => record.batch && record.paused && canResumeDownload(record) ? [record.batch] : []));
   const { done, saved, unavailable, bytes } = useMemo(() => {
     const catalog = new Set(data.catalogIds ?? data.items.map(item => item.id));
     const done = new Set(records.filter(isSaved).map(record => record.id));
@@ -84,7 +85,7 @@ export default function OfflineScreen({ data, offline, smart, onResume, onOpenTi
   return <FlatList data={rows} keyExtractor={row => row.id} contentContainerStyle={{ paddingTop: insets.top + 74, paddingBottom: insets.bottom + 100, paddingHorizontal: 18, gap: 14 }}
     ListHeaderComponent={<View style={{ gap: 8 }}><Text style={t.heading}>Saved for offline</Text><Text style={t.dim}>{done.size} saved · {size(bytes)} on this device</Text>{free > 0 ? <View accessible accessibilityLabel={`Saved titles use ${size(bytes)}. ${size(free)} free on this phone.`} style={{ gap: 6, marginTop: 2 }}><ProgressBar value={meterFill(bytes, free)} /><Text style={t.dim}>{size(free)} free on this phone</Text></View> : null}
       {Platform.OS === 'android' && <SwitchRow label="Only download on Wi-Fi" value={wifiOnly === true} disabled={wifiOnly === null} onChange={changeWifi} />}
-      {error ? <Text style={t.text}>{error}</Text> : null}{smart.capped > 0 && !offline ? <Text style={t.dim}>Storage cap reached: {smart.capped} {smart.capped === 1 ? 'episode was' : 'episodes were'} not saved. Free space or raise the cap.</Text> : null}<SmartSaves settings={smart.settings} names={names} batches={batchesOf(downloads, 1)} offline={offline} onCap={smart.onCap} onStop={smart.onStop} onPause={id => void pauseBatch(base, user, id).catch(fail)} onResume={id => void resumeBatch(base, user, id).catch(fail)} onCancel={cancel} /></View>}
+      {error ? <Text style={t.text}>{error}</Text> : null}{smart.capped > 0 && !offline ? <Text style={t.dim}>Storage cap reached: {smart.capped} {smart.capped === 1 ? 'episode was' : 'episodes were'} not saved. Free space or raise the cap.</Text> : null}<SmartSaves settings={smart.settings} names={names} batches={batchesOf(downloads, 1)} resumableBatches={resumableBatches} offline={offline} onCap={smart.onCap} onStop={smart.onStop} onPause={id => void pauseBatch(base, user, id).catch(fail)} onResume={id => void resumeBatch(base, user, id).catch(fail)} onCancel={cancel} /></View>}
     ListFooterComponent={<View style={{ gap: 26, marginTop: 14 }}>
       {shelves.map(shelf => <View key={shelf.kind}>
         <View style={t.sectionHeading}><Text style={t.sectionTitle}>{shelf.title}</Text><Text style={t.dim}>{shelf.groups.length}</Text></View>
@@ -121,7 +122,7 @@ export default function OfflineScreen({ data, offline, smart, onResume, onOpenTi
         {!!job && (!!job.size || job.prepared !== null) && <ProgressBar value={percent} />}
         <View style={[t.row, { gap: 8 }]}>
           {job || networkPaused ? <Pill label="Pause" compact onPress={() => void pauseOffline(base, user, id).catch(e => setError(e.message))} /> : queued ? <Pill label="Cancel" compact onPress={() => cancelDownload(id)} /> : <>
-            <Pill label="Resume" compact primary disabled={offline} onPress={() => onResume(id)} />
+            <Pill label="Resume" compact primary disabled={offline || !canResumeDownload(record)} onPress={() => onResume(id)} />
             {done.has(id) ? <Pill label="Cancel" compact onPress={() => cancelDownload(id)} /> : <IconButton name="trash" label={`Remove ${name}`} onPress={() => confirmRemove(id, name)} />}
           </>}
         </View></View></View>;

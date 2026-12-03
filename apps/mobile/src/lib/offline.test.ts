@@ -1429,7 +1429,7 @@ test('a storage error while reconnecting to Wi-Fi is retried instead of leaving 
 });
 
 test('a smart save whose prepared size would pass the storage cap waits as capped without fetching, and saves once there is room', async () => {
-  const { offline, fixture, entries, records } = setup();
+  const { offline, fixture, entries, records, smart } = setup();
   const settings = offlineStorage.smartKey(offlineStorage.offlineAccount(base, user));
   entries.set(settings, JSON.stringify({ rules: {}, capBytes: 5 }));
   await offline.saveOffline(base, user, items('manual')[0], 'Manual');
@@ -1443,8 +1443,13 @@ test('a smart save whose prepared size would pass the storage cap waits as cappe
   assert.deepEqual([capped.paused, capped.complete, capped.size, capped.uri, ranges], [true, false, 3, undefined, 0]);
   assert.match(capped.error!, /storage cap/);
 
-  entries.set(settings, JSON.stringify({ rules: {}, capBytes: 10 }));
-  await offline.saveOfflineBatch(base, user, items('next'), nameOf, { batch });
+  const withRoom = keep(1, 10);
+  await smart.saveSmart(base, user, withRoom);
+  assert.equal(offline.canResumeDownload(capped), false);
+  await offline.resumeBatch(base, user, batch.id);
+  assert.equal(offline.activeDownloads(base, user).length, 0);
+  assert.equal((await records()).find(record => record.id === 'next')!.paused, true);
+  await smart.reconcileSmart(base, libraryOf('next'), withRoom, () => true);
   await until(async () => (await records()).find(record => record.id === 'next')?.complete === true);
   assert.equal((await records()).find(record => record.id === 'next')!.capped, undefined);
 });

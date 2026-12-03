@@ -44,6 +44,7 @@ export type SavedMedia = OfflineRecord & Media;
 /** A replacement has its own queue state while the saved row still points to the playable copy. */
 export const pendingDownload = (record: OfflineRecord): DownloadRecord | undefined =>
   record.replacement ?? (record.complete ? undefined : record);
+export const canResumeDownload = (record?: Pick<DownloadRecord, 'capped'>) => !record?.capped;
 const withDownload = (record: OfflineRecord, download: DownloadRecord): OfflineRecord =>
   record.complete ? { ...record, replacement: download } : download;
 type OfflineJob = {
@@ -542,7 +543,7 @@ export function resumeBatch(base: string, user: MatroUser, batch: string) {
   return editQueue(async () => {
     const unfinishedBatch = await unfinished(scope, batch);
     unfinishedBatch.forEach(({ record }) => unsavedRetry.delete(recordKey(scope, record.id)));
-    const paused = unfinishedBatch.filter(({ record }) => record.paused);
+    const paused = unfinishedBatch.filter(({ record }) => record.paused && canResumeDownload(record));
     await writeRecords(paused.map(({ saved, record }) => [recordKey(scope, record.id), withDownload(saved, {
       ...record, paused: false, state: 'queued', error: undefined, retryAt: undefined,
     })]));
