@@ -25,7 +25,7 @@ async function sourceStat(file) {
 }
 
 // `autoProbe: false` is for one-shot tools such as the CLI, which should exit instead of probing every file.
-function createLibrary(db, { autoProbe = true, excludedFiles, onChange, onScan, onScanned, onProbed, probeFile = probe } = {}) {
+function createLibrary(db, { autoProbe = true, excludedFiles, onChange, onFoldersChanged, onScan, onScanned, onProbed, probeFile = probe } = {}) {
   const q = {
     folders: db.prepare('SELECT id, path, added, (SELECT COUNT(*) FROM active_items WHERE folder_id = f.id) AS items FROM active_folders f ORDER BY path'),
     roots: db.prepare('SELECT id, path, canonical_path FROM active_folders ORDER BY length(path), path'),
@@ -75,7 +75,8 @@ function createLibrary(db, { autoProbe = true, excludedFiles, onChange, onScan, 
       WHERE removed = 0 AND probe IS NULL AND retry_probe_after > ?`)
   };
   const state = { scanning: false, probing: false, lastScan: null, revision: randomUUID() };
-  const pending = new Map(), folderScans = new Map(), scanErrors = new Map();
+  const pending = new Map(), queuedScans = new Map(), scanErrors = new Map();
+  let scanQueue = Promise.resolve(), scanningFolder = false;
   let allFoldersScan, folderAdds = Promise.resolve(), probeAgain = false, retryTimer;
   const changed = () => { state.revision = randomUUID(); onChange?.(); };
 
@@ -114,8 +115,15 @@ function createLibrary(db, { autoProbe = true, excludedFiles, onChange, onScan, 
     return { folder: folder.path, ok: true, items: live.length, removed: known.size };
   }
   function rescan(folderId) {
-    const prior = folderScans.get(folderId) || Promise.resolve();
-    const task = prior.catch(() => {}).then(() => scanFolder(folderId)).then(result => {
+    const queued = queuedScans.get(folderId);
+    if (queued) return queued;
+    // Calls can share a scan that has not read the folder yet. A change during
+    // an active scan can queue one follow-up to catch changes to its snapshot.
+    const task = scanQueue.then(() => {
+      queuedScans.delete(folderId);
+      scanningFolder = true;
+      return scanFolder(folderId);
+    }).then(result => {
       if (q.folder.get(folderId)) {
         if (result.ok) scanErrors.delete(folderId);
         else scanErrors.set(folderId, { folder: result.folder, error: result.error });
@@ -127,10 +135,9 @@ function createLibrary(db, { autoProbe = true, excludedFiles, onChange, onScan, 
       if (folder) scanErrors.set(folderId, { folder: folder.path, error: 'Unexpected error while scanning folder.' });
       state.lastScanAt = Date.now();
       throw error;
-    }).finally(() => {
-      if (folderScans.get(folderId) === task) folderScans.delete(folderId);
-    });
-    folderScans.set(folderId, task);
+    }).finally(() => { scanningFolder = false; });
+    queuedScans.set(folderId, task);
+    scanQueue = task.catch(() => {});
     return task;
   }
   function rescanAll() {
@@ -173,6 +180,7 @@ function createLibrary(db, { autoProbe = true, excludedFiles, onChange, onScan, 
     });
     folderAdds = added.catch(() => {});
     const { id } = await added;
+    onFoldersChanged?.();
     changed();
     return { id, ...await rescan(id) };
   }
@@ -197,7 +205,7 @@ function createLibrary(db, { autoProbe = true, excludedFiles, onChange, onScan, 
       }
       return true;
     });
-    if (removed) { scanErrors.delete(id); changed(); }
+    if (removed) { scanErrors.delete(id); onFoldersChanged?.(); changed(); }
   }
 
   // Durations and codecs come from ffprobe, filled in one file at a time so a big scan does not starve playback.
@@ -318,7 +326,7 @@ function createLibrary(db, { autoProbe = true, excludedFiles, onChange, onScan, 
     return { groupId, cleared: true };
   }
   function scanStatus(admin) {
-    return { scanning: state.scanning || folderScans.size > 0, lastScanAt: state.lastScanAt || null,
+    return { scanning: state.scanning || scanningFolder || queuedScans.size > 0, lastScanAt: state.lastScanAt || null,
       errors: [...scanErrors.values()].map(row => admin ? row : { folder: path.basename(row.folder || ''), error: 'Folder could not be scanned completely.' }) };
   }
   return { scanStatus, changed, folders: () => q.folders.all(), addFolder, removeFolder, rescan, rescanAll, item, episodes, preludes, setPrelude, clearPrelude, info, probeSoon, state,

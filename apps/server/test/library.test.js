@@ -15,6 +15,46 @@ async function temporaryDirectory(t) {
   return root;
 }
 
+test('scans run one at a time and requests share a queued follow-up', async t => {
+  const root = await temporaryDirectory(t);
+  const db = open(':memory:');
+  t.after(() => db.close());
+  const first = path.join(root, 'first'), second = path.join(root, 'second');
+  await Promise.all([fs.mkdir(first), fs.mkdir(second)]);
+  const library = createLibrary(db, { autoProbe: false });
+  const a = await library.addFolder(first), b = await library.addFolder(second);
+  const started = Promise.withResolvers(), release = Promise.withResolvers();
+  const readdir = fs.readdir, visited = [];
+  t.mock.method(fs, 'readdir', async (folder, options) => {
+    visited.push(folder);
+    const snapshot = await readdir(folder, options);
+    if (folder === first && visited.length === 1) {
+      started.resolve();
+      await release.promise;
+    }
+    return snapshot;
+  });
+
+  const active = library.rescan(a.id);
+  let followUp, other;
+  try {
+    await started.promise;
+    await fs.writeFile(path.join(first, 'New film.mkv'), 'movie');
+    followUp = library.rescan(a.id);
+    other = library.rescan(b.id);
+    assert.notEqual(followUp, active);
+    assert.equal(library.rescan(a.id), followUp);
+    assert.equal(library.rescan(b.id), other);
+    assert.deepEqual(visited, [first]);
+    assert.equal(library.scanStatus(false).scanning, true);
+  } finally { release.resolve(); }
+  assert.equal((await active).items, 0);
+  assert.equal((await followUp).items, 1);
+  assert.equal((await other).ok, true);
+  assert.deepEqual(visited, [first, first, second]);
+  assert.equal(library.scanStatus(false).scanning, false);
+});
+
 test('an existing catalog keeps uploads through incomplete scans, drops and folder removal', async t => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'matro-library-'));
   let db;

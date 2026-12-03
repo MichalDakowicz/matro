@@ -36,7 +36,7 @@ From then on it is all in the browser:
 
 - **Folders** (the dock's Folders page) – folders on the server machine, or files sent from your
   browser. Numbered episodes make a show, and `S01`/`Season 1` folders stay seasons. Scans skip samples, trailers, and extras.
-  Rescans run every 30 minutes and on demand. Unreadable or empty sources keep their catalog. A scan that would drop more
+  Folders rescan automatically after file changes settle, every 30 minutes, and on demand. Unreadable or empty sources keep their catalog. A scan that would drop more
   than 25% of a folder (and more than one title) also keeps its existing titles. If you intentionally removed that much media, remove and re-add
   the folder to refresh it. Media files and uploaded subtitles are kept. Library folders cannot overlap.
 - **People** (your profile page) – new accounts are made by the person joining: press **Create invite code**
@@ -138,6 +138,7 @@ CPU; pre-converting a library to MP4 with AAC audio avoids it.
 | `MATRO_DATA` | `server/data` | Database and caches |
 | `MATRO_MEDIA` | `<data>/media` | Upload target, registered as a library folder |
 | `MATRO_LIBRARY` | none | Comma-separated folders added to the library at start |
+| `MATRO_WATCH_LIBRARY` | `1` | Set to `0` to disable rescans triggered by filesystem changes. Scheduled and manual rescans remain available. |
 | `MATRO_TRUST_PROXY` | off | Leave off for direct access. Use `1` behind one trusted reverse proxy, or `cloudflare` for a protected Cloudflare Tunnel. |
 | `MATRO_TRUST_PROXY_FROM` | unset | Comma-separated proxy addresses or CIDR networks allowed to supply forwarded headers. |
 | `MATRO_MAX_TRANSCODES` | `4` | Concurrent transcodes |
