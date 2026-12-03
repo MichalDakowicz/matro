@@ -30,7 +30,7 @@ const fmt = seconds => { const s = wholeSeconds(seconds); return `${s >= 3600 ? 
 const base = file => file.split(/[\\/]/).filter(Boolean).pop() || file;
 const titleKey = item => item.groupId || item.group;
 const sameTitle = (left, right) => titleKey(left) === titleKey(right);
-const SKIP = 5;
+const SKIP = 10;
 // Nothing is written back until the saved state has been read once: a reload that interrupts startup would otherwise save these empty defaults over the real progress.
 let stateLoaded = false;
 let library = { items: [], folders: [], progress: {}, queue: [], preferences: { autoplay: true, volume: .72 } };

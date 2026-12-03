@@ -710,7 +710,7 @@ test('show continuation crosses seasons, finds a skipped episode and preserves d
   } finally { await app.close(); }
 });
 
-test('subtitles stay right after seeks and 5-second skips, paused or playing', async () => {
+test('subtitles stay right after seeks and 10-second skips, paused or playing', async () => {
   const f = await fixtures(), items = [describe(f.mkv)], profile = path.join(f.dir, `subtitle-seek-profile-${Date.now()}`); await fs.mkdir(profile);
   await fs.writeFile(path.join(profile, 'library.json'), JSON.stringify({ libraryVersion: 2, items, folders: [], queue: [], progress: {}, preferences: { autoplay: false, volume: .3, motion: 'off' } }));
   const app = await electron.launch(launchOptions(profile)), page = await app.firstWindow();
@@ -742,13 +742,13 @@ test('subtitles stay right after seeks and 5-second skips, paused or playing', a
     expect(reset.y + reset.height).toBeLessThanOrEqual(timeline.y);
     await page.getByRole('button', { name: 'Close audio and subtitles' }).click();
     // Paused: a seek that restarts the stream must show the line for the new moment without pressing play.
-    await page.locator('#seek').evaluate(el => { el.value = '6'; el.dispatchEvent(new Event('change', { bubbles: true })); });
+    await page.locator('#seek').evaluate(el => { el.value = '10.2'; el.dispatchEvent(new Event('change', { bubbles: true })); });
     await expect.poll(active).toBe('Subtitles after a seek.');
-    await page.getByRole('button', { name: 'Back 5 seconds' }).click();
+    await page.getByRole('button', { name: 'Back 10 seconds' }).click();
     await expect.poll(active).toBe('A place for your collection.');
     // Playing: after a forward skip only the current line shows, not the one that ended before the jump.
     await page.getByRole('button', { name: 'Play', exact: true }).click();
-    await page.getByRole('button', { name: 'Forward 5 seconds' }).click();
+    await page.getByRole('button', { name: 'Forward 10 seconds' }).click();
     await expect.poll(active).toBe('Subtitles after a seek.');
   } finally { await app.close(); }
 });

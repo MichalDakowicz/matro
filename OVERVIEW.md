@@ -60,7 +60,7 @@ The footer (the ? button) has a Theme row: System follows the OS, or pick Light 
 | Shortcut | Action |
 | --- | --- |
 | Space | Play / pause |
-| Left / right | Seek 5 seconds (on the landing reel: previous / next title) |
+| Left / right | Seek 10 seconds (on the landing reel: previous / next title) |
 | Up / down | Adjust volume (0–150%) |
 | M | Mute / unmute |
 | F | Toggle fullscreen |
