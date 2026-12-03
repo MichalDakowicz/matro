@@ -1,8 +1,9 @@
 import { h, dialog, say } from './dom.js';
 import { CHUNK, resumable } from './offline-store.js';
+import { transferRate } from '../../../packages/core/client/download-text.js';
+import { formatBytes as size } from '../../../packages/core/client/media-text.js';
 import { CAP_CHOICES, batchesOf } from '../../../packages/core/client/smart-plan.js';
 
-const size = bytes => bytes >= 1024 ** 3 ? `${(bytes / 1024 ** 3).toFixed(1)} GB` : `${(bytes / 1024 ** 2).toFixed(1)} MB`;
 const button = (text, onclick, disabled = false) => h('button', { class: 'pill small', type: 'button', onclick, disabled }, text);
 export function savedDownloads({ offline, matro, state, onOpenTitle }) {
   const body = h('div', { class: 'saved-downloads' });
@@ -55,7 +56,8 @@ export function savedDownloads({ offline, matro, state, onOpenTitle }) {
     const busy = new Set(jobs.map(job => job.item.id));
     const rows = jobs.map(job => {
       const speed = (job.have - job.initial) / Math.max(1, (Date.now() - job.started) / 1000);
-      const elapsed = speed > 0 ? ` · ${size(speed)}/s · ${Math.ceil((job.size - job.have) / speed)} s left` : '';
+      const rate = transferRate(speed);
+      const elapsed = rate ? ` · ${rate} · ${Math.ceil((job.size - job.have) / speed)} s left` : '';
       return h('section', { class: 'saved-download-row' }, h('strong', {}, job.item.title),
         h('p', { class: 'dim' }, job.size ? `${size(job.have)} of ${size(job.size)}${elapsed}`
           : !job.active ? 'Queued' : job.prepared === null ? 'Preparing on the server…' : `Preparing on the server · ${Math.round(job.prepared * 100)}%`),

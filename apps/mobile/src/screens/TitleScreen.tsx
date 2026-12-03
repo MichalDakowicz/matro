@@ -97,7 +97,7 @@ export default function TitleScreen({ data, items, onBack, onPlay, onEnqueue, on
     {editions && <View style={{ marginTop: 24, gap: 8 }}>
       <Text accessibilityRole="header" style={t.sectionTitle}>Editions</Text>
       {items.map(edition => {
-        const progress = data.progress[edition.id], size = formatBytes(edition.size);
+        const progress = data.progress[edition.id], size = formatBytes(edition.size || undefined);
         const position = progress?.position > 0 && !progress.completed ? 'Resume at ' + formatTime(progress.position) : null;
         const label = [edition.editionLabel || edition.title, edition.format, size, position].filter(Boolean).join(' · ');
         return <Pill key={edition.id} label={label} icon="play" onPress={() => onPlay(edition)} />;

@@ -1207,7 +1207,7 @@ test('smart offline settings and batch controls work from the keyboard and survi
     page.once('dialog', dialog => dialog.accept());
     await saved.getByRole('button', { name: /^Cancel batch/ }).press('Enter');
     await expect(saved.getByRole('button', { name: /^Cancel batch/ })).toHaveCount(0);
-    await expect(saved.getByText('0 saved · 0.0 MB on this device')).toBeVisible();
+    await expect(saved.getByText('0 saved · 0 B on this device')).toBeVisible();
     await saved.getByRole('button', { name: 'Close', exact: true }).press('Enter');
     await page.getByRole('button', { name: 'Open Lighthouse Keepers' }).press('Enter');
     await page.getByRole('button', { name: 'More save options', exact: true }).press('Enter');

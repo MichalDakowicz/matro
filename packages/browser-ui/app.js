@@ -814,7 +814,7 @@ function productionPanel(m) {
 function editionsPanel(items) {
   return `<section class="panel flat" aria-labelledby="editions-title"><div class="panel-head"><h3 id="editions-title">Editions</h3></div>
     ${items.map(item => {
-      const size = formatBytes(item.size);
+      const size = formatBytes(item.size || undefined);
       const p = library.progress[item.id], label = item.editionLabel || item.title;
       return `<button class="match-row edition-row" data-play="${item.id}">
         ${icon('play')}<span class="min"><strong>${esc(label)}</strong><small>${esc([item.format, size, p?.position > 0 && !completed(item.id) ? 'Resume at ' + fmt(p.position) : ''].filter(Boolean).join(' · '))}</small></span>

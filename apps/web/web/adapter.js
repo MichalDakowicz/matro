@@ -5,6 +5,7 @@ import { h, say, dialog, languageName, languageSelect } from './dom.js';
 import { accountScope, createOffline, mergeProgress, networkLost } from './offline.js';
 import { newRequestId, toVtt } from './offline-store.js';
 import { mountMovieRequests } from './movie-requests.js';
+import { formatBytes } from '../../../packages/core/client/media-text.js';
 import { dismissedProgress, isCompleted, isContinueDismissed } from '../../../packages/core/client/watch-progress.js';
 import { KEEP_CHOICES } from '../../../packages/core/client/smart-plan.js';
 import { describePlayback, savedPlayback as savedDiagnostics } from '../../../packages/core/client/playback-info.js';
@@ -15,7 +16,6 @@ import { offlineStart, offlineTrackPatch } from '../../../packages/core/client/t
 import { normalizeSavedWebSubtitles, sidecarSubtitleIndex, subtitleRouteKey, uploadSubtitleIndex } from '../../../packages/core/client/subtitle-index.js';
 
 const KIND = { full: '', forced: ' (forced)', sdh: ' (SDH)' };
-const sizeText = bytes => bytes > 1e9 ? `${(bytes / 1e9).toFixed(1)} GB` : `${Math.round(bytes / 1e6)} MB`;
 
 // The matcher stores artwork as `artwork/<name>`; on the server those files live behind the API.
 const artwork = value => typeof value === 'string' ? (value.startsWith('artwork/') ? `/api/${value}` : value) : Array.isArray(value) ? value.map(artwork) : value && typeof value === 'object' ? Object.fromEntries(Object.entries(value).map(([k, v]) => [k, artwork(v)])) : value;
@@ -352,7 +352,7 @@ export function createAdapter(session, remote = null) {
     xhr.open('POST', `/api/admin/upload?path=${encodeURIComponent([folder, file.name].filter(Boolean).join('/'))}`);
     xhr.setRequestHeader('x-matro', '1');
     xhr.timeout = 30 * 60 * 1000;
-    xhr.upload.onprogress = e => { if (e.lengthComputable) say(`Uploading ${file.name} · ${Math.round(e.loaded / e.total * 100)}% of ${sizeText(file.size)}`); };
+    xhr.upload.onprogress = e => { if (e.lengthComputable && e.total > 0) say(`Uploading ${file.name} · ${Math.round(e.loaded / e.total * 100)}% of ${formatBytes(file.size)}`); };
     xhr.onload = () => {
       if (xhr.status >= 200 && xhr.status < 300) { resolve(); return; }
       let message;

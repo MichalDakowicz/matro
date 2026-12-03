@@ -183,7 +183,7 @@ test('Downloads browses seeded titles and previews anime releases before an expl
     await expect(filmCard).toBeFocused(); expect(details).toEqual([]);
     await filmCard.press('Enter');
     await expect(page.getByRole('dialog').getByText('A TMDB fixture overview.')).toBeVisible();
-    await expect(page.getByRole('dialog').getByText('Adventure · 92 min')).toBeVisible();
+    await expect(page.getByRole('dialog').getByText('Adventure · 1h 32m')).toBeVisible();
     await page.keyboard.press('Escape'); await expect(filmCard).toBeFocused();
     await page.getByRole('button', { name: 'Most seeded', exact: true }).click();
     await expect(page.locator('.download-discovery').first()).toContainText('21 seeds');

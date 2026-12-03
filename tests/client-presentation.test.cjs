@@ -24,14 +24,15 @@ test('runtime text uses compact hours and minutes and omits zero minutes after a
   assert.equal(runtimeText(45), '45m');
   assert.equal(runtimeText(120), '2h');
   assert.equal(runtimeText(59.6), '1h');
-  assert.equal(runtimeText(undefined), '');
+  for (const missing of [undefined, null, 0, 0.4, -1, NaN, Infinity]) assert.equal(runtimeText(missing), '');
 });
 
 test('file sizes use decimal units and omit missing sizes', () => {
   assert.equal(formatBytes(512_000_001), '513 MB');
   assert.equal(formatBytes(1_000_000_000), '1.0 GB');
   assert.equal(formatBytes(1_500_000_000), '1.5 GB');
-  for (const missing of [undefined, null, 0, -1, NaN, Infinity]) assert.equal(formatBytes(missing), '');
+  assert.equal(formatBytes(0), '0 B');
+  for (const missing of [undefined, null, -1, NaN, Infinity]) assert.equal(formatBytes(missing), '');
 });
 
 test('cover seeds preserve the library hash, including Unicode and overflow', () => {

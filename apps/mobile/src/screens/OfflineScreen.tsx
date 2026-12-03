@@ -83,7 +83,7 @@ export default function OfflineScreen({ data, offline, smart, onResume, onOpenTi
     { text: 'Cancel', style: 'cancel' }, { text: 'Remove', style: 'destructive', onPress: () => remove(id) },
   ]);
   const shelves = shelvesOf.map(shelf => ({ ...shelf, groups: saved.filter(items => items[0].kind === shelf.kind) })).filter(shelf => shelf.groups.length);
-  const savedSize = size(bytes) || '0 B', freeSize = size(free);
+  const savedSize = size(bytes), freeSize = size(free);
   return <FlatList data={rows} keyExtractor={id => id} contentContainerStyle={{ paddingTop: insets.top + 74, paddingBottom: insets.bottom + 100, paddingHorizontal: 18, gap: 14 }}
     ListHeaderComponent={<View style={{ gap: 8 }}><Text style={t.heading}>Saved for offline</Text><Text style={t.dim}>{done.size} saved · {savedSize} on this device</Text>{free > 0 ? <View accessible accessibilityLabel={`Saved titles use ${savedSize}. ${freeSize} free on this phone.`} style={{ gap: 6, marginTop: 2 }}><ProgressBar value={meterFill(bytes, free)} /><Text style={t.dim}>{freeSize} free on this phone</Text></View> : null}
       {Platform.OS === 'android' && <SwitchRow label="Only download on Wi-Fi" value={wifiOnly === true} disabled={wifiOnly === null} onChange={changeWifi} />}
@@ -97,7 +97,7 @@ export default function OfflineScreen({ data, offline, smart, onResume, onOpenTi
       {!!unavailable.length && <View>
         <View style={t.sectionHeading}><Text style={t.sectionTitle}>Unavailable</Text><Text style={t.dim}>{unavailable.length}</Text></View>
         {unavailable.map(record => {
-          const recordSize = size(savedBytes(record));
+          const recordSize = size(savedBytes(record) || undefined);
           return <View key={record.id} style={{ gap: 8, paddingVertical: 10 }}>
             <Text style={t.text}>{record.title || data.items.find(item => item.id === record.id)?.title || record.id}</Text>
             {!record.unreadable && recordSize ? <Text style={t.dim}>{recordSize} on this device</Text> : null}
@@ -112,8 +112,8 @@ export default function OfflineScreen({ data, offline, smart, onResume, onOpenTi
       const job = active.get(id), record = stored.get(id), percent = job?.size ? job.have / job.size : job?.prepared ?? 0;
       const queued = record?.state === 'queued' && !record.paused && !record.error;
       const networkPaused = wifiWaiting && !record?.paused;
-      const jobSize = size(job?.size), recordSize = size(record?.size);
-      const status = networkPaused ? WIFI_WAIT : job ? jobSize ? `${size(job.have) || '0 B'} of ${jobSize}` : job.prepared === null ? 'Preparing on the server…' : `Preparing on the server · ${Math.round(job.prepared * 100)}%`
+      const jobSize = size(job?.size || undefined), recordSize = size(record?.size || undefined);
+      const status = networkPaused ? WIFI_WAIT : job ? jobSize ? `${size(job.have)} of ${jobSize}` : job.prepared === null ? 'Preparing on the server…' : `Preparing on the server · ${Math.round(job.prepared * 100)}%`
         : queued ? offline ? 'Waiting for a connection' : 'Waiting for a free slot'
         : record?.state === 'preparing' && !record.paused ? `Preparation pending${record.prepared === undefined ? '' : ` · ${Math.round(record.prepared * 100)}%`}`
         : record?.error ? record.paused ? 'Download stopped' : 'Waiting to retry'
@@ -122,7 +122,7 @@ export default function OfflineScreen({ data, offline, smart, onResume, onOpenTi
       return <View style={{ flexDirection: 'row', gap: 14, paddingVertical: 10 }}>
         <MediaArt {...art} path={item ? metadataFor(data, item).poster : undefined} title={name} style={{ width: 56, height: 84, borderRadius: 6 }} />
         <View style={{ flex: 1, gap: 8 }}><Text style={t.text} numberOfLines={2}>{name}</Text>
-        <Text style={t.dim}>{status}{!job && record && recordSize ? ` · ${size(savedBytes(record)) || '0 B'} of ${recordSize}` : ''}</Text>
+        <Text style={t.dim}>{status}{!job && record && recordSize ? ` · ${size(savedBytes(record))} of ${recordSize}` : ''}</Text>
         {!job && record?.error ? <Text style={t.dim}>{record.error}</Text> : null}
         {!!job && (!!job.size || job.prepared !== null) && <ProgressBar value={percent} />}
         <View style={[t.row, { gap: 8 }]}>
