@@ -424,3 +424,57 @@ test('an MKV is direct-playable for Android only when its video and first audio 
   assert.equal(withCoverArt.videoStreams, 1);
   assert.equal(canDirectPlayMkv('cover.mkv', withCoverArt), true, 'attached cover art does not count as a second video stream');
 });
+
+test('a stray subtitle cue past the film does not lengthen it, and time left uses the probed length over a stale saved one', async () => {
+  // Shaped like ffprobe's report of a real file: Matroska subtitles carry the container length in `duration`.
+  const film = { codec_type: 'video', codec_name: 'hevc', tags: { 'DURATION-eng': '02:12:13.759000000' } };
+  const audio = { codec_type: 'audio', codec_name: 'ac3', tags: { 'DURATION-eng': '02:12:05.760000000' } };
+  const subtitle = (tag, duration = '11508.693000') => ({ codec_type: 'subtitle', codec_name: 'hdmv_pgs_subtitle', duration, tags: tag ? { 'DURATION-eng': tag } : {} });
+  const stray = subtitle('03:11:02.199000000'), matroska = { format_name: 'matroska,webm', duration: '11508.693000' };
+  const length = (streams, format = matroska) => parseProbe({ format, streams }).duration;
+  assert.equal(length([film, audio, subtitle('02:14:27.642000000'), stray]), 7933.759);
+  // Not enough evidence keeps the container length.
+  assert.equal(length([film, audio]), 11508.693, 'no subtitle track');
+  assert.equal(length([film, audio, subtitle('02:12:00.000000000')]), 11508.693, 'the subtitles end with the picture');
+  assert.equal(length([film, audio, subtitle()]), 11508.693, 'a copied container length says nothing about the track');
+  assert.equal(length([{ codec_type: 'video' }, audio, stray]), 11508.693, 'no picture length');
+  assert.equal(length([film, { codec_type: 'audio' }, stray]), 11508.693, 'one sound track has no length');
+  assert.equal(length([film, audio, { codec_type: 'video', duration: '11500' }, stray]), 11508.693, 'a later video track runs on');
+  // Outside Matroska the stream field is the track's own.
+  const mp4 = { format_name: 'mov,mp4', duration: '9000' }, picture = { codec_type: 'video', duration: '7000' };
+  assert.equal(length([picture, subtitle(null, '9000')], mp4), 7000);
+  assert.equal(length([picture, subtitle(null, '7000')], mp4), 9000);
+  // Invalid values: the tag stands in for a bad stream field, and an unknown container length stays unknown.
+  for (const duration of ['N/A', '-5', 'inf', 'Infinity']) assert.equal(length([{ ...film, duration }, audio, stray]), 7933.759, duration);
+  for (const duration of [undefined, 'N/A', 'inf', 'Infinity', '-1']) assert.equal(length([film, audio, stray], { ...matroska, duration }), 0, String(duration));
+  const { playedLength } = await import('../packages/core/client/watch-progress.js');
+  assert.equal(playedLength({ duration: 7933.759 }, { position: 39, duration: 11508.693 }), 7933.759);
+  assert.equal(playedLength({ duration: null }, { position: 39, duration: 6000 }), 6000);
+  assert.equal(playedLength({ duration: 7933.759 }, { position: 0, duration: 0 }), 0);
+  assert.equal(playedLength({ duration: 7933.759 }, { position: 39, duration: 0 }), 7933.759);
+  assert.equal(playedLength({ duration: Infinity }, { position: 39, duration: NaN }), 0);
+  assert.equal(playedLength({ duration: 7933.759 }, undefined), 0);
+  const { markedProgress, reconcileProgress, resumeTarget } = await import('../packages/core/client/watch-progress.js');
+  const item = { id: 'film', kind: 'movie', title: 'Film', duration: 7934 };
+  const judge = (entry, of = item) => reconcileProgress({ film: entry }, [of]).film.completed;
+  const stale = { position: 7930, duration: 11508.693, completed: false, updated: 1 };
+  assert.equal(judge(stale), true);
+  assert.equal(judge({ ...stale, position: 39 }), false);
+  assert.equal(judge({ ...stale, position: 9000 }), false, 'past the end of this file');
+  assert.equal(judge({ ...stale, duration: 7934 }), false, 'saved with the right length, so "not finished" stands');
+  assert.equal(judge({ ...stale, completed: true, position: 39 }), true, 'a watched mark stays');
+  assert.equal(judge(stale, { ...item, duration: null }), false);
+  assert.equal(resumeTarget([item], reconcileProgress({ film: stale }, [item])).id, 'film');
+  // A saved copy of the file the library still has takes the probed length; any other copy keeps its own.
+  const { savedDuration } = await import('../packages/core/client/watch-progress.js');
+  const size = 15_000_000_000, info = { duration: 11508.693, bitrate: Math.round(size * 8 / 11508.693) };
+  assert.equal(savedDuration({ ...item, size }, info), 7934);
+  assert.equal(savedDuration({ ...item, size: size + 4_000_000 }, info), 11508.693);
+  assert.equal(savedDuration({ ...item, size: size + 4_000_000 }, info, 7000), 7000);
+  assert.equal(savedDuration(item, info, Infinity), 11508.693, 'no source size to match');
+  // A bulk unmark resets the position, so it is not judged again.
+  const watched = markedProgress([item], { film: stale }, true).film;
+  assert.equal(watched.completed, true);
+  const unwatched = markedProgress([item], { film: watched }, false).film;
+  assert.equal(judge(unwatched), false);
+});

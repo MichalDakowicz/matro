@@ -21,7 +21,7 @@ const flush = async () => { for (let i = 0; i < 8; i++) await new Promise(resolv
 
 // Exercise the real hook with asynchronous native replacements and events. The
 // platform boundary is fake; playback URLs, subtitles and hook logic are real.
-function harness(t: any, directPlay = false, savedAtOpen = false, markers: { type: string; start: number; end: number; source?: string }[] = [], preferences: Record<string, unknown> = {}, api: number | null = 2, bitrate?: number, stream: { metered?: boolean; quality?: string; mkv?: boolean } = {}, extra: Record<string, unknown> = {}, initialPosition?: number) {
+function harness(t: any, directPlay = false, savedAtOpen = false, markers: { type: string; start: number; end: number; source?: string }[] = [], preferences: Record<string, unknown> = {}, api: number | null = 2, bitrate?: number, stream: { metered?: boolean; quality?: string; mkv?: boolean } = {}, extra: Record<string, unknown> = {}, initialPosition?: number, source: Record<string, unknown> = {}) {
   const effects: (() => (() => void) | void)[] = [], states: any[] = [], listeners = new Map<string, Function>();
   const pending: { source: any; resolve: () => void; reject: (error: Error) => void }[] = [], downloads: { ready: (uri: string) => void; cancelled: boolean }[] = [];
   const saved: any[] = [], activity: { session: string; playing: boolean }[] = [], boosts: number[] = [], qualitySaves: string[] = [];
@@ -65,13 +65,25 @@ function harness(t: any, directPlay = false, savedAtOpen = false, markers: { typ
   };
   vm.runInNewContext(code, context);
   let ended = 0;
-  const hook = context.exports.usePlayback({ base: 'http://server', data, item: { id: 'movie', kind: 'movie', format: 'MKV' }, initialPosition, saved: savedAtOpen ? localCopy : undefined, onEnd: () => { ended++; } });
+  const hook = context.exports.usePlayback({ base: 'http://server', data, item: { id: 'movie', kind: 'movie', format: 'MKV', ...source }, initialPosition, saved: savedAtOpen ? localCopy : undefined, onEnd: () => { ended++; } });
   const cleanups = effects.map(fn => fn());
   t.after(() => { for (const cleanup of cleanups.reverse()) cleanup?.(); });
   return { hook, player, pending, downloads, saved, activity, boosts, app, states, localCopy, data, fetched, qualitySaves, inspections: () => inspections,
     finishOfflineSave: (servesChoice = true) => { available = true; serves = servesChoice; },
     setMetered: (value: boolean) => { metered = value; },
     emit: (name: string, event: any = {}) => listeners.get(name)?.(event), ended: () => ended };
+}
+
+// The saved info says 200 s; a bitrate of 800 b/s over that is a 20000-byte source.
+for (const [name, size, expected] of [['the probed length of the file it was saved from', 20_000, 150], ['its own measured length once the file was replaced', 90_000, 180]] as const) {
+  test(`a saved copy runs to ${name}, for seeking and completion`, async t => {
+    const h = harness(t, true, true, [], {}, 2, 800, {}, {}, undefined, { duration: 150, size }); await flush();
+    h.pending[0].resolve(); await flush();
+    h.emit('sourceLoad', { duration: 180 });
+    h.hook.seek(400); await flush();
+    const entry = h.saved.at(-1);
+    assert.deepEqual([entry.duration, entry.position, entry.completed], [expected, expected - .1, true]);
+  });
 }
 
 test('a completed download leaves the decoder running and is used on the next seek', async t => {

@@ -1,6 +1,7 @@
 import type { Info, Item, Library, Metadata, Preferences, Track, TrackPreference } from './server';
 import { sidecarSubtitleIndex, uploadSubtitleIndex } from './subtitle-index.js';
 import { initialTracks, offlineStart as startTracks, offlineTrackPatch as trackPatch, savedServes as servesTracks } from './track-preferences.js';
+export { playedLength } from './watch-progress.js';
 import { compareEditions, compareEpisodes, continueWatching, groupTitles, isCompleted, resumeTarget } from './watch-progress.js';
 export const trackKey = (item: Item) => item.groupId || item.group;
 export const titleKey = (item: Item) => item.kind === 'show' ? item.groupId || item.group : item.editionGroup || item.id;

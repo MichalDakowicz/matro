@@ -6,7 +6,7 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { File } from 'expo-file-system';
 import type { Item, Library, ListChange, Metadata } from '../lib/server';
 import { compareEpisodes, sameRun, seasonKey, seasonKeys, seasonLabel, seasonOf } from '../../../../packages/core/client/watch-progress.js';
-import { episodeCode, episodeHeading, episodeMeta, episodeName, formatTime, isPrelude, metadataFor, nameFor, resumeItem, titleKey } from '../../../../packages/core/client/library';
+import { episodeCode, episodeHeading, episodeMeta, episodeName, formatTime, isPrelude, metadataFor, nameFor, playedLength, resumeItem, titleKey } from '../../../../packages/core/client/library';
 import { listChoices } from '../../../../packages/core/client/title-shelves.js';
 import { cleanEpisodeName, plural } from '../lib/text';
 import { formatBytes, runtimeText } from '../../../../packages/core/client/media-text.js';
@@ -118,7 +118,7 @@ export default function TitleScreen({ data, items, onBack, onPlay, onEnqueue, on
         const e = episodeMeta(data, ep), progress = data.progress[ep.id], watched = progress?.completed, label = episodeTitle(ep);
         return <View style={s.episodeEntry}>
           <Pressable onPress={() => onPlay(ep)} onLongPress={() => setMenu({ episode: ep })} accessibilityLabel={`Play ${label}`} accessibilityHint="Long press for more actions" style={s.episodeRow}>
-            <MediaArt {...art} quiet path={e?.still} title={name} style={s.episodeStill}><LinearGradient colors={[colors.clear, overArt.shade]} style={StyleSheet.absoluteFill} /><Text style={s.episodeCode}>{episodeCode(ep)}</Text>{progress?.duration > 0 && !watched && <View style={s.episodeProgress}><ProgressBar onArt value={progress.position / progress.duration} /></View>}</MediaArt>
+            <MediaArt {...art} quiet path={e?.still} title={name} style={s.episodeStill}><LinearGradient colors={[colors.clear, overArt.shade]} style={StyleSheet.absoluteFill} /><Text style={s.episodeCode}>{episodeCode(ep)}</Text>{playedLength(ep, progress) > 0 && !watched && <View style={s.episodeProgress}><ProgressBar onArt value={progress.position / playedLength(ep, progress)} /></View>}</MediaArt>
             <View style={{ flex: 1, gap: 4 }}><Text style={[t.text, { fontFamily: fonts.medium, lineHeight: 20 }, watched && { color: colors.dim }]} numberOfLines={2}>{episodeHeading(ep, label)}</Text><Text style={[t.dim, { fontSize: 11 }]}>{[runtimeText(e?.runtime), watched ? 'Watched' : progress?.position ? formatTime(progress.position) + ' watched' : '', state(ep.id) !== 'idle' ? saveLabel(ep.id) : ''].filter(Boolean).join(' · ')}</Text>{e?.overview && <Text numberOfLines={2} style={[t.dim, { fontSize: 11, lineHeight: 17 }]}>{e.overview}</Text>}</View>
           </Pressable>
           <IconButton name="more" label={`More actions for ${label}`} onPress={() => setMenu({ episode: ep })} />

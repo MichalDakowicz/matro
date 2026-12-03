@@ -252,6 +252,41 @@ test('probes back off after errors and recover after repeated failures', async t
   assert.equal(library.item(id).probe_failures, 0);
 });
 
+test('a catalog from before track lengths keeps each probe and length until the file has been read again', async t => {
+  const root = await temporaryDirectory(t);
+  const media = path.join(root, 'Film.mkv'), file = path.join(root, 'matro.db'), id = idFor(media);
+  await fs.writeFile(media, 'film');
+  const old = JSON.stringify({ duration: 11508, video: { codec: 'hevc' }, colorVersion: 2, subtitles: [{ index: 2 }] });
+  let db = open(file);
+  await createLibrary(db, { autoProbe: false }).addFolder(root);
+  db.prepare('UPDATE items SET probe = ?, duration = 11508 WHERE id = ?').run(old, id);
+  db.exec('DROP VIEW active_items; ALTER TABLE items DROP COLUMN probe_stale');
+  db.close();
+  db = open(file);
+  const row = () => db.prepare('SELECT probe, duration, probe_stale FROM items WHERE id = ?').get(id);
+  assert.deepEqual({ ...row() }, { probe: old, duration: 11508, probe_stale: 1 });
+  let fail = true;
+  const library = createLibrary(db, { autoProbe: false, probeFile: async () => {
+    if (fail) throw new Error('Temporary I/O error');
+    return { duration: 7933, video: { codec: 'hevc' }, colorVersion: 2, subtitles: [{ index: 2 }] };
+  } });
+  assert.equal((await library.info(library.item(id))).duration, 11508);
+  assert.deepEqual([row().probe, row().duration, row().probe_stale], [old, 11508, 1]);
+  fail = false;
+  db.prepare('UPDATE items SET retry_probe_after = NULL WHERE id = ?').run(id);
+  assert.equal((await library.info(library.item(id))).duration, 7933);
+  assert.deepEqual([row().duration, row().probe_stale], [7933, 0]);
+  db.close();
+  db = open(file); // the mark is set once, not on every open
+  assert.equal(row().probe_stale, 0);
+  // The background pass picks up a marked file that still has its old probe.
+  db.prepare('UPDATE items SET probe = ?, probe_stale = 1 WHERE id = ?').run(old, id);
+  createLibrary(db, { probeFile: async () => ({ duration: 7933 }) }).probeSoon();
+  while (row().probe_stale) await delay(20);
+  assert.equal(row().duration, 7933);
+  db.close();
+});
+
 test('an older probe is kept while its HDR refresh fails or backs off', async t => {
   const root = await temporaryDirectory(t);
   const file = path.join(root, 'Film.mkv'), id = idFor(file);

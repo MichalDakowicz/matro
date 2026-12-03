@@ -72,6 +72,43 @@ export function reachedCompletion(position, duration, markers = []) {
   return reachedPlaybackEnd(position, duration) || reachedOutro(position, duration, markers);
 }
 
+/** @param {number | null | undefined} value */
+const seconds = value => value && value > 0 && Number.isFinite(value) ? value : 0;
+
+/**
+ * Seconds a played title runs: the probed file length when the library has one (a saved one can be stale), else the saved one.
+ * 0 when nothing was played or saved, or neither length is known.
+ * @param {Item | undefined} item @param {Progress | undefined} entry
+ */
+export const playedLength = (item, entry) => entry && (entry.position > 0 || entry.duration > 0) ? seconds(item?.duration) || seconds(entry.duration) : 0;
+
+/**
+ * A saved length that a probe has since corrected could not see the film end, so its "not finished" is judged again.
+ * An explicit "not finished" saves the probed length (or resets the position), so it stays as it is.
+ * @param {ProgressMap} progress @param {Item[]} items
+ */
+export function reconcileProgress(progress, items) {
+  const lengths = new Map(items.map(item => [item.id, seconds(item.duration)]));
+  return Object.fromEntries(Object.entries(progress).map(([id, entry]) => {
+    const length = lengths.get(id);
+    // A position well past the file's end belongs to some other length, so it proves nothing.
+    const atEnd = length && entry && reachedPlaybackEnd(entry.position, length) && entry.position <= length + Math.min(10, length * .05);
+    return [id, atEnd && entry.duration - length > 60 ? { ...entry, completed: true } : entry];
+  }));
+}
+
+/**
+ * Seconds a saved copy runs: the probed length when the copy was made from the file the library still has, else what
+ * the copy itself measures (the length saved with it until that is known).
+ * @param {Item} item @param {{ duration: number, bitrate?: number }} info @param {number} [measured]
+ */
+export function savedDuration(item, info, measured) {
+  const length = seconds(item.duration);
+  // bitrate is the source's size * 8 / duration, rounded, so it gives that size back within duration / 16 bytes.
+  const sameSource = length && item.size && info.bitrate && Math.abs(info.bitrate * info.duration / 8 - item.size) <= info.duration;
+  return sameSource ? length : seconds(measured) || info.duration;
+}
+
 /** @param {Progress | undefined} entry */
 export function isCompleted(entry) {
   if (!entry) return false;

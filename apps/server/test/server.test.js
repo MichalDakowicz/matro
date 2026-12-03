@@ -698,6 +698,20 @@ test('watch state is saved per person and merged into the catalog they load', as
   assert.equal((await call(null, 'PUT', '/api/state', state)).status, 401);
 });
 
+test('a corrected file length completes a checkpoint at its end, and an explicit mark is saved with it', async () => {
+  const { groups } = await catalog('eve');
+  const movie = groups[0][0];
+  const previous = app.library.item(movie.id).duration;
+  app.db.prepare('UPDATE items SET duration = 7934 WHERE id = ?').run(movie.id);
+  try {
+    await call('eve', 'PUT', '/api/state', { progress: { [movie.id]: { position: 7930, duration: 11508, completed: false, updated: 100 } } });
+    assert.equal((await catalog('eve')).progress[movie.id].completed, true);
+    const marked = await call('eve', 'PATCH', `/api/items/${movie.id}/progress`, { completed: false });
+    assert.deepEqual([marked.data.progress[movie.id].duration, marked.data.progress[movie.id].completed], [7934, false]);
+    assert.equal((await catalog('eve')).progress[movie.id].completed, false);
+  } finally { app.db.prepare('UPDATE items SET duration = ? WHERE id = ?').run(previous, movie.id); }
+});
+
 test('saving progress never drops or rewinds a title another page already saved', async () => {
   const { groups } = await catalog('eve');
   const [a, b] = [groups[1][0].id, groups[1][1].id];

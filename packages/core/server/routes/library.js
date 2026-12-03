@@ -1,7 +1,7 @@
 const path = require('node:path');
 const { API_LEVEL, HttpError, readJson, sendFile } = require('../http');
 const { tx } = require('../db');
-const { isCompleted, isContinueDismissed, markedProgress } = require('../../client/watch-progress.js');
+const { isCompleted, isContinueDismissed, markedProgress, reconcileProgress } = require('../../client/watch-progress.js');
 const { mergePreferences } = require('../../client/track-preferences.js');
 const { applyPreludes, firstSeasonOf } = require('../../media-scan.cjs');
 
@@ -53,7 +53,7 @@ function register(app) {
     const admin = ctx.user.role === 'admin', label = folder => admin ? folder : path.basename(folder);
     // Viewers see folder names and paths relative to them, never where the files live on the server.
     const items = applyPreludes(q.items.all().map(r => ({ id: r.id, path: admin ? r.path : path.relative(r.folder, r.path), root: label(r.folder), title: r.title, group: r.group_title,
-      groupId: r.group_id, titlePath: r.group_id, kind: r.kind, season: r.season, episode: r.episode, format: path.extname(r.path).slice(1).toUpperCase(), added: r.added, duration: r.duration, ...(r.edition_group ? { editionGroup: r.edition_group, editionLabel: r.edition_label, size: r.size } : {}), ...(r.season_group ? { seasonGroup: r.season_group } : {}) })), library.preludes(), { key: 'id' });
+      groupId: r.group_id, titlePath: r.group_id, kind: r.kind, season: r.season, episode: r.episode, format: path.extname(r.path).slice(1).toUpperCase(), added: r.added, duration: r.duration, size: r.size, ...(r.edition_group ? { editionGroup: r.edition_group, editionLabel: r.edition_label } : {}), ...(r.season_group ? { seasonGroup: r.season_group } : {}) })), library.preludes(), { key: 'id' });
     for (const item of items) {
       if (!item.prelude) continue;
       item.titlePath = item.groupId;
@@ -63,6 +63,7 @@ function register(app) {
       delete item.seasonGroup;
     }
     const { progressTimes, queueEdited, ...state } = stateOf(ctx.user.id); scanner.refresh();
+    state.progress = reconcileProgress(state.progress, items);
     return { api: API_LEVEL, user: ctx.user, folders: [...new Set(q.folders.all().map(f => label(f.path)))], items, ...state, markers: scanner.markers(state.markers, state.markerDismissals),
       lists: app.titleLists.read(ctx.user.id), scanStatus: library.scanStatus(admin), scanner: scanner.snapshot(), metadata: tmdb.snapshot(), metadataEnabled: tmdb.enabled, catalogRevision: library.state.revision, movieRequestsEnabled: true, mnemo: mnemo.status(ctx.user.id),
       movieRequestPushEnabled: app.movieRequests.push.enabled, requestUpdates: app.movieRequests.updates(ctx.user), whatToWatchEnabled: true };
@@ -181,8 +182,10 @@ function register(app) {
       const newer = validCheckpoint(checkpoint) && checkpoint.updated !== previous.updated && checkpointTime(checkpoint, now) > (legacyRequest(ctx) ? previous.updated ?? 0 : previousTime(state, item.id));
       const source = newer ? checkpoint : previous;
       const hidden = item.kind === 'show' && (!!previous.hidden || isContinueDismissed(siblings, state.progress));
-      progress = { [item.id]: { ...previous, position: source.position ?? 0, duration: source.duration ?? 0, completed: body.completed,
-        hidden, updated: now } };
+      const next = { ...previous, position: source.position ?? 0, duration: source.duration ?? 0, completed: body.completed, hidden, updated: now };
+      // An explicit "not finished" at the corrected end saves the probed length, so it is not judged again.
+      if (!body.completed && reconcileProgress({ [item.id]: next }, [item])[item.id].completed) next.duration = item.duration;
+      progress = { [item.id]: next };
       state.progressTimes[item.id] = now;
       if (body.completed && !isCompleted(previous)) completed.set(item.id, now);
     }

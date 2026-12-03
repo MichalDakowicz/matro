@@ -7,7 +7,7 @@ import { newRequestId, toVtt } from './offline-store.js';
 import { mountMovieRequests } from './movie-requests.js';
 import { searchText } from '../../../packages/core/client/library-browse.js';
 import { formatBytes } from '../../../packages/core/client/media-text.js';
-import { dismissedProgress, isCompleted, isContinueDismissed } from '../../../packages/core/client/watch-progress.js';
+import { dismissedProgress, isCompleted, isContinueDismissed, playedLength } from '../../../packages/core/client/watch-progress.js';
 import { KEEP_CHOICES } from '../../../packages/core/client/smart-plan.js';
 import { describePlayback, savedPlayback as savedDiagnostics } from '../../../packages/core/client/playback-info.js';
 
@@ -432,7 +432,7 @@ export function createAdapter(session, remote = null) {
     const checkpoint = change.checkpoint || progress[id];
     const updated = Math.max(Date.now(), (checkpoint?.updated || 0) + 1);
     const changes = change.dismiss ? dismissedProgress(siblings, progress, progress) : { [id]: {
-      ...checkpoint, position: checkpoint?.position ?? 0, duration: checkpoint?.duration || (await offline.store.meta(id))?.info?.duration || 0,
+      ...checkpoint, position: checkpoint?.position ?? 0, duration: playedLength(item, checkpoint) || (await offline.store.meta(id))?.info?.duration || 0,
       completed: change.completed, hidden: item?.kind === 'show' && (!!checkpoint?.hidden || isContinueDismissed(siblings, progress)), updated,
     } };
     await offline.queue({ progress: changes });

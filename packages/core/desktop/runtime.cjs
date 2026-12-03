@@ -11,7 +11,8 @@ const { remote } = require('./ssh-media.cjs');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { mediaArgs } = require('./open-with.cjs');
-const { scan, describe, groupFolders, existingShowGroups, applyPreludes, sidecars, keepSidecar, SIDECAR, extensions, probe, run, ffmpeg } = require('./media.cjs');
+const { scan, describe, groupFolders, existingShowGroups, applyPreludes, sidecars, keepSidecar, SIDECAR, extensions, probe, probeDurations, run, ffmpeg } = require('./media.cjs');
+const { reconcileProgress } = require('../client/watch-progress.js');
 const { createStreamServer } = require('./stream.cjs');
 const { createPreviews } = require('./previews.cjs');
 const { createSegments } = require('./segments.cjs');
@@ -26,6 +27,15 @@ const { editTitleLists } = require('../title-lists.cjs');
 let state = { folders: [], items: [], progress: {}, queue: [], preferences: { autoplay: true, volume: 0.72 }, checkForUpdates: false };
 let writeQueue = Promise.resolve();
 let scanQueue = Promise.resolve();
+let durationQueue = Promise.resolve();
+// Cards compare progress with the file's length, so only titles with progress are read, one at a time.
+function refreshDurations() {
+  durationQueue = durationQueue.then(async () => {
+    if (!await probeDurations(state.items.filter(item => state.progress[item.id]))) return;
+    state.progress = reconcileProgress(state.progress, state.items);
+    await persist(); publishDownloads();
+  }).catch(() => {});
+}
 let updateRequest;
 function persist() { const contents = JSON.stringify(state); writeQueue = writeQueue.catch(() => {}).then(async () => { await fs.writeFile(storage + '.tmp', contents); await fs.rename(storage + '.tmp', storage); }); return writeQueue; }
 async function offerUpdate() {
@@ -146,12 +156,15 @@ async function scanFolders(roots, fromWatcher) {
   for (const { root, items, unavailable } of results) if (items && state.folders.includes(root)) {
     // A change event that leaves nothing behind is trusted only when the whole folder was read.
     if (fromWatcher && !items.length && unavailable.length) continue;
-    for (const item of items) item.added = previous.get(item.id)?.added ?? item.added;
+    for (const item of items) {
+      const { added = item.added, duration, durationKey } = previous.get(item.id) || {};
+      Object.assign(item, { added }, durationKey ? { duration, durationKey } : {});
+    }
     state.items = state.items.filter(i => i.root !== root || unavailable.some(dir => contains(dir, i.path))).concat(items);
   }
   state.items = regroup([...new Map(state.items.map(item => [item.id, item])).values()]);
   state.libraryVersion = 2;
-  await persist(); scanner?.invalidate(); void refreshMetadata(); return { ...state, warnings: results.filter(r => r.error).map(r => `${r.root}: ${r.error}`) };
+  await persist(); scanner?.invalidate(); void refreshMetadata(); refreshDurations(); return { ...state, warnings: results.filter(r => r.error).map(r => `${r.root}: ${r.error}`) };
 }
 async function importCompletedShow(job, config) {
   const localPath = file => destinationFile(downloadFiles, job.target, config, file);
@@ -291,7 +304,7 @@ app.whenReady().then(async () => {
     try { await persist(); } catch (error) { if (state.lists === lists) state.lists = old; throw error; }
     return lists;
   });
-  handle('library:load', async () => { await metadata.loaded; void refreshMetadata(); return { ...state, scanner: scanner.snapshot(), metadata: metadata.snapshot(), metadataEnabled: metadata.enabled }; });
+  handle('library:load', async () => { await metadata.loaded; void refreshMetadata(); state.progress = reconcileProgress(state.progress, state.items); refreshDurations(); return { ...state, scanner: scanner.snapshot(), metadata: metadata.snapshot(), metadataEnabled: metadata.enabled }; });
   handle('library:ssh', async options => {
     const root = remote.register(options);
     const wasSaved = state.folders.includes(root);
