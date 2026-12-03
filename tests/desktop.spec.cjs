@@ -30,6 +30,20 @@ test('desktop plays compatible files directly with MediaSource available and see
   } finally { await app.close(); }
 });
 
+test('a movie in progress renders its poster bar and time left', async ({}, testInfo) => {
+  const profile = testInfo.outputPath('profile'), file = path.join(testInfo.outputPath('profile'), 'North.mkv');
+  await fs.mkdir(profile, { recursive: true });
+  await fs.writeFile(file, '');
+  const item = describe(file);
+  await fs.writeFile(path.join(profile, 'library.json'), JSON.stringify({ libraryVersion: 2, items: [item], folders: [], progress: { [item.id]: { position: 25, duration: 100, completed: false, updated: Date.now() } } }));
+  const app = await electron.launch(launchOptions(profile));
+  try {
+    const page = await app.firstWindow();
+    await expect(page.locator('.card .progress-fill')).toHaveAttribute('data-progress', '25');
+    await expect(page.locator('.continue-card .card-meta')).toHaveText('1:15 left');
+  } finally { await app.close(); }
+});
+
 test('the featured reel starts on a different title when reopened', async ({}, testInfo) => {
   const profile = testInfo.outputPath('profile');
   await fs.mkdir(profile, { recursive: true });

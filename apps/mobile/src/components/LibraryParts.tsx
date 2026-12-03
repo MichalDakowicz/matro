@@ -73,7 +73,7 @@ export const PosterCard = memo(function PosterCard({ data, items, width, onPress
   return <Lift accessibilityRole="button" accessibilityLabel={`Open ${nameFor(data, item)}`} onPress={onPress} style={{ width, marginBottom: 22 }}>
     <MediaArt {...art} sheen path={m.poster} title={nameFor(data, item)} style={{ width, height: width * 1.5, borderRadius: radius.poster }}>
       {status === 'done' && <View style={s.watched}><Icon name="check" size={13} color={overArt.text} /></View>}
-      {status === 'progress' && progress?.duration > 0 && <View style={s.posterProgress}><ProgressBar onArt value={progress.position / playedLength(item, progress)} /></View>}
+      {status === 'progress' && playedLength(target, progress) > 0 && <View style={s.posterProgress}><ProgressBar onArt value={progress.position / playedLength(target, progress)} /></View>}
     </MediaArt>
     <Text numberOfLines={2} style={[s.cardName, text.name]}>{nameFor(data, item)}</Text>
     <Text numberOfLines={1} style={[s.cardMeta, text.meta]}>{meta}</Text>

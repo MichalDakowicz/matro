@@ -29,7 +29,7 @@ export default function QueueScreen({ data, layout, onPlay, onQueue, onAutoplay,
       <MediaArt {...art} sheen path={artFor(next)} title={nameFor(data, next)} style={{ height: 170 }} />
       <View style={{ padding: 18, gap: 12 }}>
         <View style={{ gap: 2 }}><Text style={t.muted} numberOfLines={1}>{resume ? 'Resume · ' : 'Next · '}{kicker(next)}</Text><Text style={[t.sectionTitle, { fontSize: 20 }]} numberOfLines={2}>{title(next)}</Text></View>
-        {resume && <ProgressBar value={progress!.position / playedLength(next, progress)} />}
+        {resume && playedLength(next, progress) > 0 && <ProgressBar value={progress!.position / playedLength(next, progress)} />}
         <Pill label={resume ? 'Resume' : 'Play'} icon="play" primary onPress={() => onPlay(next)} />
       </View>
     </View>}

@@ -438,4 +438,7 @@ test('a stray subtitle cue past the film does not lengthen it, and time left use
   assert.equal(playedLength({ duration: 7933.759 }, { position: 39, duration: 11508.693 }), 7933.759);
   assert.equal(playedLength({ duration: null }, { position: 39, duration: 6000 }), 6000);
   assert.equal(playedLength({ duration: 7933.759 }, { position: 0, duration: 0 }), 0);
+  assert.equal(playedLength({ duration: 7933.759 }, { position: 39, duration: 0 }), 7933.759);
+  assert.equal(playedLength({ duration: Infinity }, { position: 39, duration: NaN }), 0);
+  assert.equal(playedLength({ duration: 7933.759 }, undefined), 0);
 });
