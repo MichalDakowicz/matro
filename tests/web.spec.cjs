@@ -893,6 +893,12 @@ test('a receiver plays saved media during an outage and syncs offline changes af
     await optionsDialog.getByLabel('Size preset').selectOption('480p');
     await optionsDialog.getByRole('button', { name: 'Start download' }).click();
     await expect(page.getByRole('status').filter({ hasText: 'Saved for offline playback.' })).toBeVisible();
+    const source = await page.evaluate(async () => {
+      const { items: [item] } = await window.matro.load();
+      return [item.sourceRevision, (await window.matro.savedPlayback(item.id)).sourceRevision];
+    });
+    expect(source[0]).toBeTruthy();
+    expect(source[1]).toBe(source[0]);
     await page.getByRole('button', { name: 'Save offline', exact: true }).click();
     await expect(page.getByRole('status').filter({ hasText: 'This title is already saved on this device.' })).toBeVisible();
     await expect(optionsDialog).toHaveCount(0);
@@ -910,7 +916,7 @@ test('a receiver plays saved media during an outage and syncs offline changes af
           const transaction = db.transaction(store, 'readwrite');
           transaction.objectStore(store).openCursor().onsuccess = event => {
             const cursor = event.target.result; if (!cursor) return;
-            if (cursor.value?.info?.duration) cursor.update({ ...cursor.value, info: { ...cursor.value.info, duration: 5000 } });
+            if (cursor.value?.info?.duration) cursor.update({ ...cursor.value, sourceRevision: 'previous-version', info: { ...cursor.value.info, duration: 5000 } });
             cursor.continue();
           };
           transaction.oncomplete = resolve;

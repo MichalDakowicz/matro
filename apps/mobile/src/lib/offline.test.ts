@@ -26,7 +26,7 @@ const networkCode = transpile('./offline-network.ts');
 const storageCode = transpile('./storage.ts');
 
 const base = 'http://test.invalid', user = { id: 1, username: 'viewer', role: 'viewer' };
-const prepared = { state: 'ready', version: 'a'.repeat(64), size: 3, type: 'video/mp4' };
+const prepared = { state: 'ready', version: 'a'.repeat(64), size: 3, type: 'video/mp4', sourceRevision: '300:1234:2' };
 const media = () => new Response(new Uint8Array(3), { status: 206, headers: { 'content-range': 'bytes 0-2/3' } });
 const items = (...ids: string[]) => ids.map(id => ({ id, title: id, kind: 'show', groupId: 'show', group: 'Show', season: 1, episode: 1, format: 'MP4' }));
 const nameOf = (item: { title: string }) => item.title;
@@ -479,6 +479,7 @@ test('the chosen offline variant survives a pause and is used for preparation an
   assert.equal(JSON.stringify((await records())[0].choice), JSON.stringify(choice));
   await offline.saveOffline(base, user, item, item.title);
   await until(async () => (await records()).some(record => record.complete));
+  assert.equal((await offline.savedTitle(base, user, item.id))?.sourceRevision, prepared.sourceRevision);
 });
 
 test('a stalled caption and a 502 or stalled range retry before completing', async t => {

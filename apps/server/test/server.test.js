@@ -495,6 +495,8 @@ test('offline media preparation is authenticated and serves versioned, seekable 
   assert.equal((await call(null, 'GET', movie)).status, 401);
   const direct = (await call('sam', 'GET', movie)).data;
   assert.equal(direct.state, 'ready');
+  assert.ok(direct.sourceRevision);
+  assert.equal(direct.sourceRevision, groups[0][0].sourceRevision);
   assert.equal(direct.file, undefined);
   const movieInfo = (await call('sam', 'GET', movie.replace('/offline', '/info'))).data;
   const defaultAudio = movieInfo.audio.find(track => track.default) ?? movieInfo.audio[0];
@@ -516,6 +518,8 @@ test('offline media preparation is authenticated and serves versioned, seekable 
     await new Promise(resolve => setTimeout(resolve, 50));
   }
   assert.equal(ready.state, 'ready');
+  assert.ok(ready.sourceRevision);
+  assert.equal(ready.sourceRevision, groups[1][0].sourceRevision);
   const second = await fetch(base + episode + '/file?audio=' + audio + '&version=' + ready.version, { headers });
   assert.equal(second.status, 206);
   assert.match(Buffer.from(await second.arrayBuffer()).toString('latin1'), /ftyp/);

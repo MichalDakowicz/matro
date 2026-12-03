@@ -1081,7 +1081,7 @@ async function play(id, keepQueue = false, compareEdition = false, remotePositio
         if (text === null) subtitle = null;
       }
     }
-    if (saved) info = { ...info, duration: savedDuration(item, saved.info) };
+    if (saved) info = { ...info, duration: savedDuration(item, saved) };
     updateMetadata();
     const start = remotePosition === undefined ? startAt(item, info.duration) : Math.min(remotePosition, Math.max(0, info.duration - .1));
     // Starting an already watched title begins a new viewing session with a resumable position.
@@ -1136,7 +1136,7 @@ async function prepareNext(position) {
 // A saved copy of a file the library no longer has runs as long as it measures.
 function measureSaved() {
   if (!savedAsset || video?.getAttribute('src')?.split('#')[0] !== savedAsset.url) return;
-  const duration = savedDuration(current, savedAsset.info, video.duration);
+  const duration = savedDuration(current, savedAsset, video.duration);
   if (duration !== info.duration) { info = { ...info, duration }; updateMetadata(); }
 }
 async function adoptStream(ready, token) {

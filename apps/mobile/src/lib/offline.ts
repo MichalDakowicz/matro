@@ -21,7 +21,7 @@ const decode = <T>(raw: string | null): T | null => {
 };
 
 /** `info` in the row is cut down for 0.8.0 to read; `sidecar` saves keep the full info and each caption in files next to the video. */
-type Media = { uri: string; version: string; info: Info; text: Record<string, string>; sidecar?: boolean };
+type Media = { uri: string; version: string; sourceRevision?: string; info: Info; text: Record<string, string>; sidecar?: boolean };
 export type OfflineChoice = { audio: number | null; burn: number | null; quality: string };
 type RecordState = {
   id: string; title: string; size: number; have: number; complete: boolean; paused?: boolean;
@@ -661,7 +661,7 @@ function startDownload(base: string, user: MatroUser, saved: OfflineRecord) {
       job.prepared = progress ?? null;
       notice.preparing(job.prepared); changed();
     }, { lastProgress: record.prepared, advancedAt: record.progressAt });
-    const { size, version, type } = preparation;
+    const { size, version, type, sourceRevision } = preparation;
     const dir = savedDirectory(scope);
     const file = new File(dir, `${encodeURIComponent(record.id)}-${version}.${type === 'video/webm' ? 'webm' : 'mp4'}`);
     // A replacement that resolves to the playable copy's own file adds no bytes; otherwise its file sits beside the playable copy until it commits.
@@ -693,7 +693,7 @@ function startDownload(base: string, user: MatroUser, saved: OfflineRecord) {
       if (saved.size !== size || !isSaved(saved)) throw new Error('The saved file no longer matches its version.');
       if (!signal.aborted) {
         const { replacement, ...original } = saved;
-        await finish({ ...original, choice: record.choice, batch: record.batch, batchLabel: record.batchLabel });
+        await finish({ ...original, sourceRevision: sourceRevision ?? original.sourceRevision, choice: record.choice, batch: record.batch, batchLabel: record.batchLabel });
       }
       return;
     }
@@ -713,7 +713,7 @@ function startDownload(base: string, user: MatroUser, saved: OfflineRecord) {
     if (have < size && size - existing + textTracks * CAPTION_BUDGET > Paths.availableDiskSpace - reserved) throw new DiskFullError();
     Object.assign(job, { have, size, prepared: null });
     // The batch owns the file only if it created it; an existing file, even an empty one, keeps its earlier owner.
-    Object.assign(record, { uri: file.uri, size, have, version, error: undefined, retryAt: undefined, capped: undefined,
+    Object.assign(record, { uri: file.uri, size, have, version, sourceRevision, error: undefined, retryAt: undefined, capped: undefined,
       fileBatch: !existed ? record.batch : record.uri === file.uri ? record.fileBatch : undefined });
     // Save the path before writing so a kill or disk error leaves removable files.
     await persist();

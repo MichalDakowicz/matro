@@ -214,7 +214,7 @@ export function usePlayback({ base, data, item, initialPosition, saved, offline 
     const run = generation.current;
     void (async () => {
       try {
-        const details = savedCopy ? { ...savedCopy.info, duration: savedDuration(item, savedCopy.info) } : await inspect(base, item.id); if (!mounted.current || run !== generation.current) return;
+        const details = savedCopy ? { ...savedCopy.info, duration: savedDuration(item, savedCopy) } : await inspect(base, item.id); if (!mounted.current || run !== generation.current) return;
         const stream = legacy ? { quality: 'original', mkv: false } : await loadStreamSettings(); const startQuality = stream.quality; mkvAllowed.current = stream.mkv; if (!mounted.current || run !== generation.current) return;
         choices.current.quality = startQuality; setQualityValue(startQuality);
         infoRef.current = details; setInfo(details);
@@ -299,7 +299,7 @@ export function usePlayback({ base, data, item, initialPosition, saved, offline 
     // A saved copy of a file the library no longer has runs as long as it measures.
     const loaded = player.addListener('sourceLoad', event => {
       if (!savedCopy || !infoRef.current) return;
-      const duration = savedDuration(item, savedCopy.info, event.duration);
+      const duration = savedDuration(item, savedCopy, event.duration);
       if (duration !== infoRef.current.duration) { infoRef.current = { ...infoRef.current, duration }; setInfo(infoRef.current); }
     });
     const end = player.addListener('playToEnd', () => {

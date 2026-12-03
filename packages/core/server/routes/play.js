@@ -5,6 +5,7 @@ const { normalize } = require('../lang');
 const { toVtt, createEmbedded, MAX_UPLOAD } = require('../subtitles');
 const { createFrames } = require('../previews');
 const { createStreams } = require('../stream');
+const { fingerprintOf, sourceStat } = require('../library');
 const { sidecars } = require('../../desktop/media.cjs');
 const { QUALITIES } = require('../../playback/encoding.cjs');
 const { createAssetCache } = require('../asset-cache');
@@ -137,8 +138,9 @@ function register(app) {
     const originalAudio = info.audio.find(track => track.default) ?? info.audio[0];
     const direct = !quality && burn === null && selectedAudio === originalAudio && canDirectPlay(item.path, { ...info, audio: selectedAudio ? [selectedAudio] : [] });
     const copyAudio = !quality && selectedAudio?.codec === 'aac' && selectedAudio.channels <= 2;
-    const entry = direct ? null : await transcode.offline(item.path, info, { audio, burn, quality, copyAudio });
     const changed = () => new HttpError(409, 'The offline file changed. Retry the download.');
+    const sourceRevision = direct ? undefined : (await sourceStat(item.path).catch(() => { throw changed(); })).fingerprint;
+    const entry = direct ? null : await transcode.offline(item.path, info, { audio, burn, quality, copyAudio, sourceRevision });
     if (entry?.error) throw new HttpError(422, 'This file could not be prepared for offline playback.');
     if (entry && !entry.done) {
       if (download) throw changed();
@@ -155,8 +157,12 @@ function register(app) {
         const { size, mtimeMs, ctimeMs, ino } = await handle.stat();
         const identity = [2, item.id, direct ? null : audio, size, mtimeMs, ctimeMs, ino];
         if (burn !== null || quality) identity.push(burn, quality);
+        if (sourceRevision) identity.push(sourceRevision);
         const version = createHash('sha256').update(JSON.stringify(identity)).digest('hex');
-        if (!download) return { state: 'ready', size, version, type };
+        if (!download) {
+          const revision = direct ? fingerprintOf(await handle.stat({ bigint: true })) : sourceRevision;
+          return { state: 'ready', size, version, type, sourceRevision: revision };
+        }
         if (ctx.query.get('version') !== version) throw changed();
         await sendOpenFile(ctx.req, ctx.res, handle, size, type, { 'Cache-Control': 'private, no-store' });
       } finally { await handle.close(); }
