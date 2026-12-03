@@ -51,6 +51,19 @@ async function run(binary, args, options = {}) {
     if (priority !== undefined && child.pid) { try { os.setPriority(child.pid, priority); } catch { /* Thread and read-rate limits still apply if OS priority cannot be set. */ } }
   });
 }
+// Each item's probed length, tied to the file it was read from. True when any item changed.
+async function probeDurations(items, probeFile = probe) {
+  let changed = false;
+  for (const item of items) {
+    try {
+      const { size, mtimeMs } = await fs.stat(item.path), durationKey = `${size}:${mtimeMs}`;
+      if (item.durationKey === durationKey) continue;
+      Object.assign(item, { duration: (await probeFile(item.path)).duration || null, durationKey });
+      changed = true;
+    } catch { /* Offline or unreadable: tried again on the next load. */ }
+  }
+  return changed;
+}
 // A prelude is any file the user picked for a show, whatever its name or location: it plays first, as episode 0 of the
 // first season. Files outside the show's folders are added to the show. `preludes` maps a show's groupId to a file path.
 const applyPreludes = (items, preludes = {}) => applyShowPreludes(items, preludes, {
@@ -102,4 +115,4 @@ async function probe(file) {
       text: ['subrip', 'ass', 'ssa', 'webvtt', 'mov_text', 'text'].includes(s.codec_name), bitmap: ['hdmv_pgs_subtitle', 'dvd_subtitle', 'dvb_subtitle', 'xsub'].includes(s.codec_name) })),
     chapters: (data.chapters || []).map(c => ({ start: Number(c.start_time), title: c.tags?.title || 'Chapter' })) };
 }
-module.exports = { extensions, describe, scan, groupFolders, existingShowGroups, applyPreludes, sidecars, keepSidecar, SIDECAR, probe, run, ffmpeg, idFor };
+module.exports = { extensions, describe, scan, groupFolders, existingShowGroups, applyPreludes, sidecars, keepSidecar, SIDECAR, probe, probeDurations, run, ffmpeg, idFor };

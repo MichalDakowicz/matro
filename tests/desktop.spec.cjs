@@ -3,7 +3,7 @@ const fs = require('node:fs/promises');
 const http = require('node:http');
 const path = require('node:path');
 const { fixtures, bitmapFixture } = require('./fixtures.cjs');
-const { describe, ffmpeg, run } = require('../packages/core/desktop/media.cjs');
+const { describe, ffmpeg, probe, run } = require('../packages/core/desktop/media.cjs');
 
 function launchOptions(profile) {
   const env = { ...process.env, MATRO_USER_DATA: profile, MATRO_METADATA: 'off' }; delete env.ELECTRON_RUN_AS_NODE;
@@ -41,6 +41,21 @@ test('a movie in progress renders its poster bar and time left', async ({}, test
     const page = await app.firstWindow();
     await expect(page.locator('.card .progress-fill')).toHaveAttribute('data-progress', '25');
     await expect(page.locator('.continue-card .card-meta')).toHaveText('1:15 left');
+  } finally { await app.close(); }
+});
+
+test('time left uses the probed file length over a stale saved one', async ({}, testInfo) => {
+  const profile = testInfo.outputPath('profile'), file = path.join(testInfo.outputPath('profile'), 'North.mkv');
+  await fs.mkdir(profile, { recursive: true });
+  await fs.copyFile((await fixtures()).mkv, file);
+  const item = describe(file), { duration } = await probe(file);
+  const entry = { position: 3, duration: 5000, completed: false, updated: Date.now() };
+  await fs.writeFile(path.join(profile, 'library.json'), JSON.stringify({ libraryVersion: 2, items: [item], folders: [], progress: { [item.id]: entry } }));
+  const app = await electron.launch(launchOptions(profile));
+  try {
+    const page = await app.firstWindow(), left = Math.floor(duration - 3);
+    await expect(page.locator('.continue-card .card-meta')).toHaveText(`0:${String(left).padStart(2, '0')} left`);
+    expect((await page.evaluate(() => window.matro.load())).items[0].duration).toBe(duration);
   } finally { await app.close(); }
 });
 
