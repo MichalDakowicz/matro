@@ -509,7 +509,15 @@ async function discardReplacement(scope: string, scopes: string[], saved: Offlin
   await writeRecords([[recordKey(scope, saved.id), { ...saved, replacement: undefined }]]);
   if (uri !== saved.uri) deleteOwnVideo(scopes, saved.id, uri);
 }
+async function skipSmartRecords(scope: string, records: DownloadRecord[]) {
+  if (!records.some(record => isSmartBatch(record.batch))) return;
+  const key = smartKey(scope), settings = decode<Record<string, any>>(await AsyncStorage.getItem(key)) ?? {};
+  const skipped = { ...settings.skipped };
+  for (const record of records) if (isSmartBatch(record.batch)) skipped[record.id] = record.batch;
+  await AsyncStorage.setItem(key, JSON.stringify({ ...settings, skipped }));
+}
 export const cancelBatch = (base: string, user: MatroUser, batch: string) => stopBatch(base, user, batch, async (scope, records) => {
+  if (isSmartBatch(batch)) await skipSmartRecords(scope, records.map(({ record }) => record));
   const scopes = offlineScopes(base, user);
   const unfinished = records.flatMap(({ saved, record }) => saved.replacement ? [] : [record]);
   // Only a partial file this batch created is deleted: a video saved before the title joined the batch only leaves the batch.
@@ -542,6 +550,7 @@ export function removeOffline(base: string, user: MatroUser, id: string, { smart
     await job?.task;
     const record = await readRecord(scope, key);
     if (smartOnly && (!record || record.replacement || !isSmartBatch(record.batch) || !isSaved(record))) return;
+    if (!smartOnly && !cancel && record) await skipSmartRecords(scope, [pendingDownload(record) ?? record]);
     unsavedRetry.delete(key);
     // A migrated video stays in its earlier account's folder, so an unreadable row's video is looked for in each of the account's folders.
     const scopes = offlineScopes(base, user);

@@ -14,7 +14,10 @@ export async function loadSmart(base: string, user: MatroUser): Promise<SmartSet
   } catch { /* A damaged setting is the same as no setting. */ }
   return NO_SMART;
 }
-export const saveSmart = (base: string, user: MatroUser, settings: SmartSettings) => AsyncStorage.setItem(key(base, user), JSON.stringify(settings));
+export const saveSmart = async (base: string, user: MatroUser, settings: SmartSettings) => {
+  const previous = JSON.parse(await AsyncStorage.getItem(key(base, user)) || '{}');
+  await AsyncStorage.setItem(key(base, user), JSON.stringify({ ...settings, skipped: previous.skipped }));
+};
 
 const running = new Map<string, Promise<{ capped: number }>>();
 /** Applies the "keep the next episodes" rules to the library the server just sent. Safe to call often: it only adds what is missing and removes what is watched. */
@@ -30,7 +33,8 @@ export function reconcileSmart(base: string, data: Library, settings: SmartSetti
     });
     const cappedSize = new Map(records.flatMap(record => record.capped ? [[record.id, record.size] as const] : []));
     const shows = Object.fromEntries(groupLibrary(data.items).filter(group => group[0].kind === 'show').map(group => [titleKey(group[0]), group]));
-    const plan = planSmart({ shows, progress: data.progress, settings, held, estimate: item => cappedSize.get(item.id) });
+    const stored = JSON.parse(await AsyncStorage.getItem(key(base, data.user)) || '{}');
+    const plan = planSmart({ shows, progress: data.progress, settings, held, skipped: new Set<string>(Object.keys(stored.skipped || {})), estimate: item => cappedSize.get(item.id) });
     for (const id of plan.remove) {
       if (!active()) return { capped: 0 };
       await removeOffline(base, data.user, id, { smartOnly: true });
