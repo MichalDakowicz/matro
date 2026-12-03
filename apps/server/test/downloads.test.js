@@ -76,6 +76,10 @@ test('host downloads enforce roles, protect credentials and prepare without dele
   assert.equal(saved.body.result.server.passwordSaved, true);
   assert.ok(!JSON.stringify(saved.body).includes(settings.password));
   assert.ok(!fs.readFileSync(path.join(dataDir, 'downloads.json'), 'utf8').includes(settings.password));
+  // The seeding choice reaches the stored settings: set, kept when left out, and cleared back to asking.
+  for (const [seeding, stored] of [['yes', true], [undefined, true], ['ask', null]]) {
+    assert.equal((await request(head, api + 'configure', { username: settings.username, password: '', seeding })).body.result.seeding, stored);
+  }
   const reopened = createDownloads({ dataDir, library, tmdb: app.tmdb, fetch: mock, hostConfig: { url: settings.url, ...storage } });
   await reopened.configure({ ...settings, password: '' }); reopened.close();
   const legacy = await request(head, api + 'add', { target: 'server', magnet: `magnet:?xt=urn:btih:${hash}`, title: 'Example', kind: 'movie', seed: false });
