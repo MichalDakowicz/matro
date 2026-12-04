@@ -5,3 +5,6 @@ test-results/
 *.log
 
 .env
+
+# Android release signing keys (see apps/mobile/SIGNING.md)
+credentials/

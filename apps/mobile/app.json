@@ -2,7 +2,7 @@
   "expo": {
     "name": "Matro",
     "slug": "matro-receiver",
-    "version": "0.9.1",
+    "version": "0.9.2",
     "orientation": "default",
     "scheme": "matro",
     "userInterfaceStyle": "automatic",
@@ -10,9 +10,16 @@
     "icon": "./assets/icon.png",
     "android": {
       "package": "com.michaldakowicz.matroreceiver",
-      "versionCode": 21,
+      "versionCode": 22,
       "predictiveBackGestureEnabled": false,
-      "blockedPermissions": ["android.permission.WRITE_SETTINGS"],
+      "blockedPermissions": [
+        "android.permission.WRITE_SETTINGS",
+        "android.permission.SYSTEM_ALERT_WINDOW",
+        "android.permission.READ_EXTERNAL_STORAGE",
+        "android.permission.WRITE_EXTERNAL_STORAGE",
+        "android.permission.USE_BIOMETRIC",
+        "android.permission.USE_FINGERPRINT"
+      ],
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon.png",
         "monochromeImage": "./assets/monochrome-icon.png",

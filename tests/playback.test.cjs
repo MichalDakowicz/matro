@@ -505,3 +505,14 @@ test('a same-size source replacement cannot supply the duration of a saved copy'
   assert.equal(savedDuration(item, { info }, 7000), 7000);
   assert.equal(savedDuration(item, { info }, Infinity), info.duration, 'use the saved length while the decoder loads');
 });
+
+test('browser code avoids APIs missing on plain-http servers', async () => {
+  // Self-hosted servers are often reached over http, where crypto.randomUUID is undefined.
+  for (const dir of ['packages/browser-ui', 'apps/web/web', 'packages/core/client']) {
+    for (const name of await fs.readdir(path.join(__dirname, '..', dir))) {
+      if (!name.endsWith('.js')) continue;
+      const source = await fs.readFile(path.join(__dirname, '..', dir, name), 'utf8');
+      assert.doesNotMatch(source, /crypto\.randomUUID/, `${dir}/${name}`);
+    }
+  }
+});
