@@ -1,7 +1,8 @@
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { app, BrowserWindow, ipcMain, Menu, session, shell } = require('electron');
-const { loadSource, saveSource, findServer, relaunchArgs } = require('./desktop-source.cjs');
+const { loadSource, saveSource, loadServers, rememberServer, forgetServer, findServer, relaunchArgs } = require('./desktop-source.cjs');
+const { qrCode } = require('../client/qr.js');
 
 function installSourceSwitch(server) {
   const dir = app.getPath('userData'), page = path.resolve(__dirname, '../../../apps/desktop/source.html');
@@ -10,7 +11,7 @@ function installSourceSwitch(server) {
     if (settings && !settings.isDestroyed()) { settings.focus(); return; }
     message = error; requestMode = requests;
     const parent = BrowserWindow.getFocusedWindow() || BrowserWindow.getAllWindows()[0];
-    settings = new BrowserWindow({ width: 540, height: 420, resizable: false, title: requests ? 'Movie requests' : 'Playback source', backgroundColor: '#161618', parent,
+    settings = new BrowserWindow({ width: 540, height: 680, resizable: false, title: requests ? 'Movie requests' : 'Change server', backgroundColor: '#161618', parent,
       webPreferences: { preload: path.resolve(__dirname, '../../../apps/desktop/source-preload.cjs'), sandbox: true, contextIsolation: true, nodeIntegration: false } });
     settings.setMenu(null);
     settings.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
@@ -55,7 +56,8 @@ function installSourceSwitch(server) {
   async function change(url, enabled) {
     if (switching) return;
     switching = true;
-    try { await saveSource(dir, { url, enabled }); }
+    // server.json is written last, so nothing is still in flight once the choice is visible on disk.
+    try { if (url) await rememberServer(dir, url); await saveSource(dir, { url, enabled }); }
     catch (error) { switching = false; throw error; }
     delete process.env.MATRO_SERVER_URL;
     app.releaseSingleInstanceLock(); app.relaunch({ args: relaunchArgs(process.argv) }); app.quit();
@@ -71,7 +73,19 @@ function installSourceSwitch(server) {
     try { await openRequests(url, parent); }
     catch (error) { show(error.message, true); }
   });
-  ipcMain.handle('desktop:source-state', event => { trusted(event); return { ...loadSource(dir), ...(server ? { url: server } : {}), active: !!server, message, requests: requestMode }; });
+  ipcMain.handle('desktop:source-state', event => {
+    trusted(event);
+    const active = server ? new URL(server).origin : '';
+    return { ...loadSource(dir), ...(server ? { url: server } : {}), active: !!server, message, requests: requestMode,
+      servers: loadServers(dir).map(url => ({ url, active: url === active })), qr: active ? qrCode(active) : null };
+  });
+  ipcMain.handle('desktop:source-forget', async (event, url) => {
+    trusted(event);
+    if (!loadServers(dir).includes(url) || (server && url === new URL(server).origin)) throw Error('That server cannot be forgotten.');
+    // Cookies only: clearing all of the origin's storage would delete its saved titles too.
+    await session.defaultSession.clearStorageData({ origin: url, storages: ['cookies'] });
+    await forgetServer(dir, url);
+  });
   ipcMain.handle('desktop:source-connect', async (event, input) => {
     trusted(event);
     const sourceWindow = settings, requests = requestMode;

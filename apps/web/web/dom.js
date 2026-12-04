@@ -28,6 +28,20 @@ export function dialog(title, body, { wide = false } = {}) {
   document.body.append(el); el.showModal();
   return { el, close, done };
 }
+// A yes/no question in the same dialog; Cancel has focus, so Enter never destroys anything.
+export async function ask(title, body, action, cancel = 'Cancel') {
+  const box = dialog(title, h('div', {}, h('p', { class: 'muted' }, body), h('div', { class: 'show-actions' },
+    h('button', { class: 'pill', type: 'button', autofocus: true, onclick: () => box.close(false) }, cancel),
+    h('button', { class: 'pill primary', type: 'button', onclick: () => box.close(true) }, action))));
+  return await box.done === true;
+}
+export function qrTile(code) {
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg'), path = document.createElementNS(svg.namespaceURI, 'path');
+  svg.setAttribute('viewBox', `-3 -3 ${code.size + 6} ${code.size + 6}`);
+  svg.setAttribute('class', 'qr'); svg.setAttribute('role', 'img'); svg.setAttribute('aria-label', 'QR code');
+  path.setAttribute('d', code.path); svg.append(path);
+  return svg;
+}
 export const languageNames = new Intl.DisplayNames(navigator.languages, { type: 'language' });
 export const LANGUAGES = 'en ja pl de fr es it pt ru uk cs sk hu ro nl sv no da fi el tr he ar zh ko hi th vi id bg hr sr sl lt lv et ca fa'.split(' ');
 export function languageName(code) { try { return languageNames.of(code) || code; } catch { return code; } }

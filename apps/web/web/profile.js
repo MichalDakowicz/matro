@@ -1,7 +1,8 @@
 // The one page the desktop app does not have: who you are, what you have added, your password, and for the head account the people.
 import { scanMessage } from '../../../packages/core/client/scan-status.js';
 import { get, post, put, patch, del } from './http.js';
-import { h, say, dialog, languageSelect, languageName, copyText, selectText } from './dom.js';
+import { h, say, dialog, ask, languageSelect, languageName } from './dom.js';
+import { inviteDialog } from './invite-dialog.js';
 import { mnemoPanel } from './mnemo-link.js';
 
 const hue = name => { let n = 2166136261; for (const c of name) n = Math.imul(n ^ c.codePointAt(0), 16777619); return (n >>> 0) % 360; };
@@ -11,12 +12,30 @@ const fail = error => say(error.message);
 const group = (title, ...sections) => h('div', { class: 'web-group' }, h('p', { class: 'web-group-title', 'aria-hidden': 'true' }, title), ...sections.filter(Boolean));
 const section = (title, aside, ...body) => h('section', { class: 'section' }, h('div', { class: 'section-heading' }, h('h2', {}, title), aside || null), ...body);
 
-export function profileButton(session, open) {
+export function profileButton(session, open, offline) {
   const button = h('button', { type: 'button', class: 'web-profile', 'aria-label': `Profile: ${session.user.username}`, title: session.user.username, onclick: open }, avatar(session.user.username));
+  watchAttention(button, session.user.username, offline);
   const corner = document.querySelector('.window-zone');
   if (window.matroDesktop) { button.append(h('span', { class: 'receiver-account-name' }, session.user.username)); corner.querySelector('.brand')?.after(button); }
   else corner.append(button);
   return button;
+}
+
+// A count on the avatar for saves that are running, waiting or stopped by an error; paused ones are the viewer's own choice.
+function watchAttention(button, username, offline) {
+  const badge = h('span', { class: 'web-badge', 'aria-hidden': 'true', hidden: true });
+  let run = 0;
+  async function paint() {
+    const current = ++run, records = await offline.store.list();
+    if (current !== run) return;
+    const count = new Set([...offline.jobs.keys(), ...records.filter(record => !record.complete && (record.state !== 'paused' || record.error)).map(record => record.id)]).size;
+    badge.hidden = !count; badge.textContent = String(count);
+    button.setAttribute('aria-label', count ? `Profile: ${username}. ${count} downloading or failed` : `Profile: ${username}`);
+  }
+  const refresh = () => { paint().catch(() => {}); };
+  button.append(badge);
+  offline.onChange(refresh);
+  refresh();
 }
 
 export function openProfile({ session, getState, forgetTracks, signOut, openSaved, openDevices }) {
@@ -79,7 +98,7 @@ export function openProfile({ session, getState, forgetTracks, signOut, openSave
   }
 
   const current = h('input', { type: 'password', autocomplete: 'current-password', placeholder: 'Current password', required: true });
-  const fresh = h('input', { type: 'password', autocomplete: 'new-password', placeholder: 'New password (8 or more characters)', required: true });
+  const fresh = h('input', { type: 'password', autocomplete: 'new-password', placeholder: 'New password (8 or more characters)', required: true, minLength: 8 });
   const error = h('p', { class: 'web-error', role: 'alert' });
   const password = h('form', { class: 'web-form', onsubmit: async e => {
     e.preventDefault(); error.textContent = '';
@@ -95,7 +114,7 @@ export function openProfile({ session, getState, forgetTracks, signOut, openSave
         h('button', { class: 'pill small danger', type: 'button', onclick: async () => { if (confirm(`Remove ${u.username}? Their watch history and settings go too. Subtitles they added stay.`)) { try { await del(`/api/admin/users/${u.id}`); loadPeople(); } catch (e) { fail(e); } } } }, 'Remove')))));
   }
   function reset(u) {
-    const input = h('input', { type: 'text', autocomplete: 'off', placeholder: 'New password (8 or more characters)', required: true });
+    const input = h('input', { type: 'text', autocomplete: 'off', placeholder: 'New password (8 or more characters)', required: true, minLength: 8 });
     const box = dialog(`Reset password for ${u.username}`, h('form', { onsubmit: async e => { e.preventDefault(); try { await patch(`/api/admin/users/${u.id}`, { password: input.value }); box.close(true); say(`${u.username} was signed out everywhere. Give them the new password.`); } catch (err) { fail(err); } } },
       h('div', { class: 'ssh-fields web-fields' }, h('label', { class: 'ssh-wide' }, 'New password', input)), h('div', { class: 'show-actions' }, h('button', { class: 'pill primary', type: 'submit' }, 'Set password'))));
   }
@@ -112,22 +131,16 @@ export function openProfile({ session, getState, forgetTracks, signOut, openSave
   async function invite() {
     let made; try { made = await post('/api/admin/invites', { days: 7 }); } catch (err) { fail(err); return; }
     loadInvites();
-    const link = `${location.origin}/#/join/${made.code}`;
-    const copyCode = h('button', { class: 'pill', type: 'button' }, 'Copy code'), copyLink = h('button', { class: 'pill primary', type: 'button' }, 'Copy invite link');
-    const codeText = h('p', { class: 'web-code mono', title: 'Click to select', onclick: e => selectText(e.currentTarget) }, made.code), linkText = h('p', { class: 'dim wrap small web-link', title: 'Click to select', onclick: e => selectText(e.currentTarget) }, link);
-    const feedback = h('p', { class: 'web-status', role: 'status' });
-    // If the browser refuses to copy, the text is selected instead so Ctrl+C finishes the job.
-    const copy = (text, button, label, shown) => async () => { const ok = await copyText(text, box.el); if (ok) { feedback.textContent = `${label} copied.`; button.textContent = 'Copied'; setTimeout(() => { button.textContent = button === copyCode ? 'Copy code' : 'Copy invite link'; }, 2000); } else { selectText(shown); feedback.textContent = 'Copying was blocked here. It is selected: press Ctrl+C (⌘C on a Mac).'; } };
-    copyCode.onclick = copy(made.code, copyCode, 'Code', codeText); copyLink.onclick = copy(link, copyLink, 'Link', linkText);
-    const box = dialog('Invite code', h('div', {}, h('p', { class: 'muted' }, `Send this to the person you are inviting. It works once and stops working on ${new Date(made.expires).toLocaleDateString()}. They choose their own username and password, so you never see their password. This is the only time the code is shown.`),
-      codeText, linkText, h('div', { class: 'show-actions' }, copyLink, copyCode), feedback));
-    copyLink.focus();
+    inviteDialog(made);
   }
   const addPerson = h('div', { class: 'show-actions' }, h('button', { class: 'pill primary', type: 'button', onclick: invite }, 'Create invite code'));
 
   layer.append(h('button', { class: 'web-back', type: 'button', 'aria-label': 'Close profile', title: 'Back (Esc)', onclick: close }, '←'),
     h('main', { class: 'page web-page' },
-      h('header', { class: 'page-head' }, h('div', { class: 'web-who' }, avatar(user.username, true), h('div', {}, h('h1', { class: 'page-title' }, user.username), h('p', { class: 'page-sub' }, admin ? 'Head account · looks after the library and everyone on it' : 'Viewer · watches and adds subtitles'))), h('button', { class: 'pill', type: 'button', onclick: () => { mnemo?.dispose(); return signOut(); } }, 'Sign out')),
+      h('header', { class: 'page-head' }, h('div', { class: 'web-who' }, avatar(user.username, true), h('div', {}, h('h1', { class: 'page-title' }, user.username), h('p', { class: 'page-sub' }, admin ? 'Head account · looks after the library and everyone on it' : 'Viewer · watches and adds subtitles'))), h('button', { class: 'pill', type: 'button', onclick: async () => {
+        if (!await ask('Sign out?', 'You will need your password to sign back in. Titles saved on this device stay here.', 'Sign out')) return;
+        mnemo?.dispose(); await signOut();
+      } }, 'Sign out')),
       section('Activity', null, stats),
       section('Watch history', null, h('p', { class: 'muted' }, 'What you played and when, newest first.'), h('button', { class: 'pill', type: 'button', onclick: () => { close(); document.dispatchEvent(new CustomEvent('matro:history')); } }, 'View watch history')),
       !session.offline && state?.scanStatus ? section('Library scan', null, h('p', { class: 'muted', role: 'status', 'data-library-scan-status': '' }, scanMessage(state.scanStatus)),
@@ -135,7 +148,7 @@ export function openProfile({ session, getState, forgetTracks, signOut, openSave
       group('Playback',
         section('Dub and subtitles', forget, h('p', { class: 'muted' }, 'The player remembers which audio and subtitle language you pick for each show or film, so a dub chosen in one episode carries through the series. New titles follow the default audio and subtitle settings in About Matro and this library.')),
         openDevices && section('Remote playback', null, h('button', { class: 'pill remote-device-button', type: 'button', onclick: () => { close(); openDevices(); } }, 'Connected devices')),
-        section('Saved for offline', null, h('button', { class: 'pill', type: 'button', onclick: () => { close(); openSaved(); } }, 'View offline downloads')),
+        section('Saved for offline', null, h('button', { class: 'pill', type: 'button', onclick: () => { close(); openSaved(); } }, 'Open Saved')),
         session.offline ? null : section('Subtitles you added', null, added)),
       session.offline ? null : group('Account', mnemo ? section('Mnemo', null, mnemo) : null, section('Password', null, password)),
       admin ? group('People and host',

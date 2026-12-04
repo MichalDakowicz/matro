@@ -63,6 +63,7 @@ test('the local desktop opens server movie requests without changing playback so
     await expect(requests.getByText('Request sent.', { exact: true })).toBeVisible();
     await requests.getByRole('button', { name: 'Profile: viewer' }).click();
     await requests.getByRole('button', { name: 'Sign out', exact: true }).click();
+    await requests.getByRole('dialog', { name: 'Sign out?' }).getByRole('button', { name: 'Sign out', exact: true }).click();
     await expect(requests.getByRole('button', { name: 'Sign in', exact: true })).toBeVisible();
     await signIn('head');
     await expect(requests.getByRole('heading', { name: 'Movie requests', exact: true })).toBeVisible();
@@ -76,7 +77,7 @@ test('the local desktop opens server movie requests without changing playback so
     await shortcut.click();
     requests = await reopened;
     await expect(requests.getByRole('heading', { name: 'Movie requests', exact: true })).toBeVisible();
-    await expect(local.getByRole('button', { name: 'Playback source', exact: true })).toBeVisible();
+    await expect(local.getByRole('button', { name: 'Change server', exact: true })).toBeVisible();
   } finally {
     await close(app);
     server.closeAllConnections();
@@ -96,7 +97,7 @@ test('the visible switch connects, remembers receiver mode, preserves remote iso
   let app;
   try {
     app = await launch(root); let page = await app.firstWindow(); await interceptRestart(app);
-    const opened = app.waitForEvent('window'); await page.getByRole('button', { name: 'Playback source', exact: true }).click();
+    const opened = app.waitForEvent('window'); await page.getByRole('button', { name: 'Change server', exact: true }).click();
     let settings = await opened;
     await settings.getByLabel('Matro server address').fill(address + '/wrong-path');
     await settings.getByRole('button', { name: 'Use server', exact: true }).click();
@@ -114,11 +115,24 @@ test('the visible switch connects, remembers receiver mode, preserves remote iso
     await page.evaluate(() => window.matroDesktop.chooseSource());
     settings = await reopened;
     await expect(settings.getByLabel('Matro server address')).toHaveValue(address);
+    await expect(settings.getByRole('radio', { name: address })).toBeChecked();
+    await expect(settings.getByRole('button', { name: `Forget ${address}` })).toHaveCount(0);
+    await expect(settings.getByRole('img', { name: 'QR code' })).toBeVisible();
+    if (process.env.MATRO_SHOTS) await settings.screenshot({ path: path.join(process.env.MATRO_SHOTS, 'source-window.png') });
     await settings.getByRole('button', { name: 'Use this PC', exact: true }).click();
     await expect.poll(async () => JSON.parse(await fs.readFile(path.join(root, 'server.json'), 'utf8').catch(() => 'null'))).toEqual({ url: address, enabled: false });
     await close(app); app = await launch(root); page = await app.firstWindow();
-    await expect(page.getByRole('button', { name: 'Playback source', exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Change server', exact: true })).toBeVisible();
     expect((await page.evaluate(() => window.matro.load())).progress).toEqual(progress);
+    const local = app.waitForEvent('window');
+    await page.getByRole('button', { name: 'Change server', exact: true }).click();
+    settings = await local;
+    await settings.getByRole('button', { name: `Forget ${address}` }).click();
+    const forgetting = settings.getByRole('dialog', { name: `Forget ${address}?` });
+    await expect(forgetting.getByRole('button', { name: 'Cancel' })).toBeFocused();
+    await forgetting.getByRole('button', { name: 'Forget', exact: true }).click();
+    await expect(settings.getByRole('radio')).toHaveCount(0);
+    await expect.poll(async () => JSON.parse(await fs.readFile(path.join(root, 'server.json'), 'utf8'))).toEqual({ url: '', enabled: false });
   } finally { await close(app); server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); }
 });
 
