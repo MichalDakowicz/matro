@@ -1234,10 +1234,17 @@ test('on a phone the show page keeps every action labelled and reachable, with m
     await expect(more).toBeVisible();
     await page.locator('.detail-actions [data-enqueue]').click();
     await expect(page.getByRole('status').filter({ hasText: 'Added “Arrival” to the queue.' })).toBeVisible();
+    await page.getByRole('button', { name: 'Queue all', exact: true }).click();
+    await expect(page.getByRole('status').filter({ hasText: 'Added “The Long Night” to the queue.' })).toBeVisible();
     await page.getByRole('button', { name: 'View queue', exact: true }).click();
+    await expect(page.getByRole('button', { name: 'Queue, 2 items', exact: true }).locator('.dock-badge')).toHaveText('2');
+    const hero = page.locator('.queue-hero');
+    await expect(hero).toContainText('Arrival');
+    await hero.locator('[data-remove-queue]').press('Enter');
+    await expect(hero.locator('.qplay')).toBeFocused();
+    await expect(hero).toContainText('The Long Night');
     const dock = page.getByRole('button', { name: 'Queue, 1 item', exact: true });
     await expect(dock.locator('.dock-badge')).toHaveText('1');
-    await expect(page.locator('.queue-hero')).toContainText('Arrival');
     const clear = page.getByRole('button', { name: 'Clear all', exact: true });
     const confirm = page.getByRole('dialog', { name: 'Clear the queue?' });
     await clear.click();

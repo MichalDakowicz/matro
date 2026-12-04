@@ -49,6 +49,7 @@ test('remaining time appears only for partial playback', () => {
   assert.equal(timeLeftText(60, 0, format), '');
   assert.equal(timeLeftText(60, 60, format), '');
   assert.equal(timeLeftText(undefined, 20, format), '');
+});
 
 test('all players share their preparation, error and chapter wording', () => {
   const { playbackError, preparingLabel, chapterName, chapterIndex } = require('../packages/core/client/playback-status.js');
