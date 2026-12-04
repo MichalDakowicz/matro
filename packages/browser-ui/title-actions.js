@@ -1,3 +1,4 @@
+import { SAVED_COPY } from '../core/client/offline-copy.js';
 import { compareEpisodes, sameRun, seasonKey, seasonKeys, seasonLabel } from '../core/client/watch-progress.js';
 import { markLabel, markSeasonLabel, markShowLabel, saveFromLabel, saveLabel, savePace, saveSeasonLabel } from '../core/client/title-text.js';
 
@@ -15,10 +16,10 @@ export function createTitleActions({ api, $, esc, icon, code, episodeName, compl
     const actions = [
       show && api.offlineSaveMany && many(saveSeasonLabel(key), season),
       show && api.offlineSaveMany && rest.length > 1 && many(saveFromLabel(code(target), target.seasonGroup), rest),
-      show && api.offlineSmartOptions && menuItem(`data-offline-smart="${esc(target.id)}"`, 'Smart saves'),
+      show && api.offlineSmartOptions && menuItem(`data-offline-smart="${esc(target.id)}"`, SAVED_COPY.smartTitle),
       target.kind === 'movie' && api.canCompareEditions !== false && menuItem(`data-upgrade="${esc(target.id)}"`, 'Find better quality / compare editions'),
     ].filter(Boolean);
-    const main = api.offlineSave || api.offlineStatus ? saveButton(target, actions.length ? 'pill split-main' : 'pill') : '';
+    const main = api.offlineSave || api.offlineState ? saveButton(target, actions.length ? 'pill split-main' : 'pill') : '';
     if (!actions.length) return main;
     if (!main) return `<button class="pill" data-upgrade="${esc(target.id)}">${icon('search')}Find better quality / compare editions</button>`;
     return `<span class="menu split" role="group" aria-label="Save offline">${main}${menuToggle('pill', 'More save options', icon('chevron'))}<span class="menu-items" role="menu">${actions.join('')}</span></span>`;
@@ -51,27 +52,23 @@ export function createTitleActions({ api, $, esc, icon, code, episodeName, compl
     const earlier = items.slice(0, index).filter(entry => sameRun(entry, item) && !completed(entry.id)).length;
     const id = esc(item.id);
     return menu(menuToggle('icon-button', `More for ${episodeName(item)}`, icon('more')), `<span role="menu">
-      ${api.offlineSave || api.offlineStatus ? saveButton(item, 'text-button', 'role="menuitem"') : ''}
+      ${api.offlineSave || api.offlineState ? saveButton(item, 'text-button', 'role="menuitem"') : ''}
       ${menuItem(`data-enqueue="${id}"`, 'Add to queue')}
       ${menuItem(`data-complete="${id}"`, markLabel(completed(item.id)))}
       ${earlier ? menuItem(`data-mark-before="${id}"`, 'Mark earlier episodes watched', `${earlier} ${earlier === 1 ? 'episode' : 'episodes'}`) : ''}
       ${subtitleButton(item, true)}</span>`, 'episode-menu popover');
   }
 
-  async function paint(scope = $('#detail-overlay')) {
-    if (!scope?.isConnected || !api.offlineStatus) return;
-    const run = Symbol();
-    scope.offlinePaint = run;
-    const status = await api.offlineStatus();
-    if (!scope.isConnected || scope.offlinePaint !== run) return;
+  function paint(scope = $('#detail-overlay')) {
+    if (!scope?.isConnected || !api.offlineState) return;
     for (const button of scope.querySelectorAll('[data-offline-save]')) {
-      const state = status.get(button.dataset.offlineSave) || 'idle';
+      const state = api.offlineState(button.dataset.offlineSave) || 'idle';
       button.disabled = state !== 'idle' || !api.offlineSave;
       button.hidden = state === 'idle' && !api.offlineSave;
       button.innerHTML = icon(state === 'saved' ? 'check' : 'download') + `<span>${saveLabel(state, button.dataset.episode === 'true')}</span>`;
     }
     const remove = scope.querySelector('[data-offline-remove]');
-    if (remove) remove.hidden = !remove.dataset.offlineRemove.split(',').some(id => status.get(id) === 'saved');
+    if (remove) remove.hidden = !remove.dataset.offlineRemove.split(',').some(id => api.offlineState(id) === 'saved');
   }
 
   async function remove(ids) {

@@ -30,9 +30,4 @@ export function reelLine(kind: string, meta: { people?: string[]; year?: string 
   return (kind === 'show' ? ['Series', plural(new Set(files.map(file => file.season)).size, 'season'), plural(files.length, 'episode'), folder] : ['Movie', files[0]?.format, folder]).filter(Boolean).join(' · ');
 }
 
-/** Recent searches: newest first, no repeats, nothing shorter than two letters. */
-export function rememberQuery(list: string[], query: string, limit = 6) {
-  const text = query.trim().replace(/\s+/g, ' ');
-  if (text.length < 2) return list;
-  return [text, ...list.filter(entry => entry.toLowerCase() !== text.toLowerCase())].slice(0, limit);
-}
+export { rememberQuery } from '../../../../packages/core/client/library-browse.js';

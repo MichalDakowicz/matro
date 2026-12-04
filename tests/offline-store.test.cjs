@@ -88,3 +88,12 @@ test('a smart save over the cap is marked capped without fetching', async () => 
   assert.equal(saved.state, 'capped');
   assert.equal((await store.meta(record.id)).state, 'capped');
 });
+
+test('removing an unfinished save leaves a completed one alone', async () => {
+  const { backend, store } = await setup();
+  await backend.set('meta:done', { id: 'done', complete: true, chunks: 0 });
+  await backend.set('meta:wait', { id: 'wait', complete: false, chunks: 0 });
+  await store.remove('done', { unfinished: true });
+  await store.remove('wait', { unfinished: true });
+  assert.deepEqual(ids(await store.list()), ['done']);
+});

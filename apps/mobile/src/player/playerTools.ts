@@ -1,3 +1,4 @@
+import { chapterIndex, chapterName } from '../../../../packages/core/client/playback-status.js';
 import { reachedOutro } from '../../../../packages/core/client/watch-progress.js';
 import type { Segment } from '../lib/server';
 
@@ -120,15 +121,19 @@ export function createPlayerGestures(o: {
   };
 }
 
-/** Server preview frames are cached per second; five-second buckets keep scrubbing cheap. */
+/** Server preview frames are cached per second; two-second buckets keep scrubbing cheap. */
 export function framePath(id: string, time: number, width = 320) {
-  return `/api/items/${encodeURIComponent(id)}/frame?t=${Math.max(0, Math.floor(time / 5) * 5)}&w=${width}`;
+  return `/api/items/${encodeURIComponent(id)}/frame?t=${Math.max(0, Math.floor(time / 2) * 2)}&w=${width}`;
 }
 
-export function chapterIndex(chapters: Chapter[] | undefined, time: number) {
-  let found = -1;
-  (chapters || []).forEach((chapter, index) => { if (chapter.start <= time + .25) found = index; });
-  return found;
+export { chapterIndex };
+
+export function sectionAt(time: number, markers: Segment[], chapters?: Chapter[]) {
+  const marker = markers.find(({ start, end }) => start <= time && time < end);
+  if (marker) return { intro: 'Intro', recap: 'Recap', outro: 'Outro' }[marker.type];
+  if (!chapters || chapters.length < 2) return '';
+  const index = chapterIndex(chapters, time);
+  return index < 0 ? '' : chapterName(chapters[index].title, index);
 }
 
 /** "Next episode" appears from the credits of an episode that has a successor. */

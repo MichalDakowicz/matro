@@ -5,6 +5,12 @@ const { fixtures } = require('./fixtures.cjs');
 const { createApp } = require('../packages/core/server');
 const { ffmpeg, run } = require('../packages/core/desktop/media.cjs');
 
+// Signing out asks first.
+async function signOut(page) {
+  await page.getByRole('button', { name: 'Sign out', exact: true }).click();
+  await page.getByRole('dialog', { name: 'Sign out?' }).getByRole('button', { name: 'Sign out', exact: true }).click();
+}
+
 test('web picture-in-picture can return to inline playback and hides without API support', async () => {
   const f = await fixtures(), root = await fs.mkdtemp(path.join(f.dir, 'web-pip-'));
   const media = path.join(root, 'media'); await fs.mkdir(media);
@@ -53,6 +59,37 @@ test('web picture-in-picture can return to inline playback and hides without API
 });
 
 
+test('the invite QR carries the fragment link and both link forms open the join form', async () => {
+  const root = await fs.mkdtemp(path.join(require('node:os').tmpdir(), 'matro-invite-ui-'));
+  const { app, server, db } = createApp({ dataDir: path.join(root, 'data'), tmdb: { env: {} }, movieRequests: { env: {} } });
+  let browser;
+  try {
+    await app.createUser('head', 'invite-ui-password', 'admin');
+    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+    const base = `http://127.0.0.1:${server.address().port}`;
+    const env = { ...process.env, MATRO_USER_DATA: path.join(root, 'profile'), MATRO_WEB_URL: base };
+    delete env.ELECTRON_RUN_AS_NODE;
+    browser = await electron.launch({ args: [path.resolve(__dirname, 'web-host.cjs')], env });
+    const page = await browser.firstWindow();
+    await page.getByRole('textbox', { name: 'Username', exact: true }).fill('head');
+    await page.getByLabel('Password', { exact: true }).fill('invite-ui-password');
+    await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+    await page.getByRole('button', { name: 'Profile: head' }).click();
+    await page.getByRole('button', { name: 'Create invite code' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Invite code' });
+    const code = (await dialog.locator('.web-code').textContent()).trim();
+    await expect(dialog.locator('.qr-block')).toHaveAttribute('data-link', `${base}/#/join/${code}`);
+    await page.evaluate(() => fetch('/api/logout', { method: 'POST', headers: { 'x-matro': '1' } }));
+    for (const url of [`${base}/#/join/${code}`, `${base}/?invite=${code}`]) {
+      await page.goto(url); await page.reload();
+      await expect(page.getByLabel('Invite code')).toHaveValue(code);
+    }
+  } finally {
+    await browser?.close(); server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); db.close();
+    await fs.rm(root, { recursive: true, force: true, maxRetries: 8, retryDelay: 100 });
+  }
+});
+
 test('a failed browser logout survives reload and a replacement account gets a fresh recovery scope', async () => {
   const root = await fs.mkdtemp(path.join(require('node:os').tmpdir(), 'matro-logout-ui-'));
   const { app, server, db } = createApp({ dataDir: path.join(root, 'data'), tmdb: { env: {} }, movieRequests: { env: {} } });
@@ -83,6 +120,13 @@ test('a failed browser logout survives reload and a replacement account gets a f
     await page.route('**/api/logout', route => route.abort());
     await page.getByRole('button', { name: 'Profile: viewer' }).press('Enter');
     await page.getByRole('button', { name: 'Sign out', exact: true }).press('Enter');
+    const leaving = page.getByRole('dialog', { name: 'Sign out?' });
+    await expect(leaving).toContainText('Titles saved on this device stay here.');
+    await expect(leaving.getByRole('button', { name: 'Cancel' })).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(leaving).toHaveCount(0);
+    await page.getByRole('button', { name: 'Sign out', exact: true }).press('Enter');
+    await leaving.getByRole('button', { name: 'Sign out', exact: true }).press('Enter');
     const loginButton = page.getByRole('button', { name: 'Sign in', exact: true });
     await expect(loginButton).toBeVisible();
     expect((await (await page.request.get(base + '/api/status')).json()).user.username).toBe('viewer');
@@ -226,7 +270,7 @@ test('viewers request a movie and the owner searches for a release without start
     await expect(page.getByText(/· Season 2$/)).toBeVisible();
 
     await page.getByRole('button', { name: 'Profile: viewer' }).click();
-    await page.getByRole('button', { name: 'Sign out', exact: true }).click();
+    await signOut(page);
     await expect(page.getByRole('button', { name: 'Sign in', exact: true })).toBeVisible();
     await page.setViewportSize({ width: 1200, height: 850 });
     await page.goto(base + '/?view=movie-requests');
@@ -248,7 +292,8 @@ test('viewers request a movie and the owner searches for a release without start
     await page.getByRole('button', { name: 'Decline Another Show' }).click();
     await expect(page.getByText('Another Show declined.', { exact: true })).toBeVisible();
     await page.getByRole('button', { name: 'Mark The Example (2024) handled' }).click();
-    await expect(page.getByText('No pending movie requests.')).toBeVisible();
+    await expect(page.getByText('Nothing waiting', { exact: true })).toBeVisible();
+    await expect(page.getByText('Requests from the people you share with show up here.')).toBeVisible();
     await expect(page.getByRole('heading', { name: 'The Example (2024)' })).toBeVisible();
     const removeHandled = page.getByRole('button', { name: 'Remove request for The Example (2024)' });
     await removeHandled.click();
@@ -258,7 +303,8 @@ test('viewers request a movie and the owner searches for a release without start
     await confirmation.getByRole('button', { name: 'Remove request', exact: true }).click();
     await page.getByRole('button', { name: 'Remove request for Another Show' }).click();
     await confirmation.getByRole('button', { name: 'Remove request', exact: true }).click();
-    await expect(page.getByText('No handled movie requests yet.')).toBeVisible();
+    await expect(page.getByText('Nothing handled yet', { exact: true })).toBeVisible();
+    await expect(page.getByText('Handled requests are kept here for a while.')).toBeVisible();
     await page.getByRole('button', { name: 'Refresh requests' }).click();
     await expect(page.getByRole('heading', { name: 'The Example (2024)' })).toHaveCount(0);
   } finally {
@@ -301,7 +347,7 @@ test('an open web library picks up a catalog change without a reload', async () 
     expect(await page.evaluate(() => performance.timeOrigin)).toBe(timeOrigin);
 
     await page.getByRole('button', { name: 'Folders', exact: true }).press('Enter');
-    const note = page.getByText(/Uploaded subtitles are kept too/);
+    const note = page.getByText(/uploaded subtitles are kept/);
     await page.evaluate(() => window.matroTheme.set('dark'));
     await expect(note).toBeVisible();
     await page.setViewportSize({ width: 390, height: 800 });
@@ -677,6 +723,11 @@ test('Vite production UI signs in, plays through the HTTP adapter and saves prog
     await page.getByRole('textbox', { name: 'Username', exact: true }).fill('head');
     await page.getByLabel('Password', { exact: true }).fill('native-and-web-test');
     await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+    await expect(page.getByRole('button', { name: 'Open Northbound', exact: true })).toBeVisible();
+    await page.getByRole('button', { name: 'About Matro and this library' }).click();
+    await expect(page.locator('#library-footer')).toContainText(`Matro ${require('../package.json').version}`);
+    await expect(page.locator('#library-footer')).not.toContainText('No account, no uploads.');
+    await page.keyboard.press('Escape');
     await page.getByRole('button', { name: 'Open Northbound', exact: true }).click();
     await page.locator('.detail-actions').getByRole('button', { name: /^(Play now|Resume .+)$/ }).click();
     await expect.poll(() => page.locator('video').evaluate(v => v.currentTime)).toBeGreaterThan(.2);
@@ -891,7 +942,7 @@ test('a receiver plays saved media during an outage and syncs offline changes af
     await optionsDialog.getByLabel('Audio track').selectOption({ label: 'Polish · Dub' });
     await optionsDialog.getByLabel('Size preset').selectOption('480p');
     await optionsDialog.getByRole('button', { name: 'Start download' }).click();
-    await expect(page.getByRole('status').filter({ hasText: 'Saved for offline playback.' })).toBeVisible();
+    await expect(page.getByRole('status').filter({ hasText: 'Northbound is ready offline' })).toBeVisible();
     const source = await page.evaluate(async () => {
       const { items: [item] } = await window.matro.load();
       return [item.sourceRevision, (await window.matro.savedPlayback(item.id)).sourceRevision];
@@ -928,7 +979,7 @@ test('a receiver plays saved media during an outage and syncs offline changes af
     hangPlayback = false; disconnected = true;
     browser = await electron.launch(options);
     page = await browser.firstWindow();
-    await expect(page.getByRole('button', { name: 'Offline · Reconnect' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Offline · showing saved titles · Reconnect' })).toBeVisible();
     await page.getByRole('button', { name: 'Open Northbound', exact: true }).click();
     await page.locator('.detail-actions').getByRole('button', { name: /^(Play now|Resume .+)$/ }).click();
     await page.getByRole('button', { name: 'Audio and subtitles', exact: true }).click();
@@ -959,13 +1010,18 @@ test('a receiver plays saved media during an outage and syncs offline changes af
       expect((await queued).text).toContain('Offline line');
     }
     await page.getByRole('button', { name: 'Profile: head' }).click();
-    await page.getByRole('button', { name: 'View offline downloads' }).click();
+    await page.getByRole('button', { name: 'Open Saved' }).click();
     const saved = page.getByRole('dialog', { name: 'Saved for offline' });
     await expect(saved.getByText('Northbound', { exact: true })).toBeVisible();
     await expect(saved.getByRole('status')).toContainText('2 subtitle uploads');
+    await saved.getByRole('button', { name: 'Remove', exact: true }).click();
+    const removal = page.getByRole('dialog', { name: 'Remove this download?' });
+    await expect(removal).toContainText('Northbound will be deleted from this device. You can save it again later.');
+    await removal.getByRole('button', { name: 'Cancel' }).click();
+    await expect(saved.getByText('Northbound', { exact: true })).toBeVisible();
     await saved.getByRole('button', { name: 'Close', exact: true }).click();
     disconnected = false;
-    await page.getByRole('button', { name: 'Offline · Reconnect' }).click();
+    await page.getByRole('button', { name: 'Offline · showing saved titles · Reconnect' }).click();
     await expect(page.getByRole('button', { name: 'Open Northbound', exact: true })).toBeVisible();
     await expect.poll(() => db.prepare('SELECT count(*) AS total FROM subtitles').get().total).toBe(1);
     const progress = await page.evaluate(async () => Object.values((await (await fetch('/api/library')).json()).progress)[0]);
@@ -973,7 +1029,7 @@ test('a receiver plays saved media during an outage and syncs offline changes af
     await page.setViewportSize({ width: 375, height: 800 });
     await page.evaluate(() => window.matroTheme.set('light'));
     await page.getByRole('button', { name: 'Profile: head' }).click();
-    await page.getByRole('button', { name: 'View offline downloads' }).click();
+    await page.getByRole('button', { name: 'Open Saved' }).click();
     await expect(saved.getByText('Subtitle rejected by the server.')).toBeVisible();
     expect(await saved.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
     await saved.getByRole('button', { name: 'Retry upload' }).press('Enter');
@@ -1205,8 +1261,8 @@ test('smart offline settings and batch controls work from the keyboard and survi
     await page.getByRole('button', { name: 'Open Lighthouse Keepers' }).press('Enter');
     await page.evaluate(() => window.matroTheme.set('dark'));
     await page.getByRole('button', { name: 'More save options', exact: true }).press('Enter');
-    await page.getByRole('menuitem', { name: 'Smart saves', exact: true }).press('Enter');
-    const smart = page.getByRole('dialog', { name: 'Smart saves for Lighthouse Keepers' });
+    await page.getByRole('menuitem', { name: 'Keep next episodes saved', exact: true }).press('Enter');
+    const smart = page.getByRole('dialog', { name: 'Keep next episodes saved' });
     await smart.getByLabel('Keep next unwatched episodes').selectOption('3');
     await smart.getByRole('checkbox', { name: 'Remove watched episodes' }).press('Space');
     await smart.getByRole('button', { name: 'Save settings' }).press('Enter');
@@ -1215,7 +1271,7 @@ test('smart offline settings and batch controls work from the keyboard and survi
     const saved = page.getByRole('dialog', { name: 'Saved for offline' });
     const openSaved = async () => {
       await page.getByRole('button', { name: 'Profile: head' }).press('Enter');
-      await page.getByRole('button', { name: 'View offline downloads' }).press('Enter');
+      await page.getByRole('button', { name: 'Open Saved' }).press('Enter');
       await expect(saved.getByText('Keep next 3 unwatched · Removes watched episodes')).toBeVisible();
     };
     await openSaved();
@@ -1233,14 +1289,17 @@ test('smart offline settings and batch controls work from the keyboard and survi
     await expect(saved.getByText('3 paused')).toBeVisible();
     await saved.getByRole('button', { name: /^Resume batch/ }).press('Enter');
     await expect(saved.getByText('3 saving or waiting')).toBeVisible();
-    page.once('dialog', dialog => dialog.accept());
+    await expect(page.locator('.web-badge')).toHaveText('3');
     await saved.getByRole('button', { name: /^Cancel batch/ }).press('Enter');
+    const stopping = page.getByRole('dialog', { name: 'Cancel this batch?' });
+    await expect(stopping.getByRole('button', { name: 'Keep going' })).toBeFocused();
+    await stopping.getByRole('button', { name: 'Cancel batch', exact: true }).press('Enter');
     await expect(saved.getByRole('button', { name: /^Cancel batch/ })).toHaveCount(0);
     await expect(saved.getByText('0 saved · 0 B on this device')).toBeVisible();
     await saved.getByRole('button', { name: 'Close', exact: true }).press('Enter');
     await page.getByRole('button', { name: 'Open Lighthouse Keepers' }).press('Enter');
     await page.getByRole('button', { name: 'More save options', exact: true }).press('Enter');
-    await page.getByRole('menuitem', { name: 'Smart saves', exact: true }).press('Enter');
+    await page.getByRole('menuitem', { name: 'Keep next episodes saved', exact: true }).press('Enter');
     await expect(smart.getByLabel('Keep next unwatched episodes')).toHaveValue('3');
     expect(await smart.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
     await smart.getByLabel('Keep next unwatched episodes').selectOption('0');
@@ -1514,7 +1573,7 @@ test('the head account sets and removes a show prelude on web while viewers only
 
     // Sign out and sign in as a viewer: sees the prelude, never sees prelude management buttons (with or without a prelude).
     await page.getByRole('button', { name: 'Profile: head' }).click();
-    await page.getByRole('button', { name: 'Sign out', exact: true }).click();
+    await signOut(page);
     await signIn('viewer', 'web-prelude-viewer');
     await page.getByRole('button', { name: 'Open Solo', exact: true }).click();
     await expect(page.locator('[data-action="pick-prelude"], [data-action="clear-prelude"]')).toHaveCount(0);
@@ -1526,7 +1585,7 @@ test('the head account sets and removes a show prelude on web while viewers only
     // Sign back in as head and remove the prelude.
     await page.getByRole('button', { name: 'Close details' }).click();
     await page.getByRole('button', { name: 'Profile: viewer' }).click();
-    await page.getByRole('button', { name: 'Sign out', exact: true }).click();
+    await signOut(page);
     await signIn('head', 'web-prelude-admin');
     await page.getByRole('button', { name: 'Open Northbound', exact: true }).click();
     await page.getByRole('button', { name: 'Remove prelude', exact: true }).click();

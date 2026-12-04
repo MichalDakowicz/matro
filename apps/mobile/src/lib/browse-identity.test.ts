@@ -13,7 +13,7 @@ test('frame failure resets for a refreshed session or changed frame', () => {
   assert.equal(frameFailed(failure, 'frame', {}), false);
   assert.equal(frameFailed(failure, 'other', headers), false);
 });
-test('continue frames use whole seconds while seek frames use buckets', () => {
+test('continue frames use whole seconds while seek frames use 2 s buckets', () => {
   assert.match(continueFramePath('id', 13.9, 480), /t=13&/);
-  assert.match(framePath('id', 13.9, 480), /t=10&/);
+  assert.match(framePath('id', 13.9, 480), /t=12&/);
 });

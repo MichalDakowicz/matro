@@ -1,5 +1,7 @@
 import { del, get, patch, post } from './http.js';
 import { dialog, h } from './dom.js';
+import { alertControl } from './alerts.js';
+import { SAVED_COPY } from '../../../packages/core/client/offline-copy.js';
 
 export function mountMovieRequests(root, { admin, search, prefill }) {
   const endpoint = admin ? '/api/admin/movie-requests' : '/api/movie-requests';
@@ -62,8 +64,8 @@ export function mountMovieRequests(root, { admin, search, prefill }) {
     if (!data) return;
     results.replaceChildren(...[
       admin && !data.alertsConfigured ? h('p', { class: 'muted' }, 'Phone alerts aren’t configured on this server.') : null,
-      list('Pending', data.pending, 'No pending movie requests.'),
-      list('Recently handled', data.handled, 'No handled movie requests yet.'),
+      list('Pending', data.pending, ...(admin ? ['Nothing waiting', 'Requests from the people you share with show up here.'] : ['Nothing pending', 'Requests you send stay here until they are handled.'])),
+      list('Recently handled', data.handled, 'Nothing handled yet', 'Handled requests are kept here for a while.'),
     ].filter(Boolean));
   }
 
@@ -84,7 +86,7 @@ export function mountMovieRequests(root, { admin, search, prefill }) {
     if (document.activeElement === document.body) focus(refresh);
   }
 
-  function list(heading, entries, empty) {
+  function list(heading, entries, empty, detail) {
     return h('section', { class: 'section' }, h('div', { class: 'section-heading' }, h('h2', {}, heading)),
       entries.length ? h('ul', { class: 'movie-request-list' }, entries.map(row => {
         const name = row.year ? `${row.title} (${row.year})` : row.title;
@@ -95,7 +97,7 @@ export function mountMovieRequests(root, { admin, search, prefill }) {
         return h('li', { class: 'movie-request-row' },
           h('div', { class: 'min' }, h('h3', {}, name),
             h('p', { class: 'muted' }, [admin ? `${row.requester || 'Removed account'} · ${date}` : date, what].filter(Boolean).join(' · ')),
-            !admin && h('p', {}, h('span', { class: `request-status ${row.outcome || row.status || 'handled'}` }, outcome), row.isNew && h('span', { class: 'request-new' }, ' New'))),
+            !admin && h('p', {}, h('span', { class: `request-status ${row.outcome || row.status || 'handled'}` }, outcome), row.isNew && h('span', { class: 'request-new' }, ' · New'))),
           (pendingForOwner || data.canRemove) && h('div', { class: 'movie-request-actions' },
             pendingForOwner && h('button', { class: 'pill small primary', type: 'button', 'aria-label': `Search releases for ${name}`,
               onclick: () => search(row) }, 'Search releases'),
@@ -119,7 +121,7 @@ export function mountMovieRequests(root, { admin, search, prefill }) {
             } }, 'Decline'),
             data.canRemove && h('button', { class: 'pill small', type: 'button', 'aria-label': `Remove request for ${name}`,
               onclick: () => void removeRequest(row, name) }, 'Remove')));
-      })) : h('p', { class: 'muted' }, empty));
+      })) : [h('p', {}, empty), h('p', { class: 'muted' }, detail)]);
   }
 
   async function load() {
@@ -149,6 +151,7 @@ export function mountMovieRequests(root, { admin, search, prefill }) {
     heading,
     h('p', { class: 'page-sub' }, admin ? 'Review requests and search for releases to add to your library.' : 'Send a title to the person who manages your library.')),
   refresh), admin ? error : form, status);
+  if (!admin) { const alerts = alertControl(SAVED_COPY.alertsRequestHint); if (alerts) root.append(alerts); }
   if (!admin) root.append(error);
   root.append(results);
   focus(heading);

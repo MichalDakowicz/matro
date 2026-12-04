@@ -4,10 +4,12 @@ import { Camera, CameraView, type BarcodeScanningResult } from 'expo-camera';
 import { connect, logout, ServerError, type Status } from '../lib/server';
 import { loadServerHistory, removeServerFromHistory } from '../lib/storage';
 import { serverHost } from '../lib/server-history';
-import { parseServerCode } from '../lib/server-code';
+import { parseServerCode, serverTarget } from '../lib/server-code';
 import { exclusive } from '../lib/exclusive';
 import { IconButton } from '../components/Matro';
+import { useReduceMotion } from '../components/Motion';
 import { isAndroidTv } from '../components/TvFocus';
+import { ACCOUNT_COPY } from '../../../../packages/core/client/offline-copy.js';
 import { ErrorLine, Field, Page, PrimaryPill, SecondaryPill, TextButton } from '../ui';
 import { colors, fonts, overArt, radius, themed } from '../theme';
 
@@ -15,6 +17,7 @@ type Props = { initial?: string; notice?: string; current?: string; onBack?: () 
 
 /** First screen: where is your Matro server. */
 export default function ServerScreen({ initial = '', notice = '', current, onBack, onConnected }: Props) {
+  const reduce = useReduceMotion();
   const [address, setAddress] = useState(initial);
   const [error, setError] = useState(notice);
   const [hint, setHint] = useState(notice ? 'Check the address below, or pick a server you used before.' : '');
@@ -42,18 +45,24 @@ export default function ServerScreen({ initial = '', notice = '', current, onBac
 
   const go = (target: string, code?: string) => once(async () => {
     setError(''); setHint(''); setSettings(false);
+    const parsed = serverTarget(target);
+    if (!parsed) {
+      setError('That link could not be read.');
+      setHint('Type the server address on its own, then enter the invite code on the next screen.');
+      return;
+    }
     setBusy(true);
     try {
-      const { base, status } = await connect(target);
-      if (mounted.current) onConnected(base, status, code);
+      const { base, status } = await connect(parsed.address);
+      if (mounted.current) onConnected(base, status, parsed.invite ?? code);
     } catch (e) {
       if (!mounted.current) return;
       if (e instanceof ServerError && (e.status || /^Enter your server/.test(e.message))) {
         setError(e.message);
         if (/^Server answered \d+\.$/.test(e.message)) setHint('This does not look like a Matro server. Check the address.');
       } else {
-        setError("Couldn't reach a Matro server at that address.");
-        setHint('Check the address and that this phone can reach it. A local address like 192.168.1.5:8484 needs the same Wi-Fi as the server.');
+        setError(ACCOUNT_COPY.noServer);
+        setHint(ACCOUNT_COPY.noServerHint);
       }
     } finally {
       if (mounted.current) setBusy(false);
@@ -118,7 +127,7 @@ export default function ServerScreen({ initial = '', notice = '', current, onBac
       {!isAndroidTv && <SecondaryPill label="Scan code" onPress={() => void scan()} disabled={busy} />}
       {onBack && <TextButton label="Back" onPress={onBack} />}
       {history.length > 0 && <View style={s.history}>
-        <Text style={s.label}>Saved servers</Text>
+        <Text style={s.label}>{ACCOUNT_COPY.savedServers}</Text>
         {history.map(base => <View key={base} style={s.row}>
           <Pressable accessibilityRole="button" accessibilityLabel={`Connect to ${serverHost(base)}`} disabled={busy} onPress={() => { setAddress(serverHost(base)); setInvite(''); void go(base); }} style={({ pressed }) => [s.entry, pressed && { opacity: .68 }]}>
             <Text style={s.host} numberOfLines={1}>{serverHost(base)}</Text>
@@ -126,7 +135,7 @@ export default function ServerScreen({ initial = '', notice = '', current, onBac
           {base !== current && <IconButton name="close" size={44} label={`Forget ${serverHost(base)}`} disabled={busy} onPress={() => forget(base)} />}
         </View>)}
       </View>}
-      <Modal visible={scanning} animationType="fade" statusBarTranslucent onRequestClose={stopScan}>
+      <Modal visible={scanning} animationType={reduce ? 'none' : 'fade'} statusBarTranslucent onRequestClose={stopScan}>
         <View style={s.scanner}>
           {scanning && <CameraView style={StyleSheet.absoluteFill} facing="back" barcodeScannerSettings={{ barcodeTypes: ['qr'] }} onBarcodeScanned={read} />}
           <View style={s.scanBar}>

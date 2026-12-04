@@ -16,13 +16,7 @@ const chunkPrefix = id => `piece:${encodeURIComponent(id)}:`;
 const chunkKey = (record, n) => record.transfer
   ? `${chunkPrefix(record.id)}${encodeURIComponent(record.version ?? '')}:${record.size}:${n}`
   : `chunk:${record.id}:${n}`; // Existing completed saves use these keys.
-// SRT and WebVTT can be shown as they are with a small fix; anything else (ASS/SSA) needs the server to convert it.
-export function toVtt(text, filename = '') {
-  const t = String(text).replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n');
-  if (/^WEBVTT/.test(t)) return t;
-  if (/\.srt$/i.test(filename)) return 'WEBVTT\n\n' + t.replace(/(\d\d:\d\d:\d\d),(\d{3})/g, '$1.$2');
-  return null;
-}
+export { toVtt } from '../../../packages/core/client/subtitle-vtt.js';
 
 export function memoryBackend() {
   const map = new Map();
@@ -217,10 +211,11 @@ export function createStore(backend) {
     await clearPieces(tx, record);
     await tx.delete(metaKey(record.id));
   }
-  function remove(id, { skip = false } = {}) {
+  // `unfinished` leaves a save that completed in the meantime alone, decided inside the same transaction.
+  function remove(id, { skip = false, unfinished = false } = {}) {
     return backend.transaction('readwrite', async tx => {
       const record = await tx.get(metaKey(id));
-      if (!record) return;
+      if (!record || (unfinished && record.complete)) return;
       if (skip && isSmartBatch(record.batch)) await skipSmart(tx, [record]);
       await deleteRecord(tx, record);
     });

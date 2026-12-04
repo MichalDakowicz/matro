@@ -1,15 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Alert, Image, Keyboard, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Image, Keyboard, StyleSheet, Text, View } from 'react-native';
 import { FocusPressable as Pressable } from './TvFocus';
-import { scanMessage } from '../../../../packages/core/client/scan-status.js';
-import { ThemeRow } from './ThemeRow';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
-import { LANGUAGES, trackDefaults } from '../../../../packages/core/client/track-preferences.js';
-import { languageName } from '../../../../packages/core/client/library';
-import type { Library, TrackDefaults } from '../lib/server';
 import { activeScheme, colors, dock as dockSize, dockBottom, fonts, radius, themed } from '../theme';
-import { Brand, Icon, IconButton, Pill, Row, SectionLabel, Sheet, styles as t, type Glyph } from './Matro';
+import { Brand, Icon, styles as t, type Glyph } from './Matro';
 import { useReduceMotion } from './Motion';
 import { Glass } from './Glass';
 
@@ -97,61 +92,6 @@ export function Toast({ notice, bottom, onDismiss }: { notice: Notice | null; bo
   </View>;
 }
 
-const modes = [['off', 'Off'], ['forced', 'Forced only'], ['always', 'Always']] as const;
-// Where a title nothing was chosen for starts. Choices made for a show in the player still win.
-function TrackDefaultsRows({ value, onChange }: { value: ReturnType<typeof trackDefaults>; onChange: (value: TrackDefaults) => void }) {
-  const languages = (selected: string, pick: (code: string) => void, blank: string) => <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
-    {[['', blank], ...LANGUAGES.map(code => [code, languageName(code)])].map(([code, label]) => <Pill key={code} compact primary={selected === code} selected={selected === code} label={label} onPress={() => pick(code)} />)}
-  </ScrollView>;
-  return <View style={{ gap: 8, marginBottom: 18 }}>
-    <Text style={t.dim}>Dub and subtitles for new titles</Text>
-    {languages(value.audio, audio => onChange({ ...value, audio }), 'Original audio')}
-    <View style={[t.row, { gap: 8 }]}>{modes.map(([mode, label]) => <Pill key={mode} compact primary={value.subtitles === mode} selected={value.subtitles === mode} label={label} onPress={() => onChange({ ...value, subtitles: mode })} />)}</View>
-    {value.subtitles === 'always' && languages(value.subtitleLanguage, subtitleLanguage => onChange({ ...value, subtitleLanguage }), 'Choose…')}
-  </View>;
-}
-type AccountProps = { visible: boolean; onClose: () => void; data: Library | null; base: string; offline: boolean; requests?: string; onGo: (tab: string) => void; onRefresh: () => void; onAbout: () => void; onServer: () => void; onSignOut: () => void; onTrackDefaults: (value: TrackDefaults) => void; onDevices?: () => void };
-/** Profile sheet in three groups: Library (where things are), Server (connection) and Account (about, sign out last). */
-export function AccountSheet({ visible, onClose, data, base, offline, requests, onGo, onRefresh, onAbout, onServer, onSignOut, onTrackDefaults, onDevices }: AccountProps) {
-  const go = (tab: string) => { onClose(); onGo(tab); };
-  const confirm = (title: string, message: string, action: string, run: () => void) => Alert.alert(title, message, [{ text: 'Cancel', style: 'cancel' }, { text: action, style: 'destructive', onPress: () => { onClose(); run(); } }], { cancelable: true });
-  const admin = !offline && data?.user.role === 'admin';
-  // Same count as the queue screen: titles still in the library and not yet watched.
-  const upNext = data ? data.queue.filter(id => !data.progress[id]?.completed && data.items.some(item => item.id === id)).length : 0;
-  return <Sheet visible={visible} onClose={onClose} title="Your profile">
-    <Text style={[t.text, { fontSize: 20 }]}>{data?.user.username}</Text>
-    <Text style={t.muted}>{offline ? 'Offline' : admin ? 'Head account' : 'Viewer'} · {base.replace(/^https?:\/\//, '')}</Text>
-    <View style={[t.row, { marginTop: 18, gap: 36 }]}>
-      <View><Text style={s.stat}>{data?.items.length || 0}</Text><Text style={t.dim}>{data?.items.length === 1 ? 'File' : 'Files'}</Text></View>
-      <View><Text style={s.stat}>{Object.values(data?.progress || {}).filter(p => p.completed).length}</Text><Text style={t.dim}>Watched</Text></View>
-    </View>
-    {!offline && data?.scanStatus && <Text accessibilityLiveRegion="polite" style={[t.muted, { marginTop: 8 }]}>{scanMessage(data.scanStatus)}</Text>}
-    {data && !offline && <TrackDefaultsRows value={trackDefaults(data.preferences)} onChange={onTrackDefaults} />}
-    <SectionLabel>Library</SectionLabel>
-    {data && <Row icon="queue" label="Queue" detail={upNext ? `${upNext} to go` : undefined} chevron onPress={() => go('queue')} />}
-    {admin && <Row icon="folder" label="Folders" chevron onPress={() => go('folders')} />}
-    {admin && <Row icon="arrows" label="Downloads" detail="Find releases and add them to the server" chevron onPress={() => go('downloads')} />}
-    {!offline && !!requests && <Row icon="requests" label={requests} chevron onPress={() => go('movie-requests')} />}
-    <SectionLabel>Server</SectionLabel>
-    {onDevices && <Row icon="network" label="Connected devices" chevron onPress={() => { onClose(); onDevices(); }} />}
-    <Row icon="refresh" label={offline ? 'Reconnect' : 'Refresh library'} onPress={() => { onClose(); onRefresh(); }} />
-    <Row icon="network" label="Change server" detail={base.replace(/^https?:\/\//, '')} onPress={() => confirm('Change server?', 'Matro forgets this server address and asks for a new one. Titles saved on this device stay here.', 'Change server', onServer)} />
-    <SectionLabel>Account</SectionLabel>
-    <View style={{ marginVertical: 10 }}><ThemeRow /></View>
-    {!offline && <Row icon="check" label={admin ? 'Password, people and invites' : 'Change password'} chevron onPress={() => go('account')} />}
-    <Row icon="file" label="About Matro" onPress={() => { onClose(); onAbout(); }} />
-    <Row icon="close" label="Sign out" destructive last onPress={() => confirm('Sign out?', 'You will need your password to sign back in. Titles saved on this device stay here.', 'Sign out', onSignOut)} />
-  </Sheet>;
-}
-
-/** What the old Help dialog said, as a normal sheet. */
-export const AboutSheet = ({ visible, onClose, files }: { visible: boolean; onClose: () => void; files: number }) =>
-  <Sheet visible={visible} onClose={onClose} title="About Matro">
-    <Text style={[t.text, { lineHeight: 22 }]}>{files} {files === 1 ? 'file' : 'files'} in your library.</Text>
-    <Text style={[t.muted, { marginTop: 12 }]}>Movies are prepared on your Matro server and played natively on this device.</Text>
-    <Text style={[t.muted, { marginTop: 12 }]}>Metadata and artwork come from TMDB.</Text>
-  </Sheet>;
-
 const s = themed(() => StyleSheet.create({
   fade: { position: 'absolute', left: 0, right: 0, zIndex: 15 },
   // The web's body::after strength per theme.
@@ -175,5 +115,4 @@ const s = themed(() => StyleSheet.create({
   toastBody: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 13, paddingHorizontal: 20, minHeight: 44 },
   toastText: { flex: 1, color: colors.onPrimary, fontFamily: fonts.regular, fontSize: 13, lineHeight: 18 },
   toastAction: { minHeight: 36, paddingHorizontal: 10, marginVertical: -9, marginRight: -10, justifyContent: 'center', borderRadius: radius.pill, backgroundColor: colors.onPrimaryWash },
-  stat: { color: colors.text, fontFamily: fonts.medium, fontSize: 28, letterSpacing: -1 },
 }));

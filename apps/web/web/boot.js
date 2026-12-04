@@ -29,10 +29,10 @@ const leave = async () => {
 };
 const openSaved = () => savedDownloads({ ...adapter, onOpenTitle: id => document.dispatchEvent(new CustomEvent('matro:saved-title', { detail: id })) });
 profileButton(session, () => openProfile({ session, getState: adapter.state, forgetTracks: () => adapter.matro.savePreferences({ tracks: null }), signOut: leave, openSaved,
-  openDevices: adapter.matro.remote ? () => document.dispatchEvent(new Event("matro:devices")) : undefined, }));
+  openDevices: adapter.matro.remote ? () => document.dispatchEvent(new Event("matro:devices")) : undefined, }), adapter.offline);
 if (offline) {
   const note = document.createElement('button');
-  note.className = 'pill small offline-indicator'; note.textContent = 'Offline · Reconnect';
+  note.className = 'pill small offline-indicator'; note.textContent = 'Offline · showing saved titles · Reconnect';
   note.addEventListener('click', () => location.reload());
   document.querySelector('.window-zone').append(note);
 }

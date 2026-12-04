@@ -49,4 +49,32 @@ test('remaining time appears only for partial playback', () => {
   assert.equal(timeLeftText(60, 0, format), '');
   assert.equal(timeLeftText(60, 60, format), '');
   assert.equal(timeLeftText(undefined, 20, format), '');
+
+test('all players share their preparation, error and chapter wording', () => {
+  const { playbackError, preparingLabel, chapterName, chapterIndex } = require('../packages/core/client/playback-status.js');
+  assert.equal(preparingLabel('0:02'), 'Preparing playback · 0:02');
+  assert.deepEqual(playbackError("Error invoking remote method 'play': Error: No supported source"), {
+    text: 'Something went wrong while opening this file.', details: 'No supported source',
+  });
+  assert.equal(chapterName(' Chapter ', 2), 'Chapter 3');
+  assert.equal(chapterName('', 0), 'Chapter 1');
+  assert.equal(chapterName(' The chase ', 1), 'The chase');
+  assert.equal(chapterIndex([{ start: 60 }], 59.9), 0);
+});
+
+test('the shared client flags only sidecar tracks and only preloads transcoded paths', () => {
+  const { subtitleTracks } = require('../packages/core/client/library.ts');
+  const { playbackPath } = require('../packages/core/client/server.ts');
+  const info = { directPlay: true, audio: [{ index: 0 }], embedded: [{ index: 1 }], uploaded: [], files: [{ id: 'sub', language: 'en' }] };
+  assert.deepEqual(subtitleTracks(info).map(track => !!track.sidecar), [false, true]);
+  const options = { position: 15, session: 'player', preload: true };
+  assert.equal(playbackPath('id', info, options).path, '/api/items/id/direct?session=player');
+  assert.equal(playbackPath('id', { ...info, directPlay: false }, options).path, '/api/items/id/transcode?session=player&preload=1&t=15');
+});
+
+test('recent searches and letter starts are shared by every client', () => {
+  const { rememberQuery, letterStarts } = require('../packages/core/client/library-browse.js');
+  assert.deepEqual(rememberQuery(['North', 'Ice'], '  ice ', 2), ['ice', 'North']);
+  assert.deepEqual(rememberQuery(['North'], 'a'), ['North']);
+  assert.deepEqual(letterStarts(['9 Lives', 'Amber', 'The Anchor', 'Łódź']), [{ letter: '#', index: 0 }, { letter: 'A', index: 1 }, { letter: 'L', index: 3 }]);
 });

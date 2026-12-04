@@ -12,6 +12,7 @@ import * as SystemUI from 'expo-system-ui';
 import { colors, fontAssets, setPreferredScheme, useSceneActive } from './theme';
 import { needsRemount, resolveScheme } from './palette';
 import { loadThemeChoice, useThemeChoice } from './lib/theme-choice';
+import { useUpdateCheck } from './lib/useUpdateCheck';
 import { loadMotionChoice } from './lib/motion-choice';
 import * as SecureStore from 'expo-secure-store';
 import { configureTokenStorage } from './lib/server';
@@ -34,6 +35,7 @@ type Route =
   | { name: 'viewer'; base: string };
 
 export default function App() {
+  useUpdateCheck();
   const [fontsReady] = useFonts(fontAssets);
   const [route, setRoute] = useState<Route>({ name: 'boot' });
   const routeGen = useRef(0);
