@@ -52,7 +52,7 @@ export async function signIn(root, onOffline) {
   const search = query.size ? `?${query}` : '';
   return new Promise(resolve => {
     let joining = !!invited;
-    const error = h('p', { class: 'web-error', role: 'alert' }), advice = h('p', { class: 'dim small', hidden: true });
+    const error = h('p', { class: 'web-error', role: 'alert' }), advice = h('p', { class: 'dim small web-advice', hidden: true });
     const fail = (message, next = '') => { error.textContent = message; advice.textContent = next; advice.hidden = !next; };
     const make = (props, nextField) => { const input = h('input', { ...props, onkeydown: e => { if (e.key === 'Enter' && nextField && !nextField().value) { e.preventDefault(); nextField().focus(); } } }); return input; };
     const code = make({ name: 'code', required: true, maxLength: 20, placeholder: 'Invite code, e.g. ABCD-EFGH-JKMN', 'aria-label': 'Invite code', autocomplete: 'off', autocapitalize: 'characters', spellcheck: false, value: invited || '' }, () => username);

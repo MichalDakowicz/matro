@@ -228,6 +228,8 @@ test('requesters see the outcome of series, season and movie requests and are to
   assert.deepEqual(alerts.map(alert => [alert.title, alert.outcome]).sort(), [['Dune', 'ready'], ['Severance', 'ready']]);
 
   const updates = (await request(viewer, '/api/library')).body.requestUpdates;
+  // The light revision check carries the same list, so a hidden tab can raise its alert.
+  assert.deepEqual((await request(viewer, '/api/library/revision')).body.requestUpdates, updates);
   assert.deepEqual(updates.map(update => [update.title, update.outcome]), [['Dune', 'ready'], ['Severance', 'ready']]);
   const listed = (await request(viewer, form)).body;
   assert.deepEqual(listed.handled.map(row => [row.title, row.outcome, row.isNew, row.groupId]).sort(), [['Dune', 'ready', true, 'Dune (alternate title)'], ['Severance', 'ready', true, 'Severance']]);
