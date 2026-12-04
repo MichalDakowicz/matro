@@ -7,7 +7,7 @@ const { createDownloadPreview } = require('./download-preview.cjs');
 
 const API = 'https://api.themoviedb.org/3', IMAGES = 'https://image.tmdb.org/t/p/';
 const RECHECK_MISSING = 7 * 24 * 3600 * 1000;
-const artworkName = /^(?:(?:movie|tv)-\d+-(?:poster|backdrop|thumb)|movie-\d+-[a-z]{2}(?:-[A-Z]{2})?-(?:poster|backdrop)|tv-\d+-s\d+e\d+|person-\d+|local-[a-f0-9]{64})\.jpg$/;
+const artworkName = /^(?:(?:movie|tv)-\d+-(?:poster|backdrop|thumb)|(?:movie|tv)-\d+-[a-z]{2}(?:-[A-Z]{2})?-(?:poster|backdrop)|tv-\d+(?:-[a-z]{2}(?:-[A-Z]{2})?)?-s\d+e\d+|person-\d+|local-[a-f0-9]{64})\.jpg$/;
 
 // Minimal KEY=VALUE reader for the git-ignored .env (packed into local builds, see package.json "files").
 function readEnv(files) {
@@ -155,24 +155,22 @@ function createMetadata({ dir, fetch, auth, onUpdate, apiBase = API, imageBase =
     return `artwork/${name}`;
   }
   const castOf = credits => Promise.all((credits?.cast || []).slice(0, CAST_SHOWN).map(async c => ({ name: c.name, role: c.character || '', photo: await image(c.profile_path, 'w185', `person-${c.id}.jpg`).catch(() => null) })));
+  async function detailLanguage(route, preference) {
+    if (preference !== 'original') return preference;
+    const original = await api(route);
+    return /^[a-z]{2}$/.test(original?.original_language) ? original.original_language : null;
+  }
+  function localizedImage(images, fallback, code) {
+    if (!code) return fallback;
+    return images?.find(image => image.iso_639_1 === code)?.file_path
+      || images?.find(image => image.iso_639_1 === null)?.file_path || fallback;
+  }
   async function movieDetails(id, preference) {
-    const route = `/movie/${id}`;
-    let language = preference;
-    if (preference === 'original') {
-      const original = await api(route);
-      if (!original) return null;
-      language = /^[a-z]{2}$/.test(original.original_language) ? original.original_language : null;
-    }
-    const code = language?.split('-')[0];
+    const route = `/movie/${id}`, language = await detailLanguage(route, preference), code = language?.split('-')[0];
     const movie = await api(route, language
       ? { language, append_to_response: 'credits,images', include_image_language: `${code},null` }
       : { append_to_response: 'credits' });
     if (!movie) return null;
-    const localizedImage = (images, fallback) => {
-      if (!code) return fallback;
-      return images?.find(image => image.iso_639_1 === code)?.file_path
-        || images?.find(image => image.iso_639_1 === null)?.file_path || fallback;
-    };
     const useOriginalTitle = preference === 'original' || (code && code === movie.original_language);
     const title = useOriginalTitle ? movie.original_title || movie.title : movie.title;
     const prefix = `movie-${movie.id}${language ? '-' + language : ''}`;
@@ -181,27 +179,32 @@ function createMetadata({ dir, fetch, auth, onUpdate, apiBase = API, imageBase =
       people: [...new Set((movie.credits?.crew || []).filter(c => c.job === 'Director').map(c => c.name))], peopleLabel: 'Directed by',
       cast: await castOf(movie.credits), imdbId: movie.imdb_id || null, ...productionOf(movie, movie.credits), overview: movie.overview || '', tagline: movie.tagline || '', runtime: movie.runtime || null,
       rating: movie.vote_count ? Math.round(movie.vote_average * 10) / 10 : null, votes: movie.vote_count || 0,
-      poster: await image(localizedImage(movie.images?.posters, movie.poster_path), 'w500', `${prefix}-poster.jpg`),
-      backdrop: await image(localizedImage(movie.images?.backdrops, movie.backdrop_path), 'w1280', `${prefix}-backdrop.jpg`) };
+      poster: await image(localizedImage(movie.images?.posters, movie.poster_path, code), 'w500', `${prefix}-poster.jpg`),
+      backdrop: await image(localizedImage(movie.images?.backdrops, movie.backdrop_path, code), 'w1280', `${prefix}-backdrop.jpg`) };
   }
-  async function tvDetails(id, seasons) {
-    const show = await api(`/tv/${id}`, { append_to_response: 'credits,external_ids' });
+  async function tvDetails(id, seasons, preference) {
+    const route = `/tv/${id}`, language = await detailLanguage(route, preference), code = language?.split('-')[0];
+    const show = await api(route, language
+      ? { language, append_to_response: 'credits,external_ids,images', include_image_language: `${code},null` }
+      : { append_to_response: 'credits,external_ids' });
     if (!show) return null;
+    const prefix = `tv-${show.id}${language ? '-' + language : ''}`;
     const episodes = {};
     for (const season of seasons) {
-      const data = await api(`/tv/${show.id}/season/${season}`).catch(() => null);
+      const data = await api(`/tv/${show.id}/season/${season}`, language ? { language } : {}).catch(() => null);
       if (data?.episodes) episodes[season] = Object.fromEntries(await Promise.all(data.episodes.map(async e => [e.episode_number, { name: e.name, runtime: e.runtime || null, overview: (e.overview || '').slice(0, 240),
-        still: await image(e.still_path, 'w300', `tv-${show.id}-s${season}e${e.episode_number}.jpg`).catch(() => null) }])));
+        still: await image(e.still_path, 'w300', `${prefix}-s${season}e${e.episode_number}.jpg`).catch(() => null) }])));
     }
-    return { tmdbId: show.id, type: 'tv', title: show.name, year: show.first_air_date?.slice(0, 4) || null, genres: (show.genres || []).map(g => g.name),
+    const title = preference === 'original' || (code && code === show.original_language) ? show.original_name || show.name : show.name;
+    return { tmdbId: show.id, type: 'tv', title, year: show.first_air_date?.slice(0, 4) || null, genres: (show.genres || []).map(g => g.name),
       people: (show.created_by || []).map(c => c.name), peopleLabel: 'Created by', cast: await castOf(show.credits), imdbId: show.external_ids?.imdb_id || null, ...productionOf(show, show.credits),
       overview: show.overview || '', tagline: show.tagline || '', runtime: show.episode_run_time?.[0] || null, seasonCount: show.number_of_seasons || null,
       rating: show.vote_count ? Math.round(show.vote_average * 10) / 10 : null, votes: show.vote_count || 0, episodes,
-      poster: await image(show.poster_path, 'w500', `tv-${show.id}-poster.jpg`), backdrop: await image(show.backdrop_path, 'w1280', `tv-${show.id}-backdrop.jpg`) };
+      poster: await image(localizedImage(show.images?.posters, show.poster_path, code), 'w500', `${prefix}-poster.jpg`), backdrop: await image(localizedImage(show.images?.backdrops, show.backdrop_path, code), 'w1280', `${prefix}-backdrop.jpg`) };
   }
   async function lookup({ kind, query, year, seasons, tmdbId, language }) {
     // A manual match only refreshes its own TMDB entry (for newly added seasons); it is never searched again.
-    if (tmdbId) return kind === 'movie' ? movieDetails(tmdbId, language) : tvDetails(tmdbId, seasons);
+    if (tmdbId) return kind === 'movie' ? movieDetails(tmdbId, language) : tvDetails(tmdbId, seasons, language);
     if (kind === 'movie') {
       const choose = async params => pick((await api('/search/movie', params))?.results, query, year, 'release_date', ['title', 'original_title']);
       const found = await choose({ query, year }) || (year ? await choose({ query }) : null);
@@ -209,7 +212,7 @@ function createMetadata({ dir, fetch, auth, onUpdate, apiBase = API, imageBase =
     }
     const choose = async params => pick((await api('/search/tv', params))?.results, query, year, 'first_air_date', ['name', 'original_name']);
     const found = await choose({ query, first_air_date_year: year }) || (year ? await choose({ query }) : null);
-    return found ? tvDetails(found.id, seasons) : null;
+    return found ? tvDetails(found.id, seasons, language) : null;
   }
   function record(job, result, manual) {
     entries[job.key] = { status: result ? 'matched' : 'missing', query: job.query, checked: Date.now(), matcher: MATCHER, details: DETAILS, nfoId: job.nfoId, ...(manual ? { manual: true } : {}), ...(job.language ? { language: job.language } : {}), ...(result || {}) };
@@ -328,16 +331,16 @@ function createMetadata({ dir, fetch, auth, onUpdate, apiBase = API, imageBase =
     await loaded;
     const [job] = titlesOf(items);
     const badRequest = message => Object.assign(new Error(message), { status: 400 });
-    if (job?.kind !== 'movie') throw badRequest('Choose a movie to change its metadata language.');
+    if (!job) throw badRequest('Choose a movie or show to change its metadata language.');
     if (language !== null && language !== 'original' && !(typeof language === 'string' && /^[a-z]{2}-[A-Z]{2}$/.test(language))) {
       throw badRequest('Choose a valid metadata language.');
     }
     return edit(job.key, async () => {
       const entry = entryFor(job);
-      if (entry?.status !== 'matched') throw badRequest('Match this movie on TMDB first.');
-      const result = await movieDetails(entry.tmdbId, language);
+      if (entry?.status !== 'matched') throw badRequest('Match this title on TMDB first.');
+      const result = await lookup({ ...job, tmdbId: entry.tmdbId, language });
       if (!result) throw new Error('That TMDB entry could not be loaded.');
-      record({ ...job, query: entry.query, language }, result, entry.manual);
+      record({ ...job, query: entry.query, nfoId: entry.nfoId, language }, result, entry.manual);
       try { await persist(); } catch (error) { entries[job.key] = entry; throw error; }
       failed.delete(job.key);
       return snapshot();
