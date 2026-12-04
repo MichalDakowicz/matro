@@ -6,6 +6,7 @@ const at = () => document.querySelector('.dock-item[aria-current="page"]')?.data
 const depth = () => (at() !== 'home' ? 1 : 0)
   + (document.querySelector('#detail-overlay') ? 1 : 0)
   + (document.body.classList.contains('in-player') ? 1 : 0)
+  + (document.querySelector('.list-page') ? 1 : 0)
   + (document.querySelector('.library-footer.open') ? 1 : 0);
 
 let current = 0, ignore = 0, frame = 0;
@@ -13,7 +14,7 @@ history.replaceState({ matro: 0 }, '');
 
 function closeTop() {
   const layered = document.querySelector('#detail-overlay') || document.body.classList.contains('in-player')
-    || document.querySelector('.library-footer.open') || document.fullscreenElement;
+    || document.querySelector('.library-footer.open, .list-page') || document.fullscreenElement;
   if (layered) document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
   else document.querySelector('.dock-item[data-tab="home"]')?.click();
 }

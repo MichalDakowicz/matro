@@ -493,6 +493,7 @@ export function createAdapter(session, remote = null) {
     chooseSource: window.matroDesktop?.chooseSource,
     remote,
     recoveryScope: scope,
+    get isOffline() { return !!session.offline; },
     load, inspect, inspectOnline, prepare: inspect, savedPlayback, subtitles, loadSubtitle, stream,
     get canEditLists() { return !session.offline && Array.isArray(latest?.lists); },
     async editLists(change) {
