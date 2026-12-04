@@ -41,3 +41,10 @@ test('cover seeds preserve the library hash, including Unicode and overflow', ()
   assert.deepEqual(coverSeed('🌙'), { hue: 186, variant: 2 });
   assert.deepEqual(coverSeed('archive/av1/directors-cut'), { hue: 205, variant: 1 });
 });
+
+test('recent searches and letter starts are shared by every client', () => {
+  const { rememberQuery, letterStarts } = require('../packages/core/client/library-browse.js');
+  assert.deepEqual(rememberQuery(['North', 'Ice'], '  ice ', 2), ['ice', 'North']);
+  assert.deepEqual(rememberQuery(['North'], 'a'), ['North']);
+  assert.deepEqual(letterStarts(['9 Lives', 'Amber', 'The Anchor', 'Łódź']), [{ letter: '#', index: 0 }, { letter: 'A', index: 1 }, { letter: 'L', index: 3 }]);
+});

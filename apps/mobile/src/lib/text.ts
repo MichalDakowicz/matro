@@ -16,9 +16,4 @@ export function cleanEpisodeName(name: string, show: string, episode?: number | 
 export const titleMeta = (kind: string, year: string | number | undefined, seasons: number, episodes: number) =>
   kind === 'show' ? `${plural(seasons, 'season')} · ${plural(episodes, 'ep')}` : year ? String(year) : '';
 
-/** Recent searches: newest first, no repeats, nothing shorter than two letters. */
-export function rememberQuery(list: string[], query: string, limit = 6) {
-  const text = query.trim().replace(/\s+/g, ' ');
-  if (text.length < 2) return list;
-  return [text, ...list.filter(entry => entry.toLowerCase() !== text.toLowerCase())].slice(0, limit);
-}
+export { rememberQuery } from '../../../../packages/core/client/library-browse.js';

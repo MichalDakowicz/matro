@@ -37,3 +37,20 @@ export function browseTitles(groups, { sort, genre, short }, metadata, name, pro
   });
   return rows.sort((a, b) => b.value - a.value || compareTitles(a.name, b.name)).map(row => row.items);
 }
+
+/** Recent searches: newest first, no repeats, nothing shorter than two letters. */
+export function rememberQuery(list, query, limit = 6) {
+  const text = query.trim().replace(/\s+/g, ' ');
+  if (text.length < 2) return list;
+  return [text, ...list.filter(entry => entry.toLowerCase() !== text.toLowerCase())].slice(0, limit);
+}
+
+/** The letters present in a list already sorted by `compareTitles`, each with the index of its first title. */
+export function letterStarts(names) {
+  const starts = [];
+  names.forEach((name, index) => {
+    const letter = titleLetter(name);
+    if (!starts.some(entry => entry.letter === letter)) starts.push({ letter, index });
+  });
+  return starts;
+}
