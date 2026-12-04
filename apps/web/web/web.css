@@ -194,3 +194,14 @@ body.no-fullscreen [data-action="fullscreen"]{display:none!important}
   .player-layout:has(.tracks-panel) video,.player-layout.with-queue video{object-position:50% 50%}
 }
 @media(hover:none){.seek-preview{display:none!important}.queue-actions{opacity:1}.remove-continue{opacity:1}}
+
+@media(max-width:720px){
+  .title-pills{display:flex;gap:8px;margin-top:12px}
+  .detail-actions .menu.split,.detail-actions .title-mark-menu{flex:1 1 calc(50% - 4px);min-width:0}
+  .title-mark-menu.popover .menu-items{left:auto;right:0}
+  .queue-page .queue-header{padding-bottom:14px}
+  .queue-list .queue-row{padding:8px}
+  .queue-list .queue-thumb{width:70px}
+  .queue-list .queue-actions .icon-button{width:34px;height:40px}
+  #toast{bottom:calc(76px + env(safe-area-inset-bottom));width:max-content;max-width:calc(100vw - 28px)}
+}
