@@ -61,7 +61,8 @@ document.addEventListener('click', event => {
   const button = event.target.closest?.('[data-restart], [data-complete], [data-action=complete-current]');
   if (!button || button === confirmed) { confirmed = null; return; }
   const restart = button.hasAttribute('data-restart');
-  if (!restart && !/unwatched/i.test(`${button.getAttribute('aria-label') || ''} ${button.textContent}`)) return;
+  const label = button.getAttribute('aria-label') || button.textContent.trim();
+  if (!restart && !/^Mark unwatched\b/i.test(label)) return;
   event.stopPropagation(); event.preventDefault();
   confirmDialog({ title: restart ? 'Start from the beginning?' : 'Mark unwatched?', action: restart ? 'Start over' : 'Mark unwatched' })
     .then(yes => { if (yes && button.isConnected) { confirmed = button; button.click(); } });
