@@ -69,6 +69,9 @@ test('saved-title statuses use one wording on every platform', async () => {
   assert.equal(copy.requestHandled('Dune (2021)'), 'Dune (2021) marked handled.');
   assert.equal(copy.requestDeclined('Dune (2021)'), 'Dune (2021) declined.');
   assert.equal(copy.removeRequestLabel('Dune (2021)'), 'Remove request for Dune (2021)');
+  assert.equal(copy.subtitleUploadsWaiting(1), '1 subtitle upload waiting for a connection');
+  assert.equal(copy.subtitleUploadsWaiting(2), '2 subtitle uploads waiting for a connection');
+  assert.equal(copy.SUBTITLE_UPLOAD_COPY.retry, 'Retry upload');
   assert.equal(copy.REQUEST_COPY.nonePending, 'Nothing pending');
   assert.equal(copy.ACCOUNT_COPY.signOutTitle, 'Sign out?');
 });

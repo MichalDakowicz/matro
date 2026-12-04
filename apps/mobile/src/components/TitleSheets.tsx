@@ -3,7 +3,8 @@ import { StyleSheet, Text, View } from 'react-native';
 import type { File } from 'expo-file-system';
 import { titleKey } from '../../../../packages/core/client/library';
 import type { Item, Metadata } from '../lib/server';
-import { assignTmdb, searchTmdb, setMetadataLanguage, subtitleName, uploadSubtitle, type SubtitleKind, type TmdbMatch } from '../lib/admin';
+import { assignTmdb, searchTmdb, setMetadataLanguage, subtitleName, type SubtitleKind, type TmdbMatch } from '../lib/admin';
+import { SUBTITLE_UPLOAD_COPY } from '../../../../packages/core/client/offline-copy.js';
 import { LANGUAGES, languageName } from '../lib/languages';
 import { colors, themed } from '../theme';
 import { SubtitleFields } from './SubtitleFields';
@@ -14,15 +15,15 @@ import type { ArtProps } from './LibraryParts';
 const failure = (error: unknown, fallback: string) => error instanceof Error ? error.message : fallback;
 
 /** Name, language and type for a subtitle file the person just picked. Everyone who watches the title can then choose it in the player. */
-export function SubtitleSheet({ base, picked, onClose, onDone }: { base: string; picked: { item: Item; file: File } | null; onClose: () => void; onDone: (message: string) => void }) {
+export function SubtitleSheet({ send: add, picked, onClose, onDone }: { send: (item: Item, file: File, label: { name: string; language: string; kind: SubtitleKind }) => Promise<'sent' | 'queued'>; picked: { item: Item; file: File } | null; onClose: () => void; onDone: (message: string) => void }) {
   const [name, setName] = useState(''), [language, setLanguage] = useState('en'), [kind, setKind] = useState<SubtitleKind>('full'), [busy, setBusy] = useState(false), [error, setError] = useState('');
   useEffect(() => { if (picked) { setName(subtitleName(picked.file.name)); setError(''); } }, [picked]);
   const send = async () => {
     if (!picked || busy) return;
     setBusy(true); setError('');
     try {
-      await uploadSubtitle(base, picked.item.id, picked.file, { name: name.trim(), language, kind });
-      onDone(`Added “${name.trim()}”. Pick it in the player’s subtitle list.`); onClose();
+      const result = await add(picked.item, picked.file, { name: name.trim(), language, kind });
+      onDone(result === 'queued' ? SUBTITLE_UPLOAD_COPY.queued : `Added “${name.trim()}”. Pick it in the player’s subtitle list.`); onClose();
     } catch (e) { setError(failure(e, 'Couldn’t upload the subtitles.')); }
     finally { setBusy(false); }
   };

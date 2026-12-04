@@ -8,6 +8,8 @@ import { profileStats } from '../lib/profile-stats';
 import { useUpdatePreference } from '../lib/useUpdateCheck';
 import app from '../../app.json';
 import { fonts } from '../theme';
+import { ACCOUNT_COPY } from '../../../../packages/core/client/offline-copy.js';
+
 import { SwitchRow } from '../player/sheetParts';
 import { Pill, Row, SectionLabel, Sheet, styles as t } from './Matro';
 import { ThemeRow } from './ThemeRow';
@@ -70,7 +72,7 @@ export function AccountSheet({ visible, onClose, data, base, offline, requests, 
     <View style={{ marginVertical: 10 }}><ThemeRow /></View>
     {!offline && <Row icon="check" label="Account" detail={admin ? "Password, subtitles, people and activity" : "Password and subtitles you added"} chevron onPress={() => go('account')} />}
     <Row icon="file" label="About Matro" onPress={() => { onClose(); onAbout(); }} />
-    <Row icon="close" label="Sign out" destructive last onPress={() => confirm('Sign out?', 'You will need your password to sign back in. Titles saved on this device stay here.', 'Sign out', onSignOut)} />
+    <Row icon="close" label={ACCOUNT_COPY.signOut} destructive last onPress={() => confirm(ACCOUNT_COPY.signOutTitle, ACCOUNT_COPY.signOutBody, ACCOUNT_COPY.signOut, onSignOut)} />
   </Sheet>;
 }
 

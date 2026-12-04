@@ -6,7 +6,7 @@ import { accountScope, createOffline, mergeProgress, networkLost } from './offli
 import { newRequestId, resumable, toVtt } from './offline-store.js';
 import { mountMovieRequests } from './movie-requests.js';
 import { alertsOn, notify } from './alerts.js';
-import { SAVED_COPY } from '../../../packages/core/client/offline-copy.js';
+import { SAVED_COPY, SUBTITLE_UPLOAD_COPY } from '../../../packages/core/client/offline-copy.js';
 import { searchText } from '../../../packages/core/client/library-browse.js';
 import { formatBytes } from '../../../packages/core/client/media-text.js';
 import { dismissedProgress, isCompleted, isContinueDismissed, playedLength } from '../../../packages/core/client/watch-progress.js';
@@ -206,7 +206,7 @@ export function createAdapter(session, remote = null) {
           const track = { index, title: name.value, language: language.value, codec: 'vtt', text: true, sidecar: true };
           q.set('queued', '1');
           await offline.queueSubtitle(id, track, text, local, q.toString());
-          box.close({ queued: { text, track: text ? track : undefined, warning: 'Queued to upload when Matro reconnects.' } });
+          box.close({ queued: { text, track: text ? track : undefined, warning: SUBTITLE_UPLOAD_COPY.queued } });
           return;
         }
         box.close(uploaded.subtitle);

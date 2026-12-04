@@ -9,6 +9,7 @@ import { exclusive } from '../lib/exclusive';
 import { IconButton } from '../components/Matro';
 import { useReduceMotion } from '../components/Motion';
 import { isAndroidTv } from '../components/TvFocus';
+import { ACCOUNT_COPY } from '../../../../packages/core/client/offline-copy.js';
 import { ErrorLine, Field, Page, PrimaryPill, SecondaryPill, TextButton } from '../ui';
 import { colors, fonts, overArt, radius, themed } from '../theme';
 
@@ -55,8 +56,8 @@ export default function ServerScreen({ initial = '', notice = '', current, onBac
         setError(e.message);
         if (/^Server answered \d+\.$/.test(e.message)) setHint('This does not look like a Matro server. Check the address.');
       } else {
-        setError("Couldn't reach a Matro server at that address.");
-        setHint('Check the address and that this device can reach it. A local address like 192.168.1.5:8484 needs the same network as the server.');
+        setError(ACCOUNT_COPY.noServer);
+        setHint(ACCOUNT_COPY.noServerHint);
       }
     } finally {
       if (mounted.current) setBusy(false);
@@ -121,7 +122,7 @@ export default function ServerScreen({ initial = '', notice = '', current, onBac
       {!isAndroidTv && <SecondaryPill label="Scan code" onPress={() => void scan()} disabled={busy} />}
       {onBack && <TextButton label="Back" onPress={onBack} />}
       {history.length > 0 && <View style={s.history}>
-        <Text style={s.label}>Saved servers</Text>
+        <Text style={s.label}>{ACCOUNT_COPY.savedServers}</Text>
         {history.map(base => <View key={base} style={s.row}>
           <Pressable accessibilityRole="button" accessibilityLabel={`Connect to ${serverHost(base)}`} disabled={busy} onPress={() => { setAddress(serverHost(base)); setInvite(''); void go(base); }} style={({ pressed }) => [s.entry, pressed && { opacity: .68 }]}>
             <Text style={s.host} numberOfLines={1}>{serverHost(base)}</Text>

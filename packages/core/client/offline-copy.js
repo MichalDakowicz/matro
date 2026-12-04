@@ -95,7 +95,7 @@ export const REQUEST_COPY = {
   noneWaitingHint: 'Requests from the people you share with show up here.',
   noneHandled: 'Nothing handled yet',
   noneHandledHint: 'Handled requests are kept here for a while.',
-  fresh: ' · New',
+  fresh: ' Â· New',
   remove: 'Remove',
 };
 /** @param {string} name */
@@ -104,3 +104,13 @@ export const requestHandled = name => `${name} marked handled.`;
 export const requestDeclined = name => `${name} declined.`;
 /** @param {string} name */
 export const removeRequestLabel = name => `Remove request for ${name}`;
+
+/** Subtitle files picked while offline wait here until the server can be reached. */
+export const SUBTITLE_UPLOAD_COPY = {
+  queued: 'Queued to upload when Matro reconnects.',
+  retry: 'Retry upload',
+  discard: 'Discard upload',
+  fallbackName: 'Subtitle upload',
+};
+/** @param {number} count */
+export const subtitleUploadsWaiting = count => `${count} subtitle ${count === 1 ? 'upload' : 'uploads'} waiting for a connection`;
