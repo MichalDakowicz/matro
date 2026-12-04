@@ -942,7 +942,7 @@ test('a receiver plays saved media during an outage and syncs offline changes af
     await optionsDialog.getByLabel('Audio track').selectOption({ label: 'Polish · Dub' });
     await optionsDialog.getByLabel('Size preset').selectOption('480p');
     await optionsDialog.getByRole('button', { name: 'Start download' }).click();
-    await expect(page.getByRole('status').filter({ hasText: 'Saved for offline playback.' })).toBeVisible();
+    await expect(page.getByRole('status').filter({ hasText: 'Northbound is ready offline' })).toBeVisible();
     const source = await page.evaluate(async () => {
       const { items: [item] } = await window.matro.load();
       return [item.sourceRevision, (await window.matro.savedPlayback(item.id)).sourceRevision];
@@ -1254,7 +1254,7 @@ test('smart offline settings and batch controls work from the keyboard and survi
     await page.getByRole('button', { name: 'Open Lighthouse Keepers' }).press('Enter');
     await page.evaluate(() => window.matroTheme.set('dark'));
     await page.getByRole('button', { name: 'More save options', exact: true }).press('Enter');
-    await page.getByRole('menuitem', { name: 'Smart saves', exact: true }).press('Enter');
+    await page.getByRole('menuitem', { name: 'Keep next episodes saved', exact: true }).press('Enter');
     const smart = page.getByRole('dialog', { name: 'Keep next episodes saved' });
     await smart.getByLabel('Keep next unwatched episodes').selectOption('3');
     await smart.getByRole('checkbox', { name: 'Remove watched episodes' }).press('Space');
@@ -1292,7 +1292,7 @@ test('smart offline settings and batch controls work from the keyboard and survi
     await saved.getByRole('button', { name: 'Close', exact: true }).press('Enter');
     await page.getByRole('button', { name: 'Open Lighthouse Keepers' }).press('Enter');
     await page.getByRole('button', { name: 'More save options', exact: true }).press('Enter');
-    await page.getByRole('menuitem', { name: 'Smart saves', exact: true }).press('Enter');
+    await page.getByRole('menuitem', { name: 'Keep next episodes saved', exact: true }).press('Enter');
     await expect(smart.getByLabel('Keep next unwatched episodes')).toHaveValue('3');
     expect(await smart.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
     await smart.getByLabel('Keep next unwatched episodes').selectOption('0');

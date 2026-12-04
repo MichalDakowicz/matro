@@ -2,7 +2,7 @@ import { savedPlayback as savedDiagnostics } from '../core/client/playback-info.
 import { scanMessage } from '../core/client/scan-status.js';
 import { browseTitles, searchText } from '../core/client/library-browse.js';
 import { formatBytes, runtimeText } from '../core/client/media-text.js';
-import { SAVE_STATE_LABELS, SAVED_COPY, savingMany, savingOne } from '../core/client/offline-copy.js';
+import { SAVE_STATE_LABELS, SAVED_COPY, readyTitle, savingMany, savingOne } from '../core/client/offline-copy.js';
 import { coverSeed } from '../core/client/cover-seed.js';
 import { collectionShelves, listChoices, packCollections, titleShelves } from '../core/client/title-shelves.js';
 import icons from './icons.json' with { type: 'json' };
@@ -805,7 +805,7 @@ function offlineActions(items, target) {
     api.offlineSave && [`data-offline-save="${target.id}" data-offline-primary`, show ? 'Save episode offline' : 'Save offline', 'download'],
     show && api.offlineSaveMany && many(`Save ${name} offline`, season),
     show && api.offlineSaveMany && rest.length > 1 && many(`Save from ${code(target)} to ${target.seasonGroup ? `the end of ${target.seasonGroup}` : 'season end'}`, rest),
-    show && api.offlineSmartOptions && [`data-offline-smart="${esc(selected.id)}"`, 'Smart saves', 'download'],
+    show && api.offlineSmartOptions && [`data-offline-smart="${esc(selected.id)}"`, SAVED_COPY.smartTitle, 'download'],
     selected.kind === 'movie' && api.canCompareEditions !== false && [`data-upgrade="${selected.id}"`, 'Find better quality / compare editions', 'search'],
   ].filter(Boolean);
   const button = ([attribute, label, glyph, detail], role = '') => `<button class="pill" ${attribute}${role}>${glyph ? icon(glyph) : ''}<span class="save-text"><span class="save-label">${esc(label)}</span>${detail ? `<small class="save-detail">${esc(detail)}</small>` : ''}</span></button>`;
@@ -2025,7 +2025,7 @@ document.addEventListener('click', event => {
       const choices = await api.offlineSaveOptions(ids);
       if (!choices) return;
       toast(savingMany(ids.length));
-      try { await api.offlineSaveMany(ids, choices); toast(SAVED_COPY.done); }
+      try { await api.offlineSaveMany(ids, choices); }
       catch (error) { if (error.name !== 'AbortError') throw error; }
       return;
     }
@@ -2035,8 +2035,9 @@ document.addEventListener('click', event => {
       const choices = await api.offlineSaveOptions([id]);
       if (!choices) return;
       const saving = library.items.find(item => item.id === id);
-      toast(savingOne(saving.kind === 'show' ? saving.title : meta(saving)?.title || saving.title));
-      try { await api.offlineSave(id, choices); toast(SAVED_COPY.done); }
+      const name = saving.kind === 'show' ? saving.title : meta(saving)?.title || saving.title;
+      toast(savingOne(name));
+      try { await api.offlineSave(id, choices); toast(readyTitle(name)); }
       catch (error) { if (error.name !== 'AbortError') throw error; }
       return;
     }

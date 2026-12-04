@@ -5,7 +5,6 @@ import { formatBytes, runtimeText } from './media-text.js';
 export const SAVED_COPY = {
   title: 'Saved for offline',
   empty: 'Choose Save offline on a movie or episode to watch it without a connection.',
-  done: 'Saved for offline playback.',
   reconnect: 'Reconnect to save titles for offline playback.',
   capHeading: 'Storage cap',
   capBody: 'Matro stops adding episodes automatically when the cap is reached and never removes anything you saved yourself.',
