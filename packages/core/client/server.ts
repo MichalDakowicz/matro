@@ -172,7 +172,7 @@ export const whatToWatch = (base: string, accountId: number, options?: { another
 
 export const inspect = (base: string, id: string, signal?: AbortSignal, ms?: number, beforeFetch?: () => void): Promise<Info> =>
   request(base, `/api/items/${encodeURIComponent(id)}/info`, { signal, beforeFetch }, ms);
-export const writeWatchState = (base: string, accountId: number, body: { progress?: Record<string, Progress>; queueChange?: { add: string[]; remove: string[] }; queue?: string[]; preferences?: Preferences }): Promise<{ progress?: Record<string, Progress> }> =>
+export const writeWatchState = (base: string, accountId: number, body: { progress?: Record<string, Progress>; queueChange?: { add: string[]; remove: string[] }; queue?: string[]; preferences?: Preferences | { tracks: null } }): Promise<{ progress?: Record<string, Progress> }> =>
   request(base, '/api/state', { method: 'PUT', body, accountId });
 export const changeProgress = (base: string, accountId: number, id: string, body: { dismiss: true; dismissedAt?: number } | { completed: boolean; checkpoint?: Progress }): Promise<{ progress: Record<string, Progress> }> =>
   request(base, `/api/items/${encodeURIComponent(id)}/progress`, { method: 'PATCH', body, accountId });
