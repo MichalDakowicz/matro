@@ -346,6 +346,8 @@ body.reduce-motion .rating-chevron,body.reduce-motion .rate-tick span{transition
 .episode-menu.popover .menu-items{left:auto;right:0;min-width:208px}
 .episode-menu.popover .menu-toggle{width:44px;height:44px}
 .title-mark-menu.popover .menu-items{min-width:180px}
+.title-mark-menu .menu-toggle svg:last-child{transform:rotate(90deg)}
+.title-mark-menu.open .menu-toggle svg:last-child{transform:rotate(-90deg)}
 [data-match-none]{text-align:left}
 [data-offline-remove][hidden],[data-offline-save][hidden]{display:none!important}
 .history-row .cover{width:38px;flex:none}

@@ -365,7 +365,7 @@ async function playAndPauseAfterAdvance(page) {
     };
     document.addEventListener('timeupdate', pauseAfterAdvance, true);
   });
-  await page.getByRole('button', { name: /^(Play now|Resume .+)$/ }).click();
+  await page.locator('.detail-actions').getByRole('button', { name: /^(Play now|Resume .+)$/ }).click();
   await expect.poll(() => page.locator('video').evaluate(v => v.paused && v.currentTime > .2 && v.currentTime < 3)).toBe(true);
 }
 
@@ -404,7 +404,7 @@ for (const scenario of ['new movie', 'resumed movie', 'rewatching', 'missing med
     await page.getByLabel('Password', { exact: true }).fill('local-recovery-test');
     await page.getByRole('button', { name: 'Sign in', exact: true }).click();
     await page.getByRole('button', { name: 'Open Northbound', exact: true }).click();
-    await page.getByRole('button', { name: /^(Play now|Resume .+)$/ }).click();
+    await page.locator('.detail-actions').getByRole('button', { name: /^(Play now|Resume .+)$/ }).click();
     await expect.poll(() => page.locator('video').evaluate(v => v.currentTime)).toBeGreaterThan(.2);
     const itemId = db.prepare('SELECT id FROM items LIMIT 1').get().id;
     const saved = () => JSON.parse(db.prepare('SELECT data FROM user_state WHERE user_id = ?').get(userId)?.data || '{}').progress?.[itemId];
@@ -573,7 +573,7 @@ for (const kind of ['movie', 'episode']) test(`leaving playback keeps the latest
     await expect(page.locator('video')).toHaveCount(0);
     expect(saved()).toBeGreaterThanOrEqual(before);
     await page.getByRole('button', { name: 'Open Northbound', exact: true }).click();
-    await expect(page.getByRole('button', { name: /^Resume / })).toBeVisible();
+    await expect(page.locator('.detail-actions').getByRole('button', { name: /^Resume / })).toBeVisible();
   } finally {
     releaseStop?.(); await browser?.close(); app.downloads.close(); app.closePlayback();
     server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); db.close();
@@ -678,7 +678,7 @@ test('Vite production UI signs in, plays through the HTTP adapter and saves prog
     await page.getByLabel('Password', { exact: true }).fill('native-and-web-test');
     await page.getByRole('button', { name: 'Sign in', exact: true }).click();
     await page.getByRole('button', { name: 'Open Northbound', exact: true }).click();
-    await page.getByRole('button', { name: /^(Play now|Resume .+)$/ }).click();
+    await page.locator('.detail-actions').getByRole('button', { name: /^(Play now|Resume .+)$/ }).click();
     await expect.poll(() => page.locator('video').evaluate(v => v.currentTime)).toBeGreaterThan(.2);
     await pauseFromControls(page);
     // Pausing the decoder must not stop downloading the rest of the movie.
@@ -903,7 +903,7 @@ test('a receiver plays saved media during an outage and syncs offline changes af
     await expect(optionsDialog).toHaveCount(0);
     await expect.poll(() => page.evaluate(() => !!navigator.serviceWorker.controller)).toBe(true);
     hangPlayback = true;
-    await page.getByRole('button', { name: /^(Play now|Resume .+)$/ }).click();
+    await page.locator('.detail-actions').getByRole('button', { name: /^(Play now|Resume .+)$/ }).click();
     await expect.poll(() => page.locator('video').evaluate(v => v.currentTime)).toBeGreaterThan(.2);
     expect(await page.locator('video').evaluate(v => v.src.startsWith('blob:'))).toBe(true);
     expect(blocked.some(url => url.endsWith('/info'))).toBe(false);
@@ -930,7 +930,7 @@ test('a receiver plays saved media during an outage and syncs offline changes af
     page = await browser.firstWindow();
     await expect(page.getByRole('button', { name: 'Offline · Reconnect' })).toBeVisible();
     await page.getByRole('button', { name: 'Open Northbound', exact: true }).click();
-    await page.getByRole('button', { name: /^(Play now|Resume .+)$/ }).click();
+    await page.locator('.detail-actions').getByRole('button', { name: /^(Play now|Resume .+)$/ }).click();
     await page.getByRole('button', { name: 'Audio and subtitles', exact: true }).click();
     await expect(page.locator('.track-option[data-audio] strong')).toHaveText('Polish');
     await page.getByRole('button', { name: 'Close audio and subtitles' }).click();
@@ -1414,7 +1414,7 @@ test('the head account turns on OpenSubtitles search and a viewer saves a result
     await page.getByLabel('Password', { exact: true }).fill('native-and-web-test');
     await page.getByRole('button', { name: 'Sign in', exact: true }).click();
     await page.getByRole('button', { name: 'Open Northbound', exact: true }).click();
-    await page.getByRole('button', { name: /^(Play now|Resume .+)$/ }).click();
+    await page.locator('.detail-actions').getByRole('button', { name: /^(Play now|Resume .+)$/ }).click();
     await page.getByRole('button', { name: 'Audio and subtitles' }).click();
     await expect(page.getByRole('button', { name: 'Load subtitle file…' })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Find subtitles…' })).toHaveCount(0);
@@ -1430,7 +1430,7 @@ test('the head account turns on OpenSubtitles search and a viewer saves a result
     await page.locator('.web-back').click();
 
     await page.getByRole('button', { name: 'Open Northbound', exact: true }).click();
-    await page.getByRole('button', { name: /^(Play now|Resume .+)$/ }).click();
+    await page.locator('.detail-actions').getByRole('button', { name: /^(Play now|Resume .+)$/ }).click();
     await page.getByRole('button', { name: 'Audio and subtitles' }).click();
     await page.getByRole('button', { name: 'Find subtitles…' }).click();
     await page.getByLabel('Subtitle language').selectOption('pl');

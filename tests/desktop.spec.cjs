@@ -318,7 +318,7 @@ test('desktop library, MKV playback, tracks, seeking, queue and persistence', as
     await expect(page.getByRole('button', { name: 'Open Northbound', exact: true })).toBeVisible();
     await page.screenshot({ path: 'test-results/library-filled.png' });
     await page.getByRole('button', { name: 'Open Northbound', exact: true }).click();
-    await page.getByRole('button', { name: /^(Play now|Resume .+)$/ }).click();
+    await page.locator('.detail-actions').getByRole('button', { name: /^(Play now|Resume .+)$/ }).click();
     await expect.poll(() => page.locator('video').evaluate(v => v.currentTime)).toBeGreaterThan(.2);
     await page.getByRole('button', { name: 'Pause', exact: true }).click();
     const seekBounds = await page.locator('#seek').boundingBox();
