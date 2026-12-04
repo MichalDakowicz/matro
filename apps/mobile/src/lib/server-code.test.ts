@@ -34,3 +34,10 @@ test('payloads past the length cap are refused before parsing', () => {
 test('the address normalises exactly like typed input', () => {
   assert.deepEqual(candidates(parseServerCode('https://matro.example.com/?invite=ABCD-EFGH-JKMN')!.address), ['https://matro.example.com']);
 });
+
+test('fragment invite links work for pasting and scanning without a query string', () => {
+  const base = 'https://matro.example.com';
+  assert.deepEqual(parseServerCode(base + '/#/join/abcd-efgh-jkmn'), { address: base, invite: 'ABCD-EFGH-JKMN' });
+  assert.deepEqual(parseServerCode(base + '/#/join/ABCD-EFGH-JKML'), { address: base });
+  assert.deepEqual(parseServerCode(base + '/#/join/ABCD-EFGH-JKMN/extra'), { address: base });
+});

@@ -7,6 +7,7 @@ import { serverHost } from '../lib/server-history';
 import { parseServerCode } from '../lib/server-code';
 import { exclusive } from '../lib/exclusive';
 import { IconButton } from '../components/Matro';
+import { useReduceMotion } from '../components/Motion';
 import { isAndroidTv } from '../components/TvFocus';
 import { ErrorLine, Field, Page, PrimaryPill, SecondaryPill, TextButton } from '../ui';
 import { colors, fonts, overArt, radius, themed } from '../theme';
@@ -15,6 +16,7 @@ type Props = { initial?: string; notice?: string; current?: string; onBack?: () 
 
 /** First screen: where is your Matro server. */
 export default function ServerScreen({ initial = '', notice = '', current, onBack, onConnected }: Props) {
+  const reduce = useReduceMotion();
   const [address, setAddress] = useState(initial);
   const [error, setError] = useState(notice);
   const [hint, setHint] = useState(notice ? 'Check the address below, or pick a server you used before.' : '');
@@ -44,8 +46,9 @@ export default function ServerScreen({ initial = '', notice = '', current, onBac
     setError(''); setHint(''); setSettings(false);
     setBusy(true);
     try {
-      const { base, status } = await connect(target);
-      if (mounted.current) onConnected(base, status, code);
+      const parsed = parseServerCode(target);
+      const { base, status } = await connect(parsed?.address ?? target);
+      if (mounted.current) onConnected(base, status, parsed?.invite ?? code);
     } catch (e) {
       if (!mounted.current) return;
       if (e instanceof ServerError && (e.status || /^Enter your server/.test(e.message))) {
@@ -53,7 +56,7 @@ export default function ServerScreen({ initial = '', notice = '', current, onBac
         if (/^Server answered \d+\.$/.test(e.message)) setHint('This does not look like a Matro server. Check the address.');
       } else {
         setError("Couldn't reach a Matro server at that address.");
-        setHint('Check the address and that this phone can reach it. A local address like 192.168.1.5:8484 needs the same Wi-Fi as the server.');
+        setHint('Check the address and that this device can reach it. A local address like 192.168.1.5:8484 needs the same network as the server.');
       }
     } finally {
       if (mounted.current) setBusy(false);
@@ -126,7 +129,7 @@ export default function ServerScreen({ initial = '', notice = '', current, onBac
           {base !== current && <IconButton name="close" size={44} label={`Forget ${serverHost(base)}`} disabled={busy} onPress={() => forget(base)} />}
         </View>)}
       </View>}
-      <Modal visible={scanning} animationType="fade" statusBarTranslucent onRequestClose={stopScan}>
+      <Modal visible={scanning} animationType={reduce ? 'none' : 'fade'} statusBarTranslucent onRequestClose={stopScan}>
         <View style={s.scanner}>
           {scanning && <CameraView style={StyleSheet.absoluteFill} facing="back" barcodeScannerSettings={{ barcodeTypes: ['qr'] }} onBarcodeScanned={read} />}
           <View style={s.scanBar}>

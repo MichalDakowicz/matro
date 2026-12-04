@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { isMetered, mobileQualityPreference, qualityFor } from './stream-choice.ts';
+import { MOBILE_QUALITIES, isMetered, mobileQualityPreference, qualityFor } from './stream-choice.ts';
 
 test('mobile data and metered Wi-Fi count as metered, everything else does not', () => {
   assert.equal(isMetered({ networkType: 'CELLULAR', connected: true }), true);
@@ -18,7 +18,8 @@ test('the mobile-data quality applies only on a metered network', () => {
   assert.equal(qualityFor({ general: '480p', mobile: 'junk', metered: true }), 'auto');
 });
 
-test('only the four artboard tiers are valid mobile-data qualities', () => {
-  for (const id of ['original', 'auto', '1080p', '720p']) assert.equal(mobileQualityPreference(id), id);
-  for (const id of ['480p', '', null, undefined, 3]) assert.equal(mobileQualityPreference(id), 'auto');
+test('mobile data offers the five shared quality segments in order', () => {
+  assert.deepEqual(MOBILE_QUALITIES.map(q => q.label), ['Auto', 'Original', '1080p', '720p', '480p']);
+  for (const id of ['auto', 'original', '1080p', '720p', '480p']) assert.equal(mobileQualityPreference(id), id);
+  for (const id of ['', null, undefined, 3]) assert.equal(mobileQualityPreference(id), 'auto');
 });

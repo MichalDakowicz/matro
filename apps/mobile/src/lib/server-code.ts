@@ -12,6 +12,7 @@ export function parseServerCode(data: string): { address: string; invite?: strin
   try { url = new URL(text); } catch { return null; }
   // userinfo would let the shown text name one host while the connection goes to the one after @
   if ((url.protocol !== 'http:' && url.protocol !== 'https:') || !url.hostname || url.username || url.password || /^[a-z]+:\/\/[^/?#]*@/i.test(text)) return null;
-  const invite = (url.searchParams.get('invite') ?? '').trim().toUpperCase();
+  const fragment = /^#\/join\/([^/]+)$/.exec(url.hash);
+  const invite = (fragment?.[1] ?? url.searchParams.get('invite') ?? '').trim().toUpperCase();
   return INVITE.test(invite) ? { address: url.origin, invite } : { address: url.origin };
 }
