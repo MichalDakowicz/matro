@@ -22,7 +22,7 @@ export function groupLibrary(items: Item[]) {
     ? group.sort(compareEditions)
     : group.sort(compareEpisodes));
 }
-export const resumeItem = (data: Library, items: Item[]) => resumeTarget(items, data.progress);
+export const resumeItem = (data: Library, items: Item[], fallback?: Item) => resumeTarget(items, data.progress, fallback);
 export const statusOf = (data: Library, items: Item[]) => (items[0].editionGroup ? items.some(i => isCompleted(data.progress[i.id])) : items.every(i => isCompleted(data.progress[i.id]))) ? 'done' : items.some(i => data.progress[i.id]?.position > 0 || isCompleted(data.progress[i.id])) ? 'progress' : 'new';
 export const continueItems = (data: Library, groups: Item[][]) => continueWatching(groups, data.progress);
 export function subtitleTracks(info: Info): Track[] {

@@ -19,6 +19,8 @@ import { chrome, motion } from '../player/playerTheme';
 import { captionLift, movieFacts, remainingTime } from '../player/playerView';
 import { useGlide } from '../player/useMotion';
 import { DOUBLE_TAP_SECONDS, showCreditsNext } from '../player/playerTools';
+import { hidesSpoilers } from '../lib/episodes';
+import { nextInQueue, nextLabel, previousInQueue } from '../../../../packages/core/client/queue.js';
 import { parseSubtitleStyle, subtitleTextStyle } from '../player/subtitleStyle';
 import { useBackgroundAudio } from '../player/useBackgroundAudio';
 import { orientation } from '../player/nativeOrientation';
@@ -34,7 +36,7 @@ import type { SavedMedia } from '../lib/offline';
 import type { RemoteCommand, RemotePlayback } from '../../../../packages/core/client/remote';
 
 export type RemotePlayer = { playback: () => RemotePlayback | null; receive: (command: RemoteCommand) => void; pause: () => Promise<void> };
-type Props = ArtProps & { item: Item; data: Library; initialPosition?: number; saved?: SavedMedia; offline?: boolean; queue: Item[]; onBack: () => void; onSelect: (item: Item) => void; onNext: () => void; onPreferences: (patch: Partial<Preferences>) => void; onQueue: (queue: Item[]) => void; onComplete: (item: Item) => void | Promise<void | boolean>;
+type Props = ArtProps & { item: Item; data: Library; initialPosition?: number; saved?: SavedMedia; offline?: boolean; queue: Item[]; onBack: () => void; onSelect: (item: Item) => void; onNext: () => void; onPreferences: (patch: Partial<Preferences>) => void; onQueue: (queue: Item[], removed: string[]) => void; onComplete: (item: Item) => void | Promise<void | boolean>;
   onDevices?: () => void; registerRemote?: (player: RemotePlayer | null) => void; confirmRemoteStart?: (ok: boolean) => void };
 
 export default function NativePlayer({ base, headers, item, data, initialPosition, saved, offline, queue, onBack, onSelect, onNext, onPreferences, onQueue, onComplete, onDevices, registerRemote, confirmRemoteStart }: Props) {
@@ -43,8 +45,9 @@ export default function NativePlayer({ base, headers, item, data, initialPositio
   const [background, setBackground] = useBackgroundAudio();
   const [supportsPiP] = useState(() => Platform.OS === 'android' && isPictureInPictureSupported());
   const videoView = useRef<VideoView>(null);
-  const queueIndex = queue.findIndex(i => i.id === item.id), hasPrevious = queueIndex > 0;
-  const next = queue[queueIndex + 1], hasNext = queueIndex >= 0 && !!next;
+  const previous = previousInQueue(queue, item);
+  const next = nextInQueue(queue, item, entry => !!data.progress[entry.id]?.completed);
+  const hasPrevious = !!previous, hasNext = !!next;
   const p = usePlayback({ base, data, item, initialPosition, saved, offline, background, supportsPiP, onEnd: () => {
     if (sleep.stopAtEnd()) return;
     p.keepPreload.current = !!next && data.preferences.autoplay !== false && preloaded(next.id);
@@ -83,7 +86,7 @@ export default function NativePlayer({ base, headers, item, data, initialPositio
   const [subtitlePosition, setSubtitlePosition] = useSubtitlePosition();
   const [captionSize, setCaptionSize] = useState({ width: 0, height: 0 });
   const [floating, setFloating] = useState(false), [headerEnd, setHeaderEnd] = useState(0), [controlsTop, setControlsTop] = useState<number | null>(null);
-  const duration = p.info?.duration || 0;
+  const duration = p.info?.duration || 0, spoilerSafe = hidesSpoilers(data, item);
   const preloaded = useNextPreload({ base, data, next, enabled: p.settings.autoplay !== false && sleep.mode !== 'episode',
     online: p.online, position: p.position, duration, markers: p.markers, session: p.session });
   const segment = p.markers.find(m => p.position >= m.start && p.position < m.end);
@@ -173,16 +176,16 @@ export default function NativePlayer({ base, headers, item, data, initialPositio
           : <IconButton name="fullscreen" label={landscape ? 'Exit fullscreen' : 'Fullscreen'} onPress={toggleFullscreen} />}
       </View>
       {!p.busy && !p.error ? <View pointerEvents="box-none" style={s.center}>
-        <Transport playing={p.playing} hasPrevious={hasPrevious} hasNext={hasNext} landscape={landscape} onPrevious={() => void select(queue[queueIndex - 1])} onNext={() => void select(queue[queueIndex + 1])} onSkip={skip} onToggle={() => { setControls(true); p.toggle(); }} />
+        <Transport playing={p.playing} hasPrevious={hasPrevious} hasNext={hasNext} landscape={landscape} onPrevious={() => { if (previous) void select(previous); }} onNext={() => { if (next) void select(next); }} onSkip={skip} onToggle={() => { setControls(true); p.toggle(); }} />
       </View> : null}
       <LinearGradient pointerEvents="none" colors={['transparent', chrome.fadeEnd]} style={[s.bottomFade, { height: (landscape ? 120 : 150) + insets.bottom }]} />
       <View onLayout={({ nativeEvent }) => setControlsTop(nativeEvent.layout.y)} style={[s.controls, { left: Math.max(14, insets.left), right: Math.max(14, insets.right), bottom: landscape ? Math.max(6, insets.bottom) : insets.bottom + 8 }]}>
         {isAndroidTv ? <View style={s.tvSeek}>
           <Pill label={`−${DOUBLE_TAP_SECONDS} s`} compact disabled={!duration} onPress={() => skip(-DOUBLE_TAP_SECONDS)} />
           <View style={{ flex: 1 }}><ProgressBar onArt value={duration ? p.position / duration : 0} /></View>
-          <Text style={{ color: colors.muted, fontFamily: fonts.mono }}>{remainingTime(duration, p.position)}</Text>
+          {!spoilerSafe && <Text style={{ color: colors.muted, fontFamily: fonts.mono }}>{remainingTime(duration, p.position)}</Text>}
           <Pill label={`+${DOUBLE_TAP_SECONDS} s`} compact disabled={!duration} onPress={() => skip(DOUBLE_TAP_SECONDS)} />
-        </View> : <SeekBar duration={duration} position={p.position} buffered={p.buffered} scrub={scrub} chapters={p.info?.chapters} markers={p.markers} frames={!offline && p.info?.video ? { base, headers, id: item.id } : null}
+        </View> : <SeekBar duration={duration} position={p.position} buffered={p.buffered} scrub={scrub} chapters={p.info?.chapters} markers={p.markers} hideDuration={spoilerSafe} frames={!spoilerSafe && !offline && p.info?.video ? { base, headers, id: item.id } : null}
           onScrubStart={() => setControls(true)} onScrub={setScrub} onSeek={p.seek} />}
         <UtilityRow rate={p.rate} panel={sheet} landscape={landscape} onPanel={open} onPiP={p.allowPiP ? enterPictureInPicture : undefined} pipDisabled={p.busy || !!p.error} />
       </View>
@@ -192,7 +195,7 @@ export default function NativePlayer({ base, headers, item, data, initialPositio
       <Text accessibilityLiveRegion="polite" style={s.indicatorLabel}>{indicator || gestures.label}</Text>
     </View> : null}
     {pills ? <View style={{ position: 'absolute', right: Math.max(18, insets.right), bottom: skipBottom, gap: 8, alignItems: 'flex-end' }}>
-      {creditsNext ? <Pill label="Next episode" primary onPress={() => void select(queue[queueIndex + 1])} /> : null}
+      {creditsNext && next ? <Pill label={nextLabel(next)} primary onPress={() => void select(next)} /> : null}
       {segment ? <Pill label={`Skip ${segment.type}`} onPress={() => { setControls(true); p.seek(segment.end); }} /> : null}
     </View> : null}
     <PlayerSheets base={base} headers={headers} panel={sheet} close={() => setSheet(null)} landscape={landscape} height={height}

@@ -1,5 +1,6 @@
 import { formatTime } from '../../../../packages/core/client/library.ts';
 import { runtimeText } from '../../../../packages/core/client/media-text.js';
+import { playbackError, preparingLabel } from '../../../../packages/core/client/playback-status.js';
 
 /** Playback speeds offered in the speed sheet. */
 export const speeds = [.5, .75, 1, 1.25, 1.5, 2];
@@ -21,8 +22,6 @@ export const previewFontSize = (size: number) => Math.round(20 * size);
 
 /** Wait before the nth repeat while a stepper is held: a pause, then faster and faster. */
 export const holdDelay = (count: number) => count === 0 ? 420 : Math.max(45, 170 - count * 14);
-
-import { playbackError, preparingLabel } from '../../../../packages/core/client/playback-status.js';
 
 export { playbackError, preparingLabel };
 

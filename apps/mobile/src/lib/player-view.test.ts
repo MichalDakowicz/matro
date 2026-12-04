@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { captionLift, delayLabel, holdDelay, movieFacts, playerMessage, remainingTime, playbackError, preparingLabel, previewFontSize, sizeLabel, speeds, trackName } from '../player/playerView.ts';
 import { DOUBLE_TAP_SECONDS } from '../player/playerTools.ts';
+import { chapterIndex, chapterName } from '../../../../packages/core/client/playback-status.js';
 
 const name = (language: string) => ({ eng: 'English' })[language as 'eng'] || language;
 test('tracks without a language read "Track N" and named ones keep their language', () => {
@@ -64,4 +65,23 @@ test('the playback message prefers a friendly error over buffering', () => {
   assert.deepEqual(playerMessage(true, 'Failed to fetch', 72), {
     kind: 'error', text: 'Matro couldn’t reach the server. Check the connection, then try again.', details: 'Failed to fetch',
   });
+});
+
+test('browser and Electron wording reads as plainly as a phone error', () => {
+  const unreachable = 'Matro couldn’t reach the server. Check the connection, then try again.';
+  assert.deepEqual(playbackError('Failed to fetch'), { text: unreachable, details: 'Failed to fetch' });
+  assert.equal(playbackError('Failed to load because no supported source was found.').text, 'Something went wrong while opening this file.');
+  assert.deepEqual(playbackError("Error invoking remote method 'media:inspect': Error: This file is missing."), { text: 'This file is missing.', details: '' });
+  assert.equal(playbackError("Error invoking remote method 'media:stream': TypeError: fetch failed").details, 'TypeError: fetch failed');
+});
+
+test('untitled chapters are numbered and the current one follows the position', () => {
+  assert.equal(chapterName('', 0), 'Chapter 1');
+  assert.equal(chapterName(undefined, 1), 'Chapter 2');
+  assert.equal(chapterName('Chapter', 2), 'Chapter 3');
+  assert.equal(chapterName('The Long Thaw', 2), 'The Long Thaw');
+  const chapters = [{ start: 0 }, { start: 60 }];
+  assert.equal(chapterIndex(chapters, 30), 0);
+  assert.equal(chapterIndex(chapters, 60), 1);
+  assert.equal(chapterIndex([{ start: 5 }], 1), -1);
 });

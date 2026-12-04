@@ -71,7 +71,7 @@ export function MetadataSheet({ base, headers, visible, items, name, onClose, on
       </View>)}
       <SectionLabel>Other</SectionLabel>
       <Row label="Metadata language" detail="Choose the language TMDB text is fetched in" chevron onPress={() => setMode('language')} />
-      <Row label="Remove the match" detail="Go back to the cover Matro generates" destructive last onPress={() => void apply(null, 'Match removed.')} />
+      <Row label="Remove the match" detail="Use the file name and the cover Matro generates" destructive last onPress={() => void apply(null, 'Match removed.')} />
     </>}
   </Sheet>;
 }

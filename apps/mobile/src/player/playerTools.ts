@@ -164,3 +164,8 @@ export function seekSettled(pending: { time: number; since: number }, currentTim
   if (playing && waited > 3000) return true;
   return currentTime >= pending.time - .25 && currentTime <= pending.time + .5 + elapsed;
 }
+
+/** Continue watching shows the second immediately before playback stopped. */
+export function continueFramePath(id: string, time: number, width = 320) {
+  return `/api/items/${encodeURIComponent(id)}/frame?t=${Math.max(0, Math.floor(time))}&w=${width}`;
+}

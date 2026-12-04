@@ -1,5 +1,6 @@
 ﻿import { useEffect, useRef, useState } from 'react';
 import { File } from 'expo-file-system';
+import { clearQueue, clearWatched } from '../../../../packages/core/client/queue.js';
 import { subtitleTracks } from '../../../../packages/core/client/library';
 import { uploadSubtitleIndex } from '../../../../packages/core/client/subtitle-index.js';
 import { SubtitleSheet } from '../components/TitleSheets';
@@ -27,7 +28,7 @@ type Props = ArtProps & {
   p: ReturnType<typeof usePlayback>; offline?: boolean; bitmap: boolean; subtitlePosition: SubtitlePosition;
   setSubtitlePosition: (position: SubtitlePosition) => void; subStyle: SubtitleStyle; changeSubtitleStyle: (change: Partial<SubtitleStyle>) => void;
   editing: ReturnType<typeof useSkipEditing>; sleep: ReturnType<typeof useSleepTimer>; background: boolean; setBackground: (value: boolean) => void;
-  setPreference: (patch: Partial<Preferences>) => void; onSelect: (item: Item) => void; onQueue: (queue: Item[]) => void; onComplete: (item: Item) => void | Promise<void | boolean>;
+  setPreference: (patch: Partial<Preferences>) => void; onSelect: (item: Item) => void; onQueue: (queue: Item[], removed: string[]) => void; onComplete: (item: Item) => void | Promise<void | boolean>;
 };
 
 export function PlayerSheets({ base, headers, panel, close, landscape, height, data, item, queue, p, offline, bitmap,
@@ -66,6 +67,10 @@ export function PlayerSheets({ base, headers, panel, close, landscape, height, d
     try { await p.reloadSubtitles(uploadSubtitleIndex(id)); }
     catch (error) { if (alive.current) p.showNotice(error instanceof Error ? error.message : 'Could not load the saved subtitles.'); }
   };
+  const changeQueue = (remaining: Item[]) => {
+    const kept = new Set(remaining.map(entry => entry.id));
+    onQueue(remaining, queue.filter(entry => !kept.has(entry.id)).map(entry => entry.id));
+  };
   const subtitles = p.info ? subtitleTracks(p.info) : [];
   const title = finding ? 'Find subtitles' : panel ? panelTitles[panel] : '';
   return <>
@@ -92,7 +97,8 @@ export function PlayerSheets({ base, headers, panel, close, landscape, height, d
           background={background} onBackground={setBackground} onSeek={time => { close(); p.seek(time); }} />
         : panel === 'queue' ? <UpNextSheet base={base} headers={headers} data={data} item={item} queue={queue} autoplay={p.settings.autoplay !== false} canEdit={!offline}
           onAutoplay={value => setPreference({ autoplay: value })} onPlay={onSelect} onComplete={onComplete}
-          onRemove={entry => onQueue(queue.filter(i => i.id !== entry.id))} onClearWatched={() => onQueue(queue.filter(i => i.id === item.id || !data.progress[i.id]?.completed))} /> : null}
+          onRemove={entry => changeQueue(queue.filter(i => i.id !== entry.id))}
+          onClearWatched={() => changeQueue(clearWatched(queue, entry => !!data.progress[entry.id]?.completed, item))} onClearAll={() => changeQueue(clearQueue(queue, item))} /> : null}
     </PlayerSheet>
     {online && picked && <SubtitleSheet base={base} picked={picked} onClose={() => setPicked(null)}
       onDone={(_, id) => { if (typeof id === 'number') void selectUploaded(id); }} />}
