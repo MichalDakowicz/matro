@@ -1178,6 +1178,7 @@ function renderPlayer(adopt = null) {
     const at = pendingStream?.id === current?.id ? pendingStream.position : offset + (player.currentTime || 0), token = ++generation;
     void loadStream(at, true, token).catch(error => { if (token === generation) playbackFailed(error); });
   };
+  events.signal.addEventListener('abort', () => { clearTimeout(recoveryTimer); playerStatus.stop(); });
   const watchBuffering = () => { clearTimeout(recoveryTimer); const token = generation; recoveryTimer = setTimeout(() => { if (token === generation) recover(); }, 25000); };
   const listen = (name, callback) => player.addEventListener(name, event => { if (video === player && view === 'player') callback(event); }, { signal: events.signal });
   for (const event of ['loadedmetadata', 'resize', 'emptied', 'enterpictureinpicture']) listen(event, updatePictureInPicture);
@@ -1909,7 +1910,8 @@ const actions = {
   'audio-delay-reset': () => changeAudioDelay(0, true),
   'delay-down': () => changeSubtitleDelay(-.1),
   'delay-up': () => changeSubtitleDelay(.1),
-  'delay-reset': () => changeSubtitleDelay(-delay),
+  // Reset removes itself, so focus moves to the delay control beside it.
+  'delay-reset': () => { const done = changeSubtitleDelay(-delay); $('[data-action="delay-down"]')?.focus(); return done; },
   'size-reset': () => { setSubStyle({ size: 1 }); $('#sub-size')?.focus(); },
   'find-subtitles': findOnlineSubtitles,
   'subtitle-search-settings': configureSubtitleSearch,

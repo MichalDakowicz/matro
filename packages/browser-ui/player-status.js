@@ -29,10 +29,13 @@ export function createPlayerStatus({ esc, fmt }) {
     });
   }
   // `idle` is the markup for neither state (the audio cover, or nothing).
-  return (element, { error, loading, idle = '' }) => {
+  const show = (element, { error, loading, idle = '' }) => {
     element.classList.toggle('error', !!error);
+    if (error || !loading) clearInterval(timer);
     if (error) fail(element, error);
     else if (loading) wait(element);
     else element.innerHTML = idle;
   };
+  show.stop = () => clearInterval(timer);
+  return show;
 }
