@@ -42,5 +42,5 @@ export default function HistoryScreen({ data, layout, onOpen, ...art }: Props) {
 }
 const s = themed(() => StyleSheet.create({
   row: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 64, paddingVertical: 6 },
-  empty: { marginTop: 24, padding: 24, alignItems: 'center', borderRadius: radius.sheet, backgroundColor: colors.fill },
+  empty: { marginTop: 24, padding: 24, alignItems: 'center', borderRadius: radius.card, backgroundColor: colors.fill },
 }));

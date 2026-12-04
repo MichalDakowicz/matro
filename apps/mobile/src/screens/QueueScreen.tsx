@@ -27,7 +27,7 @@ export default function QueueScreen({ data, layout, onPlay, onQueue, onAutoplay,
       {items.length > 0 && <Pressable onPress={clear} accessibilityRole="button" accessibilityLabel="Clear the queue" hitSlop={8} style={s.textButton}><Text style={[t.text, { fontFamily: fonts.medium }]}>Clear</Text></Pressable>}
     </View>
     {next && <View style={s.hero}>
-      <MediaArt {...art} sheen path={artFor(next)} artKey={titleKey(next)} title={nameFor(data, next)} style={{ height: 170 }} />
+      <MediaArt {...art} path={artFor(next)} artKey={titleKey(next)} title={nameFor(data, next)} style={{ height: 170 }} />
       <View style={{ padding: 18, gap: 12 }}>
         <View style={{ gap: 2 }}><Text style={t.muted} numberOfLines={1}>{resume ? 'Resume · ' : 'Next · '}{kicker(next)}</Text><Text style={[t.sectionTitle, { fontSize: 20 }]} numberOfLines={2}>{title(next)}</Text></View>
         {resume && playedLength(next, progress) > 0 && <ProgressBar value={progress!.position / playedLength(next, progress)} />}
@@ -35,7 +35,7 @@ export default function QueueScreen({ data, layout, onPlay, onQueue, onAutoplay,
       </View>
     </View>}
     {rest.length > 0 && <View style={{ marginTop: 24 }}>
-      <Text accessibilityRole="header" style={[t.sectionTitle, { marginBottom: 8 }]}>Up next</Text>
+      <Text accessibilityRole="header" style={[t.subTitle, { marginBottom: 8 }]}>Up next</Text>
       {rest.map(item => <View key={item.id} style={s.row}>
         <Pressable onPress={() => onPlay(item)} accessibilityRole="button" accessibilityLabel={`Play ${title(item)}`} style={({ pressed }) => [s.play, pressed && { opacity: .7 }]}>
           <MediaArt {...art} path={artFor(item)} artKey={titleKey(item)} title={nameFor(data, item)} quiet style={{ width: 96, height: 54, borderRadius: radius.poster }} />
@@ -57,9 +57,9 @@ export default function QueueScreen({ data, layout, onPlay, onQueue, onAutoplay,
 }
 const s = themed(() => StyleSheet.create({
   textButton: { minHeight: 44, justifyContent: 'center', paddingHorizontal: 8 },
-  hero: { borderRadius: radius.sheet, overflow: 'hidden', backgroundColor: colors.panel, borderWidth: 1, borderColor: colors.hairline },
+  hero: { borderRadius: radius.card, overflow: 'hidden', backgroundColor: colors.panel, borderWidth: 1, borderColor: colors.hairline },
   row: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingVertical: 6 }, play: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 56 },
-  empty: { padding: 24, gap: 12, alignItems: 'center', borderRadius: radius.sheet, backgroundColor: colors.fill },
+  empty: { padding: 24, gap: 12, alignItems: 'center', borderRadius: radius.card, backgroundColor: colors.fill },
   autoplay: { marginTop: 28, minHeight: 64, flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 16, borderRadius: radius.panel, backgroundColor: colors.fill },
   toggle: { width: 48, height: 28, borderRadius: radius.pill, backgroundColor: colors.track }, knob: { position: 'absolute', top: 3, width: 22, height: 22, borderRadius: radius.pill },
 }));

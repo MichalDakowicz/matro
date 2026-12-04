@@ -8,7 +8,7 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { LANGUAGES, trackDefaults } from '../../../../packages/core/client/track-preferences.js';
 import { languageName } from '../../../../packages/core/client/library';
 import type { Library, TrackDefaults } from '../lib/server';
-import { colors, dock as dockSize, fonts, radius, themed } from '../theme';
+import { activeScheme, colors, dock as dockSize, dockBottom, fonts, radius, themed } from '../theme';
 import { Brand, Icon, IconButton, Pill, Row, SectionLabel, Sheet, styles as t, type Glyph } from './Matro';
 import { useReduceMotion } from './Motion';
 import { Glass } from './Glass';
@@ -20,7 +20,7 @@ export const TopFade = ({ extra = 0 }: { extra?: number }) => {
 };
 export const BottomFade = () => {
   const insets = useSafeAreaInsets();
-  return <LinearGradient pointerEvents="none" colors={[colors.clear, colors.fade]} style={[s.fade, { bottom: 0, height: insets.bottom + dockSize.height + 56, zIndex: 25 }]} />;
+  return <LinearGradient pointerEvents="none" colors={[colors.clear, colors.fade]} style={[s.fade, { bottom: 0, height: dockBottom(insets.bottom) + dockSize.height + 42, zIndex: 25 }]} />;
 };
 
 /** A faint static film grain over the whole screen (the web's body::after). Static, so reduce-motion needs nothing. */
@@ -62,12 +62,12 @@ const dockItems: { id: DockTab; label: string; icon: Glyph }[] = [{ id: 'home', 
 export function Dock({ active, onChange, saving, hidden }: { active: DockTab; onChange: (tab: DockTab) => void; saving: number; hidden?: boolean }) {
   const insets = useSafeAreaInsets();
   if (hidden) return null;
-  return <View pointerEvents="box-none" style={[s.dockWrap, { bottom: insets.bottom + dockSize.bottom }]}>
-    <Glass style={s.dock} accessibilityRole="tablist">{dockItems.map(item => {
+  return <View pointerEvents="box-none" style={[s.dockWrap, { bottom: dockBottom(insets.bottom) }]}>
+    <Glass style={s.dock} fill={colors.dockFill} blurDp={20} accessibilityRole="tablist">{dockItems.map(item => {
       const on = active === item.id, count = item.id === 'offline' && saving ? `, ${saving} downloading or failed` : '';
-      return <Pressable key={item.id} onPress={() => onChange(item.id)} accessibilityRole="tab" accessibilityLabel={item.label + count} accessibilityState={{ selected: on }} style={({ pressed }) => [s.dockItem, on ? s.dockOn : { flex: 1 }, pressed && { opacity: .65 }]}>
-        <Icon name={item.icon} color={on ? colors.onPrimary : colors.soft} />
-        {on && <Text numberOfLines={1} style={s.dockLabel}>{item.label}</Text>}
+      return <Pressable key={item.id} onPress={() => onChange(item.id)} accessibilityRole="tab" accessibilityLabel={item.label + count} accessibilityState={{ selected: on }} style={({ pressed }) => [s.dockItem, on && s.dockOn, pressed && { opacity: .65 }]}>
+        <Icon name={item.icon} size={22} color={on ? colors.onPrimary : colors.soft} />
+        {on && <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={.7} style={s.dockLabel}>{item.label}</Text>}
         {!on && !!count && <View style={s.dockBadge} />}
       </Pressable>;
     })}</Glass>
@@ -90,10 +90,10 @@ export function Toast({ notice, bottom, onDismiss }: { notice: Notice | null; bo
   const reduce = useReduceMotion();
   if (!notice) return null;
   return <View pointerEvents="box-none" style={[s.toastWrap, { bottom }]}>
-    <Glass key={notice.id} fill={colors.glassStrong} style={s.toast}><Pressable onPress={onDismiss} accessibilityLiveRegion="polite" accessibilityLabel={notice.text} style={({ pressed }) => [s.toastBody, pressed && !reduce && { opacity: .85 }]}>
-      <Text style={[t.text, { flex: 1, fontSize: 14, lineHeight: 20 }]}>{notice.text}</Text>
-      {notice.action && <Pressable onPress={() => { onDismiss(); notice.action!.run(); }} accessibilityRole="button" hitSlop={8} style={s.toastAction}><Text style={[t.text, { fontFamily: fonts.semibold, fontSize: 14 }]}>{notice.action.label}</Text></Pressable>}
-    </Pressable></Glass>
+    <View key={notice.id} style={s.toast}><Pressable onPress={onDismiss} accessibilityLiveRegion="polite" accessibilityLabel={notice.text} style={({ pressed }) => [s.toastBody, pressed && !reduce && { opacity: .85 }]}>
+      <Text style={s.toastText}>{notice.text}</Text>
+      {notice.action && <Pressable onPress={() => { onDismiss(); notice.action!.run(); }} accessibilityRole="button" hitSlop={8} style={s.toastAction}><Text style={[s.toastText, { flex: 0, fontFamily: fonts.semibold }]}>{notice.action.label}</Text></Pressable>}
+    </Pressable></View>
   </View>;
 }
 
@@ -154,7 +154,8 @@ export const AboutSheet = ({ visible, onClose, files }: { visible: boolean; onCl
 
 const s = themed(() => StyleSheet.create({
   fade: { position: 'absolute', left: 0, right: 0, zIndex: 15 },
-  grain: { ...StyleSheet.absoluteFill, opacity: .07, zIndex: 55, elevation: 26 },
+  // The web's body::after strength per theme.
+  grain: { ...StyleSheet.absoluteFill, opacity: activeScheme() === 'light' ? .05 : .09, mixBlendMode: activeScheme() === 'light' ? 'multiply' : 'normal', zIndex: 55, elevation: 26 },
   corner: { position: 'absolute', left: 14, right: 14, height: 44, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', zIndex: 20 },
   glassButton: { width: 44, height: 44, borderRadius: radius.pill, borderWidth: 1, borderColor: colors.hairlineStrong, backgroundColor: colors.glass, alignItems: 'center', justifyContent: 'center' },
   glassHit: { ...StyleSheet.absoluteFill, alignItems: 'center', justifyContent: 'center' },
@@ -163,15 +164,16 @@ const s = themed(() => StyleSheet.create({
   offlinePill: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingLeft: 14, paddingRight: 5, height: 40, borderRadius: radius.pill, borderWidth: 1, borderColor: colors.hairlineStrong, backgroundColor: colors.glassStrong, maxWidth: '100%' },
   offlineDot: { width: 7, height: 7, borderRadius: radius.pill, backgroundColor: colors.warn },
   reconnect: { height: 30, paddingHorizontal: 12, borderRadius: radius.pill, backgroundColor: colors.chipSelected, justifyContent: 'center' },
-  dockWrap: { position: 'absolute', left: 14, right: 14, alignItems: 'center', zIndex: 30 },
-  dock: { width: '100%', maxWidth: 420, height: dockSize.height, padding: 6, borderRadius: radius.pill, borderWidth: 1, borderColor: colors.hairline, backgroundColor: colors.dock, flexDirection: 'row', gap: 4, elevation: 12, boxShadow: `0 10px 30px ${colors.shadow}` },
-  dockItem: { height: dockSize.item, borderRadius: radius.pill, justifyContent: 'center', alignItems: 'center', flexDirection: 'row', gap: 8 },
-  dockOn: { flex: 2.2, backgroundColor: colors.primary },
-  dockLabel: { color: colors.onPrimary, fontFamily: fonts.semibold, fontSize: 14 },
+  dockWrap: { position: 'absolute', left: dockSize.side, right: dockSize.side, alignItems: 'center', zIndex: 30 },
+  dock: { width: '100%', maxWidth: 420, height: dockSize.height, padding: 6, borderRadius: radius.pill, borderWidth: activeScheme() === 'light' ? 1 : 0, borderColor: colors.dockLine, backgroundColor: colors.dockSolid, flexDirection: 'row', gap: 4, elevation: 12, boxShadow: colors.dockShadow },
+  dockItem: { flex: 1, height: dockSize.item, paddingHorizontal: 2, borderRadius: radius.pill, justifyContent: 'center', alignItems: 'center', flexDirection: 'row', gap: 5 },
+  dockOn: { backgroundColor: colors.primary },
+  dockLabel: { flexShrink: 1, color: colors.onPrimary, fontFamily: fonts.semibold, fontSize: 13 },
   dockBadge: { position: 'absolute', top: 11, right: '28%', width: 7, height: 7, borderRadius: radius.pill, backgroundColor: colors.text },
   toastWrap: { position: 'absolute', left: 18, right: 18, alignItems: 'center', zIndex: 60, elevation: 30 },
-  toast: { width: '100%', maxWidth: 420, borderRadius: radius.panel, backgroundColor: colors.glassStrong, borderWidth: 1, borderColor: colors.hairlineStrong, boxShadow: `0 10px 30px ${colors.shadow}` },
-  toastBody: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 12, paddingLeft: 18, paddingRight: 12, minHeight: 50 },
-  toastAction: { minHeight: 36, paddingHorizontal: 10, justifyContent: 'center', borderRadius: radius.pill, backgroundColor: colors.chip },
+  toast: { width: '100%', maxWidth: 420, borderRadius: radius.panel, backgroundColor: colors.primary, boxShadow: colors.toastShadow },
+  toastBody: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 13, paddingHorizontal: 20, minHeight: 44 },
+  toastText: { flex: 1, color: colors.onPrimary, fontFamily: fonts.regular, fontSize: 13, lineHeight: 18 },
+  toastAction: { minHeight: 36, paddingHorizontal: 10, marginVertical: -9, marginRight: -10, justifyContent: 'center', borderRadius: radius.pill, backgroundColor: colors.onPrimaryWash },
   stat: { color: colors.text, fontFamily: fonts.medium, fontSize: 28, letterSpacing: -1 },
 }));

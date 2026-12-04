@@ -12,7 +12,7 @@ import { savesNeedingAttention } from '../lib/offline-storage';
 import { continueItems, groupLibrary, metadataFor, nameFor, savedServes, titleKey, trackKey } from '../../../../packages/core/client/library';
 import { markedProgress, normalizeProgress, playedLength, queueChange, sameRun, seasonOf } from '../../../../packages/core/client/watch-progress.js';
 import { applyDismissals } from '../../../../packages/core/client/recovery';
-import { colors, dock, setSceneOverride, themed } from '../theme';
+import { colors, dock, dockBottom, setSceneOverride, themed } from '../theme';
 import { collectionShelves, titleShelves } from '../../../../packages/core/client/title-shelves.js';
 import { Pill, Row, Sheet, styles as t } from '../components/Matro';
 import { AboutSheet, AccountSheet, BottomFade, Corner, Dock, Grain, OfflinePill, Toast, TopFade, useKeyboardOpen, useNotice, type DockTab } from '../components/Shell';
@@ -517,7 +517,7 @@ export default function ViewerScreen({ base, onSignedOut, onChangeServer, onSwit
     : folder ? <BrowseView {...common} data={data} groups={folderGroups} title={folder.split(/[\\/]/).filter(Boolean).pop()} chips={null} />
     : ['movie', 'show'].includes(tab) ? <BrowseView {...common} data={data} kind={tab} groups={allGroups.filter(items => items[0].kind === tab)} chips={chips} onCollection={tab === 'movie' ? id => push('list:' + id) : undefined} />
     : <HomeView {...common} data={data} groups={allGroups} featured={featured} continues={continues} chips={chips} onPlay={play} onRemoveContinue={removeContinue} onSeeAll={jump} onAddFolder={() => jump('folders')} onWhatToWatch={!offline && data.whatToWatchEnabled ? () => setWatchOpen(true) : undefined} />;
-  const overlay = !!(detail && data), toastBottom = overlay || keyboard ? insets.bottom + 24 : insets.bottom + dock.bottom + dock.height + 18;
+  const overlay = !!(detail && data), toastBottom = overlay || keyboard ? insets.bottom + 24 : dockBottom(insets.bottom) + dock.height + 18;
   const shell = <View style={s.fill}>
     <View style={s.fill} importantForAccessibility={overlay ? 'no-hide-descendants' : 'auto'} accessibilityElementsHidden={overlay}>
       {/* What the corner, dock and sheets blur. The fades belong to the content, so the glass blurs them too. */}

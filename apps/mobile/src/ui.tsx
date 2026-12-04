@@ -70,8 +70,8 @@ const s = themed(() => StyleSheet.create({
     height: 56, borderRadius: 999, paddingHorizontal: 22, backgroundColor: colors.inputFill,
     borderWidth: 1, borderColor: colors.fieldBorder, color: colors.text, fontFamily: fonts.regular, fontSize: 17,
   },
-  pill: { height: 52, borderRadius: 999, backgroundColor: colors.primary, alignItems: 'center', justifyContent: 'center', marginTop: 4 },
-  pillText: { fontFamily: fonts.medium, fontSize: 15, color: colors.onPrimary },
+  pill: { height: 50, borderRadius: 999, backgroundColor: colors.primary, alignItems: 'center', justifyContent: 'center', marginTop: 4 },
+  pillText: { fontFamily: fonts.semibold, fontSize: 15, color: colors.onPrimary },
   pressed: { opacity: 0.85, transform: isAndroidTv ? undefined : [{ scale: 0.985 }] },
   busy: { opacity: 0.6 },
   textButton: { alignSelf: 'flex-start', minHeight: 44, justifyContent: 'center', paddingHorizontal: 4 },
@@ -79,6 +79,6 @@ const s = themed(() => StyleSheet.create({
   error: { fontFamily: fonts.regular, fontSize: 13.5, color: colors.warn, paddingHorizontal: 6 },
   errorCard: { gap: 4, paddingVertical: 12, paddingHorizontal: 10, borderRadius: 16, borderWidth: 1, borderColor: colors.fieldBorder, backgroundColor: colors.panel },
   hint: { fontFamily: fonts.regular, fontSize: 13, lineHeight: 19, color: colors.muted, paddingHorizontal: 6 },
-  secondary: { height: 52, borderRadius: 999, borderWidth: 1, borderColor: colors.fieldBorder, alignItems: 'center', justifyContent: 'center' },
+  secondary: { height: 50, borderRadius: 999, backgroundColor: colors.chip, alignItems: 'center', justifyContent: 'center' },
   secondaryText: { fontFamily: fonts.medium, fontSize: 15, color: colors.text },
 }));

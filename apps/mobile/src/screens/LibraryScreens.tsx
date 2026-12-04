@@ -8,12 +8,12 @@ import { jumpIndex, letterStarts } from '../lib/letters';
 import { compareTitles, searchText } from '../../../../packages/core/client/library-browse.js';
 import { packCollections, titleShelves } from '../../../../packages/core/client/title-shelves.js';
 import { metadataFor, nameFor, statusOf, titleKey } from '../../../../packages/core/client/library';
-import { colors, dock, fonts, radius, themed, useSceneActive } from '../theme';
+import { colors, dock, dockBottom, fonts, radius, themed, useSceneActive } from '../theme';
 import { Chip, Icon, MediaArt, Pill, styles as t } from '../components/Matro';
 import { CollectionCard, ContinueRow, FeaturedReel, FeaturedShelf, LetterScrubber, PosterCard, Shelf, gridCardWidth, gridColumns, gridRowHeight, scrubGutter, scrubSlot, useGridAnchor, type ArtProps } from '../components/LibraryParts';
 
 type Layout = { top: number; bottom: number };
-const content = (insets: Layout) => ({ paddingTop: insets.top + 76, paddingBottom: insets.bottom + 120, paddingHorizontal: 18 });
+const content = (insets: Layout) => ({ paddingTop: insets.top + 76, paddingBottom: dockBottom(insets.bottom) + dock.height + 40, paddingHorizontal: 18 });
 const kindNames = { show: ['Shows', 'show'], movie: ['Movies', 'title'] } as const;
 
 /** Library / Movies / Shows / Folders: the artboard's chips, one level above the dock. */
@@ -65,7 +65,7 @@ export function BrowseView({ data, groups, kind, title, layout, chips, refreshin
   const noun = kind === 'show' ? 'show' : 'title', keyOf = (entry: typeof shown[number]) => Array.isArray(entry) ? titleKey(entry[0]) : entry.id, top = layout.top + 76;
   // A collection tile sits where its first film sorts, so it files under that film's letter.
   const letters = useMemo(() => sort === 'az' && !isAndroidTv && shown.length >= 30 ? letterStarts(shown.map(entry => nameFor(data, Array.isArray(entry) ? entry[0] : entry.groups[0][0]))) : [], [shown, sort, data]);
-  const scrubBottom = layout.bottom + dock.bottom + dock.height + 12, slot = letters.length > 1 ? scrubSlot(height - top - scrubBottom, letters.length) : 0;
+  const scrubBottom = dockBottom(layout.bottom) + dock.height + 12, slot = letters.length > 1 ? scrubSlot(height - top - scrubBottom, letters.length) : 0;
   const gutter = slot ? scrubGutter - 18 : 0, cardWidth = gridCardWidth(width - gutter, columns), rowHeight = gridRowHeight(cardWidth, fontScale);
   // Rows are one fixed height (see gridRowHeight), so offsets are exact below the top padding and the measured header.
   const { jumpTo, ...anchor } = useGridAnchor(shown, columns, keyOf, { start: top + header, height: rowHeight }, `${filter}:${sort}`);
@@ -144,13 +144,13 @@ export function SearchView({ data, groups, layout, onOpen, ...art }: ArtProps & 
     ListEmptyComponent={searching ? <Text style={[t.muted, { textAlign: 'center', marginTop: 28 }]}>Nothing in your library matches. Check the spelling, or try part of a title or file name.</Text>
       : <View>
         {recents.length > 0 && <>
-          <View style={t.sectionHeading}><Text accessibilityRole="header" style={t.sectionTitle}>Recent</Text><Pressable onPress={() => { setRecents([]); void saveRecents([]); }} accessibilityRole="button" accessibilityLabel="Clear recent searches" hitSlop={8} style={s.textButton}><Text style={t.dim}>Clear</Text></Pressable></View>
+          <View style={t.sectionHeading}><Text accessibilityRole="header" style={t.subTitle}>Recent</Text><Pressable onPress={() => { setRecents([]); void saveRecents([]); }} accessibilityRole="button" accessibilityLabel="Clear recent searches" hitSlop={8} style={s.textButton}><Text style={t.dim}>Clear</Text></Pressable></View>
           {recents.map(entry => <Pressable key={entry} onPress={() => setQuery(entry)} accessibilityRole="button" accessibilityLabel={`Search for ${entry}`} style={s.recent}><View style={s.recentIcon}><Icon name="search" size={18} color={colors.muted} /></View><Text style={[t.text, { fontSize: 15, fontFamily: fonts.medium }]}>{entry}</Text></Pressable>)}
         </>}
         <Text style={[t.dim, { marginTop: 18, lineHeight: 19 }]}>Search looks through titles, people and file names in your library.</Text>
       </View>}
     renderItem={({ item: items }) => <Pressable onPress={() => open(items)} accessibilityRole="button" accessibilityLabel={`Open ${nameFor(data, items[0])}`} style={({ pressed }) => [s.result, pressed && { opacity: .7 }]}>
-      <MediaArt {...art} sheen path={metadataFor(data, items[0]).poster} artKey={titleKey(items[0])} title={nameFor(data, items[0])} style={{ width: 56, height: 84, borderRadius: radius.poster }} />
+      <MediaArt {...art} sheen path={metadataFor(data, items[0]).poster} artKey={titleKey(items[0])} title={nameFor(data, items[0])} style={[{ width: 56, height: 84, borderRadius: radius.poster }, t.posterShadow]} />
       <View style={{ flex: 1, gap: 3 }}><Text numberOfLines={2} style={[t.text, { fontSize: 15, fontFamily: fonts.semibold }]}>{nameFor(data, items[0])}</Text><Text numberOfLines={1} style={t.dim}>{meta(items)}</Text>
         <View style={s.tags}>{tags(items).map(tag => <Text key={tag} style={s.tag}>{tag}</Text>)}</View></View>
     </Pressable>} />;

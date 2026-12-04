@@ -41,8 +41,9 @@ export function themed<T extends object>(factory: () => T): T {
   });
 }
 
-/** The artboards' 52 px dock items inside a 64 px pill. */
-export const dock = { height: 64, item: 52, bottom: 14 } as const;
+/** The artboards' 52 px dock items inside a 64 px pill, 20 px from the sides and at least 28 px off the bottom edge. */
+export const dock = { height: 64, item: 52, side: 20 } as const;
+export const dockBottom = (inset: number) => Math.max(28, inset + 12);
 
 /** One heading scale: hero titles, page titles, sheet titles. */
 export const type = {
@@ -51,7 +52,7 @@ export const type = {
   sheet: { fontSize: 22, lineHeight: 26, letterSpacing: -.7 },
 } as const;
 
-export const radius = { poster: 6, panel: 14, sheet: 22, pill: 999 } as const;
+export const radius = { poster: 6, panel: 14, card: 22, sheet: 36, pill: 999 } as const;
 
 export const fontAssets = { Geist_400Regular, Geist_500Medium, Geist_600SemiBold, Geist_700Bold, GeistMono_400Regular };
 export const fonts = {
