@@ -532,6 +532,8 @@ test('title playback keeps the mixed queue and autoplay continues from the show 
     await expect(page.locator('#queue .queue-row')).toHaveCount(5);
     await page.getByRole('button', { name: 'Queue', exact: true }).click();
     await expect(page.locator('#queue .current [data-complete]')).toHaveCount(0);
+    await page.getByRole('button', { name: 'Mark watched', exact: true }).click();
+    await expect(page.getByRole('button', { name: 'Mark unwatched', exact: true })).toBeVisible();
     await page.locator(`[data-remove-queue="${items[1].id}"]`).click();
     await page.getByRole('button', { name: 'Next in queue', exact: true }).click();
     await expect(page.locator('.player-heading p')).toHaveText('Northbound · S2 E1');
@@ -1221,7 +1223,7 @@ test('watch history lists what was played with dates and opens the title', async
   const app = await electron.launch(launchOptions(profile)), page = await app.firstWindow();
   try {
     await page.getByRole('button', { name: 'About Matro and this library' }).click();
-    await page.getByRole('button', { name: 'Watch history', exact: true }).click();
+    await page.locator('#library-footer').getByRole('button', { name: 'Watch history', exact: true }).click();
     const dialog = page.getByRole('dialog', { name: 'Watch history' });
     await expect(dialog.getByRole('heading', { name: 'Today' })).toBeVisible();
     await expect(dialog.locator('[data-history-item]')).toHaveCount(1);
@@ -1237,7 +1239,7 @@ test('watch history lists what was played with dates and opens the title', async
     await expect(dialog).toBeHidden();
     const about = page.getByRole('button', { name: 'About Matro and this library' });
     if (await about.getAttribute('aria-expanded') !== 'true') await about.click();
-    await page.getByRole('button', { name: 'Watch history', exact: true }).click();
+    await page.locator('#library-footer').getByRole('button', { name: 'Watch history', exact: true }).click();
     await page.locator(`[data-history-item="${one.id}"]`).click();
     await expect(page.locator('#detail-overlay')).toBeVisible();
   } finally { await app.close(); }
@@ -1259,7 +1261,7 @@ test('standalone can add a title to Watch Later and a manual list and keeps both
     await expect(dialog.getByRole('button', { name: 'Watch Later', exact: true })).toHaveAttribute('aria-pressed', 'true');
     await dialog.getByRole('textbox', { name: 'New list' }).fill('Weekend');
     await dialog.getByRole('button', { name: 'Create and add' }).click();
-    await expect(dialog.getByRole('button', { name: 'Weekend', exact: true })).toHaveAttribute('aria-pressed', 'true');
+    await expect(dialog.getByRole('button', { name: 'Weekend Added · tap to remove', exact: true })).toHaveAttribute('aria-pressed', 'true');
     await page.keyboard.press('Escape');
     await expect(dialog).toBeHidden();
     await app.close();
@@ -1324,6 +1326,7 @@ test('player keeps the speed over a reload, names chapters, resets subtitle choi
     expect(await video.evaluate(v => v.playbackRate)).toBe(1.25);
 
     await page.getByRole('button', { name: 'Close audio and subtitles' }).click();
+    await page.getByRole('button', { name: 'Mark watched', exact: true }).click();
     await page.getByRole('button', { name: 'Next in queue' }).click();
     await expect(page.getByRole('button', { name: 'Next in queue' })).toBeDisabled();
     await expect(page.getByRole('button', { name: 'Previous in queue' })).toBeEnabled();

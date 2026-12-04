@@ -980,6 +980,17 @@ test('a receiver plays saved media during an outage and syncs offline changes af
     await expect.poll(() => rejectedUploads).toBe(2);
     await saved.getByRole('button', { name: 'Discard upload' }).press('Enter');
     await expect(saved.getByText('rejected.srt')).toHaveCount(0);
+    await saved.getByRole('button', { name: 'Close', exact: true }).click();
+    await page.getByRole('button', { name: 'Open Northbound', exact: true }).click();
+    const remove = page.getByRole('button', { name: 'Remove from this device', exact: true });
+    const confirming = page.waitForEvent('dialog');
+    const clickRemove = remove.click();
+    const removal = await confirming;
+    expect(removal.message()).toContain('The saved files are deleted.');
+    await removal.accept();
+    await clickRemove;
+    await expect(remove).toBeHidden();
+    await expect(page.getByRole('button', { name: 'Save offline', exact: true })).toBeEnabled();
   } finally {
     await browser?.close(); server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); db.close();
     await fs.rm(root, { recursive: true, force: true });
