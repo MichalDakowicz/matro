@@ -6,7 +6,7 @@ import { dayLabel, watchHistory } from '../../../../packages/core/client/watch-p
 import { queueKicker } from '../../../../packages/core/client/queue.js';
 import { stoppedAt } from '../../../../packages/core/client/title-text.js';
 import { plural } from '../lib/text';
-import { episodeArt, episodeTitle } from '../lib/episodes';
+import { episodeArt, episodeTitle, hidesSpoilers } from '../lib/episodes';
 import { colors, fonts, radius, themed } from '../theme';
 import { Chip, MediaArt, SectionLabel, styles as t } from '../components/Matro';
 import type { ArtProps } from '../components/LibraryParts';
@@ -29,7 +29,7 @@ export default function HistoryScreen({ data, layout, onOpen, ...art }: Props) {
       const label = dayLabel(at), heading = label !== last ? <SectionLabel>{label}</SectionLabel> : null; last = label;
       const name = nameFor(data, item), title = episodeTitle(data, item);
       const when = new Date(at).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
-      const state = stoppedAt(entry, formatTime);
+      const state = stoppedAt(hidesSpoilers(data, item) ? { ...entry, duration: 0 } : entry, formatTime);
       return <View key={item.id}>{heading}
         <Pressable onPress={() => onOpen(item)} accessibilityRole="button" accessibilityLabel={`Open ${name}`} style={({ pressed }) => [s.row, pressed && { opacity: .7 }]}>
           <MediaArt {...art} quiet path={episodeArt(data, item)} artKey={titleKey(item)} title={name} style={{ width: 96, height: 54, borderRadius: radius.poster }} />

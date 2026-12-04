@@ -25,6 +25,7 @@ import { chrome, motion } from '../player/playerTheme';
 import { captionLift, movieFacts, speedLabel, speeds } from '../player/playerView';
 import { useGlide } from '../player/useMotion';
 import { UpNextSheet } from '../player/UpNextSheet';
+import { hidesSpoilers } from '../lib/episodes';
 import { clearQueue, clearWatched, nextInQueue, previousInQueue } from '../../../../packages/core/client/queue.js';
 import { showCreditsNext } from '../player/playerTools';
 import { parseSubtitleStyle, subtitleTextStyle } from '../player/subtitleStyle';
@@ -224,7 +225,7 @@ export default function NativePlayer({ base, headers, item, data, initialPositio
           <Pill label="−30 s" compact disabled={!duration} onPress={() => skip(-30)} />
           <View style={{ flex: 1 }}><ProgressBar onArt value={duration ? p.position / duration : 0} /></View>
           <Pill label="+30 s" compact disabled={!duration} onPress={() => skip(30)} />
-        </View> : <SeekBar duration={duration} position={p.position} buffered={p.buffered} scrub={scrub} chapters={p.info?.chapters} markers={p.markers} frames={!offline && p.info?.video ? { base, headers, id: item.id } : null}
+        </View> : <SeekBar duration={duration} position={p.position} buffered={p.buffered} scrub={scrub} chapters={p.info?.chapters} markers={p.markers} frames={!offline && p.info?.video && !hidesSpoilers(data, item) ? { base, headers, id: item.id } : null}
           onScrubStart={() => setControls(true)} onScrub={setScrub} onSeek={p.seek} />}
         <UtilityRow rate={p.rate} panel={sheet} landscape={landscape} onPanel={open} onPiP={p.allowPiP ? enterPictureInPicture : undefined} pipDisabled={p.busy || !!p.error} />
       </View>

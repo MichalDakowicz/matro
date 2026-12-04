@@ -12,6 +12,9 @@ export function episodeTitle(data: Library, item: Item) {
 /** "Hide episode spoilers": unwatched show episodes show no still, overview or runtime. The name stays. */
 export const hidesSpoilers = (data: Library, item: Item) => data.preferences.spoilerSafe === true && item.kind === 'show' && !data.progress[item.id]?.completed;
 
+/** Where an unfinished episode stopped. Under spoiler-safe only the elapsed time shows: no length, time left or bar. */
+export const progressText = (data: Library, item: Item, left: string, elapsed: string) => hidesSpoilers(data, item) ? `${elapsed} watched` : `${left} left`;
+
 /** Still, then backdrop, then poster; none for a hidden episode, so the generated cover shows. */
 export function episodeArt(data: Library, item: Item) {
   if (hidesSpoilers(data, item)) return undefined;

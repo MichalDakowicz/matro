@@ -18,7 +18,7 @@ export function EpisodeRow({ data, ep, save, onPlay, onMore, ...art }: Props) {
   const line = [hidden ? '' : runtimeText(e?.runtime), ep.format, episodeState(progress, formatTime), save].filter(Boolean).join(' · ');
   return <View style={s.entry}>
     <Pressable onPress={onPlay} onLongPress={onMore} accessibilityLabel={`Play ${label}${watched ? ', watched' : ''}`} accessibilityHint="Long press for more actions" style={s.row}>
-      <MediaArt {...art} quiet path={hidden ? undefined : e?.still} artKey={titleKey(ep)} title={nameFor(data, ep)} style={s.still}><LinearGradient colors={[colors.clear, overArt.shade]} style={StyleSheet.absoluteFill} /><Text style={s.code}>{episodeCode(ep)}</Text>{length > 0 && !watched && <View style={s.progress}><ProgressBar onArt value={progress.position / length} /></View>}</MediaArt>
+      <MediaArt {...art} quiet path={hidden ? undefined : e?.still} artKey={titleKey(ep)} title={nameFor(data, ep)} style={s.still}><LinearGradient colors={[colors.clear, overArt.shade]} style={StyleSheet.absoluteFill} /><Text style={s.code}>{episodeCode(ep)}</Text>{length > 0 && !watched && !hidden && <View style={s.progress}><ProgressBar onArt value={progress.position / length} /></View>}</MediaArt>
       <View style={{ flex: 1, gap: 4 }}>
         <Text style={[t.text, { fontFamily: fonts.medium, lineHeight: 20 }, watched && { color: colors.dim }]} numberOfLines={2}>{episodeHeading(ep, label)}</Text>
         <Text style={[t.dim, { fontSize: 11 }]}>{line}</Text>
