@@ -8,6 +8,7 @@ import { useSyncExternalStore } from 'react';
 import { Geist_400Regular } from '@expo-google-fonts/geist/400Regular';
 import { Geist_500Medium } from '@expo-google-fonts/geist/500Medium';
 import { Geist_600SemiBold } from '@expo-google-fonts/geist/600SemiBold';
+import { Geist_700Bold } from '@expo-google-fonts/geist/700Bold';
 import { GeistMono_400Regular } from '@expo-google-fonts/geist-mono/400Regular';
 import { overArt as overArtColors, palettes, type Palette, type Scheme } from './palette';
 
@@ -52,21 +53,11 @@ export const type = {
 
 export const radius = { poster: 6, panel: 14, sheet: 22, pill: 999 } as const;
 
-export { coverSeed } from '../../../packages/core/client/cover-seed.js';
-
-/** Warm tint for a poster that has no artwork, from a hash of the title: the cover is never a flat grey. */
-// replaced by coverSeed in the visual parity task
-export function coverTint(title = '') {
-  let hash = 0;
-  for (const ch of title) hash = (hash * 31 + ch.charCodeAt(0)) >>> 0;
-  const hue = 14 + (hash % 46), shift = 18 + ((hash >> 8) % 24);
-  return [`hsl(${hue} 18% 19%)`, `hsl(${(hue + shift) % 360} 16% 12%)`, `hsl(${(hue + 2 * shift) % 360} 17% 16%)`] as const;
-}
-
-export const fontAssets = { Geist_400Regular, Geist_500Medium, Geist_600SemiBold, GeistMono_400Regular };
+export const fontAssets = { Geist_400Regular, Geist_500Medium, Geist_600SemiBold, Geist_700Bold, GeistMono_400Regular };
 export const fonts = {
   regular: 'Geist_400Regular',
   medium: 'Geist_500Medium',
   semibold: 'Geist_600SemiBold',
+  bold: 'Geist_700Bold', // only the plain cover title and the title page name
   mono: 'GeistMono_400Regular',
 } as const;

@@ -3,7 +3,7 @@ import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
 import { FocusPressable as Pressable } from './TvFocus';
 import { suggestionsSuperseded } from '../lib/mnemo';
 import { request, type DiscoverPick, type Library, type OwnedPick, type WatchSuggestions } from '../lib/server';
-import { metadataFor } from '../../../../packages/core/client/library';
+import { metadataFor, titleKey } from '../../../../packages/core/client/library';
 import { colors, fonts, radius, themed } from '../theme';
 import { MediaArt, Pill, Sheet, styles as t } from './Matro';
 import type { ArtProps } from './LibraryParts';
@@ -75,7 +75,7 @@ export function WatchSheet({ visible, onClose, data, onOpen, onSearch, onRequest
     {shown && <View style={busy ? s.dimmed : undefined} pointerEvents={busy ? 'none' : 'auto'} importantForAccessibility={busy ? 'no-hide-descendants' : 'auto'}>
       {empty && <Text style={[t.muted, { paddingVertical: 8 }]}>{seen.current.size > 1 ? 'That is everything I would suggest right now.' : 'Nothing to suggest yet. Watch or add a few titles and suggestions will show up here.'}</Text>}
       {owned.length > 0 && <><Text style={s.heading}>In your library</Text>{owned.map(({ pick, item }) => <Pressable key={pick.itemId} accessibilityRole="button" accessibilityLabel={`Open ${pick.title}${pick.year ? `, ${pick.year}` : ''}. ${pick.reason}`} disabled={busy} focusable={!busy} accessibilityState={{ disabled: busy }} onPress={() => close(() => onOpen(pick.itemId))} style={s.pick}>
-        <MediaArt {...art} sheen path={metadataFor(data, item).poster} title={pick.title} style={s.cover} />
+        <MediaArt {...art} sheen path={metadataFor(data, item).poster} artKey={titleKey(item)} title={pick.title} style={s.cover} />
         <View style={s.text}><Text style={s.name}>{pick.title}{pick.year ? <Text style={t.dim}>  {pick.year}</Text> : null}</Text><Text style={t.muted}>{pick.reason}</Text></View>
       </Pressable>)}</>}
       {discover.length > 0 && <><Text style={s.heading}>Not in your library yet</Text>{discover.map(pick => <View key={pick.key} style={s.pick}>

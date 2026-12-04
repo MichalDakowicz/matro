@@ -4,7 +4,7 @@ import { Animated, FlatList, PanResponder, ScrollView, StyleSheet, Text, View, u
 import { FocusPressable as Pressable, isAndroidTv } from './TvFocus';
 import { LinearGradient } from 'expo-linear-gradient';
 import type { Item, Library } from '../lib/server';
-import { episodeCode, formatTime, metadataFor, nameFor, playedLength, resumeItem, statusOf } from '../../../../packages/core/client/library';
+import { episodeCode, formatTime, metadataFor, nameFor, playedLength, resumeItem, statusOf, titleKey } from '../../../../packages/core/client/library';
 import { randomReelStart } from '../../../../packages/core/client/reel-start';
 import { titleMeta } from '../lib/text';
 import { letterAt } from '../lib/letters';
@@ -71,7 +71,7 @@ export const PosterCard = memo(function PosterCard({ data, items, width, onPress
   const item = items[0], m = metadataFor(data, item), status = statusOf(data, items), target = resumeItem(data, items), progress = data.progress[target.id];
   const meta = titleMeta(item.kind, m.year, new Set(items.map(i => i.season)).size, items.length), text = cardText(useWindowDimensions().fontScale);
   return <Lift accessibilityRole="button" accessibilityLabel={`Open ${nameFor(data, item)}`} onPress={onPress} style={{ width, marginBottom: 22 }}>
-    <MediaArt {...art} sheen path={m.poster} title={nameFor(data, item)} style={{ width, height: width * 1.5, borderRadius: radius.poster }}>
+    <MediaArt {...art} sheen path={m.poster} artKey={titleKey(item)} title={nameFor(data, item)} style={{ width, height: width * 1.5, borderRadius: radius.poster }}>
       {status === 'done' && <View style={s.watched}><Icon name="check" size={13} color={overArt.text} /></View>}
       {status === 'progress' && playedLength(target, progress) > 0 && <View style={s.posterProgress}><ProgressBar onArt value={progress.position / playedLength(target, progress)} /></View>}
     </MediaArt>
@@ -86,7 +86,7 @@ export function CollectionCard({ data, name, groups, width, onPress, ...art }: A
   return <Lift accessibilityRole="button" accessibilityLabel={`Open ${name}, ${groups.length} films`} onPress={onPress} style={{ width, marginBottom: 22 }}>
     <View>
       {sheet(10, .9, .5)}{sheet(5, .95, 1)}
-      <MediaArt {...art} sheen path={metadataFor(data, groups[0][0]).poster} title={name} style={{ width, height, borderRadius: radius.poster }} />
+      <MediaArt {...art} sheen path={metadataFor(data, groups[0][0]).poster} artKey={titleKey(groups[0][0])} title={name} style={{ width, height, borderRadius: radius.poster }} />
     </View>
     <Text numberOfLines={2} style={[s.cardName, text.name]}>{name}</Text>
     <Text numberOfLines={1} style={[s.cardMeta, text.meta]}>{groups.length} films</Text>
@@ -204,7 +204,7 @@ function ReelStrip({ data, groups, onPlay, onDetail, start, ...art }: ReelProps 
           return <View style={{ width: stride, height: box, zIndex: index === active ? 10 : 1 }}><Animated.View style={{ position: 'absolute', top: 19, left: (stride - posterWidth) / 2,
             opacity: scroll.interpolate({ inputRange: range, outputRange: [.2, .55, 1, .55, .2], extrapolate: 'clamp' }),
             transform: reduce ? [] : [{ translateY: scroll.interpolate({ inputRange: range, outputRange: [78.86 * reelScale, 42.71 * reelScale, 0, -24.14 * reelScale, -44.57 * reelScale], extrapolate: 'clamp' }) }, { rotate: scroll.interpolate({ inputRange: range, outputRange: ['-11deg', '-7deg', '-2deg', '3deg', '7deg'], extrapolate: 'clamp' }) }, { scale: scroll.interpolate({ inputRange: range, outputRange: [.72, .86, 1, .86, .72], extrapolate: 'clamp' }) }] }}>
-            <Pressable accessibilityRole="button" accessibilityLabel={`${nameFor(data, group[0])}, featured`} onPress={() => onDetail(group[0])}><MediaArt {...art} sheen path={metadataFor(data, group[0]).poster} title={nameFor(data, group[0])} style={{ width: posterWidth, height: posterWidth * 1.5, borderRadius: radius.poster }} /></Pressable>
+            <Pressable accessibilityRole="button" accessibilityLabel={`${nameFor(data, group[0])}, featured`} onPress={() => onDetail(group[0])}><MediaArt {...art} sheen path={metadataFor(data, group[0]).poster} artKey={titleKey(group[0])} title={nameFor(data, group[0])} style={{ width: posterWidth, height: posterWidth * 1.5, borderRadius: radius.poster }} /></Pressable>
           </Animated.View></View>;
         }} />
       <View pointerEvents="none" style={[s.dots, { top: box + 4 }]}>{groups.length > 12 ? <Text style={t.mono}>{centre + 1} / {groups.length}</Text> : groups.map((group, index) => <View key={group[0].id} style={[s.dot, index === centre && { backgroundColor: colors.text }]} />)}</View>
@@ -220,7 +220,7 @@ export function ContinueRow({ data, items, onPlay, onRemove, ...art }: ArtProps 
   if (!items.length) return null;
   return <View style={t.section}><View style={t.sectionHeading}><Text accessibilityRole="header" style={t.sectionTitle}>Continue watching</Text><Text style={t.dim}>{items.length} in progress</Text></View>
     <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginHorizontal: -18 }} contentContainerStyle={{ paddingHorizontal: 18, gap: 12 }}>
-      {items.map((item, index) => { const m = metadataFor(data, item), progress = data.progress[item.id], length = playedLength(item, progress), known = length > 0; return <View key={item.id} style={{ width: 240, marginBottom: isAndroidTv ? 30 : 0 }}><Lift hasTVPreferredFocus={isAndroidTv && index === 0} accessibilityRole="button" accessibilityLabel={`Resume ${nameFor(data, item)}`} onPress={() => onPlay(item)}><MediaArt {...art} quiet sheen path={m.backdrop || m.poster} title={nameFor(data, item)} style={{ width: 240, height: 138, borderRadius: radius.panel }}>
+      {items.map((item, index) => { const m = metadataFor(data, item), progress = data.progress[item.id], length = playedLength(item, progress), known = length > 0; return <View key={item.id} style={{ width: 240, marginBottom: isAndroidTv ? 30 : 0 }}><Lift hasTVPreferredFocus={isAndroidTv && index === 0} accessibilityRole="button" accessibilityLabel={`Resume ${nameFor(data, item)}`} onPress={() => onPlay(item)}><MediaArt {...art} quiet sheen path={m.backdrop || m.poster} artKey={titleKey(item)} title={nameFor(data, item)} style={{ width: 240, height: 138, borderRadius: radius.panel }}>
         <LinearGradient colors={[colors.clear, overArt.shadeDeep]} style={StyleSheet.absoluteFill} />
         <View style={s.cwPlay}><Icon name="play" size={19} color={overArt.text} /></View><View style={s.cwText}><Text numberOfLines={1} style={[t.text, t.onArt, { fontSize: 13, fontFamily: fonts.medium }]}>{nameFor(data, item)}{item.kind === 'show' ? ` · ${episodeCode(item)}` : ''}</Text><Text style={[t.dim, t.onArtDim, { fontSize: 11 }]}>{known ? `${formatTime(Math.max(0, length - progress.position))} left` : 'Up next'}</Text>{known && <ProgressBar onArt value={progress.position / length} />}</View>
       </MediaArt></Lift><Pressable accessibilityRole="button" accessibilityLabel={`Remove ${nameFor(data, item)} from Continue watching`} onPress={() => onRemove(item)} hitSlop={8} style={[s.remove, isAndroidTv && { top: undefined, bottom: -26 }]}><Icon name="close" size={14} color={overArt.text} /></Pressable></View>; })}

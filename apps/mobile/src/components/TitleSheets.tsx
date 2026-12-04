@@ -65,7 +65,7 @@ export function MetadataSheet({ base, headers, visible, items, name, onClose, on
       <Pill label={busy ? 'Searching…' : 'Find on TMDB'} icon="search" primary disabled={busy || !query.trim()} onPress={() => void find()} style={{ marginTop: 10 }} />
       {matches && !matches.length ? <Text style={[t.muted, { marginTop: 14 }]}>No matches. Try another spelling.</Text> : null}
       {matches?.map(match => <View key={match.id} style={s.match}>
-        <MediaArt base={base} headers={headers} path={match.thumb || undefined} title={match.title} style={s.thumb} />
+        <MediaArt base={base} headers={headers} path={match.thumb || undefined} variant={0} title={match.title} style={s.thumb} />
         <View style={{ flex: 1, gap: 2 }}><Text style={t.text}>{match.title}{match.year ? ` (${match.year})` : ''}</Text>{match.overview ? <Text numberOfLines={2} style={t.dim}>{match.overview}</Text> : null}</View>
         <Pill label="Use" compact disabled={busy} onPress={() => void apply(match.id, `Matched to “${match.title}”.`)} />
       </View>)}

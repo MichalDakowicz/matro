@@ -150,7 +150,7 @@ export function SearchView({ data, groups, layout, onOpen, ...art }: ArtProps & 
         <Text style={[t.dim, { marginTop: 18, lineHeight: 19 }]}>Search looks through titles, people and file names in your library.</Text>
       </View>}
     renderItem={({ item: items }) => <Pressable onPress={() => open(items)} accessibilityRole="button" accessibilityLabel={`Open ${nameFor(data, items[0])}`} style={({ pressed }) => [s.result, pressed && { opacity: .7 }]}>
-      <MediaArt {...art} sheen path={metadataFor(data, items[0]).poster} title={nameFor(data, items[0])} style={{ width: 56, height: 84, borderRadius: radius.poster }} />
+      <MediaArt {...art} sheen path={metadataFor(data, items[0]).poster} artKey={titleKey(items[0])} title={nameFor(data, items[0])} style={{ width: 56, height: 84, borderRadius: radius.poster }} />
       <View style={{ flex: 1, gap: 3 }}><Text numberOfLines={2} style={[t.text, { fontSize: 15, fontFamily: fonts.semibold }]}>{nameFor(data, items[0])}</Text><Text numberOfLines={1} style={t.dim}>{meta(items)}</Text>
         <View style={s.tags}>{tags(items).map(tag => <Text key={tag} style={s.tag}>{tag}</Text>)}</View></View>
     </Pressable>} />;

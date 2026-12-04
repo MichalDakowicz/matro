@@ -6,9 +6,10 @@ import Svg, { Path, Text as SvgText, SvgXml } from 'react-native-svg';
 import { LinearGradient } from 'expo-linear-gradient';
 import icons from '../../../../packages/browser-ui/icons.json';
 import brand from '../../../../packages/browser-ui/brand.json';
-import { colors, coverTint, fonts, overArt, radius, type, themed, useSceneActive } from '../theme';
+import { colors, fonts, overArt, radius, type, themed, useSceneActive } from '../theme';
 import { useReduceMotion } from './Motion';
 import { Glass } from './Glass';
+import { CoverArt } from './CoverArt';
 
 export type Glyph = keyof typeof icons;
 export function Icon({ name, size = 20, color = colors.text }: { name: Glyph; size?: number; color?: string }) {
@@ -36,11 +37,11 @@ export function Chip({ label, selected, onPress, small }: { label: string; selec
   const reduce = useReduceMotion(), height = small ? 36 : 40;
   return <Pressable accessibilityRole="button" accessibilityState={{ selected: !!selected }} onPress={onPress} hitSlop={slop(height)} style={({ pressed: down }) => [styles.chip, { height }, selected && { backgroundColor: colors.chipSelected }, down && pressed(reduce)]}><Text style={[styles.chipLabel, small && { fontSize: 13 }, selected && { color: colors.onChipSelected }]}>{label}</Text></Pressable>;
 }
-/** Poster, still or backdrop. Without artwork it gets a warm cover tinted from the title; `quiet` leaves the title off (heroes print their own). */
-export const MediaArt = memo(function MediaArt({ base, headers, path, title, style, quiet, sheen, children }: { base: string; headers: Record<string, string>; path?: string; title?: string; style?: StyleProp<ViewStyle>; quiet?: boolean; sheen?: boolean; children?: ReactNode }) {
+/** Poster, still or backdrop. Without artwork it gets the generated cover for `artKey` (core titleKey wherever there is an item; the title otherwise); `quiet` leaves the title off (heroes print their own). */
+export const MediaArt = memo(function MediaArt({ base, headers, path, title, artKey = title ?? '', variant, style, quiet, sheen, children }: { base: string; headers: Record<string, string>; path?: string; title?: string; artKey?: string; variant?: 0; style?: StyleProp<ViewStyle>; quiet?: boolean; sheen?: boolean; children?: ReactNode }) {
   const uri = path && (/^https?:\/\//i.test(path) ? path : base + (path.startsWith('/api/') ? path : '/api/' + path.replace(/^\//, '')));
   return <View style={[styles.art, style]}>
-    {uri ? <Image source={{ uri, headers: uri.startsWith(base + '/') ? headers : {}, cache: 'force-cache' }} resizeMode="cover" style={StyleSheet.absoluteFill} /> : <LinearGradient colors={coverTint(title)} style={StyleSheet.absoluteFill}>{quiet ? null : <Text numberOfLines={4} adjustsFontSizeToFit minimumFontScale={.6} style={styles.fallback}>{title}</Text>}</LinearGradient>}
+    {uri ? <Image source={{ uri, headers: uri.startsWith(base + '/') ? headers : {}, cache: 'force-cache' }} resizeMode="cover" style={StyleSheet.absoluteFill} /> : <CoverArt artKey={artKey} variant={variant} title={quiet ? undefined : title} />}
     {sheen && <LinearGradient pointerEvents="none" colors={[colors.sheenHigh, colors.clear, colors.sheenLow]} locations={[0, .45, 1]} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={StyleSheet.absoluteFill} />}
     {children}
   </View>;
@@ -84,7 +85,7 @@ export const styles = themed(() => StyleSheet.create({
   pill: { height: 50, borderRadius: radius.pill, borderColor: colors.hairlineStrong, borderWidth: 1, paddingHorizontal: 22, flexDirection: 'row', justifyContent: 'center', alignItems: 'center', gap: 10, backgroundColor: colors.fill },
   primary: { backgroundColor: colors.primary, borderColor: colors.primary }, pillLabel: { color: colors.text, fontFamily: fonts.medium, fontSize: 15 },
   chip: { borderRadius: radius.pill, paddingHorizontal: 18, justifyContent: 'center', backgroundColor: colors.chip }, chipLabel: { color: colors.text, fontFamily: fonts.medium, fontSize: 14 },
-  art: { backgroundColor: colors.panel, overflow: 'hidden' }, fallback: { color: overArt.text, fontFamily: fonts.semibold, fontSize: 20, letterSpacing: -.5, margin: 12, marginTop: 'auto', marginBottom: 16 },
+  art: { backgroundColor: colors.panel, overflow: 'hidden' },
   progress: { height: 3, width: '100%', backgroundColor: colors.track, overflow: 'hidden', borderRadius: 2 }, progressFill: { height: '100%', backgroundColor: colors.primary },
   scrim: { ...StyleSheet.absoluteFill, backgroundColor: colors.scrim },
   sheetRoot: { flex: 1, justifyContent: 'flex-end' }, sheetInFlow: { position: 'relative' },

@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import type { Item, Library } from '../lib/server';
-import { episodeCode, episodeMeta, episodeName, formatTime, isPrelude, metadataFor, nameFor } from '../../../../packages/core/client/library';
+import { episodeCode, episodeMeta, episodeName, formatTime, isPrelude, metadataFor, nameFor, titleKey } from '../../../../packages/core/client/library';
 import { dayLabel, watchHistory } from '../../../../packages/core/client/watch-progress.js';
 import { cleanEpisodeName, plural } from '../lib/text';
 import { colors, fonts, radius, themed } from '../theme';
@@ -28,7 +28,7 @@ export default function HistoryScreen({ data, layout, onOpen, ...art }: Props) {
       const state = entry.completed ? 'Finished' : `Stopped at ${formatTime(entry.position)}`;
       return <View key={item.id}>{heading}
         <Pressable onPress={() => onOpen(item)} accessibilityRole="button" accessibilityLabel={`Open ${name}`} style={({ pressed }) => [s.row, pressed && { opacity: .7 }]}>
-          <MediaArt {...art} quiet path={artFor(item)} title={name} style={{ width: 96, height: 54, borderRadius: radius.poster }} />
+          <MediaArt {...art} quiet path={artFor(item)} artKey={titleKey(item)} title={name} style={{ width: 96, height: 54, borderRadius: radius.poster }} />
           <View style={{ flex: 1, gap: 2 }}>
             <Text style={[t.dim, { fontFamily: fonts.medium }]} numberOfLines={1}>{item.kind === 'show' ? `${name} · ${episodeCode(item)}` : 'Movie'}</Text>
             <Text style={[t.text, { fontSize: 15, fontFamily: fonts.semibold }]} numberOfLines={1}>{title}</Text>
