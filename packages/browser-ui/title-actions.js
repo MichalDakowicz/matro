@@ -1,4 +1,5 @@
-import { SAVED_COPY } from '../core/client/offline-copy.js';
+import { confirmDialog } from './library-states.js';
+import { removeBody, SAVED_COPY } from '../core/client/offline-copy.js';
 import { compareEpisodes, sameRun, seasonKey, seasonKeys, seasonLabel } from '../core/client/watch-progress.js';
 import { markLabel, markSeasonLabel, markShowLabel, saveFromLabel, saveLabel, savePace, saveSeasonLabel } from '../core/client/title-text.js';
 
@@ -71,8 +72,8 @@ export function createTitleActions({ api, $, esc, icon, code, episodeName, compl
     if (remove) remove.hidden = !remove.dataset.offlineRemove.split(',').some(id => api.offlineState(id) === 'saved');
   }
 
-  async function remove(ids) {
-    if (!confirm('Remove from this device? The saved files are deleted. They stay in your library on the server.')) return;
+  async function remove(ids, name) {
+    if (!await confirmDialog({ title: SAVED_COPY.removeTitle, body: removeBody(name), action: SAVED_COPY.remove })) return;
     await api.offlineRemove(ids.split(','));
     await paint();
   }

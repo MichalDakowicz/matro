@@ -28,13 +28,15 @@ export function emptyShelfMarkup(filtered, user) {
   return `<div class="empty-results"><h2>Nothing here yet.</h2><p>${body}</p></div>`;
 }
 
-export function confirmDialog({ title, body, action }) {
+export function confirmDialog({ title, body = '', action }) {
   const dialog = document.createElement('dialog');
   dialog.className = 'confirm-dialog';
   dialog.setAttribute('aria-labelledby', 'confirm-title');
   dialog.innerHTML = '<form method="dialog"><h2 id="confirm-title"></h2><p class="muted"></p><div class="show-actions"><button class="pill" value="" autofocus>Cancel</button><button class="pill primary" value="ok"></button></div></form>';
   dialog.querySelector('h2').textContent = title;
-  dialog.querySelector('p').textContent = body;
+  const copy = dialog.querySelector('p');
+  copy.textContent = body;
+  copy.hidden = !body;
   dialog.querySelector('[value=ok]').textContent = action;
   return new Promise(resolve => {
     dialog.addEventListener('close', () => { dialog.remove(); resolve(dialog.returnValue === 'ok'); });

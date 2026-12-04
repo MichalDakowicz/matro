@@ -136,7 +136,7 @@ body.no-fullscreen [data-action="fullscreen"]{display:none!important}
   .ratings{margin-top:26px;max-width:none}.ratings div{padding:0 12px}.ratings strong{font-size:22px}
   .detail-panels{gap:16px;margin-top:28px}.panel{flex-basis:100%;padding:18px}.panel.flat{padding:0}
   .panel-head{flex-wrap:wrap}.season-tabs{margin-left:0;flex-basis:100%;order:3;overflow-x:auto;flex-wrap:nowrap;padding-bottom:4px}.season-tabs .chip{flex:none}
-  /* Episodes sit straight on the page; Save offline and Mark complete live in a trailing 44px menu. */
+  /* Episodes sit straight on the page; Save and watched actions live in a trailing 44px menu. */
   .panel.episodes{padding:0;background:none;border:0}.panel.episodes .panel-head{margin-bottom:10px}
   .episode-entry{position:relative}.episode-menu{flex:none;margin-top:2px}.episode-menu .menu-toggle{width:44px;height:44px;color:var(--soft)}.episode-menu .menu-items{left:auto;right:0;top:calc(100% - 2px);min-width:200px}
   .path-box{display:none}.episode-grid{grid-template-columns:minmax(0,1fr)}.episode-still{width:112px}
@@ -207,7 +207,11 @@ body.no-fullscreen [data-action="fullscreen"]{display:none!important}
 
 @media(max-width:720px){
   .title-pills{display:flex;gap:8px;margin-top:12px}
-  .detail-actions .menu.split,.detail-actions .title-mark-menu{flex:1 1 calc(50% - 4px);min-width:0}
+  .detail-actions .menu.split{flex:1 1 auto;min-width:max-content}
+  .detail-actions .title-mark-menu{flex:1 1 calc(50% - 4px);min-width:0}
+  .detail-actions .split .split-main{white-space:nowrap}
+  .episodes .panel-actions{flex-basis:100%}
+  .episodes .panel-actions .pill{height:44px}
   .detail-actions .split .split-main{padding:6px 8px}
   .detail-actions .split .split-main:not(:disabled) svg{display:none}
   .title-mark-menu.popover .menu-items{left:auto;right:0}

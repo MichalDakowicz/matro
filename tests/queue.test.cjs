@@ -127,3 +127,11 @@ test('kicker without a show name, clear copy and credits label', () => {
   assert.equal(CLEAR_QUEUE_BODY, 'Everything waiting in the queue is removed. Your library and watch progress are not touched.');
   assert.equal(nextLabel(ep('a', 'a', 2)), 'Next episode'); assert.equal(nextLabel(movie('m')), 'Next movie');
 });
+
+test('the last episode moves to a different title even if earlier episodes are unwatched', () => {
+  const pilot = ep('a1', 'a', 1), finale = ep('a5', 'a', 5), other = movie('m');
+  const alternate = { ...ep('a6', 'a', 6), seasonGroup: 'Alternative cut' };
+  const finished = movie('seen'), done = item => item === finished;
+  assert.equal(nextInQueue([pilot, alternate, finished, finale, other], finale, done), other);
+  assert.equal(nextInQueue([pilot, alternate, finished, finale], finale, done), undefined);
+});

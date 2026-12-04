@@ -2,7 +2,7 @@ import { createQueueView } from './queue-view.js';
 import { createTitleActions } from './title-actions.js';
 import { createHistoryView } from './history-view.js';
 import { nextInQueue as nextQueued, nextLabel, playQueue, previousInQueue, queueItems } from '../core/client/queue.js';
-import { episodeState, markLabel, markSeasonLabel, markShowLabel, resumeLabel } from '../core/client/title-text.js';
+import { episodeState, markLabel, markShowLabel, resumeLabel } from '../core/client/title-text.js';
 import { FILE_NOTE, productionFacts, starring } from '../core/client/title-facts.js';
 import { savedPlayback as savedDiagnostics } from '../core/client/playback-info.js';
 import { scanMessage } from '../core/client/scan-status.js';
@@ -376,7 +376,7 @@ function dock() {
   const items = [['movie', 'Movies', 'movies'], ['show', 'Shows', 'shows'], ...(library.items.some(i => i.kind === 'audio') ? [['audio', 'Music', 'music']] : []), ['search', 'Search', 'search'], ['queue', 'Queue', 'queue'], ['folders', 'Folders', 'folder'], ['downloads', 'Downloads', 'download']];
   if (api.movieRequests || api.openMovieRequests) items.push(['movie-requests', api.movieRequests?.label || 'Movie requests', 'requests']);
   const queued = queueView.unwatchedCount();
-  return `<div class="dock-wrap"><button class="dock-back" data-action="close-detail" aria-label="Close details" title="Back (Esc)">${icon('back')}</button><nav class="dock" aria-label="Library">${items.filter(([id]) => !api.hiddenTabs?.includes(id)).map(([id, label, glyph]) => `<button class="dock-item" data-tab="${id}" ${id === 'queue' ? `aria-label="Queue, ${queued} items"` : ['downloads', 'movie-requests'].includes(id) ? `aria-label="${esc(label)}"` : ''} ${tab === id && !folderFilter && !collectionFilter ? `aria-current="page" title="Back to the landing page"` : ''}>${icon(glyph)}<span class="dock-label">${esc(label)}</span>${id === 'queue' && queued ? `<span class="dock-badge" aria-hidden="true">${queued}</span>` : ''}${['movie', 'show', 'audio'].includes(id) ? `<span class="sr-only"> ${groups(id).length}</span>` : ''}</button>`).join('')}</nav></div>`;
+  return `<div class="dock-wrap"><button class="dock-back" data-action="close-detail" aria-label="Close details" title="Back (Esc)">${icon('back')}</button><nav class="dock" aria-label="Library">${items.filter(([id]) => !api.hiddenTabs?.includes(id)).map(([id, label, glyph]) => `<button class="dock-item" data-tab="${id}" ${id === 'queue' ? `aria-label="Queue, ${count(queued, 'items')}"` : ['downloads', 'movie-requests'].includes(id) ? `aria-label="${esc(label)}"` : ''} ${tab === id && !folderFilter && !collectionFilter ? `aria-current="page" title="Back to the landing page"` : ''}>${icon(glyph)}<span class="dock-label">${esc(label)}</span>${id === 'queue' && queued ? `<span class="dock-badge" aria-hidden="true">${queued}</span>` : ''}${['movie', 'show', 'audio'].includes(id) ? `<span class="sr-only"> ${groups(id).length}</span>` : ''}</button>`).join('')}</nav></div>`;
 }
 let footerOpen = false, savingUpdateChecks = false, appVersion = api?.version || '';
 const SUBTITLE_MODE_LABELS = { off: 'Off', forced: 'Forced only', always: 'Always' };
@@ -926,10 +926,10 @@ function shownSeason(items, target) {
 function episodesPanel(selected, items, resume, open) {
   const seasons = seasonKeys(items);
   const stats = s => { const eps = items.filter(i => seasonKey(i) === s); return { eps, watched: eps.filter(i => completed(i.id)).length }; };
-  return `<section class="panel wide episodes" aria-labelledby="episodes-h"><div class="panel-head"><h3 id="episodes-h">Episodes</h3>${seasons.length > 1 ? `<div class="chip-row season-tabs" role="tablist" aria-label="Seasons">${seasons.map(s => { const { eps, watched } = stats(s); return `<button class="chip" role="tab" data-season-tab="${esc(s)}" aria-selected="${s === open}" aria-pressed="${s === open}">${esc(seasonLabel(s))}<span class="season-count">${watched}/${eps.length}</span></button>`; }).join('')}</div>` : ''}<span class="panel-actions">${preludeActions(items)}<button class="text-button" data-mark-show>${markShowLabel(items.every(i => completed(i.id)))}</button><button class="text-button" data-enqueue-show="${selected.id}">Queue all</button></span></div>${seasons.map(s => { const { eps, watched } = stats(s); return `<section class="season" data-season-panel="${esc(s)}" ${s === open ? '' : 'hidden'}><div class="season-bar"><h3 class="season-heading">${esc(seasonLabel(s))} · ${eps.length} ${eps.length === 1 ? 'episode' : 'episodes'} · ${watched} watched</h3><button class="text-button" data-mark-season="${esc(s)}">${markSeasonLabel(watched === eps.length)}</button></div><div class="episode-grid">${eps.map(i => episodeCard(i, resume, items)).join('')}</div></section>`; }).join('')}</section>`;
+  return `<section class="panel wide episodes" aria-labelledby="episodes-h"><div class="panel-head"><h3 id="episodes-h">Episodes</h3>${seasons.length > 1 ? `<div class="chip-row season-tabs" role="tablist" aria-label="Seasons">${seasons.map(s => { const { eps, watched } = stats(s); return `<button class="chip" role="tab" data-season-tab="${esc(s)}" aria-selected="${s === open}" aria-pressed="${s === open}">${esc(seasonLabel(s))}<span class="season-count">${watched}/${eps.length}</span></button>`; }).join('')}</div>` : ''}<span class="panel-actions">${preludeActions(items)}<button class="pill small" data-mark-show>${markShowLabel(items.every(i => completed(i.id)))}</button><button class="pill small" data-enqueue-show="${selected.id}">Queue all</button></span></div>${seasons.map(s => { const { eps, watched } = stats(s); return `<section class="season" data-season-panel="${esc(s)}" ${s === open ? '' : 'hidden'}><div class="season-bar"><h3 class="season-heading">${esc(seasonLabel(s))} · ${eps.length} ${eps.length === 1 ? 'episode' : 'episodes'} · ${watched} watched</h3></div><div class="episode-grid">${eps.map(i => episodeCard(i, resume, items)).join('')}</div></section>`; }).join('')}</section>`;
 }
 // Any file can be the prelude, whatever it is called: the picker opens in the show's folder.
-const preludeActions = items => api.canEditPrelude === false ? '' : items.some(i => i.prelude) ? `<button class="text-button" data-action="pick-prelude">Change prelude…</button><button class="text-button" data-action="clear-prelude">Remove prelude</button>` : '<button class="text-button" data-action="pick-prelude">Add prelude…</button>';
+const preludeActions = items => api.canEditPrelude === false ? '' : items.some(i => i.prelude) ? `<button class="pill small" data-action="pick-prelude">Change prelude…</button><button class="pill small" data-action="clear-prelude">Remove prelude</button>` : '<button class="pill small" data-action="pick-prelude">Add prelude…</button>';
 async function setPrelude(clear) {
   const key = selected?.groupId; if (!key) return;
   const updated = await api.setPrelude({ key, clear }); if (!updated) return;
@@ -1067,7 +1067,7 @@ async function play(id, keepQueue = false, compareEdition = false, remotePositio
   if (token !== generation) { if (ready) releaseBuffer(ready.element); return; }
   current = item; savedAsset = saved || null; view = 'player'; sidePanel = null; subtitle = null; subtitleText = null; delay = 0; audioDelay = 0; playbackError = ''; markerDraft = null; segmentStatus = '';
   const previousQueue = library.queue;
-  if (compareEdition) library.queue = [id];
+  if (compareEdition) library.queue = [id, ...library.queue.filter(queued => queued !== id)];
   else if (favorite) library.queue = [...new Set(library.queue.map(queued => editions.editions.includes(queued) ? id : queued))];
   if (item.kind === 'show') {
     rewatchingShow = completed(id);
@@ -1080,7 +1080,7 @@ async function play(id, keepQueue = false, compareEdition = false, remotePositio
     const queued = library.queue.map(id => byId.get(id) || { id });
     library.queue = playQueue(queued, item, orderedEpisodes(item)).map(entry => entry.id);
   }
-  if (api.changeQueue) void attempt(() => saveQueue(previousQueue));
+  if (api.changeQueue && !api.isOffline) void attempt(() => saveQueue(previousQueue));
   info = { duration: 0, audio: [], subtitles: [], chapters: [] }; renderPlayer(ready?.element);
   try {
     if (ready) {
@@ -1474,11 +1474,11 @@ function refreshQueue() {
   else if (tab === 'queue') rerender();
   else {
     const button = $('[data-tab="queue"]');
-    const count = queueView.unwatchedCount();
+    const queued = queueView.unwatchedCount();
     if (button) {
-      button.setAttribute('aria-label', `Queue, ${count} items`);
+      button.setAttribute('aria-label', `Queue, ${count(queued, 'items')}`);
       button.querySelector('.dock-badge')?.remove();
-      if (count) button.insertAdjacentHTML('beforeend', `<span class="dock-badge" aria-hidden="true">${count}</span>`);
+      if (queued) button.insertAdjacentHTML('beforeend', `<span class="dock-badge" aria-hidden="true">${queued}</span>`);
     }
   }
 }
@@ -2052,7 +2052,7 @@ document.addEventListener('click', event => {
     return void attempt(() => markMany(targets, btn.dataset.markBefore ? true : !targets.every(i => completed(i.id))));
   }
   void attempt(async () => {
-    if (btn.dataset.offlineRemove) return titleActions.remove(btn.dataset.offlineRemove);
+    if (btn.dataset.offlineRemove) return titleActions.remove(btn.dataset.offlineRemove, displayName(selected));
     if (btn.dataset.titleSubtitle) return titleActions.addSubtitle(btn.dataset.titleSubtitle);
     if (btn.dataset.offlineSmart && api.offlineSmartOptions) {
       try { await api.offlineSmartOptions(btn.dataset.offlineSmart); }

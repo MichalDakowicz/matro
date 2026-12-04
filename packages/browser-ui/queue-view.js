@@ -52,7 +52,7 @@ export function createQueueView({ getLibrary, getCurrent, completed, saveQueue, 
 
   function markup(panel = false) {
     const list = items(), current = getCurrent(), { hero, rest } = splitQueue(list, done);
-    const header = `<div class="queue-header"><div><h2>Queue</h2><p>${queueMeta(queueCounts(list, done, current?.id))}</p></div><div class="queue-header-actions">
+    const header = `<div class="queue-header"><div><h2${panel ? '' : ' tabindex="-1"'}>Queue</h2><p>${queueMeta(queueCounts(list, done, current?.id))}</p></div><div class="queue-header-actions">
       ${panel ? '' : '<button class="text-button" data-action="history">Watch history</button>'}
       ${list.some(done) ? '<button class="text-button" data-action="clear-watched">Clear watched</button>' : ''}
       ${list.some(item => item.id !== current?.id) ? '<button class="text-button" data-action="clear-queue">Clear all</button>' : ''}
@@ -74,13 +74,22 @@ export function createQueueView({ getLibrary, getCurrent, completed, saveQueue, 
     return `<section class="queue-page">${header}<div class="queue-list">${rows}</div>${toggle}</section>`;
   }
 
-  async function update(next) {
+  function focusQueue(index) {
+    if (index === null) return;
+    const page = document.querySelector('.queue-page');
+    if (!page) return;
+    const rows = page.querySelectorAll('.queue-list .qplay');
+    (rows[Math.min(index, rows.length - 1)] || page.querySelector('.queue-header h2'))?.focus();
+  }
+
+  async function update(next, focusIndex = null) {
     const library = getLibrary(), previous = library.queue;
     library.queue = next;
     refresh();
+    focusQueue(focusIndex);
     try { await saveQueue(previous); }
     catch (error) {
-      if (library.queue === next) { library.queue = previous; refresh(); }
+      if (library.queue === next) { library.queue = previous; refresh(); focusQueue(focusIndex); }
       throw error;
     }
   }
@@ -99,8 +108,14 @@ export function createQueueView({ getLibrary, getCurrent, completed, saveQueue, 
     const list = items(), current = getCurrent();
     const kept = watchedOnly ? clearWatched(list, done, current) : clearQueue(list, current);
     const removed = list.filter(item => !kept.includes(item)).map(item => item.id);
-    await update(withoutIds(getLibrary().queue, removed));
+    await update(withoutIds(getLibrary().queue, removed), 0);
   }
 
-  return { markup, unwatchedCount, enqueue, clear, remove: id => update(withoutIds(getLibrary().queue, [id])) };
+  function remove(id) {
+    const row = document.querySelector(`.queue-list [data-play="${CSS.escape(id)}"]`);
+    const focusIndex = row ? [...row.closest('.queue-list').querySelectorAll('.qplay')].indexOf(row) : null;
+    return update(withoutIds(getLibrary().queue, [id]), focusIndex);
+  }
+
+  return { markup, unwatchedCount, enqueue, clear, remove };
 }

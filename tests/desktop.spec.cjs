@@ -1207,7 +1207,8 @@ test('a season, the earlier episodes or a whole show are marked watched in one s
     await page.getByRole('button', { name: 'Mark show unwatched' }).click();
     await expect.poll(done).toEqual([]);
     await page.getByRole('tab', { name: /Season 1/ }).click();
-    await page.locator('.season-bar [data-mark-season="1"]').click();
+    await page.locator('.title-mark-menu [data-menu]').click();
+    await page.locator('[data-title-mark-season]').click();
     await expect.poll(done).toEqual([one.id, two.id].sort());
   } finally { await app.close(); }
 });

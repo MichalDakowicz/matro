@@ -1,3 +1,5 @@
+import { confirmDialog } from '../../../packages/browser-ui/library-states.js';
+
 // Touch has no mousemove to wake the player's hidden controls, so a tap on the picture wakes them first and only
 // toggles play when they were already showing.
 // What counts as a phone: a narrow window, or a touch screen turned sideways (short). Keep in step with web.css.
@@ -53,25 +55,14 @@ document.addEventListener('click', event => {
 // The browser also reports the pair as a double click, which would toggle fullscreen.
 document.addEventListener('dblclick', event => { if (sideOf(event)) { event.stopPropagation(); event.preventDefault(); } }, true);
 // Destructive taps on a phone ask first: starting over discards the resume point, un-marking discards "watched".
-const askToConfirm = (title, confirm) => new Promise(resolve => {
-  const dialog = document.createElement('dialog');
-  dialog.className = 'web-dialog confirm-dialog';
-  const heading = document.createElement('h2'); heading.textContent = title;
-  const actions = document.createElement('div'); actions.className = 'show-actions';
-  const yes = document.createElement('button'); yes.className = 'pill primary'; yes.textContent = confirm;
-  const no = document.createElement('button'); no.className = 'pill'; no.textContent = 'Cancel';
-  yes.addEventListener('click', () => dialog.close('yes')); no.addEventListener('click', () => dialog.close('no'));
-  actions.append(yes, no); dialog.append(heading, actions);
-  dialog.addEventListener('close', () => { dialog.remove(); resolve(dialog.returnValue === 'yes'); });
-  document.body.append(dialog); dialog.showModal();
-});
 let confirmed = null;
 document.addEventListener('click', event => {
   if (!phone.matches) return;
-  const button = event.target.closest?.('[data-restart], [data-complete]');
+  const button = event.target.closest?.('[data-restart], [data-complete], [data-action=complete-current]');
   if (!button || button === confirmed) { confirmed = null; return; }
   const restart = button.hasAttribute('data-restart');
-  if (!restart && !/incomplete/i.test(`${button.getAttribute('aria-label') || ''} ${button.textContent}`)) return;
+  if (!restart && !/unwatched/i.test(`${button.getAttribute('aria-label') || ''} ${button.textContent}`)) return;
   event.stopPropagation(); event.preventDefault();
-  askToConfirm(restart ? 'Start from the beginning?' : 'Mark as not watched?', restart ? 'Start over' : 'Mark not watched').then(yes => { if (yes) { confirmed = button; button.click(); } });
+  confirmDialog({ title: restart ? 'Start from the beginning?' : 'Mark unwatched?', action: restart ? 'Start over' : 'Mark unwatched' })
+    .then(yes => { if (yes && button.isConnected) { confirmed = button; button.click(); } });
 }, true);

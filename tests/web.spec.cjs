@@ -796,17 +796,21 @@ test('web marks a season watched with one server request and keeps it after a re
     await page.getByRole('textbox', { name: 'Username', exact: true }).fill('head');
     await page.getByLabel('Password', { exact: true }).fill('native-and-web-test');
     await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+    const seasonMark = page.locator('[data-title-mark-season]');
+    const openMark = () => page.locator('.title-mark-menu [data-menu]').click();
     await page.getByRole('button', { name: 'Open Batchweb', exact: true }).click();
-    await page.locator('.season-bar [data-mark-season="1"]').click();
+    await openMark();
+    await seasonMark.click();
     await expect(page.getByText('Marked 2 episodes watched.')).toBeVisible();
     expect(batches).toHaveLength(1);
     await page.reload();
     await page.getByRole('button', { name: 'Open Batchweb', exact: true }).click();
-    await expect(page.locator('.season-bar [data-mark-season="1"]')).toHaveText('Mark season unwatched');
+    await expect(seasonMark).toContainText('Mark season unwatched');
     // A failed request changes nothing on the page.
     await page.route('**/api/progress', route => route.abort());
-    await page.locator('.season-bar [data-mark-season="1"]').click();
-    await expect(page.locator('.season-bar [data-mark-season="1"]')).toHaveText('Mark season unwatched');
+    await openMark();
+    await seasonMark.click();
+    await expect(seasonMark).toContainText('Mark season unwatched');
   } finally {
     await browser?.close(); app.downloads.close(); app.closePlayback();
     server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); db.close();
@@ -841,9 +845,15 @@ test('web shows a show folder such as Director\'s Cut as its own season tab with
     await expect(tabs.nth(1)).toHaveAttribute('aria-selected', 'true');
     const panel = page.locator(`[data-season-panel="Director's Cut"]`);
     await expect(panel.locator('.season-heading')).toHaveText("Director's Cut · 1 episode · 0 watched");
-    await panel.getByRole('button', { name: 'Mark season watched', exact: true }).click();
+    const seasonMark = page.locator('[data-title-mark-season]');
+    await expect(seasonMark).toHaveAttribute('data-mark-season', "Director's Cut");
+    await page.locator('.title-mark-menu [data-menu]').click();
+    await seasonMark.click();
     await expect(page.getByText('Marked as watched.')).toBeVisible();
-    await expect(page.locator('.season-bar [data-mark-season="1"]')).toHaveText('Mark season watched');
+    await expect(seasonMark).toContainText('Mark season unwatched');
+    await tabs.first().click();
+    await expect(seasonMark).toContainText('Mark season watched');
+    await tabs.nth(1).click();
     await panel.locator(`[data-play="${cut.id}"]`).click();
     await expect.poll(async () => page.evaluate(async () => (await (await fetch('/api/library')).json()).queue)).toEqual([cut.id]);
   } finally {
@@ -981,6 +991,9 @@ test('a receiver plays saved media during an outage and syncs offline changes af
     page = await browser.firstWindow();
     await expect(page.getByRole('button', { name: 'Offline · showing saved titles · Reconnect' })).toBeVisible();
     await page.getByRole('button', { name: 'Open Northbound', exact: true }).click();
+    await page.locator('.detail-actions [data-enqueue]').click();
+    await expect(page.locator('#toast')).toHaveText('Reconnect to change the queue.');
+    await expect(page.locator('.dock [data-tab="queue"]')).toHaveAttribute('aria-label', 'Queue, 0 items');
     await page.locator('.detail-actions').getByRole('button', { name: /^(Play now|Resume .+)$/ }).click();
     await page.getByRole('button', { name: 'Audio and subtitles', exact: true }).click();
     await expect(page.locator('.track-option[data-audio] strong')).toHaveText('Polish');
@@ -994,8 +1007,16 @@ test('a receiver plays saved media during an outage and syncs offline changes af
     await page.getByRole('button', { name: 'Mark watched', exact: true }).click();
     await expect(page.getByRole('button', { name: 'Mark unwatched', exact: true })).toBeVisible();
     expect(await page.evaluate(async () => Object.values((await window.matro.load()).progress)[0].completed)).toBe(true);
-    await page.getByRole('button', { name: 'Mark unwatched', exact: true }).click();
+    await page.setViewportSize({ width: 375, height: 800 });
+    const unmark = page.getByRole('button', { name: 'Mark unwatched', exact: true });
+    const unmarkDialog = page.getByRole('dialog', { name: 'Mark unwatched?' });
+    await unmark.click();
+    await unmarkDialog.getByRole('button', { name: 'Cancel' }).click();
+    await expect(unmark).toBeVisible();
+    await unmark.click();
+    await unmarkDialog.getByRole('button', { name: 'Mark unwatched', exact: true }).click();
     await expect(page.getByRole('button', { name: 'Mark watched', exact: true })).toBeVisible();
+    await page.setViewportSize({ width: 1200, height: 800 });
     expect(await page.evaluate(async () => Object.values((await window.matro.load()).progress)[0].manual)).toBe(true);
     await page.keyboard.press('Escape');
     const removeContinue = page.getByRole('button', { name: 'Remove Northbound from Continue watching' });
@@ -1039,12 +1060,9 @@ test('a receiver plays saved media during an outage and syncs offline changes af
     await saved.getByRole('button', { name: 'Close', exact: true }).click();
     await page.getByRole('button', { name: 'Open Northbound', exact: true }).click();
     const remove = page.getByRole('button', { name: 'Remove from this device', exact: true });
-    const confirming = page.waitForEvent('dialog');
-    const clickRemove = remove.click();
-    const removal = await confirming;
-    expect(removal.message()).toContain('The saved files are deleted.');
-    await removal.accept();
-    await clickRemove;
+    await remove.click();
+    await expect(removal).toContainText('Northbound will be deleted from this device. You can save it again later.');
+    await removal.getByRole('button', { name: 'Remove', exact: true }).click();
     await expect(remove).toBeHidden();
     await expect(page.getByRole('button', { name: 'Save offline', exact: true })).toBeEnabled();
   } finally {
@@ -1217,7 +1235,7 @@ test('on a phone the show page keeps every action labelled and reachable, with m
     await page.locator('.detail-actions [data-enqueue]').click();
     await expect(page.getByRole('status').filter({ hasText: 'Added “Arrival” to the queue.' })).toBeVisible();
     await page.getByRole('button', { name: 'View queue', exact: true }).click();
-    const dock = page.getByRole('button', { name: 'Queue, 1 items', exact: true });
+    const dock = page.getByRole('button', { name: 'Queue, 1 item', exact: true });
     await expect(dock.locator('.dock-badge')).toHaveText('1');
     await expect(page.locator('.queue-hero')).toContainText('Arrival');
     const clear = page.getByRole('button', { name: 'Clear all', exact: true });
@@ -1229,6 +1247,7 @@ test('on a phone the show page keeps every action labelled and reachable, with m
     await clear.click();
     await confirm.getByRole('button', { name: 'Clear all' }).click();
     await expect(page.getByText('Nothing up next', { exact: true })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Queue', exact: true })).toBeFocused();
     await expect(page.getByRole('button', { name: 'Queue, 0 items', exact: true }).locator('.dock-badge')).toHaveCount(0);
   } finally {
     await browser?.close();
