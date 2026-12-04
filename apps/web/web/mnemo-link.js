@@ -50,7 +50,11 @@ export function mnemoPanel(user, state) {
       h('div', { class: 'show-actions' }, h('button', { class: 'pill', type: 'button', autofocus: true, onclick: () => box.close(false) }, 'Cancel'),
         h('button', { class: 'pill primary', type: 'button', onclick: () => box.close(true) }, 'Unlink'))));
     if (!await box.done) return;
-    await act(async () => { publish(await call('DELETE', '/api/mnemo/link')); note = ''; });
+    await act(async () => {
+      const next = await call('DELETE', '/api/mnemo/link');
+      publish(next);
+      note = next.remoteRevoked === false ? 'Unlinked here. Mnemo could not be reached, so also remove Matro under Linked apps in Mnemo.' : '';
+    });
   }
   async function cancel() { stop(); note = ''; draw(); await call('DELETE', '/api/mnemo/link').catch(() => {}); }
 

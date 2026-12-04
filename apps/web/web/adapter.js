@@ -3,8 +3,10 @@
 import { get, post, put, del, api } from './http.js';
 import { h, say, dialog, languageName, languageSelect } from './dom.js';
 import { accountScope, createOffline, mergeProgress, networkLost } from './offline.js';
-import { newRequestId, toVtt } from './offline-store.js';
+import { newRequestId, resumable, toVtt } from './offline-store.js';
 import { mountMovieRequests } from './movie-requests.js';
+import { alertsOn, notify } from './alerts.js';
+import { SAVED_COPY } from '../../../packages/core/client/offline-copy.js';
 import { searchText } from '../../../packages/core/client/library-browse.js';
 import { formatBytes } from '../../../packages/core/client/media-text.js';
 import { dismissedProgress, isCompleted, isContinueDismissed, playedLength } from '../../../packages/core/client/watch-progress.js';
@@ -94,26 +96,31 @@ export function createAdapter(session, remote = null) {
     return data;
   }
   const toldRequests = new Set();
+  const answer = update => `${update.title} ${update.outcome === 'ready' ? 'is ready to watch.' : 'was declined.'}`;
+  // A request the viewer made has been answered: say so once per tab until they open the requests page.
+  function tellRequests(updates) {
+    const fresh = (updates || []).filter(update => !toldRequests.has(update.id));
+    for (const update of fresh) { toldRequests.add(update.id); void notify('Matro', answer(update)); }
+    if (fresh.length) say(fresh.length > 1 ? `${fresh.length} of your requests have an answer.` : answer(fresh[0]));
+  }
   function acceptLibrary(data) {
     session.user = data.user; latest = data;
     // The renderer updates its copy optimistically while playback is running.
     smartProgress = { ...data.progress };
     void refreshOfflineSmart().catch(error => say(error.message));
-    // A request the viewer made has been answered: say so once per tab until they open the requests page.
-    const fresh = (data.requestUpdates || []).filter(update => !toldRequests.has(update.id));
-    for (const update of fresh) toldRequests.add(update.id);
-    if (fresh.length) say(fresh.length > 1 ? `${fresh.length} of your requests have an answer.` : `${fresh[0].title} ${fresh[0].outcome === 'ready' ? 'is ready to watch.' : 'was declined.'}`);
+    tellRequests(data.requestUpdates);
     if (data.metadataEnabled) follow();
   }
   function watchDownloads(callback) {
     let closed = false, checking = false;
     const check = async () => {
       const before = latest;
-      if (session.offline || closed || checking || document.hidden || !before?.catalogRevision) return;
+      if (session.offline || closed || checking || (document.hidden && !alertsOn()) || !before?.catalogRevision) return;
       checking = true;
       try {
-        const { catalogRevision, scanStatus } = await stateRequest('GET', '/api/library/revision');
+        const { catalogRevision, scanStatus, requestUpdates } = await stateRequest('GET', '/api/library/revision');
         if (closed || latest !== before) return;
+        tellRequests(requestUpdates);
         if (JSON.stringify(scanStatus) !== JSON.stringify(before.scanStatus)) {
           latest.scanStatus = scanStatus;
           callback({ scanStatus });
@@ -380,7 +387,7 @@ export function createAdapter(session, remote = null) {
   }
 
   async function saveOffline(ids, choices) {
-    if (session.offline) throw new Error('Reconnect to save titles for offline playback.');
+    if (session.offline) throw new Error(SAVED_COPY.reconnect);
     const data = latest, items = new Map(data.items.map(item => [item.id, item]));
     const unique = [...new Set(ids)], first = items.get(unique[0]);
     const batch = unique.length > 1 ? newRequestId() : undefined;
@@ -409,10 +416,12 @@ export function createAdapter(session, remote = null) {
       const count = Number(keep.value);
       box.close({ rule: count ? { keep: count, removeWatched: removeWatched.checked } : null });
     } },
-    h('label', { class: 'player-setting' }, 'Keep next unwatched episodes', keep),
-    h('label', { class: 'player-setting' }, 'Remove watched episodes', removeWatched),
+    h('p', {}, latest.metadata[key]?.title || item.group),
+    h('p', { class: 'muted' }, SAVED_COPY.smartBody),
+    h('label', { class: 'player-setting' }, SAVED_COPY.smartKeep, keep),
+    h('label', { class: 'player-setting' }, SAVED_COPY.smartRemoveWatched, removeWatched),
     h('div', { class: 'show-actions' }, h('button', { class: 'pill primary', type: 'submit' }, 'Save settings')));
-    const box = dialog(`Smart saves for ${latest.metadata[key]?.title || item.group}`, form);
+    const box = dialog(SAVED_COPY.smartTitle, form);
     const picked = await box.done;
     if (picked) await updateOfflineSmart({ key, rule: picked.rule });
   }
@@ -511,6 +520,9 @@ export function createAdapter(session, remote = null) {
       return { text: await subtitles({ id, index: saved.index }), track: saved };
     },
     offlineSaveOptions,
+    offlineState: id => saveStates.get(id) ?? null,
+    onOfflineChange: callback => { stateListeners.add(callback); return () => stateListeners.delete(callback); },
+    version: typeof __MATRO_VERSION__ === 'string' ? __MATRO_VERSION__ : '',
     get offlineSmartOptions() { return session.offline ? null : offlineSmartOptions; },
     setOfflineRule: (key, rule) => updateOfflineSmart({ key, rule }),
     setOfflineCap: capBytes => updateOfflineSmart({ capBytes }),
@@ -631,5 +643,20 @@ export function createAdapter(session, remote = null) {
     downloadDiscover: value => download('discover', value), downloadPreview: value => download('preview', value),
     downloadSearch: value => download('search', value), downloadAdd: value => download('add', value), downloadList: () => download('list')
   };
+  // The title page asks synchronously whether something is saved, so keep that answer ready.
+  let saveStates = new Map(), stateRun = 0;
+  const stateListeners = new Set();
+  async function refreshSaveStates() {
+    const run = ++stateRun, records = await offline.store.list();
+    if (run !== stateRun) return;
+    const next = new Map(records.flatMap(record => record.complete ? [[record.id, 'saved']]
+      : offline.jobs.has(record.id) || resumable(record) ? [[record.id, 'saving']] : []));
+    if (next.size === saveStates.size && [...next].every(([id, value]) => saveStates.get(id) === value)) return;
+    saveStates = next;
+    for (const listener of stateListeners) listener();
+  }
+  const watchSaveStates = () => { refreshSaveStates().catch(() => {}); };
+  offline.onChange(watchSaveStates);
+  watchSaveStates();
   return { matro, offline, state: () => latest };
 }

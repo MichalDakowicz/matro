@@ -2,6 +2,7 @@ import { savedPlayback as savedDiagnostics } from '../core/client/playback-info.
 import { scanMessage } from '../core/client/scan-status.js';
 import { browseTitles, searchText } from '../core/client/library-browse.js';
 import { formatBytes, runtimeText } from '../core/client/media-text.js';
+import { SAVE_STATE_LABELS, SAVED_COPY, readyTitle, savingMany, savingOne } from '../core/client/offline-copy.js';
 import { coverSeed } from '../core/client/cover-seed.js';
 import { collectionShelves, listChoices, packCollections, titleShelves } from '../core/client/title-shelves.js';
 import icons from './icons.json' with { type: 'json' };
@@ -21,7 +22,7 @@ import { createSearch } from './search-page.js';
 import { letterRail, wireLetterRail } from './letter-rail.js';
 const api = window.matro;
 if (api?.chooseSource && !document.querySelector('.desktop-source-button')) {
-  const button = document.createElement('button'); button.className = 'pill desktop-source-button'; button.textContent = 'Server'; button.setAttribute('aria-label', 'Playback source');
+  const button = document.createElement('button'); button.className = 'pill desktop-source-button'; button.textContent = 'Server'; button.setAttribute('aria-label', 'Change server');
   button.addEventListener('click', () => { void api.chooseSource(); });
   document.querySelector('.window-zone .brand')?.before(button);
 }
@@ -359,14 +360,14 @@ function dock() {
   if (api.movieRequests || api.openMovieRequests) items.push(['movie-requests', api.movieRequests?.label || 'Movie requests', 'requests']);
   return `<div class="dock-wrap"><button class="dock-back" data-action="close-detail" aria-label="Close details" title="Back (Esc)">${icon('back')}</button><nav class="dock" aria-label="Library">${items.filter(([id]) => !api.hiddenTabs?.includes(id)).map(([id, label, glyph]) => `<button class="dock-item" data-tab="${id}" ${['downloads', 'movie-requests'].includes(id) ? `aria-label="${esc(label)}"` : ''} ${tab === id && !folderFilter && !collectionFilter ? `aria-current="page" title="Back to the landing page"` : ''}>${icon(glyph)}<span class="dock-label">${esc(label)}</span>${['movie', 'show', 'audio'].includes(id) ? `<span class="sr-only"> ${groups(id).length}</span>` : ''}</button>`).join('')}</nav></div>`;
 }
-let footerOpen = false, savingUpdateChecks = false;
+let footerOpen = false, savingUpdateChecks = false, appVersion = api?.version || '';
 const SUBTITLE_MODE_LABELS = { off: 'Off', forced: 'Forced only', always: 'Always' };
 const languageLabel = code => { try { return new Intl.DisplayNames(undefined, { type: 'language' }).of(code) || code; } catch { return code; } };
 const languageOptions = (value, blank) => `<option value="">${blank}</option>${LANGUAGES.map(code => `<option value="${code}"${code === value ? ' selected' : ''}>${esc(languageLabel(code))}</option>`).join('')}`;
 // Where a title nothing was chosen for starts: the account's audio language and subtitle mode. Choices made per show still win.
 function trackDefaultsSetting() {
   const d = trackDefaults(library.preferences);
-  return `<span class="theme-setting track-defaults" role="group" aria-label="Default audio and subtitles"><span>Audio</span><select data-track-default="audio" aria-label="Preferred audio language">${languageOptions(d.audio, 'Original')}</select><span>Subtitles</span>${SUBTITLE_MODES.map(mode => `<button class="chip" data-subtitle-mode="${mode}" aria-pressed="${d.subtitles === mode}">${SUBTITLE_MODE_LABELS[mode]}</button>`).join('')}<select id="subtitle-language" data-track-default="subtitleLanguage" aria-label="Preferred subtitle language" ${d.subtitles === 'always' ? '' : 'hidden'}>${languageOptions(d.subtitleLanguage, 'Choose…')}</select></span>`;
+  return `<span class="theme-setting track-defaults" role="group" aria-label="Dub and subtitles for new titles"><span class="track-lead">Dub and subtitles for new titles</span><span>Audio</span><select data-track-default="audio" aria-label="Preferred audio language">${languageOptions(d.audio, 'Original audio')}</select><span>Subtitles</span>${SUBTITLE_MODES.map(mode => `<button class="chip" data-subtitle-mode="${mode}" aria-pressed="${d.subtitles === mode}">${SUBTITLE_MODE_LABELS[mode]}</button>`).join('')}<select id="subtitle-language" data-track-default="subtitleLanguage" aria-label="Preferred subtitle language" ${d.subtitles === 'always' ? '' : 'hidden'}>${languageOptions(d.subtitleLanguage, 'Choose…')}</select></span>`;
 }
 function setTrackDefaults(change) {
   library.preferences.trackDefaults = { ...trackDefaults(library.preferences), ...change };
@@ -376,7 +377,7 @@ function setTrackDefaults(change) {
 function footer() {
   const updatesEnabled = library.checkForUpdates === true;
   const updates = api.setUpdateChecks ? `<span class="theme-setting"><span>Check for updates</span><button type="button" class="switch ${updatesEnabled ? 'on' : ''}" data-update-checks role="switch" aria-label="Check for updates" aria-checked="${updatesEnabled}"></button></span>` : '';
-  return `<button class="help-button" data-action="about" aria-label="About Matro and this library" aria-controls="library-footer" aria-expanded="${footerOpen}">?</button><footer id="library-footer" class="library-footer ${footerOpen ? 'open' : ''}"><span class="local-status"><span class="status-dot"></span>Media library</span><span class="dim">Local files and SSH media. No account, no uploads.</span>${library.scanStatus ? `<span data-library-scan-status role="status">${esc(scanMessage(library.scanStatus))}</span>` : ''}<span id="scanner-status" class="scanner-status" role="status"></span>${metadataEnabled ? '<span class="dim">Metadata and artwork from TMDB. This product uses the TMDB API but is not endorsed or certified by TMDB.</span>' : ''}<span class="motion-setting" role="group" aria-label="Poster motion"><span>Motion</span>${[['system', `Match Windows${reduceMotion.matches ? ' (off)' : ' (on)'}`], ['on', 'On'], ['off', 'Off']].map(([id, label]) => `<button class="chip" data-motion="${id}" aria-pressed="${(library.preferences.motion || 'system') === id}">${label}</button>`).join('')}</span><span class="theme-setting" role="group" aria-label="Theme"><span>Theme</span>${[['system', 'System'], ['light', 'Light'], ['dark', 'Dark']].map(([id, label]) => `<button class="chip" data-theme-mode="${id}" aria-pressed="${window.matroTheme?.get() === id}">${label}</button>`).join('')}</span>${trackDefaultsSetting()}${updates}<button class="chip spoiler-setting" data-action="spoiler-safe" aria-pressed="${library.preferences.spoilerSafe === true}">Hide episode spoilers</button><button class="text-button" data-action="history">Watch history</button><button class="text-button" data-action="refresh">${api.isOffline ? 'Reconnect' : 'Refresh library'}</button><button class="text-button" data-action="shortcuts" aria-label="Keyboard shortcuts">Shortcuts</button></footer>`;
+  return `<button class="help-button" data-action="about" aria-label="About Matro and this library" aria-controls="library-footer" aria-expanded="${footerOpen}">?</button><footer id="library-footer" class="library-footer ${footerOpen ? 'open' : ''}"><span class="local-status"><span class="status-dot"></span>Media library</span>${api.downloadHostOnly ? '' : '<span class="dim">Local files and SSH media. No account, no uploads.</span>'}${library.scanStatus ? `<span data-library-scan-status role="status">${esc(scanMessage(library.scanStatus))}</span>` : ''}<span id="scanner-status" class="scanner-status" role="status"></span>${metadataEnabled ? '<span class="dim">Metadata and artwork from TMDB. This product uses the TMDB API but is not endorsed or certified by TMDB.</span>' : ''}<span class="motion-setting" role="group" aria-label="Poster motion"><span>Motion</span>${[['system', `Match Windows${reduceMotion.matches ? ' (off)' : ' (on)'}`], ['on', 'On'], ['off', 'Off']].map(([id, label]) => `<button class="chip" data-motion="${id}" aria-pressed="${(library.preferences.motion || 'system') === id}">${label}</button>`).join('')}</span><span class="theme-setting" role="group" aria-label="Theme"><span>Theme</span>${[['system', 'System'], ['light', 'Light'], ['dark', 'Dark']].map(([id, label]) => `<button class="chip" data-theme-mode="${id}" aria-pressed="${window.matroTheme?.get() === id}">${label}</button>`).join('')}</span>${trackDefaultsSetting()}${updates}<button class="chip spoiler-setting" data-action="spoiler-safe" aria-pressed="${library.preferences.spoilerSafe === true}">Hide episode spoilers</button><button class="text-button" data-action="history">Watch history</button><button class="text-button" data-action="refresh">${api.isOffline ? 'Reconnect' : 'Refresh library'}</button><button class="text-button" data-action="shortcuts" aria-label="Keyboard shortcuts">Shortcuts</button>${appVersion ? `<span class="mono dim">Matro ${esc(appVersion)}</span>` : ''}</footer>`;
 }
 // `more` ({ attribute, noun }) turns the count into the "See all" link.
 const sectionGrid = (title, items, total, more) => items.length ? `<section class="section"><div class="section-heading"><h2>${esc(title)}</h2>${more ? `<button class="text-button see-all" ${more.attribute} aria-label="See all ${count(items.length, more.noun)}">See all ${items.length}${icon('chevron')}</button>` : `<span>${total}</span>`}</div><div class="grid">${items.map(poster).join('')}</div></section>` : '';
@@ -808,9 +809,18 @@ function detail(id, focus = true) {
       ${selected.editionGroup && items.length > 1 ? editionsPanel(items) : ''}
       ${castPanel(m)}${productionPanel(m)}${filePanel(selected, m)}</div></div>`;
   $('#title-links').hidden = !m?.tmdbId; $('#imdb-link').hidden = !m?.imdbId;
-  document.querySelectorAll('.detail').forEach(old => old.remove()); root.append(overlay); applyStyles(overlay);
+  document.querySelectorAll('.detail').forEach(old => old.remove()); root.append(overlay); applyStyles(overlay); paintOffline();
   mnemoUi.paint(overlay); mnemoUi.syncLink(m, selected.kind); void mnemoUi.refresh(m, selected.kind, showSeasons(items, m));
   if (focus) restoreFocus($('.dock-back'));
+}
+// The primary save button reports what is already happening to its title; the menu beside it keeps every action.
+function paintOffline() {
+  for (const button of document.querySelectorAll('#detail-overlay [data-offline-primary]')) {
+    const state = api.offlineState?.(button.dataset.offlineSave);
+    button.dataset.idle ||= button.querySelector('.save-label').textContent;
+    button.disabled = !!state;
+    button.querySelector('.save-label').textContent = SAVE_STATE_LABELS[state] || button.dataset.idle;
+  }
 }
 // A phone action menu: the toggle shows on phones only, and on wider screens the buttons inside sit in the row as plain buttons (the CSS decides).
 const menu = (toggle, items, cls = '') => `<span class="menu ${cls}">${toggle}<span class="menu-items">${items}</span></span>`;
@@ -819,15 +829,15 @@ const menuToggle = (cls, label, content) => `<button class="${cls} menu-toggle" 
 function offlineActions(items, target) {
   const show = selected.kind === 'show', season = items.filter(i => seasonKey(i) === seasonKey(target)), rest = season.filter(i => compareEpisodes(i, target) >= 0);
   const name = target.seasonGroup || (target.season === 0 ? 'specials' : `season ${target.season}`);
-  const many = (label, list) => [`data-offline-many="${list.map(i => i.id).join(',')}"`, label, 'download'];
+  const many = (label, list) => [`data-offline-many="${list.map(i => i.id).join(',')}"`, label, 'download', `${list.length} ${list.length === 1 ? 'episode' : 'episodes'} · saved two at a time`];
   const actions = [
+    api.offlineSave && [`data-offline-save="${target.id}" data-offline-primary`, show ? 'Save episode offline' : 'Save offline', 'download'],
     show && api.offlineSaveMany && many(`Save ${name} offline`, season),
-    api.offlineSave && [`data-offline-save="${target.id}"`, show ? 'Save episode offline' : 'Save offline', 'download'],
     show && api.offlineSaveMany && rest.length > 1 && many(`Save from ${code(target)} to ${target.seasonGroup ? `the end of ${target.seasonGroup}` : 'season end'}`, rest),
-    show && api.offlineSmartOptions && [`data-offline-smart="${esc(selected.id)}"`, 'Smart saves', 'download'],
+    show && api.offlineSmartOptions && [`data-offline-smart="${esc(selected.id)}"`, SAVED_COPY.smartTitle, 'download'],
     selected.kind === 'movie' && api.canCompareEditions !== false && [`data-upgrade="${selected.id}"`, 'Find better quality / compare editions', 'search'],
   ].filter(Boolean);
-  const button = ([attribute, label, glyph], role = '') => `<button class="pill" ${attribute}${role}>${glyph ? icon(glyph) : ''}${esc(label)}</button>`;
+  const button = ([attribute, label, glyph, detail], role = '') => `<button class="pill" ${attribute}${role}>${glyph ? icon(glyph) : ''}<span class="save-text"><span class="save-label">${esc(label)}</span>${detail ? `<small class="save-detail">${esc(detail)}</small>` : ''}</span></button>`;
   if (actions.length < 2) return actions.map(a => button(a)).join('');
   return `<span class="menu split" role="group" aria-label="Save offline">${button(actions[0]).replace('class="pill"', 'class="pill split-main"')}${menuToggle('pill', 'More save options', icon('chevron'))}<span class="menu-items" role="menu">${actions.slice(1).map(a => button(a, ' role="menuitem"')).join('')}</span></span>`;
 }
@@ -2064,8 +2074,8 @@ document.addEventListener('click', event => {
       if (!ids.length) return toast('These episodes are already saved on this device.');
       const choices = await api.offlineSaveOptions(ids);
       if (!choices) return;
-      toast(`Preparing ${ids.length} episodes to save offline. See progress in your profile.`);
-      try { await api.offlineSaveMany(ids, choices); toast('Saved for offline playback.'); }
+      toast(savingMany(ids.length));
+      try { await api.offlineSaveMany(ids, choices); }
       catch (error) { if (error.name !== 'AbortError') throw error; }
       return;
     }
@@ -2074,8 +2084,10 @@ document.addEventListener('click', event => {
       if (!(await api.offlineUnsaved([id])).length) return toast('This title is already saved on this device.');
       const choices = await api.offlineSaveOptions([id]);
       if (!choices) return;
-      toast('Preparing to save offline. See progress in your profile.');
-      try { await api.offlineSave(id, choices); toast('Saved for offline playback.'); }
+      const saving = library.items.find(item => item.id === id);
+      const name = saving.kind === 'show' ? saving.title : meta(saving)?.title || saving.title;
+      toast(savingOne(name));
+      try { await api.offlineSave(id, choices); toast(readyTitle(name)); }
       catch (error) { if (error.name !== 'AbortError') throw error; }
       return;
     }
@@ -2194,6 +2206,7 @@ api?.onDownloads?.(state => {
   renderLibraryScanStatus(state.scanStatus);
   if (state.items || state.folders || state.metadata) rerender();
 });
+api?.onOfflineChange?.(paintOffline);
 api?.onMetadata?.(update => { metadata = update || {}; rerender(); });
 api?.onSegments(update => {
   if (update.scanner) { scannerSummary = update.scanner; renderScannerStatus(); }
@@ -2218,6 +2231,7 @@ async function start() {
   root.innerHTML = loadingMarkup();
   try {
     library = await api.load();
+    appVersion ||= library.appVersion || '';
     scannerSummary = library.scanner || await api.scannerStatus();
     const original = library.progress;
     const restored = await recovery.restore(original, library.items.map(item => item.id)); library.progress = normalizeProgress(restored.progress); stateLoaded = true;

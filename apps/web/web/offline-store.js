@@ -217,10 +217,11 @@ export function createStore(backend) {
     await clearPieces(tx, record);
     await tx.delete(metaKey(record.id));
   }
-  function remove(id, { skip = false } = {}) {
+  // `unfinished` leaves a save that completed in the meantime alone, decided inside the same transaction.
+  function remove(id, { skip = false, unfinished = false } = {}) {
     return backend.transaction('readwrite', async tx => {
       const record = await tx.get(metaKey(id));
-      if (!record) return;
+      if (!record || (unfinished && record.complete)) return;
       if (skip && isSmartBatch(record.batch)) await skipSmart(tx, [record]);
       await deleteRecord(tx, record);
     });

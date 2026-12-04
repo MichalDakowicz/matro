@@ -5,6 +5,7 @@ The MIT license in this repository covers original Matro source code. Dependenci
 - Electron: MIT and Chromium/Node.js third-party licenses. The packaged application includes Electron's license files. https://github.com/electron/electron
 - ffmpeg-static: GPL-3.0-or-later package; downloaded FFmpeg builds have their own build-specific license and configuration. https://github.com/eugeneware/ffmpeg-static
 - ffprobe-static: MIT package wrapper; the bundled FFprobe binary has its own FFmpeg license. https://github.com/joshwnj/ffprobe-static
+- toqr (QR code encoder used for invite and server codes): MIT, Copyright Phil Pluckthun. https://github.com/kitten/toqr
 - FFmpeg/FFprobe: LGPL or GPL depending on build configuration. This application uses libx264, so the packaged build must be treated as GPL-enabled. Upstream source: https://ffmpeg.org/download.html ; legal information: https://ffmpeg.org/legal.html ; binary build source links: https://github.com/eugeneware/ffmpeg-static/releases and https://github.com/joshwnj/ffprobe-static
 
 - Geist and Geist Mono typefaces (Vercel, in collaboration with basement.studio), bundled as `src/assets/fonts/Geist-Variable.woff2` and `GeistMono-Variable.woff2` from the `geist` npm package 1.8.2: SIL Open Font License 1.1. The full licence ships next to the fonts in `src/assets/fonts/OFL.txt`. https://github.com/vercel/geist-font
