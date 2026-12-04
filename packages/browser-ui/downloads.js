@@ -21,8 +21,7 @@ function removeChoice(title) {
   });
 }
 const noFilters = () => ({ season: '', episode: '', quality: '' });
-function seedChoice(saved) {
-  if (typeof saved === 'boolean') return Promise.resolve({ seed: saved, rememberSeed: false });
+function askSeed() {
   return new Promise(resolve => {
     const dialog = document.createElement('dialog'); dialog.className = 'download-seed-dialog';
     dialog.setAttribute('aria-label', SEED_COPY.title);
@@ -56,6 +55,12 @@ export function createDownloadBrowser(api, { play = () => {} } = {}) {
   const sending = new Set(), sent = new Set(), resolvedSelections = new Map();
   let seasonDownload = null, seasonNotice = '', animeSeason = '1';
   const current = () => container?.isConnected;
+  // What a send carries about seeding. The saved choice is read again and applied by the host, so only an answer given here is sent.
+  async function seedChoice() {
+    const { seeding } = await api.downloadConfig();
+    config.seeding = seeding;
+    return typeof seeding === 'boolean' ? {} : askSeed();
+  }
   function announce(value) { message = value; const node = container?.querySelector('#download-message'); if (node) node.textContent = value; }
   const roots = () => config[target]?.storage;
   const context = () => ({ target, label: labels[target], configured: !!config[target], sending, sent, upgrade: kind === 'movie' ? upgrade : null, qualityHeight, searching: loadingSeries, seasonDownload, seasonNotice, animeSeason, storage: roots() });
@@ -371,7 +376,7 @@ export function createDownloadBrowser(api, { play = () => {} } = {}) {
     if (sending.has(key) || sent.has(key)) return;
     sending.add(key); button.disabled = true; button.textContent = 'Sending…';
     try {
-      const choice = await seedChoice(config.seeding); if (!choice || mount !== mountId || !current()) return;
+      const choice = await seedChoice(); if (!choice || mount !== mountId || !current()) return;
       const release = batchId ? { seasonDownloadId: batchId } : selectionId ? { selectionId, ...(downloadKind ? { downloadKind } : {}) } : { hash };
       const result = await api.downloadAdd({ target: destination, ...release, ...(upgradeId ? { upgradeId } : {}), ...choice }); sent.add(key);
       if (selectionId && !hash && result.hash) {
@@ -497,7 +502,7 @@ export function createDownloadBrowser(api, { play = () => {} } = {}) {
     if (event.target.id === 'download-magnet-form') {
       const values = Object.fromEntries(new FormData(event.target)), destination = target, mount = mountId, button = event.target.querySelector('button');
       button.disabled = true;
-      try { const choice = await seedChoice(config.seeding); if (!choice || mount !== mountId) return; await api.downloadAdd({ target: destination, ...values, ...choice }); if (choice.rememberSeed) config.seeding = choice.seed; if (current() && mount === mountId) { announce(MAGNET_ADDED); await refresh(); } }
+      try { const choice = await seedChoice(); if (!choice || mount !== mountId) return; await api.downloadAdd({ target: destination, ...values, ...choice }); if (choice.rememberSeed) config.seeding = choice.seed; if (current() && mount === mountId) { announce(MAGNET_ADDED); await refresh(); } }
       catch (error) { if (current() && mount === mountId) announce(error.message); }
       finally { if (button.isConnected) button.disabled = false; }
     }
