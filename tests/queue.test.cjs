@@ -4,17 +4,29 @@ const { autoplayHint, clearQueue, clearWatched, nextInQueue, playQueue, previous
 const { episodeState, markSeasonLabel, markShowLabel, resumeLabel, saveFromLabel, saveLabel, savePace, saveSeasonLabel, seasonChip, stoppedAt } = require('../packages/core/client/title-text.js');
 const { productionFacts, starring } = require('../packages/core/client/title-facts.js');
 
-const ep = (id, show, n) => ({ id, kind: 'show', groupId: show, group: show, season: 1, episode: n });
-const movie = id => ({ id, kind: 'movie', group: id });
+const ep = (id, show, n) => ({ id, title: id, kind: 'show', groupId: show, group: show, season: 1, episode: n });
+const movie = id => ({ id, title: id, kind: 'movie', group: id });
 const ids = list => list.map(i => i?.id);
 
-test('after an episode the same show comes first, then the next other queued item', () => {
+test('after an episode the same show comes first, then the first unwatched other item', () => {
   const a1 = ep('a1', 'a', 1), a2 = ep('a2', 'a', 2), m = movie('m'), b1 = ep('b1', 'b', 1), queue = [a1, m, a2, b1];
-  assert.equal(nextInQueue(queue, a1).id, 'a2');
-  assert.equal(nextInQueue(queue, a2).id, 'b1');
-  assert.equal(nextInQueue(queue, b1), undefined);
-  assert.equal(nextInQueue(queue, m).id, 'a2');
+  const seen = new Set(['a1']), done = i => seen.has(i.id);
+  assert.equal(nextInQueue(queue, a1, done).id, 'a2');
+  seen.add('a2'); assert.equal(nextInQueue(queue, a2, done).id, 'm');
+  seen.add('m'); assert.equal(nextInQueue(queue, m, done).id, 'b1');
+  seen.add('b1'); assert.equal(nextInQueue(queue, b1, done), undefined);
   assert.equal(nextInQueue(queue, movie('gone')), undefined);
+});
+
+test('a movie between two shows is not skipped and nothing is left when all is watched', () => {
+  const a1 = ep('a1', 'a', 1), a2 = ep('a2', 'a', 2), m = movie('m'), b1 = ep('b1', 'b', 1), queue = [a1, a2, m, b1];
+  assert.equal(nextInQueue(queue, a2, i => i.id === 'a1' || i.id === 'a2').id, 'm');
+  assert.equal(nextInQueue([b1, m, a1], a1, i => i.id !== 'm').id, 'm');
+  assert.equal(nextInQueue(queue, m, () => true), undefined);
+});
+
+test('runs and previous follow the queue', () => {
+  const a1 = ep('a1', 'a', 1), a2 = ep('a2', 'a', 2), m = movie('m'), b1 = ep('b1', 'b', 1), queue = [a1, m, a2, b1];
   assert.deepEqual(ids(queueRun(queue, a1)), ['a1', 'a2']);
   assert.equal(previousInQueue(queue, a2).id, 'a1');
   assert.equal(previousInQueue(queue, a1), undefined);

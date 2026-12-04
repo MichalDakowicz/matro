@@ -125,7 +125,7 @@ export default function NativePlayer({ base, headers, item, data, initialPositio
   const [subtitlePosition, setSubtitlePosition] = useSubtitlePosition();
   const [captionSize, setCaptionSize] = useState({ width: 0, height: 0 });
   const [floating, setFloating] = useState(false), [headerEnd, setHeaderEnd] = useState(0), [controlsTop, setControlsTop] = useState<number | null>(null);
-  const previous = previousInQueue(queue, item), next = nextInQueue(queue, item), hasPrevious = !!previous, hasNext = !!next;
+  const previous = previousInQueue(queue, item), next = nextInQueue(queue, item, i => !!data.progress[i.id]?.completed), hasPrevious = !!previous, hasNext = !!next;
   const duration = p.info?.duration || 0;
   const segment = p.markers.find(m => p.position >= m.start && p.position < m.end);
   const title = item.kind === 'show' ? episodeName(data, item) : nameFor(data, item);
