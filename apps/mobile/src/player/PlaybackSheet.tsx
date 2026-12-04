@@ -1,4 +1,6 @@
-import { Pressable, ScrollView, Text, View } from 'react-native';
+import { ScrollView, Text, View } from 'react-native';
+import { FocusPressable as Pressable } from '../components/TvFocus';
+import { chapterName } from '../../../../packages/core/client/playback-status.js';
 import { formatTime } from '../../../../packages/core/client/library';
 import { styles as t } from '../components/Matro';
 import { colors, fonts } from '../theme';
@@ -13,21 +15,24 @@ type Props = {
   editing: Editing; autoSkip: boolean; onAutoSkip: (value: boolean) => void;
   sleep: SleepMode; onSleep: (mode: SleepMode) => void;
   background: boolean; onBackground: (value: boolean) => void;
+  scan: { scanning: boolean; status: string; compare: () => void } | null;
+  watched?: { completed: boolean; busy: boolean; toggle: () => void };
   onSeek: (time: number) => void;
 };
 
 /** Chapters, skip-range editing, auto-skip, sleep timer and background audio: the "more" sheet of the native player. */
-export function PlaybackSheet({ chapters, markers, position, isShow, canEdit, editing, autoSkip, onAutoSkip, sleep, onSleep, background, onBackground, onSeek }: Props) {
+export function PlaybackSheet({ chapters, markers, position, isShow, canEdit, editing, autoSkip, onAutoSkip, sleep, onSleep, background, onBackground, scan, watched, onSeek }: Props) {
   const current = chapterIndex(chapters, position);
   return <ScrollView showsVerticalScrollIndicator={false}>
+    {watched && <Chip label={watched.completed ? "Mark unwatched" : "Mark watched"} disabled={watched.busy} onPress={watched.toggle} />}
     {chapters?.length ? <Section title="Chapters">
-      {chapters.map((chapter, index) => <Pressable key={index} accessibilityRole="button" accessibilityLabel={`Jump to ${chapter.title || `chapter ${index + 1}`} at ${formatTime(chapter.start)}`} onPress={() => onSeek(chapter.start)}
+      {chapters.map((chapter, index) => <Pressable key={index} accessibilityRole="button" accessibilityLabel={`Jump to ${chapterName(chapter.title, index)} at ${formatTime(chapter.start)}`} onPress={() => onSeek(chapter.start)}
         style={{ minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 8, borderRadius: 10, backgroundColor: index === current ? colors.tint : 'transparent' }}>
-        <Text style={[t.mono, { width: 52 }]}>{formatTime(chapter.start)}</Text><Text style={[t.text, { flex: 1 }]} numberOfLines={1}>{chapter.title || `Chapter ${index + 1}`}</Text>
+        <Text style={[t.mono, { width: 52 }]}>{formatTime(chapter.start)}</Text><Text style={[t.text, { flex: 1 }]}>{chapterName(chapter.title, index)}</Text>
       </Pressable>)}
     </Section> : null}
 
-    <Section title="Skip segments">
+    <Section title={scan?.scanning ? "Skip segments · Scanning…" : "Skip segments"}>
       <SwitchRow label="Auto-skip intros and recaps" hint="Jumps past them while playing" value={autoSkip} onChange={onAutoSkip} />
       {markers.length ? markers.map((marker, index) => <View key={index} style={{ minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 10 }}>
         <Text style={[t.text, { width: 56, textTransform: 'capitalize' }]}>{marker.type}</Text>
@@ -43,6 +48,8 @@ export function PlaybackSheet({ chapters, markers, position, isShow, canEdit, ed
         : <ChipRow>{editing.markerTypes.map(type => <Chip key={type} label={`Mark ${type} start`} onPress={() => editing.begin(type)} />)}</ChipRow>
         : <Text style={t.dim}>Marks can be edited while online.</Text>}
       {canEdit && isShow && markers.some(marker => marker.source === 'manual') ? <Chip label="Apply manual marks to this season" disabled={editing.busy} onPress={() => void editing.applyToSeason()} /> : null}
+      {scan && <Chip label="Compare season again" disabled={scan.scanning} onPress={scan.compare} />}
+      {scan?.status ? <Text accessibilityLiveRegion="polite" style={t.dim}>{scan.status}</Text> : null}
       {editing.status ? <Text accessibilityLiveRegion="polite" style={[t.dim, { color: colors.muted, fontFamily: fonts.regular }]}>{editing.status}</Text> : null}
     </Section>
 

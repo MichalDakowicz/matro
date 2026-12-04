@@ -139,7 +139,7 @@ export type ListChange =
   | { action: 'set'; listId: string; titleId: string; present: boolean };
 export type LibraryScanStatus = { scanning: boolean; lastScanAt: number | null; errors: { folder: string; error: string }[] };
 export type Library = { api?: number; lists?: TitleList[]; scanStatus?: LibraryScanStatus; markers?: Record<string, Segment[]>; scanner?: ScannerStatus; user: MatroUser; items: Item[]; folders?: string[]; progress: Record<string, Progress>; queue: string[]; preferences: Preferences; metadata: Record<string, Metadata>; catalogRevision?: string; movieRequestsEnabled?: boolean; movieRequestPushEnabled?: boolean; metadataEnabled?: boolean; requestUpdates?: { id: number; title: string; outcome: 'ready' | 'declined' }[]; mnemo?: MnemoStatus; ratings?: Record<string, Rating>; whatToWatchEnabled?: boolean };
-export type Track = { index: number; language: string; title: string; bitmap?: boolean; text?: boolean; codec?: string; channels?: number; default?: boolean };
+export type Track = { index: number; language: string; title: string; bitmap?: boolean; text?: boolean; codec?: string; channels?: number; default?: boolean; sidecar?: boolean };
 export type Info = { duration: number; bitrate?: number; directPlay: boolean; mkvDirect?: boolean; hdrToneMap?: boolean; video?: { codec: string; height: number; width: number } | null; chapters?: { start: number; title: string }[]; audio: Track[]; embedded: Track[]; uploaded: { id: number; language: string; name: string; kind?: string }[]; files?: { id: number; language: string; title: string; codec: string; forced: boolean; sdh: boolean }[] };
 export const library = async (base: string, accountId?: number): Promise<Library> => { await ensureNativeSession(base); return request(base, '/api/library', { accountId }); };
 
@@ -196,14 +196,16 @@ type PlaybackOptions = {
   audioDelay?: number;
   /** This client plays the original MKV itself (Android); the server says in info.mkvDirect whether the file qualifies. */
   mkv?: boolean;
+  preload?: boolean;
 };
 
-export function playbackPath(id: string, info: Info, { position, audio = null, burn = null, subtitleDelay = 0, session, quality, audioDelay = 0, mkv = false }: PlaybackOptions) {
+export function playbackPath(id: string, info: Info, { position, audio = null, burn = null, subtitleDelay = 0, session, quality, audioDelay = 0, mkv = false, preload = false }: PlaybackOptions) {
   const root = `/api/items/${encodeURIComponent(id)}`;
   const q = new URLSearchParams();
   if (session) q.set('session', session);
   const tier = info.video && quality && quality !== 'original' ? quality : null;
   if (!tier && !audioDelay && (info.directPlay || (mkv && info.mkvDirect)) && burn === null && (audio === null || audio === info.audio[0]?.index)) return { path: root + '/direct' + (session ? '?' + q : ''), offset: 0, start: position };
+  if (preload) q.set('preload', '1');
   q.set('t', String(position));
   if (audio !== null) q.set('audio', String(audio));
   if (tier) q.set('quality', tier);
@@ -216,6 +218,6 @@ export function playbackState(base: string, session: string, playing: boolean, b
   return request(base, '/api/playback/state', { method: 'POST', body: { session, playing, buffering } });
 }
 
-export function stopPlayback(base: string, session: string) {
-  return request(base, '/api/playback/stop', { method: 'POST', body: { session } });
+export function stopPlayback(base: string, session: string, keepPreload = false) {
+  return request(base, '/api/playback/stop', { method: 'POST', body: { session, ...(keepPreload ? { keepPreload } : {}) } });
 }

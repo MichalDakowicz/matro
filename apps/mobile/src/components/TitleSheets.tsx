@@ -13,15 +13,15 @@ import type { ArtProps } from './LibraryParts';
 const failure = (error: unknown, fallback: string) => error instanceof Error ? error.message : fallback;
 
 /** Name, language and type for a subtitle file the person just picked. Everyone who watches the title can then choose it in the player. */
-export function SubtitleSheet({ base, picked, onClose, onDone }: { base: string; picked: { item: Item; file: File } | null; onClose: () => void; onDone: (message: string) => void }) {
+export function SubtitleSheet({ base, picked, onClose, onDone }: { base: string; picked: { item: Item; file: File } | null; onClose: () => void; onDone: (message: string, id?: number) => void }) {
   const [name, setName] = useState(''), [language, setLanguage] = useState('en'), [kind, setKind] = useState<SubtitleKind>('full'), [busy, setBusy] = useState(false), [error, setError] = useState('');
   useEffect(() => { if (picked) { setName(subtitleName(picked.file.name)); setError(''); } }, [picked]);
   const send = async () => {
     if (!picked || busy) return;
     setBusy(true); setError('');
     try {
-      await uploadSubtitle(base, picked.item.id, picked.file, { name: name.trim(), language, kind });
-      onDone(`Added “${name.trim()}”. Pick it in the player’s subtitle list.`); onClose();
+      const uploaded = await uploadSubtitle(base, picked.item.id, picked.file, { name: name.trim(), language, kind });
+      onDone(`Added “${name.trim()}”. Pick it in the player’s subtitle list.`, uploaded?.subtitle?.id); onClose();
     } catch (e) { setError(failure(e, 'Couldn’t upload the subtitles.')); }
     finally { setBusy(false); }
   };
