@@ -1,17 +1,29 @@
 // Subtitles added on this phone to a saved title. A local track has a negative id, so its caption index
-// (100_000_000 + id) never meets a server upload; once the server has the file it takes the server's id.
+// (100_000_000 + id) never meets a server upload, and it remembers which queued upload it came from.
 import type { Info } from '../../../../packages/core/client/server';
 import { uploadSubtitleIndex } from '../../../../packages/core/client/subtitle-index.js';
 
-export type UploadedTrack = Info['uploaded'][number];
+export type UploadedTrack = Info['uploaded'][number] & { upload?: string };
+type Server = Info['uploaded'][number];
 
-export const localSubtitleId = (info: Pick<Info, 'uploaded'>, random: () => number = Math.random) => {
+const local = (info: Info, key: string) => (info.uploaded as UploadedTrack[]).find(track => track.upload === key);
+const without = (info: Info, id: number): Info => ({ ...info, uploaded: info.uploaded.filter(track => track.id !== id) });
+
+export function attachSubtitle(info: Info, key: string, label: Omit<Server, 'id'>, vtt: string, random: () => number = Math.random) {
   let id: number;
   do id = -(1 + Math.floor(random() * 1_000_000)); while (info.uploaded.some(track => track.id === id));
-  return id;
-};
-export const captionIndex = (id: number) => uploadSubtitleIndex(id);
-export const attachSubtitle = (info: Info, track: UploadedTrack): Info => ({ ...info, uploaded: [...info.uploaded.filter(other => other.id !== track.id), track] });
-export const detachSubtitle = (info: Info, id: number): Info => ({ ...info, uploaded: info.uploaded.filter(track => track.id !== id) });
+  const track: UploadedTrack = { ...label, id, upload: key };
+  return { info: { ...info, uploaded: [...info.uploaded, track] }, write: { [uploadSubtitleIndex(id)]: vtt } };
+}
+export function detachSubtitle(info: Info, key: string) {
+  const track = local(info, key);
+  return track ? { info: without(info, track.id), remove: [uploadSubtitleIndex(track.id)] } : null;
+}
 /** The server's track replaces the local one, so the subtitles are listed once. */
-export const reconcileSubtitle = (info: Info, localId: number, server: UploadedTrack): Info => attachSubtitle(detachSubtitle(info, localId), server);
+export async function reconcileSubtitle(info: Info, key: string, server: Server, caption: (index: number) => Promise<string>) {
+  const track = local(info, key);
+  if (!track) return null;
+  const vtt = await caption(uploadSubtitleIndex(track.id)), rest = without(without(info, track.id), server.id);
+  const write: Record<number, string> = vtt ? { [uploadSubtitleIndex(server.id)]: vtt } : {};
+  return { info: { ...rest, uploaded: [...rest.uploaded, server] }, write, remove: [uploadSubtitleIndex(track.id)] };
+}

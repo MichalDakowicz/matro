@@ -31,7 +31,7 @@ export default function OfflineScreen({ data, offline, smart, onResume, onOpenTi
   const [jobs, setJobs] = useState(() => activeDownloads(base, user));
   const [error, setError] = useState(''), playerUp = useSceneActive();
   const { uploads, retry: retryUpload, discard: discardUpload } = useSubtitleUploads(base, user);
-  const waiting = uploads.filter(upload => !upload.error).length, refused = uploads.filter(upload => upload.error);
+  const listed = uploads.filter(upload => !upload.preparing && !upload.done), waiting = listed.filter(upload => !upload.error).length;
   const [wifiOnly, setWifiPreference] = useState<boolean | null>(null);
   useEffect(() => {
     if (playerUp) return; // download progress would re-render this hidden screen under the player; it refreshes on return
@@ -95,9 +95,9 @@ export default function OfflineScreen({ data, offline, smart, onResume, onOpenTi
       {error ? <Text style={t.text}>{error}</Text> : null}{smart.capped > 0 && !offline ? <Text style={t.dim}>{capReached(smart.capped)}</Text> : null}<SmartSaves settings={smart.settings} names={names} batches={batchesOf(downloads, 1)} resumableBatches={resumableBatches} offline={offline} onCap={smart.onCap} onStop={smart.onStop} onPause={id => void pauseBatch(base, user, id).catch(fail)} onResume={id => void resumeBatch(base, user, id).catch(fail)} onCancel={cancel} /></View>}
     ListFooterComponent={<View style={{ gap: 26, marginTop: 14 }}>
       {waiting > 0 && <Text accessibilityLiveRegion="polite" style={t.dim}>{subtitleUploadsWaiting(waiting)}</Text>}
-      {refused.map(upload => <View key={upload.key} style={{ gap: 8 }}>
+      {listed.map(upload => <View key={upload.key} style={{ gap: 8 }}>
         <Text style={t.text} numberOfLines={1}>{upload.fileName || SUBTITLE_UPLOAD_COPY.fallbackName}</Text>
-        <Text style={t.dim}>{upload.error}</Text>
+        {upload.error ? <Text style={t.dim}>{upload.error}</Text> : null}
         <View style={[t.row, { gap: 8 }]}>
           <Pill label={SUBTITLE_UPLOAD_COPY.retry} compact disabled={offline} onPress={() => retryUpload(upload.key)} />
           <Pill label={SUBTITLE_UPLOAD_COPY.discard} compact onPress={() => discardUpload(upload.key)} />

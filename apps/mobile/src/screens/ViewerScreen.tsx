@@ -22,7 +22,9 @@ import { mergePreferences } from '../../../../packages/core/client/track-prefere
 import { BottomFade, Corner, Dock, Grain, OfflinePill, Toast, TopFade, useKeyboardOpen, useNotice, type DockTab } from '../components/Shell';
 import { Backdrop, GlassScope } from '../components/Glass';
 import { plural } from '../lib/text';
-import { requestNotice } from '../lib/request-notice';
+import { createRequestTeller } from '../lib/request-notice';
+import { uploadSession } from '../lib/upload-session';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { addSubtitle, subtitleQueue } from '../lib/subtitle-uploads';
 import { SAVED_COPY, savingMany, savingOne } from '../../../../packages/core/client/offline-copy.js';
 import { episodeTitle } from '../lib/episodes';
@@ -122,9 +124,12 @@ export default function ViewerScreen({ base, onSignedOut, onChangeServer, onSwit
         }
         const user = dataRef.current?.user;
         if (!user) return;
-        const { catalogRevision, scanStatus } = await request(base, '/api/library/revision', { accountId: user.id });
+        const { catalogRevision, scanStatus, requestUpdates } = await request(base, '/api/library/revision', { accountId: user.id });
         if (closed || revision.current !== before) return;
         void retryInterrupted(base, user)?.catch(() => {});
+        flushUploads(user);
+        // A request can be answered without the catalog changing.
+        setData(current => current && JSON.stringify(current.requestUpdates) !== JSON.stringify(requestUpdates) ? { ...current, requestUpdates } : current);
         if (catalogRevision === before) {
           setData(current => current && JSON.stringify(current.scanStatus) !== JSON.stringify(scanStatus) ? { ...current, scanStatus } : current);
           return;
@@ -364,10 +369,15 @@ export default function ViewerScreen({ base, onSignedOut, onChangeServer, onSwit
       remotePlayer.current.receive(command);
     }
   };
-  // Subtitle files picked offline go up as soon as the server answers again.
+  // Subtitle files picked offline go up as soon as the server answers again; ones left waiting are retried after later probes.
+  const flushUploads = (user: Library['user']) => void uploadSession.retry.run(() => subtitleQueue(base, user).flush())
+    .then(result => { if (result?.sent) notify(`${plural(result.sent, 'subtitle file')} uploaded.`); }).catch(() => {});
+  // Signing out, switching server or account stops uploads started under the old session.
+  useEffect(() => () => uploadSession.end(), [base, offlineUser?.id, offlineUser?.accountKey]);
   useEffect(() => {
     if (!offlineUser || offline) return;
-    void subtitleQueue(base, offlineUser).flush().then(sent => { if (sent) notify(`${plural(sent, 'subtitle file')} uploaded.`); }).catch(() => {});
+    uploadSession.retry.reset();
+    flushUploads(offlineUser);
   }, [base, offline, offlineUser?.id, offlineUser?.accountKey]);
   const saveName = (item: Item) => data && item.kind !== 'show' ? nameFor(data, item) : item.title;
   useEffect(() => {
@@ -378,11 +388,10 @@ export default function ViewerScreen({ base, onSignedOut, onChangeServer, onSwit
     return () => subscription.remove();
   }, [base, offline, offlineUser]);
   const savedLink = { label: 'View', run: () => push('offline') };
-  const toldRequests = useRef(new Set<number>());
+  const teller = useMemo(() => data ? createRequestTeller(AsyncStorage, `matro:requests-told:${recoveryScope(base, data.user)}`) : null, [base, data?.user.id, data?.user.accountKey]);
   useEffect(() => {
-    const message = requestNotice(toldRequests.current, data?.requestUpdates);
-    if (message) notify(message, { label: 'View', run: () => push('movie-requests') });
-  }, [data?.requestUpdates]);
+    void teller?.(data?.requestUpdates).then(message => { if (message) notify(message, { label: 'View', run: () => push('movie-requests') }); }).catch(() => {});
+  }, [teller, data?.requestUpdates]);
   const resumeSave = (item: Item) => {
     if (!data) return;
     if (offline) return notify(SAVED_COPY.reconnect);
