@@ -298,3 +298,4 @@ body.reduce-motion .collection-card:before,body.reduce-motion .collection-card:a
 body.reduce-motion .rating-chevron,body.reduce-motion .rate-tick span{transition:none}
 @media(max-width:720px){.rate-cats{grid-template-columns:1fr}.rating-drawer{padding:16px}.rate-tick{height:36px}.watch-sheet{width:calc(100vw - 24px)}.watch-cover{flex-basis:68px;width:68px}.watch-text h3{font-size:16px}.watch-actions .pill{min-height:44px}}
 .watch-thinking{margin-top:6px}.watch-body.is-thinking{opacity:.42;animation:watch-dim .45s cubic-bezier(.2,.75,.15,1)}@keyframes watch-dim{from{opacity:1}to{opacity:.42}}.reduce-motion .watch-body.is-thinking{animation:none}
+.save-text{display:flex;flex-direction:column;align-items:flex-start;line-height:1.25;text-align:left}.save-detail{font-size:11px;font-weight:400;color:var(--dim)}

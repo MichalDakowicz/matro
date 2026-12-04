@@ -1,6 +1,8 @@
 import { DOWNLOAD_SLOTS, RetryableDownloadError, fetchPiece, isTextCaption, keptAudio, offlinePath, optionalCaption, prepareDownload, retrying, withChoice } from '../../../packages/core/client/offline-rules.js';
 import { isSmartBatch } from '../../../packages/core/client/smart-plan.js';
 import { createStore, newRequestId, resumable } from './offline-store.js';
+import { notify } from './alerts.js';
+import { CAPPED_ERROR, SAVED_COPY, failedTitle, readyTitle } from '../../../packages/core/client/offline-copy.js';
 import { ApiError, api } from './http.js';
 import { copyRecoveryScope, copyStoredScope, scopeRange } from '../../../packages/browser-ui/recovery.js';
 
@@ -146,11 +148,14 @@ export function createOffline(user, { inspect, subtitlePath, sendSubtitle, onSma
           if (first) { first = false; job.started = Date.now(); job.initial = have; }
           Object.assign(job, { have, size }); emit();
         } });
-      if (saved.state === 'capped') throw new Error('Storage cap reached. Free space or raise the cap to save this episode.');
+      if (saved.state === 'capped') throw new Error(CAPPED_ERROR);
+      void notify(readyTitle(item.title), SAVED_COPY.readyBody);
       if (isSmartBatch(saved.batch)) onSmartSaved?.();
     } catch (error) {
       if (!signal.aborted && error.name !== 'AbortError') {
-        await updateJob(item, record => ({ ...record, state: error instanceof RetryableDownloadError || networkLost(error) ? record.state : 'failed', error: error.message }));
+        const retries = error instanceof RetryableDownloadError || networkLost(error);
+        await updateJob(item, record => ({ ...record, state: retries ? record.state : 'failed', error: error.message }));
+        if (!retries) void notify(failedTitle(item.title), error.message);
       }
       throw error;
     }

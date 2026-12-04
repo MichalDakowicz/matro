@@ -68,7 +68,7 @@ function register(app) {
       lists: app.titleLists.read(ctx.user.id), scanStatus: library.scanStatus(admin), scanner: scanner.snapshot(), metadata: tmdb.snapshot(), metadataEnabled: tmdb.enabled, catalogRevision: library.state.revision, movieRequestsEnabled: true, mnemo: mnemo.status(ctx.user.id),
       movieRequestPushEnabled: app.movieRequests.push.enabled, requestUpdates: app.movieRequests.updates(ctx.user), whatToWatchEnabled: true };
   });
-  router.add('GET', '/api/library/revision', ctx => ({ catalogRevision: library.state.revision, scanStatus: library.scanStatus(ctx.user.role === 'admin') }));
+  router.add('GET', '/api/library/revision', ctx => ({ catalogRevision: library.state.revision, scanStatus: library.scanStatus(ctx.user.role === 'admin'), requestUpdates: app.movieRequests.updates(ctx.user) }));
 
   router.add('GET', '/api/segments', ctx => {
     const state = stateOf(ctx.user.id); scanner.refresh();

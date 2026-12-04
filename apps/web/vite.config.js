@@ -5,7 +5,9 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 
 const sharedAssets = fileURLToPath(new URL('../../packages/browser-ui/assets/', import.meta.url));
+const { version } = JSON.parse(fs.readFileSync(new URL('../../package.json', import.meta.url), 'utf8'));
 export default defineConfig({
+  define: { __MATRO_VERSION__: JSON.stringify(version) },
   build: { target: 'es2022' },
   server: { proxy: { '/api': 'http://127.0.0.1:8484' } },
   plugins: [{

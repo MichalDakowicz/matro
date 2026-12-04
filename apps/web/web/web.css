@@ -11,8 +11,15 @@ body.role-viewer [data-action="folder"],body.role-viewer [data-action="files"]{d
 .web-profile{display:block;padding:0;border-radius:50%;transition:transform .35s cubic-bezier(.2,.75,.15,1)}
 .web-profile:hover,.web-profile:focus-visible{transform:scale(1.08)}
 .desktop-receiver .web-profile{display:inline-flex;align-items:center;gap:8px;border-radius:999px}
+.web-profile{position:relative}
+.web-badge{position:absolute;top:-4px;right:-4px;min-width:18px;height:18px;padding:0 5px;border-radius:999px;display:grid;place-items:center;background:var(--white);color:var(--on-primary);font:600 11px 'Geist Mono',ui-monospace,monospace;pointer-events:none}.web-badge[hidden]{display:none}
+.qr-block{margin:18px 0 0;display:grid;justify-items:center;gap:8px;text-align:center}
+.qr{width:176px;height:176px;border-radius:6px;background:var(--white);fill:var(--on-primary);shape-rendering:crispEdges}
+:root[data-theme=light] .qr{background:var(--on-primary);fill:var(--white)}
+.web-alerts{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px}.web-alerts .pill[hidden]{display:none}
 .receiver-account-name{max-width:140px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--muted);font-size:13px}
-.saved-downloads{max-height:min(66vh,620px);overflow:auto;display:grid;gap:12px}
+.saved-downloads{max-height:min(66vh,620px);overflow:auto;display:grid;gap:12px;overflow-wrap:anywhere}
+.saved-meter{height:6px;border-radius:999px;background:rgb(var(--ink) / .12);overflow:hidden}.saved-meter span{display:block;height:100%;background:var(--white)}
 .saved-download-row{display:grid;gap:8px;padding:12px 0;border-top:1px solid var(--line)}
 .saved-download-row progress{width:100%;accent-color:var(--white)}
 .saved-download-row .pill{justify-self:start}
@@ -82,6 +89,7 @@ body.no-fullscreen [data-action="fullscreen"]{display:none!important}
   .page-head{margin-bottom:18px}.page-title{font-size:34px}.section{margin-bottom:32px}
   .section-heading h2{font-size:18px}
   /* Top corner: just the mark and the avatar. */
+  .offline-indicator{position:fixed;top:64px;right:14px;max-width:calc(100vw - 28px);height:auto;min-height:36px;white-space:normal;background:rgb(var(--glass) / .85);backdrop-filter:blur(18px)}
   .window-zone{padding:12px 14px 8px;gap:10px}.brand{height:44px;padding:0}.brand span{display:none}.brand-mark{width:34px;height:34px}.web-avatar{width:36px;height:36px;font-size:14px}
   .title-links{display:none!important}
   /* Dock moves to the bottom as an icon-only pill. */
