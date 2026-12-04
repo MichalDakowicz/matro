@@ -152,3 +152,49 @@ test('an unreachable remembered server leaves the source settings available', as
     await expect((await reopened).getByRole('button', { name: 'Use this PC', exact: true })).toBeVisible();
   } finally { await close(app); }
 });
+
+test('forgetting a server drops its offline account marker and keeps its saved media', async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'matro-forget-'));
+  const { app: matro, server, db } = createApp({ dataDir: path.join(root, 'server'), tmdb: { env: {} }, movieRequests: { env: {} } });
+  let app;
+  const marker = () => app.evaluate(async ({ BrowserWindow }, origin) => {
+    const debug = BrowserWindow.getAllWindows()[0].webContents.debugger;
+    debug.attach('1.3');
+    try {
+      const { objectStoreDataEntries } = await debug.sendCommand('IndexedDB.requestData', { securityOrigin: origin, databaseName: 'matro-saved-media', objectStoreName: 'files', skipCount: 0, pageSize: 50 });
+      return objectStoreDataEntries.map(entry => entry.key.value);
+    } catch { return []; } finally { debug.detach(); }
+  }, address);
+  let address;
+  try {
+    await matro.createUser('head', 'forget-test-password', 'admin');
+    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+    address = `http://127.0.0.1:${server.address().port}`;
+    const profile = path.join(root, 'profile');
+    await fs.mkdir(profile, { recursive: true });
+    await fs.writeFile(path.join(profile, 'server.json'), JSON.stringify({ url: address, enabled: true }));
+    const env = { ...process.env, MATRO_USER_DATA: profile, MATRO_METADATA: 'off' }; delete env.ELECTRON_RUN_AS_NODE; delete env.MATRO_SERVER_URL;
+    app = await electron.launch({ args: [path.resolve(__dirname, '..')], env });
+    let page = await app.firstWindow();
+    await page.getByRole('textbox', { name: 'Username', exact: true }).fill('head');
+    await page.getByLabel('Password', { exact: true }).fill('forget-test-password');
+    await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+    await expect(page.locator('.receiver-account-name')).toHaveText('head');
+    await expect.poll(marker).toContain('active-account-scope');
+    await close(app);
+    await fs.writeFile(path.join(profile, 'server.json'), JSON.stringify({ url: address, enabled: false }));
+    app = await electron.launch({ args: [path.resolve(__dirname, '..')], env });
+    page = await app.firstWindow();
+    const opened = app.waitForEvent('window');
+    await page.getByRole('button', { name: 'Change server', exact: true }).click();
+    const settings = await opened;
+    await settings.getByRole('button', { name: `Forget ${address}` }).click();
+    await settings.getByRole('dialog').getByRole('button', { name: 'Forget', exact: true }).click();
+    await expect(settings.getByRole('radio')).toHaveCount(0);
+    expect(await marker()).not.toContain('active-account-scope');
+    expect(JSON.parse(await fs.readFile(path.join(profile, 'servers.json'), 'utf8'))).toEqual([]);
+  } finally {
+    await close(app); server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); db.close();
+    await fs.rm(root, { recursive: true, force: true, maxRetries: 8, retryDelay: 100 });
+  }
+});

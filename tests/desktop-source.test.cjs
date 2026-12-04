@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const os = require('node:os');
-const { origin, loadSource, saveSource, loadServers, rememberServer, forgetServer, findServer, relaunchArgs } = require('../packages/core/desktop/desktop-source.cjs');
+const { UNREACHABLE, sharesHost, origin, loadSource, saveSource, loadServers, rememberServer, forgetServer, findServer, relaunchArgs } = require('../packages/core/desktop/desktop-source.cjs');
 const { candidates } = require('../packages/core/client/server-address.js');
 
 test('server candidates support private IPv4, bracketed IPv6 and local names', () => {
@@ -43,6 +43,17 @@ test('saved servers keep the ten newest and forgetting one keeps the rest', asyn
   assert.equal(loadServers(dir).length, 9);
   await fs.writeFile(path.join(dir, 'servers.json'), '{broken');
   assert.deepEqual(loadServers(dir), []);
+});
+
+test('concurrent remember and forget never lose a write, and cookies are shared per host', async t => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'matro-race-'));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  await rememberServer(dir, 'http://a.local:1');
+  await Promise.all([rememberServer(dir, 'http://b.local:2'), forgetServer(dir, 'http://a.local:1'), rememberServer(dir, 'http://c.local:3')]);
+  assert.deepEqual(loadServers(dir), ['http://c.local:3', 'http://b.local:2']);
+  assert.ok(sharesHost(['http://h.local:1', 'http://h.local:2'], 'http://h.local:1'));
+  assert.ok(!sharesHost(['http://h.local:1', 'http://x.local:1'], 'http://h.local:1'));
+  assert.match(UNREACHABLE, /^Couldn't reach a Matro server at that address\.\nCheck the address/);
 });
 
 test('a QR code is a square with its three finder patterns', async () => {

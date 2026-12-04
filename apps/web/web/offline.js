@@ -290,9 +290,9 @@ export function createOffline(user, { inspect, subtitlePath, sendSubtitle, onSma
     release(keep) {
       for (const [id, { url }] of urls) if (url !== keep?.split('#')[0]) { URL.revokeObjectURL(url); urls.delete(id); }
     },
-    async remove(id) {
+    async remove(id, { unfinished = false } = {}) {
       await cancel(id); await jobs.get(id)?.done.catch(() => {});
-      await store.remove(id, { skip: true }); emit();
+      await store.remove(id, { skip: true, unfinished }); emit();
     },
     onChange(listener) { listeners.add(listener); return () => listeners.delete(listener); },
     async queueSubtitle(id, track, text, body, query) {

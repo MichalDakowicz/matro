@@ -10,11 +10,11 @@ export const row = (title, ...children) => h('section', { class: 'saved-download
 const actions = (...buttons) => h('div', { class: 'show-actions' }, ...buttons);
 
 export function savedRows({ offline, matro, onOpenTitle }) {
-  const forget = async id => { await offline.remove(id); await matro.refreshOfflineSmart(); };
+  const forget = async (id, options) => { await offline.remove(id, options); await matro.refreshOfflineSmart(); };
   const remove = (id, title) => button(SAVED_COPY.remove, act(async () => {
     if (await ask(SAVED_COPY.removeTitle, removeBody(title), SAVED_COPY.remove)) await forget(id);
   }));
-  const cancel = id => button(SAVED_COPY.cancel, act(() => forget(id)));
+  const cancel = id => button(SAVED_COPY.cancel, act(() => forget(id, { unfinished: true })));
   const disconnected = () => !matro.offlineSave || !navigator.onLine;
 
   function jobRow(job) {

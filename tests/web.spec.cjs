@@ -59,6 +59,37 @@ test('web picture-in-picture can return to inline playback and hides without API
 });
 
 
+test('the invite QR carries the fragment link and both link forms open the join form', async () => {
+  const root = await fs.mkdtemp(path.join(require('node:os').tmpdir(), 'matro-invite-ui-'));
+  const { app, server, db } = createApp({ dataDir: path.join(root, 'data'), tmdb: { env: {} }, movieRequests: { env: {} } });
+  let browser;
+  try {
+    await app.createUser('head', 'invite-ui-password', 'admin');
+    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+    const base = `http://127.0.0.1:${server.address().port}`;
+    const env = { ...process.env, MATRO_USER_DATA: path.join(root, 'profile'), MATRO_WEB_URL: base };
+    delete env.ELECTRON_RUN_AS_NODE;
+    browser = await electron.launch({ args: [path.resolve(__dirname, 'web-host.cjs')], env });
+    const page = await browser.firstWindow();
+    await page.getByRole('textbox', { name: 'Username', exact: true }).fill('head');
+    await page.getByLabel('Password', { exact: true }).fill('invite-ui-password');
+    await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+    await page.getByRole('button', { name: 'Profile: head' }).click();
+    await page.getByRole('button', { name: 'Create invite code' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Invite code' });
+    const code = (await dialog.locator('.web-code').textContent()).trim();
+    await expect(dialog.locator('.qr-block')).toHaveAttribute('data-link', `${base}/#/join/${code}`);
+    await page.evaluate(() => fetch('/api/logout', { method: 'POST', headers: { 'x-matro': '1' } }));
+    for (const url of [`${base}/#/join/${code}`, `${base}/?invite=${code}`]) {
+      await page.goto(url); await page.reload();
+      await expect(page.getByLabel('Invite code')).toHaveValue(code);
+    }
+  } finally {
+    await browser?.close(); server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); db.close();
+    await fs.rm(root, { recursive: true, force: true, maxRetries: 8, retryDelay: 100 });
+  }
+});
+
 test('a failed browser logout survives reload and a replacement account gets a fresh recovery scope', async () => {
   const root = await fs.mkdtemp(path.join(require('node:os').tmpdir(), 'matro-logout-ui-'));
   const { app, server, db } = createApp({ dataDir: path.join(root, 'data'), tmdb: { env: {} }, movieRequests: { env: {} } });
