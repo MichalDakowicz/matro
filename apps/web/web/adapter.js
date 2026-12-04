@@ -442,7 +442,7 @@ export function createAdapter(session, remote = null) {
     const updated = Math.max(Date.now(), (checkpoint?.updated || 0) + 1);
     const changes = change.dismiss ? dismissedProgress(siblings, progress, progress) : { [id]: {
       ...checkpoint, position: checkpoint?.position ?? 0, duration: playedLength(item, checkpoint) || (await offline.store.meta(id))?.info?.duration || 0,
-      completed: change.completed, hidden: item?.kind === 'show' && (!!checkpoint?.hidden || isContinueDismissed(siblings, progress)), updated,
+      completed: change.completed, hidden: item?.kind === 'show' && (!!checkpoint?.hidden || isContinueDismissed(siblings, progress)), manual: true, updated,
     } };
     await offline.queue({ progress: changes });
     return changes;
@@ -634,7 +634,7 @@ export function createAdapter(session, remote = null) {
     canEditMetadata: session.user.role === 'admin' && !session.offline,
     get canEditPrelude() { return session.user?.role === 'admin' && !session.offline; },
     downloadSeriesSearch: value => download('series-search', value), downloadSeriesReleases: value => download('series-releases', value),
-    downloadSeriesSource: async () => { say('Release information is provided by EZTV.'); },
+    downloadSeriesSource: async id => { window.open(id === 'license' ? 'https://creativecommons.org/licenses/by-sa/4.0/' : `https://www.tvmaze.com/shows/${Number(id)}`, '_blank', 'noopener'); },
     downloadUpgrade: unsupported('Edition upgrades'), downloadFavorite: unsupported('Edition favorites'),
     downloadJobs: () => download('jobs'), downloadRetry: id => download('retry', { id }), downloadRemove: value => download('remove', value),
     downloadConfig: () => download('config'), downloadConfigure: value => download('configure', value),

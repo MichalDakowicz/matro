@@ -21,7 +21,7 @@ const flush = async () => { for (let i = 0; i < 8; i++) await new Promise(resolv
 
 // Exercise the real hook with asynchronous native replacements and events. The
 // platform boundary is fake; playback URLs, subtitles and hook logic are real.
-function harness(t: any, directPlay = false, savedAtOpen = false, markers: { type: string; start: number; end: number; source?: string }[] = [], preferences: Record<string, unknown> = {}, api: number | null = 2, bitrate?: number, stream: { metered?: boolean; quality?: string; mkv?: boolean } = {}, extra: Record<string, unknown> = {}, initialPosition?: number, source: Record<string, unknown> = {}) {
+function harness(t: any, directPlay = false, savedAtOpen = false, markers: { type: string; start: number; end: number; source?: string }[] = [], preferences: Record<string, unknown> = {}, api: number | null = 2, bitrate?: number, stream: { metered?: boolean; quality?: string; mkv?: boolean } = {}, extra: Record<string, unknown> = {}, initialPosition?: number, source: Record<string, unknown> = {}, savedRevision?: string) {
   const effects: (() => (() => void) | void)[] = [], states: any[] = [], listeners = new Map<string, Function>();
   const pending: { source: any; resolve: () => void; reject: (error: Error) => void }[] = [], downloads: { ready: (uri: string) => void; cancelled: boolean }[] = [];
   const saved: any[] = [], activity: { session: string; playing: boolean }[] = [], boosts: number[] = [], qualitySaves: string[] = [];
@@ -34,7 +34,7 @@ function harness(t: any, directPlay = false, savedAtOpen = false, markers: { typ
   };
   const info = { duration: 200, bitrate, directPlay, video: { codec: 'h264', height: 1080, width: 1920 }, audio: [{ index: 1 }], embedded: [], uploaded: [{ id: 1, name: 'English', language: 'en' }, { id: 10_042, name: 'Polish upload', language: 'pl' }], files: [{ id: 42, title: 'Sidecar', language: 'en', codec: 'srt', forced: false, sdh: false }], ...extra };
   const data = { api, user: {}, preferences: { tracks: {}, ...preferences }, progress: {}, markers: { movie: markers } };
-  const localCopy = { uri: 'file:///saved.mp4', info, text: {} };
+  const localCopy = { uri: 'file:///saved.mp4', info, sourceRevision: savedRevision, text: {} };
   let available = savedAtOpen, inspections = 0, serves = true, metered = !!stream.metered;
   const fetched: string[] = [];
   const modules: Record<string, any> = {
@@ -74,10 +74,10 @@ function harness(t: any, directPlay = false, savedAtOpen = false, markers: { typ
     emit: (name: string, event: any = {}) => listeners.get(name)?.(event), ended: () => ended };
 }
 
-// The saved info says 200 s; a bitrate of 800 b/s over that is a 20000-byte source.
-for (const [name, size, expected] of [['the probed length of the file it was saved from', 20_000, 150], ['its own measured length once the file was replaced', 90_000, 180]] as const) {
+// Every source has the same size, including a replacement that would match the saved bitrate.
+for (const [name, revision, expected] of [['the probed length of the file it was saved from', 'original', 150], ['its own measured length once the file was replaced', 'replacement', 180], ['its own measured length when the source is unknown', undefined, 180]] as const) {
   test(`a saved copy runs to ${name}, for seeking and completion`, async t => {
-    const h = harness(t, true, true, [], {}, 2, 800, {}, {}, undefined, { duration: 150, size }); await flush();
+    const h = harness(t, true, true, [], {}, 2, 800, {}, {}, undefined, { duration: 150, size: 20_000, sourceRevision: revision }, 'original'); await flush();
     h.pending[0].resolve(); await flush();
     h.emit('sourceLoad', { duration: 180 });
     h.hook.seek(400); await flush();

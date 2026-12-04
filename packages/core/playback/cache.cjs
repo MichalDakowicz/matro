@@ -86,6 +86,7 @@ function createPlaybackCache({ ffmpeg, dir = fs.mkdtempSync(path.join(os.tmpdir(
     if (options.audioDelay) identity.push(options.audioDelay);
     if (options.copyAudio) identity.push('copy-audio');
     if (options.seekable) identity.push('seekable');
+    if (options.sourceRevision) identity.push(options.sourceRevision);
     const key = createHash('sha256').update(JSON.stringify(identity)).digest('hex');
     while (entries.has(key)) {
       const existing = entries.get(key);

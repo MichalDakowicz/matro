@@ -19,10 +19,12 @@ const probeUnavailable = failures => failures >= 3
   : new HttpError(503, 'This file is temporarily unreadable. Try again in a moment.');
 const sourceChanged = () => new HttpError(503, 'This file changed during inspection. Try again after the library refreshes.');
 
+const fingerprintOf = stat => [stat.size, stat.mtimeNs, stat.ino || ''].join(':');
+
 async function sourceStat(file) {
   const stat = await fs.stat(file, { bigint: true });
   if (!stat.isFile()) throw new Error('The media path is no longer a file.');
-  return { size: Number(stat.size), mtime: Number(stat.mtimeMs), fingerprint: [stat.size, stat.mtimeNs, stat.ino || ''].join(':') };
+  return { size: Number(stat.size), mtime: Number(stat.mtimeMs), fingerprint: fingerprintOf(stat) };
 }
 
 // `autoProbe: false` is for one-shot tools such as the CLI, which should exit instead of probing every file.
@@ -372,4 +374,4 @@ function createLibrary(db, {
   return { scanStatus, changed, folders: () => q.folders.all(), addFolder, removeFolder, rescan, rescanAll, item, episodes, preludes, setPrelude, clearPrelude, info, probeSoon, state,
     byPath: p => { const folder = q.byPath.get(p); return folder?.removed === 0 ? folder : undefined; }, coveringFolder };
 }
-module.exports = { createLibrary };
+module.exports = { createLibrary, fingerprintOf, sourceStat };

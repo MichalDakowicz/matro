@@ -11,7 +11,7 @@ const { remote } = require('./ssh-media.cjs');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { mediaArgs } = require('./open-with.cjs');
-const { scan, describe, groupFolders, existingShowGroups, applyPreludes, sidecars, keepSidecar, SIDECAR, extensions, probe, probeDurations, run, ffmpeg } = require('./media.cjs');
+const { scan, describe, groupFolders, existingShowGroups, applyPreludes, sidecars, keepSidecar, SIDECAR, extensions, probe, probeDurations, probeWithDurationKey, run, ffmpeg } = require('./media.cjs');
 const { reconcileProgress } = require('../client/watch-progress.js');
 const { createStreamServer } = require('./stream.cjs');
 const { createPreviews } = require('./previews.cjs');
@@ -32,9 +32,25 @@ let durationQueue = Promise.resolve();
 function refreshDurations() {
   durationQueue = durationQueue.then(async () => {
     if (!await probeDurations(state.items.filter(item => state.progress[item.id]))) return;
-    state.progress = reconcileProgress(state.progress, state.items);
-    await persist(); publishDownloads();
+    await publishDurations();
   }).catch(() => {});
+}
+async function publishDurations() {
+  state.progress = reconcileProgress(state.progress, state.items);
+  await persist().catch(() => {});
+  publishDownloads();
+}
+
+async function inspectForPlayback(item) {
+  const { info, durationKey } = await probeWithDurationKey(item.path);
+  const live = state.items.find(entry => entry.id === item.id && entry.path === item.path);
+  const duration = info.duration || null;
+  if (live && durationKey && (live.durationKey !== durationKey || live.duration !== duration)) {
+    Object.assign(live, { duration, durationKey });
+    await publishDurations();
+  }
+  info.subtitles.push(...(await sidecars(item.path)).map(({ path: _path, ...track }) => track));
+  return info;
 }
 let updateRequest;
 function persist() { const contents = JSON.stringify(state); writeQueue = writeQueue.catch(() => {}).then(async () => { await fs.writeFile(storage + '.tmp', contents); await fs.rename(storage + '.tmp', storage); }); return writeQueue; }
@@ -139,7 +155,7 @@ const scanLibraryFolder = (root, knownShows = existingShowGroups(state.items), o
 const folderWatcher = watchFolders(async root => {
   await rescan([root], true);
   publishDownloads();
-});
+}, { onError: (_root, _dir, _code, error) => console.warn('[matro] folder watch failed:', error) });
 const syncFolderWatcher = () => folderWatcher.sync(state.folders.filter(root => !remote.isRemote(root)));
 function rescan(roots = state.folders, fromWatcher = false) {
   scanQueue = scanQueue.catch(() => {}).then(() => scanFolders(roots.filter(root => state.folders.includes(root)), fromWatcher));
@@ -221,7 +237,7 @@ app.whenReady().then(async () => {
   streams = await createStreamServer({ dir: path.join(app.getPath('userData'), 'playback') });
   protocol.handle('matro', request => {
     const url = new URL(request.url);
-    const files = { '/': 'index.html', '/index.html': 'index.html', '/app.js': 'app.js', '/playback-buffer.js': 'playback-buffer.js', '/recovery.js': 'recovery.js', '/mnemo-ui.js': 'mnemo-ui.js', '/watch-sheet.js': 'watch-sheet.js', '/core/client/watch-progress.js': '../core/client/watch-progress.js', '/core/client/reel-start.js': '../core/client/reel-start.js', '/core/client/scan-status.js': '../core/client/scan-status.js', '/core/client/subtitle-index.js': '../core/client/subtitle-index.js', '/core/client/track-preferences.js': '../core/client/track-preferences.js', '/core/client/playback-info.js': '../core/client/playback-info.js', '/core/client/quality.js': '../core/client/quality.js', '/core/client/library-browse.js': '../core/client/library-browse.js', '/core/client/media-text.js': '../core/client/media-text.js', '/core/client/offline-copy.js': '../core/client/offline-copy.js', '/core/client/cover-seed.js': '../core/client/cover-seed.js', '/core/client/download-text.js': '../core/client/download-text.js', '/core/client/auto-skip.js': '../core/client/auto-skip.js', '/core/client/title-shelves.js': '../core/client/title-shelves.js', '/icons.json': 'icons.json', '/styles.css': 'styles.css', '/theme.js': 'theme.js', '/downloads.js': 'downloads.js', '/downloads-view.js': 'downloads-view.js', '/downloads-discovery.js': 'downloads-discovery.js', '/downloads-settings.js': 'downloads-settings.js', '/downloads.css': 'downloads.css', '/assets/logo.svg': 'assets/logo.svg', '/assets/tmdb.svg': 'assets/tmdb.svg', '/assets/imdb.svg': 'assets/imdb.svg', '/assets/fonts/Geist-Variable.woff2': 'assets/fonts/Geist-Variable.woff2', '/assets/fonts/GeistMono-Variable.woff2': 'assets/fonts/GeistMono-Variable.woff2' };
+    const files = { '/': 'index.html', '/index.html': 'index.html', '/app.js': 'app.js', '/playback-buffer.js': 'playback-buffer.js', '/recovery.js': 'recovery.js', '/mnemo-ui.js': 'mnemo-ui.js', '/watch-sheet.js': 'watch-sheet.js', '/player-status.js': 'player-status.js', '/core/client/playback-status.js': '../core/client/playback-status.js', '/core/client/watch-progress.js': '../core/client/watch-progress.js', '/core/client/reel-start.js': '../core/client/reel-start.js', '/core/client/scan-status.js': '../core/client/scan-status.js', '/core/client/subtitle-index.js': '../core/client/subtitle-index.js', '/core/client/track-preferences.js': '../core/client/track-preferences.js', '/core/client/playback-info.js': '../core/client/playback-info.js', '/core/client/quality.js': '../core/client/quality.js', '/core/client/library-browse.js': '../core/client/library-browse.js', '/core/client/media-text.js': '../core/client/media-text.js', '/core/client/offline-copy.js': '../core/client/offline-copy.js', '/core/client/cover-seed.js': '../core/client/cover-seed.js', '/core/client/download-text.js': '../core/client/download-text.js', '/core/client/download-rules.js': '../core/client/download-rules.js', '/core/client/auto-skip.js': '../core/client/auto-skip.js', '/core/client/title-shelves.js': '../core/client/title-shelves.js', '/icons.json': 'icons.json', '/styles.css': 'styles.css', '/theme.js': 'theme.js', '/downloads.js': 'downloads.js', '/downloads-view.js': 'downloads-view.js', '/downloads-discovery.js': 'downloads-discovery.js', '/downloads-settings.js': 'downloads-settings.js', '/downloads.css': 'downloads.css', '/assets/logo.svg': 'assets/logo.svg', '/assets/tmdb.svg': 'assets/tmdb.svg', '/assets/imdb.svg': 'assets/imdb.svg', '/assets/fonts/Geist-Variable.woff2': 'assets/fonts/Geist-Variable.woff2', '/assets/fonts/GeistMono-Variable.woff2': 'assets/fonts/GeistMono-Variable.woff2' };
     const artwork = url.hostname === 'app' && url.pathname.startsWith('/artwork/') && metadata.artworkFile(url.pathname.slice('/artwork/'.length));
     if (artwork) return net.fetch(pathToFileURL(artwork).href);
     const file = url.hostname === 'app' && files[url.pathname];
@@ -364,7 +380,7 @@ app.whenReady().then(async () => {
   handle('library:remove-folder', async root => { state.folders = state.folders.filter(f => f !== root); syncFolderWatcher(); state.items = state.items.filter(i => i.root !== root); state.sshConnections = (state.sshConnections || []).filter(config => remote.register(config) !== root); remote.remove(root); await persist(); scanner.invalidate(); void refreshMetadata(); return state; });
   handle('library:save', async data => {
     const ids = new Set(state.items.map(i => i.id));
-    if (data.progress && typeof data.progress === 'object') for (const [id, value] of Object.entries(data.progress)) if (ids.has(id) && value && Number.isFinite(value.position) && Number.isFinite(value.duration) && !(Number.isFinite(value.updated) && value.updated < (state.progress[id]?.updated || 0))) state.progress[id] = { position: Math.max(0, value.position), duration: Math.max(0, value.duration), updated: Number.isFinite(value.updated) ? value.updated : Date.now(), completed: !!value.completed, hidden: !!value.hidden };
+    if (data.progress && typeof data.progress === 'object') for (const [id, value] of Object.entries(data.progress)) if (ids.has(id) && value && Number.isFinite(value.position) && Number.isFinite(value.duration) && !(Number.isFinite(value.updated) && value.updated < (state.progress[id]?.updated || 0))) state.progress[id] = { position: Math.max(0, value.position), duration: Math.max(0, value.duration), updated: Number.isFinite(value.updated) ? value.updated : Date.now(), completed: !!value.completed, hidden: !!value.hidden, manual: typeof value.manual === 'boolean' ? value.manual : undefined };
     if (data.markers && typeof data.markers === 'object') {
       state.markers ||= {};
       // The scanner owns automatic markers. A renderer's older library snapshot
@@ -378,7 +394,7 @@ app.whenReady().then(async () => {
     if (data.preferences) state.preferences = { autoplay: !!data.preferences.autoplay, autoSkip: data.preferences.autoSkip === true, volume: Math.max(0, Math.min(1.5, Number(data.preferences.volume) || 0)), tracks: data.preferences.tracks && typeof data.preferences.tracks === 'object' ? data.preferences.tracks : {}, motion: ['on', 'off'].includes(data.preferences.motion) ? data.preferences.motion : 'system', subtitles: subtitleStyle(data.preferences.subtitles), trackDefaults: trackDefaults(data.preferences.trackDefaults), spoilerSafe: data.preferences.spoilerSafe === true };
     await persist(); scanner.refresh();
   });
-  handle('media:inspect', async id => { const item = find(id); scanner.setPlayback(true); scanner.setCurrent(id); try { const info = await probe(item.path); info.subtitles.push(...(await sidecars(item.path)).map(({ path: _path, ...track }) => track)); return info; } catch (error) { scanner.setPlayback(false); throw error; } });
+  handle('media:inspect', async id => { const item = find(id); scanner.setPlayback(true); scanner.setCurrent(id); try { return await inspectForPlayback(item); } catch (error) { scanner.setPlayback(false); throw error; } });
   handle('media:playback-state', value => {
     const playing = typeof value === 'boolean' ? value : value?.playing, buffering = typeof value === 'object' && value?.buffering === true;
     if (typeof playing !== 'boolean') throw new Error('Invalid playback state');
@@ -396,7 +412,7 @@ app.whenReady().then(async () => {
     await persist(); return state.markers[id];
   });
   // Track list and sidecar subtitles for the next queue item, without moving the background scanner's attention.
-  handle('media:prepare', async id => { const item = find(id); const info = await probe(item.path); info.subtitles.push(...(await sidecars(item.path)).map(({ path: _path, ...track }) => track)); return info; });
+  handle('media:prepare', id => inspectForPlayback(find(id)));
   handle('media:stream', async options => {
     const item = find(options.id); const info = await probe(item.path);
     const offset = Math.max(0, Math.min(info.duration || 864000, Number(options.offset) || 0));

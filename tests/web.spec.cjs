@@ -912,6 +912,12 @@ test('a receiver plays saved media during an outage and syncs offline changes af
     await optionsDialog.getByLabel('Size preset').selectOption('480p');
     await optionsDialog.getByRole('button', { name: 'Start download' }).click();
     await expect(page.getByRole('status').filter({ hasText: 'Saved for offline playback.' })).toBeVisible();
+    const source = await page.evaluate(async () => {
+      const { items: [item] } = await window.matro.load();
+      return [item.sourceRevision, (await window.matro.savedPlayback(item.id)).sourceRevision];
+    });
+    expect(source[0]).toBeTruthy();
+    expect(source[1]).toBe(source[0]);
     await expect(page.getByRole('button', { name: 'Saved offline', exact: true })).toBeDisabled();
     await expect(optionsDialog).toHaveCount(0);
     await expect.poll(() => page.evaluate(() => !!navigator.serviceWorker.controller)).toBe(true);
@@ -928,7 +934,7 @@ test('a receiver plays saved media during an outage and syncs offline changes af
           const transaction = db.transaction(store, 'readwrite');
           transaction.objectStore(store).openCursor().onsuccess = event => {
             const cursor = event.target.result; if (!cursor) return;
-            if (cursor.value?.info?.duration) cursor.update({ ...cursor.value, info: { ...cursor.value.info, duration: 5000 } });
+            if (cursor.value?.info?.duration) cursor.update({ ...cursor.value, sourceRevision: 'previous-version', info: { ...cursor.value.info, duration: 5000 } });
             cursor.continue();
           };
           transaction.oncomplete = resolve;
@@ -958,6 +964,7 @@ test('a receiver plays saved media during an outage and syncs offline changes af
     expect(await page.evaluate(async () => Object.values((await window.matro.load()).progress)[0].completed)).toBe(true);
     await page.getByRole('button', { name: 'Mark incomplete', exact: true }).click();
     await expect(page.getByRole('button', { name: 'Mark complete', exact: true })).toBeVisible();
+    expect(await page.evaluate(async () => Object.values((await window.matro.load()).progress)[0].manual)).toBe(true);
     await page.keyboard.press('Escape');
     const removeContinue = page.getByRole('button', { name: 'Remove Northbound from Continue watching' });
     await removeContinue.click();
@@ -986,7 +993,7 @@ test('a receiver plays saved media during an outage and syncs offline changes af
     await expect(page.getByRole('button', { name: 'Open Northbound', exact: true })).toBeVisible();
     await expect.poll(() => db.prepare('SELECT count(*) AS total FROM subtitles').get().total).toBe(1);
     const progress = await page.evaluate(async () => Object.values((await (await fetch('/api/library')).json()).progress)[0]);
-    expect(progress).toMatchObject({ completed: false, hidden: true });
+    expect(progress).toMatchObject({ completed: false, hidden: true, manual: true });
     await page.setViewportSize({ width: 375, height: 800 });
     await page.evaluate(() => window.matroTheme.set('light'));
     await page.getByRole('button', { name: 'Profile: head' }).click();
@@ -1548,6 +1555,142 @@ test('the head account sets and removes a show prelude on web while viewers only
     await expect(page.getByRole('button', { name: 'Add prelude…', exact: true })).toBeVisible();
   } finally {
     await browser?.close(); app.downloads.close(); app.closePlayback();
+    server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); db.close();
+    await fs.rm(root, { recursive: true, force: true, maxRetries: 8, retryDelay: 100 });
+  }
+});
+
+test('web touch: a double tap on a side of the picture seeks 10 seconds and a single tap still pauses', async () => {
+  const f = await fixtures(), root = await fs.mkdtemp(path.join(f.dir, 'web-tap-'));
+  const media = path.join(root, 'media'); await fs.mkdir(media);
+  await run(ffmpeg, ['-y', '-v', 'error', '-stream_loop', '4', '-i', f.mkv, '-map', '0', '-c', 'copy', path.join(media, 'Northbound.mkv')]);
+  const { app, server, db, library } = createApp({ dataDir: path.join(root, 'data'), tmdb: { env: {} } });
+  let browser;
+  try {
+    await app.createUser('head', 'fixture-web-tap', 'admin');
+    await library.addFolder(media);
+    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+    const env = { ...process.env, MATRO_USER_DATA: path.join(root, 'profile'), MATRO_WEB_URL: `http://127.0.0.1:${server.address().port}`, MATRO_METADATA: 'off' };
+    delete env.ELECTRON_RUN_AS_NODE;
+    browser = await electron.launch({ args: [path.resolve(__dirname, 'web-host.cjs')], env });
+    const page = await browser.firstWindow();
+    await page.setViewportSize({ width: 375, height: 800 });
+    await page.getByLabel('Username', { exact: true }).fill('head');
+    await page.getByLabel('Password', { exact: true }).fill('fixture-web-tap');
+    await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+    await page.getByRole('button', { name: 'Open Northbound', exact: true }).click();
+    await page.getByRole('button', { name: 'Play now', exact: true }).click();
+    const video = page.locator('video'), elapsed = async () => Number((await page.locator('#position').textContent()).split(':').at(-1));
+    await expect.poll(() => video.evaluate(v => v.currentTime)).toBeGreaterThan(.3);
+    const cdp = await page.context().newCDPSession(page);
+    const box = await video.boundingBox();
+    // Sent without waiting for each reply: a hidden window answers too slowly for two taps to count as a pair.
+    const tap = (fraction, times = 1) => {
+      const touchPoints = [{ x: box.x + box.width * fraction, y: box.y + box.height / 2 }];
+      return Promise.all(Array.from({ length: times }, () => [
+        cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints }),
+        cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }),
+      ]).flat());
+    };
+    const before = await elapsed();
+    await tap(.85, 2);
+    await expect.poll(elapsed).toBeGreaterThanOrEqual(before + 10);
+    expect(await video.evaluate(v => v.paused)).toBe(false);
+    await tap(.15, 2);
+    await expect.poll(elapsed).toBeLessThan(before + 10);
+    await page.waitForTimeout(400);
+    await tap(.15);
+    await expect.poll(() => video.evaluate(v => v.paused)).toBe(true);
+    expect(await page.evaluate(() => document.fullscreenElement)).toBeNull();
+  } finally {
+    await browser?.close();
+    server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); db.close();
+    await fs.rm(root, { recursive: true, force: true, maxRetries: 8, retryDelay: 100 });
+  }
+});
+
+test('web at phone size: status taps leave the queue alone, the player Back is reachable and error buttons stay in view', async () => {
+  const f = await fixtures(), root = await fs.mkdtemp(path.join(f.dir, 'web-status-'));
+  const media = path.join(root, 'media'); await fs.mkdir(media);
+  await fs.copyFile(f.mkv, path.join(media, 'Northbound.mkv'));
+  const { app, server, db, library } = createApp({ dataDir: path.join(root, 'data'), tmdb: { env: {} } });
+  let browser;
+  try {
+    await app.createUser('head', 'fixture-web-status', 'admin');
+    await library.addFolder(media);
+    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+    const env = { ...process.env, MATRO_USER_DATA: path.join(root, 'profile'), MATRO_WEB_URL: `http://127.0.0.1:${server.address().port}`, MATRO_METADATA: 'off' };
+    delete env.ELECTRON_RUN_AS_NODE;
+    browser = await electron.launch({ args: [path.resolve(__dirname, 'web-host.cjs')], env });
+    const page = await browser.firstWindow();
+    await page.setViewportSize({ width: 375, height: 800 });
+    await page.getByLabel('Username', { exact: true }).fill('head');
+    await page.getByLabel('Password', { exact: true }).fill('fixture-web-status');
+    await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+    const open = async () => {
+      await page.getByRole('button', { name: 'Open Northbound', exact: true }).click();
+      await page.locator('#detail-overlay .detail-actions .pill.primary').click();
+    };
+    const gone = () => expect(page.locator('.player-layout')).toHaveCount(0);
+
+    // The receiver's drag strip must not lie over the player's Back.
+    await open();
+    const video = page.locator('video');
+    await expect.poll(() => video.evaluate(v => v.currentTime)).toBeGreaterThan(.2);
+    await expect(page.locator('#remaining')).toBeVisible();
+    await expect(page.locator('#remaining')).toHaveText(/^-0:\d\d$/);
+    await expect(page.locator('#duration')).toBeHidden();
+    // A touch that wakes the controls and is cancelled must not swallow the next mouse click.
+    const box = await video.boundingBox(), middle = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+    const cdp = await page.context().newCDPSession(page);
+    await page.locator('.stage').evaluate(stage => stage.classList.add('idle'));
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [middle] });
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchCancel', touchPoints: [] });
+    await page.mouse.click(middle.x, middle.y);
+    await expect.poll(() => video.evaluate(v => v.paused)).toBe(true);
+    await page.getByRole('button', { name: 'Back to library (Esc)' }).click();
+    await gone();
+
+    // With the queue open, a tap on the loading pill is the pill's own.
+    const info = '**/api/items/*/info*', held = [], queued = /with-queue/;
+    let failing = false;
+    await page.route(info, route => failing ? route.abort() : held.push(route));
+    await page.reload();
+    await open();
+    await expect(page.locator('.stage-loading')).toBeVisible();
+    await page.locator('[data-action="queue"]').click();
+    await expect(page.locator('.player-layout')).toHaveClass(queued);
+    // Sideways the sheet docks at the right, leaving part of the pill to tap.
+    await page.setViewportSize({ width: 700, height: 375 });
+    await page.locator('.stage-loading [role=status]').click();
+    await expect(page.locator('.player-layout')).toHaveClass(queued);
+    // A tall phone's sheet would cover the error card, so an error closes it.
+    await page.setViewportSize({ width: 375, height: 800 });
+    failing = true;
+    await Promise.all(held.splice(0).map(route => route.abort()));
+    await expect(page.locator('.stage-card')).toBeVisible();
+    await expect(page.locator('.player-layout')).not.toHaveClass(queued);
+    await page.getByRole('button', { name: 'Try again', exact: true }).click();
+    await page.getByRole('button', { name: 'Back to library', exact: true }).click();
+    await gone();
+    await page.unroute(info);
+
+    // Phone turned sideways, with details far longer than the card.
+    await page.route(info, route => route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: 'TypeError: ' + 'the probe stopped early. '.repeat(80) }) }));
+    await page.reload();
+    await open();
+    await page.setViewportSize({ width: 812, height: 375 });
+    await page.getByRole('button', { name: 'Show details' }).click();
+    const card = await page.locator('.stage-card').boundingBox();
+    for (const name of ['Try again', 'Back to library']) {
+      const button = await page.getByRole('button', { name, exact: true }).boundingBox();
+      expect(button.y).toBeGreaterThanOrEqual(card.y);
+      expect(button.y + button.height).toBeLessThanOrEqual(card.y + card.height);
+    }
+    expect(card.y + card.height).toBeLessThanOrEqual(375);
+    expect(await page.locator('.stage-details').evaluate(el => el.scrollHeight > el.clientHeight)).toBe(true);
+  } finally {
+    await browser?.close();
     server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); db.close();
     await fs.rm(root, { recursive: true, force: true, maxRetries: 8, retryDelay: 100 });
   }

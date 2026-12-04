@@ -24,7 +24,7 @@ test('movie browser searches explicitly, saves encrypted destinations, and sends
     if (route.endsWith('/app/version')) { res.end('v5.1.4'); return; }
     if (route.endsWith('/torrents/info')) { res.setHeader('Content-Type', 'application/json'); res.end(JSON.stringify(existing.get(destination) || [])); return; }
     if (route.endsWith('/torrents/add')) {
-      added.push({ destination, savePath: form.get('savepath'), magnet: form.get('urls') });
+      added.push({ destination, savePath: form.get('savepath'), magnet: form.get('urls'), ratioLimit: form.get('ratioLimit') });
       existing.set(destination, [{ hash, name: 'Fixture download', tags: form.get('tags'), progress: .25, state: 'downloading', dlspeed: 1024, save_path: form.get('savepath') }]);
       res.end('Ok.'); return;
     }
@@ -80,11 +80,16 @@ test('movie browser searches explicitly, saves encrypted destinations, and sends
     expect(added).toHaveLength(1); expect(added[0].savePath).toContain('/mnt/media/downloads/complete/.matro-pending/');
     await page.keyboard.press('Escape');
     await page.locator('[data-destination="local"]').click();
+    // The saved choice changes behind the open page; the send must follow it.
+    expect(added[0].ratioLimit).toBe('0');
+    await page.evaluate(url => window.matro.downloadConfigure({ target: 'local', url, username: 'fixture', seeding: 'yes', storage: { movieRoot: 'C:\\Movies', showRoot: 'C:\\Movies\\Shows' } }), base + '/local');
     await page.locator('.download-movie').click();
     await page.getByRole('button', { name: 'Download to This PC', exact: true }).click();
     await expect(page.locator('#download-message')).toContainText('Sent to qBittorrent on This PC');
     expect(added).toHaveLength(2); expect(added[1].savePath).toContain('C:\\Movies');
     expect(added[1].magnet).toContain(hash);
+    expect(added[1].ratioLimit).toBe('-1');
+    disk = await fs.readFile(path.join(profile, 'downloads.json'), 'utf8');
     await page.keyboard.press('Escape');
     await page.getByRole('button', { name: 'Download settings', exact: true }).click();
     await page.locator('[name="password"]').fill('wrong');

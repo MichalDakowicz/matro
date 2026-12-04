@@ -130,7 +130,7 @@ export function AccountSheet({ visible, onClose, data, base, offline, requests, 
     <SectionLabel>Library</SectionLabel>
     {data && <Row icon="queue" label="Queue" detail={upNext ? `${upNext} up next` : undefined} chevron onPress={() => go('queue')} />}
     {admin && <Row icon="folder" label="Folders" chevron onPress={() => go('folders')} />}
-    {admin && <Row icon="arrows" label="Host downloads" detail="Find releases and add them to the server" chevron onPress={() => go('downloads')} />}
+    {admin && <Row icon="arrows" label="Downloads" detail="Find releases and add them to the server" chevron onPress={() => go('downloads')} />}
     {!offline && !!requests && <Row icon="requests" label={requests} chevron onPress={() => go('movie-requests')} />}
     <SectionLabel>Server</SectionLabel>
     {onDevices && <Row icon="network" label="Connected devices" chevron onPress={() => { onClose(); onDevices(); }} />}

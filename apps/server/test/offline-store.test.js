@@ -101,6 +101,24 @@ test('batch pause invalidates transfers and cancel preserves completed titles an
   assert.deepEqual((await reloaded.reconcileSmart(library)).records, []);
 });
 
+test('reusing a completed legacy save records its source revision without downloading pieces', async () => {
+  const { createStore, memoryBackend, metaKey } = await load();
+  const backend = memoryBackend(), store = createStore(backend);
+  const legacy = { id: 'film', version: 'ready', size: 5, type: 'video/mp4', chunks: 1, have: 1, complete: true, savedAt: 123 };
+  await backend.set(metaKey(legacy.id), legacy);
+  await backend.set(`chunk:${legacy.id}:0`, bytes(legacy.size));
+
+  const sourceRevision = '5:1234:2';
+  const reuse = revision => store.download({ id: legacy.id, size: legacy.size, version: legacy.version,
+    sourceRevision: revision, fetchRange: () => assert.fail('requested a range for an existing copy') });
+  const updated = { ...legacy, sourceRevision };
+  assert.deepEqual(await reuse(sourceRevision), updated);
+  assert.deepEqual(await reuse(undefined), updated);
+  const reloaded = await createStore(backend).read(legacy.id);
+  assert.deepEqual(reloaded.record, updated);
+  assert.deepEqual(await reloaded.file.bytes(), new Uint8Array(legacy.size).fill(7));
+});
+
 test('chunk ranges tile the file exactly', async () => {
   const { CHUNK, chunkCount, chunkRange } = await load();
   const size = CHUNK * 2 + 5;

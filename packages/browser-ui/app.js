@@ -15,6 +15,8 @@ import { initialTracks, LANGUAGES, savedServes, SUBTITLE_MODES, trackDefaults } 
 import { createAutoSkip } from '../core/client/auto-skip.js';
 import { createMnemoUi } from './mnemo-ui.js';
 import { createWatchSheet } from './watch-sheet.js';
+import { createPlayerStatus } from './player-status.js';
+import { chapterIndex, chapterName } from '../core/client/playback-status.js';
 const api = window.matro;
 if (api?.chooseSource && !document.querySelector('.desktop-source-button')) {
   const button = document.createElement('button'); button.className = 'pill desktop-source-button'; button.textContent = 'Server'; button.setAttribute('aria-label', 'Change server');
@@ -33,7 +35,7 @@ const fmt = seconds => { const s = wholeSeconds(seconds); return `${s >= 3600 ? 
 const base = file => file.split(/[\\/]/).filter(Boolean).pop() || file;
 const titleKey = item => item.groupId || item.group;
 const sameTitle = (left, right) => titleKey(left) === titleKey(right);
-const SKIP = 5;
+const SKIP = 10;
 // Nothing is written back until the saved state has been read once: a reload that interrupts startup would otherwise save these empty defaults over the real progress.
 let stateLoaded = false;
 let library = { items: [], folders: [], progress: {}, queue: [], preferences: { autoplay: true, volume: .72 } };
@@ -66,6 +68,7 @@ let current = null, info = null, video = null, offset = 0, audio = null, subtitl
 let savedAsset = null; // the saved copy chosen for this title, if any
 let queueOpen = false, sidePanel = null, generation = 0, lastSave = 0, idleTimer, toastTimer, subtitleGeneration = 0;
 let loading = false, playbackError = '', trackCues = [];
+const playerStatus = createPlayerStatus({ esc, fmt });
 let audioDelayTimer, playIntent = true, streamId = null, pendingStream = null, diagnostics = null, playerEvents;
 let sleepMode = 'off', sleepTimer, sleepDeadline = 0;
 let showPlaybackAdvanced = false, rewatchingShow = false, dismissedShow = false;
@@ -207,7 +210,7 @@ async function markComplete(id) {
     if (!library.progress[id] || library.progress[id] === old) applyProgress(patch);
   } else {
     const hidden = item.kind === 'show' && (!!old.hidden || isContinueDismissed(orderedEpisodes(item), library.progress));
-    applyProgress({ [id]: { ...old, duration: playedLength(item, old), completed: done, hidden, updated: Date.now() } }, true);
+    applyProgress({ [id]: { ...old, duration: playedLength(item, old), completed: done, hidden, manual: true, updated: Date.now() } }, true);
     await save();
   }
   if (view === 'player') { renderQueue(); renderSegments(); }
@@ -276,7 +279,7 @@ function remember() {
   // Paused seeks can save a new position without overriding a dismissal on the server.
   const hidden = waitingForPlayback ? (old.hidden || dismissedShow || undefined) : false;
   const reachedEnd = !waitingForPlayback && reachedCompletion(position, info.duration, library.markers?.[current.id]);
-  const entry = { ...old, position, duration: info.duration, completed: (!rewatchingShow && !!old.completed) || (!hidden && reachedEnd), hidden, updated: Date.now() };
+  const entry = { ...old, position, duration: info.duration, completed: (!rewatchingShow && !!old.completed) || (!hidden && reachedEnd), hidden, manual: false, updated: Date.now() };
   rewatchingShow = false;
   const sameVisibility = current.kind === 'show' ? old.hidden === hidden : !!old.hidden === hidden;
   if (old.position === position && old.duration === info.duration && old.completed === entry.completed && sameVisibility) return true;
@@ -1095,7 +1098,7 @@ async function play(id, keepQueue = false, compareEdition = false, remotePositio
         if (text === null) subtitle = null;
       }
     }
-    if (saved) info = { ...info, duration: savedDuration(item, saved.info) };
+    if (saved) info = { ...info, duration: savedDuration(item, saved) };
     updateMetadata();
     const start = remotePosition === undefined ? startAt(item, info.duration) : Math.min(remotePosition, Math.max(0, info.duration - .1));
     // Starting an already watched title begins a new viewing session with a resumable position.
@@ -1108,7 +1111,7 @@ async function play(id, keepQueue = false, compareEdition = false, remotePositio
     if (saved) void attempt(save);
     else await save();
     if (token === generation && !saved) void detectMarkers(id);
-  } catch (error) { if (token === generation) { loading = false; playbackError = error.message; showMessage(); } }
+  } catch (error) { if (token === generation) playbackFailed(error); }
 }
 function chooseTracks(item, details) {
   const choice = library.preferences.tracks?.[titleKey(item)];
@@ -1150,13 +1153,13 @@ async function prepareNext(position) {
 // A saved copy of a file the library no longer has runs as long as it measures.
 function measureSaved() {
   if (!savedAsset || video?.getAttribute('src')?.split('#')[0] !== savedAsset.url) return;
-  const duration = savedDuration(current, savedAsset.info, video.duration);
+  const duration = savedDuration(current, savedAsset, video.duration);
   if (duration !== info.duration) { info = { ...info, duration }; updateMetadata(); }
 }
 async function adoptStream(ready, token) {
   diagnostics = ready.diagnostics; renderTracks();
   offset = ready.offset; streamId = current.id; pendingStream = null; measureSaved(); applySubtitle(); updateTime(); showMessage(); updateToggle();
-  if (playIntent) try { await video.play(); } catch (error) { if (token === generation && error.name !== 'AbortError') { loading = false; playbackError = error.message; showMessage(); } }
+  if (playIntent) try { await video.play(); } catch (error) { if (token === generation && error.name !== 'AbortError') playbackFailed(error); }
 }
 const inPictureInPicture = player => !!player && document.pictureInPictureElement === player;
 const canPictureInPicture = player => !!(document.pictureInPictureEnabled && player?.videoWidth && !player.disablePictureInPicture && typeof player.requestPictureInPicture === 'function');
@@ -1179,7 +1182,7 @@ function renderPlayer(adopt = null) {
   autoSkip = createAutoSkip();
   document.body.classList.add('in-player');
   const heading = current.kind === 'show' ? `${displayName(current)} · ${code(current)}` : current.kind === 'movie' ? [meta(current)?.year, runtimeText(meta(current)?.runtime)].filter(Boolean).join(' · ') || current.format : itemMeta(current);
-  root.innerHTML = `<div class="player-layout"><main class="stage"><video id="video" playsinline crossorigin="anonymous"></video><div id="subtitle-overlay" class="subtitle-overlay"><div id="subtitle-caption" class="subtitle-caption"></div></div><div class="player-top">${ib('back', 'Back to library (Esc)', 'library')}<div class="player-heading"><h1>${esc(current.kind === 'show' ? episodeName(current) : displayName(current))}</h1><p>${esc(heading)}</p><div class="player-chips" id="player-chips"></div></div><div class="player-actions" id="player-actions"></div>${api.remote ? '<button class="pill remote-device-button player-device-button" data-action="devices">Devices</button>' : ''}</div><div class="stage-message" id="stage-message"></div><div class="player-controls"><div class="timeline"><span class="time time-pair"><span id="position">0:00</span><span class="time-sep" aria-hidden="true">/</span><span id="duration">0:00</span></span><div class="seek-area"><div class="seek-marks" id="seek-marks" aria-hidden="true"></div><input class="seek" id="seek" type="range" min="0" max="1" step=".1" value="0" aria-label="Seek"><div id="seek-preview" class="seek-preview" role="tooltip" aria-label="Seek preview" hidden><img id="seek-preview-image" alt="Frame preview" hidden><span id="seek-preview-status">Loading preview…</span><strong id="seek-preview-section" hidden></strong><output id="seek-preview-time"></output></div></div><span class="time" id="remaining" title="Time left">-0:00</span></div><div class="control-row"><div class="control-group">${ib('prev', 'Previous in queue', 'previous')}<button class="icon-button skip-button" data-action="backward" aria-label="Back ${SKIP} seconds" title="Back ${SKIP} seconds (←)">${skipIcon(true, SKIP)}</button><button class="icon-button play-toggle" id="play-toggle" data-action="toggle" aria-label="Play">${icon('play')}</button><button class="icon-button skip-button" data-action="forward" aria-label="Forward ${SKIP} seconds" title="Forward ${SKIP} seconds (→)">${skipIcon(false, SKIP)}</button>${ib('next', 'Next in queue', 'next')}${ib('volume', 'Mute (M)', 'mute')}<input id="volume" class="volume" type="range" min="0" max="${MAX_VOLUME}" step=".01" value="${library.preferences.volume}" aria-label="Volume"><output class="volume-value" id="volume-value"></output></div><div class="control-group"><button class="icon-button speed" data-action="speed" aria-label="Change playback speed">1×</button><button class="icon-button" id="tracks-button" data-action="tracks" aria-label="Audio and subtitles" title="Audio and subtitles">${icon('tracks')}</button>${ib('queue', 'Queue', 'queue', queueOpen ? 'active' : '')}<button class="icon-button" data-action="picture-in-picture" aria-label="Picture-in-picture" aria-pressed="false" title="Picture-in-picture" hidden>${icon('pictureInPicture')}</button>${ib('fullscreen', 'Fullscreen (F)', 'fullscreen')}</div></div></div><div id="segment-tools" class="segment-tools"></div><div id="tracks"></div></main><aside id="queue" class="queue-panel" aria-label="Queue" ${queueOpen ? '' : 'hidden'}></aside></div>`;
+  root.innerHTML = `<div class="player-layout"><main class="stage"><video id="video" playsinline crossorigin="anonymous"></video><div id="subtitle-overlay" class="subtitle-overlay"><div id="subtitle-caption" class="subtitle-caption"></div></div><div class="player-top">${ib('back', 'Back to library (Esc)', 'library')}<div class="player-heading"><h1>${esc(current.kind === 'show' ? episodeName(current) : displayName(current))}</h1><p>${esc(heading)}</p><div class="player-chips" id="player-chips"></div></div><div class="player-actions" id="player-actions"></div>${api.remote ? '<button class="pill remote-device-button player-device-button" data-action="devices">Devices</button>' : ''}</div><div class="stage-message" id="stage-message"></div><div class="player-controls"><div class="timeline"><span class="time time-pair"><span id="position">0:00</span><span class="time-sep" aria-hidden="true">/</span><span id="duration">0:00</span></span><div class="seek-area"><div class="seek-marks" id="seek-marks" aria-hidden="true"></div><input class="seek" id="seek" type="range" min="0" max="1" step=".1" value="0" aria-label="Seek"><div id="seek-preview" class="seek-preview" role="tooltip" aria-label="Seek preview" hidden><img id="seek-preview-image" alt="Frame preview" hidden><span id="seek-preview-status">Loading preview…</span><strong id="seek-preview-section" hidden></strong><output id="seek-preview-time"></output></div></div><span class="time" id="remaining" title="Time left">-0:00</span></div><div class="control-row"><div class="control-group">${ib('prev', 'Previous in queue', 'previous')}<button class="icon-button skip-button" data-action="backward" aria-label="Back ${SKIP} seconds" title="Back ${SKIP} seconds (←)">${skipIcon(true, SKIP)}</button><button class="icon-button play-toggle" id="play-toggle" data-action="toggle" aria-label="Play">${icon('play')}</button><button class="icon-button skip-button" data-action="forward" aria-label="Forward ${SKIP} seconds" title="Forward ${SKIP} seconds (→)">${skipIcon(false, SKIP)}</button>${ib('next', 'Next in queue', 'next')}${ib('volume', 'Mute (M)', 'mute')}<input id="volume" class="volume" type="range" min="0" max="${MAX_VOLUME}" step=".05" value="${library.preferences.volume}" aria-label="Volume"><output class="volume-value" id="volume-value"></output></div><div class="control-group"><button class="icon-button speed" data-action="speed" aria-label="Change playback speed">1×</button><button class="icon-button" id="tracks-button" data-action="tracks" aria-label="Audio and subtitles" title="Audio and subtitles">${icon('tracks')}</button>${ib('queue', 'Queue', 'queue', queueOpen ? 'active' : '')}<button class="icon-button" data-action="picture-in-picture" aria-label="Picture-in-picture" aria-pressed="false" title="Picture-in-picture" hidden>${icon('pictureInPicture')}</button>${ib('fullscreen', 'Fullscreen (F)', 'fullscreen')}</div></div></div><div id="segment-tools" class="segment-tools"></div><div id="tracks"></div></main><aside id="queue" class="queue-panel" aria-label="Queue" ${queueOpen ? '' : 'hidden'}></aside></div>`;
   if (adopt) { $('#video').replaceWith(adopt); adopt.id = 'video'; adopt.dataset.preloaded = String(adopt.readyState); }
   video = $('#video'); applyVolume(library.preferences.volume); updateVolume(); applySubStyle();
   const player = video, events = playerEvents = new AbortController();
@@ -1191,12 +1194,13 @@ function renderPlayer(adopt = null) {
     clearTimeout(recoveryTimer);
     if (video !== player || view !== 'player' || !playIntent) return;
     if (recoveryAttempts++ >= 2) {
-      loading = false; playbackError = 'The media service stopped responding. Check the connection, then retry playback.'; showMessage(); return;
+      playbackFailed(new Error('The media service stopped responding. Check the connection, then try again.')); return;
     }
     if (player.error) player.dataset.forceTranscode = 'true';
     const at = pendingStream?.id === current?.id ? pendingStream.position : offset + (player.currentTime || 0), token = ++generation;
-    void loadStream(at, true, token).catch(error => { if (token === generation) { loading = false; playbackError = error.message; showMessage(); } });
+    void loadStream(at, true, token).catch(error => { if (token === generation) playbackFailed(error); });
   };
+  events.signal.addEventListener('abort', () => { clearTimeout(recoveryTimer); playerStatus.stop(); });
   const watchBuffering = () => { clearTimeout(recoveryTimer); const token = generation; recoveryTimer = setTimeout(() => { if (token === generation) recover(); }, 25000); };
   const listen = (name, callback) => player.addEventListener(name, event => { if (video === player && view === 'player') callback(event); }, { signal: events.signal });
   for (const event of ['loadedmetadata', 'resize', 'emptied', 'enterpictureinpicture']) listen(event, updatePictureInPicture);
@@ -1307,7 +1311,7 @@ async function loadStream(position, shouldPlay = true, token = generation, saved
   player.addEventListener('timeupdate', settle);
   releaseBuffer(video);
   video.src = result.progressive ? result.url : bufferPlayback(video, result.url, info.duration - offset, !!info.video); video.load(); applySubtitle(); updateTime();
-  if (playIntent) { try { await video.play(); } catch (error) { if (token === generation && error.name !== 'AbortError') { loading = false; playbackError = error.message; showMessage(); } } }
+  if (playIntent) { try { await video.play(); } catch (error) { if (token === generation && error.name !== 'AbortError') playbackFailed(error); } }
   // A paused stream only gets its first frame now; re-apply cue timings so the subtitle for this moment appears without pressing play.
   else { video.addEventListener('loadeddata', () => { loading = false; showMessage(); adjustCues(); }, { once: true }); }
 }
@@ -1383,10 +1387,14 @@ function updateTime() {
   showTimes(position); if (document.activeElement !== seek) seek.value = position;
   const loaded = video.dataset.bufferComplete === 'true' ? info.duration : offset + (video.buffered.length ? video.buffered.end(video.buffered.length - 1) : 0);
   seek.style.setProperty('--buffered', `${info.duration ? Math.min(100, loaded / info.duration * 100) : 0}%`);
-  fillRange(seek); updateSkip(position);
+  fillRange(seek); updateSkip(position); markChapter(position);
   if (Number.isFinite(info.duration) && info.duration > 0) navigator.mediaSession?.setPositionState?.({
     duration: info.duration, position: Math.min(info.duration, Math.max(0, pendingStream?.position ?? position)), playbackRate: video.playbackRate
   });
+}
+function markChapter(position) {
+  const here = chapterIndex(info.chapters, position);
+  document.querySelectorAll('[data-chapter]').forEach((button, index) => { if (index === here) button.setAttribute('aria-current', 'true'); else button.removeAttribute('aria-current'); });
 }
 function updateToggle() {
   const btn = $('#play-toggle'); if (!btn) return;
@@ -1446,9 +1454,21 @@ function stopMediaSession() {
 function setVolume(value) { if (!video) return; const volume = Math.round(Math.max(0, Math.min(MAX_VOLUME, value)) * 100) / 100; applyVolume(volume); video.muted = false; library.preferences.volume = volume; updateVolume(); const btn = document.querySelector('[data-action="mute"]'); if (btn) btn.innerHTML = icon('volume'); void attempt(() => savePreferences({ volume })); }
 function showMessage() {
   const message = $('#stage-message'); if (!message) return;
-  message.classList.toggle('error', !!playbackError);
-  message.innerHTML = playbackError ? `<h2>Couldn’t play this file.</h2><p>${esc(playbackError)}</p><button class="pill" data-action="retry">Try again</button>` : loading ? '<span class="eyebrow">Getting your file ready</span><p>Preparing playback…</p>' : !info.video ? `<div class="audio-art ${artFor(current)}">${icon('music')}</div><h2>${esc(current.group)}</h2><p>${esc(current.format)} · Audio</p>` : '';
+  playerStatus(message, { error: playbackError, loading, idle: !info.video ? `<div class="audio-art ${artFor(current)}">${icon('music')}</div><h2>${esc(current.group)}</h2><p>${esc(current.format)} · Audio</p>` : '' });
   applyStyles(message);
+}
+// On a phone the queue is a sheet over the picture; it makes way for the error card. Same query as touch.js.
+const queueSheet = matchMedia('(max-width:720px), (pointer:coarse) and (max-height:480px)');
+function playbackFailed(error) {
+  if (!playbackError && queueSheet.matches) { queueOpen = fullscreenQueueOpen = false; renderQueue(); }
+  loading = false; playbackError = error.message || String(error); showMessage();
+}
+async function retryPlayback() {
+  // Nothing was inspected yet, so there is no stream to ask for again: start the title over.
+  if (!info.duration) return play(current.id, true);
+  const token = ++generation;
+  try { await loadStream(pendingStream?.id === current.id ? pendingStream.position : offset + video.currentTime, true, token); }
+  catch (error) { if (token === generation) playbackFailed(error); }
 }
 function renderQueue() {
   const panel = $('#queue'); if (!panel) return; const visible = fullscreenActive ? fullscreenQueueOpen : queueOpen; panel.hidden = !visible;
@@ -1464,6 +1484,7 @@ function renderQueue() {
   };
   panel.innerHTML = `<div class="queue-header"><div><h2>Up next</h2><p>${left} to go · ${items.length} in queue</p></div><button class="text-button" data-action="clear-watched">Clear watched</button></div><div class="queue-items">${items.map(row).join('') || '<p class="queue-empty">Nothing queued. Add titles from a title page.</p>'}</div><div class="autoplay"><div><strong>Autoplay next</strong><small>Plays the next ${current?.kind === 'show' ? 'episode' : 'item'} when one ends</small></div><button class="switch ${library.preferences.autoplay ? 'on' : ''}" data-action="autoplay" aria-label="Autoplay next" aria-pressed="${library.preferences.autoplay}"></button></div>`;
   applyStyles(panel); updateSkip(offset + (video?.currentTime || 0));
+  for (const [action, direction] of [['previous', -1], ['next', 1]]) { const button = $(`.control-row [data-action="${action}"]`); if (button) button.disabled = !nextInQueue(direction); }
 }
 function nextInQueue(direction) {
   const queue = current?.kind === 'show' ? library.queue.filter(id => { const item = library.items.find(i => i.id === id); return item?.kind === 'show' && sameTitle(item, current); }) : library.queue;
@@ -1516,7 +1537,8 @@ function sectionAt(time) {
   const marker = (library.markers?.[current?.id] || []).find(s => time >= s.start && time < s.end);
   if (marker) return sectionName(marker.type);
   const chapters = info?.chapters || [];
-  return chapters.length > 1 ? [...chapters].reverse().find(c => time >= c.start)?.title || '' : '';
+  const here = chapters.length > 1 ? chapterIndex(chapters, time) : -1;
+  return here < 0 ? '' : chapterName(chapters[here].title, here);
 }
 function renderSeekMarks() {
   const marks = $('#seek-marks'); if (!marks || !current) return;
@@ -1563,7 +1585,7 @@ function renderTracks() {
     return;
   }
   const bitmap = !!bitmapTrack();
-  const audioRows = info.audio.map(a => `<button class="track-option ${a.index === audio ? 'selected' : ''}" data-audio="${a.index}" aria-pressed="${a.index === audio}"><span class="radio"></span><span class="track-copy">${trackHeading(a)}<small>${esc(a.codec.toUpperCase())} · ${a.channels} ch${a.default ? ' · Default' : ''}</small></span></button>`).join('');
+  const audioRows = info.audio.map(a => `<button class="track-option ${a.index === audio ? 'selected' : ''}" data-audio="${a.index}" aria-pressed="${a.index === audio}"><span class="radio"></span><span class="track-copy">${trackHeading(a)}<small>${esc(a.codec.toUpperCase())} · ${count(a.channels, 'channels')}${a.default ? ' · Default' : ''}</small></span></button>`).join('');
   const subtitleRows = info.subtitles.map(s => `<button class="track-option ${s.index === subtitle ? 'selected' : ''}" data-subtitle="${s.index}" aria-pressed="${s.index === subtitle}" ${s.text || s.bitmap ? '' : 'disabled'}><span class="radio"></span><span class="track-copy">${trackHeading(s)}<small>${esc(s.codec.toUpperCase())} · ${s.sidecar ? 'File next to video' : s.bitmap ? 'Bitmap' : s.text ? 'Text' : 'Unsupported format'}</small></span></button>`).join('');
   panel.innerHTML = `<section class="tracks-panel" aria-label="Audio and subtitles">
     <div class="tracks-heading"><h3>Audio & subtitles</h3><button class="icon-button" data-action="tracks" aria-label="Close audio and subtitles">×</button></div>
@@ -1572,13 +1594,14 @@ function renderTracks() {
     <div><h3>Subtitles</h3><button class="track-option ${subtitle === null ? 'selected' : ''}" data-subtitle="off" aria-pressed="${subtitle === null}"><span class="radio"></span><span><strong>Off</strong><small>No subtitles</small></span></button>${subtitleRows}
     ${subtitle === 'external' ? '<button class="track-option selected" disabled><span class="radio"></span><span><strong>External file</strong><small>Loaded subtitles</small></span></button>' : ''}</div></div>
     ${qualityRow()}
-    <div class="track-bottom"><div class="delay-controls"><span>Sub delay</span><button class="icon-button" data-action="delay-down" aria-label="Subtitles earlier by 0.1 seconds">−</button><output>${delay > 0 ? '+' : ''}${delay.toFixed(1)} s</output><button class="icon-button" data-action="delay-up" aria-label="Subtitles later by 0.1 seconds">+</button></div>
+    <div class="track-bottom"><div class="delay-controls"><span>Sub delay</span><button class="icon-button" data-action="delay-down" aria-label="Subtitles earlier by 0.1 seconds">−</button><output>${delay > 0 ? '+' : ''}${delay.toFixed(1)} s</output><button class="icon-button" data-action="delay-up" aria-label="Subtitles later by 0.1 seconds">+</button>${delay ? '<button class="text-button" data-action="delay-reset" aria-label="Reset subtitle delay">Reset</button>' : ''}</div>
     <button class="text-button" data-action="subtitle-file">Load subtitle file…</button>${onlineSubtitles ? '<button class="text-button" data-action="find-subtitles">Find subtitles…</button>' : ''}</div>
     ${diagnostics?.mode === savedDiagnostics.mode ? '<p class="bitmap-note">Audio delay is not available while the saved copy plays.</p>' : `<div class="track-bottom"><div class="audio-delay"><span>Audio delay</span><button class="icon-button" data-action="audio-delay-down" aria-label="Audio earlier by 0.1 seconds">−</button><output>${audioDelay > 0 ? '+' : ''}${audioDelay.toFixed(1)} s</output><button class="icon-button" data-action="audio-delay-up" aria-label="Audio later by 0.1 seconds">+</button></div>${audioDelay ? '<button class="text-button" data-action="audio-delay-reset">Reset</button>' : ''}</div>`}
     ${subStylePanel(bitmap)}
     ${bitmap ? '<p class="bitmap-note">Bitmap subtitles are part of the picture. Track or delay changes briefly reload playback.</p>' : ''}
     <label class="player-setting"><span>Sleep timer</span><select id="sleep-timer"><option value="off">Off</option><option value="episode">End of episode</option><option value="15">15 minutes</option><option value="30">30 minutes</option><option value="60">60 minutes</option></select></label>
-    ${info.chapters.length ? `<div class="player-chapters">${info.chapters.map((c, index) => `<button class="chapter-button" data-chapter="${index}">${esc(c.title)} · ${fmt(c.start)}</button>`).join('')}</div>` : ''}</section>`;
+    ${info.chapters.length ? `<div class="player-chapters"><h3>Chapters</h3>${info.chapters.map((c, index) => `<button class="chapter-button" data-chapter="${index}">${esc(chapterName(c.title, index))} · ${fmt(c.start)}</button>`).join('')}</div>` : ''}</section>`;
+  markChapter(offset + (video?.currentTime || 0));
   const timer = $('#sleep-timer'); timer.value = sleepMode;
   timer.addEventListener('change', () => setSleepTimer(timer.value));
 }
@@ -1689,7 +1712,8 @@ function subStylePanel(bitmap) {
   const style = subStyle(), off = bitmap ? 'disabled title="Bitmap subtitles keep their original look"' : '';
   const chips = (label, key, options) => `<div class="size-options" role="group" aria-label="${label}">${options.map(([id, name]) => `<button class="${style[key] === id ? 'selected' : ''}" data-sub-style="${key}:${id}" aria-pressed="${style[key] === id}" ${off}>${name}</button>`).join('')}</div>`;
   const row = (label, body) => `<div class="sub-style-row"><span>${label}</span>${body}</div>`;
-  return `<div class="sub-style">${row('Size', `<input id="sub-size" class="volume" type="range" min=".5" max="2" step=".05" value="${style.size}" aria-label="Subtitle size" ${off}><output>${Math.round(style.size * 100)}%</output>`)}
+  return `<div class="sub-style">${row('Size', `<input id="sub-size" class="volume" type="range" min=".5" max="2" step=".05" value="${style.size}" aria-label="Subtitle size" ${off}><output>${Math.round(style.size * 100)}%</output>${bitmap ? '' : `<button class="text-button" data-action="size-reset" ${style.size === 1 ? 'hidden' : ''}>Reset size</button>`}`)}
+    ${bitmap ? '' : '<div class="sub-sample"><span>Sample caption</span></div>'}
     ${row('Font', chips('Subtitle font', 'font', SUB_FONTS))}${row('Background', chips('Subtitle background', 'background', SUB_BACKGROUNDS))}
     ${row('Style', `<div class="size-options" role="group" aria-label="Subtitle text style">${[['bold', 'Bold'], ['italic', 'Italic']].map(([key, name]) => `<button class="${style[key] ? 'selected' : ''}" data-sub-style="${key}:on" aria-pressed="${style[key]}" ${off}>${name}</button>`).join('')}</div>${chips('Subtitle edge', 'edge', SUB_EDGES)}`)}
     ${row('Position', `<div class="size-options" role="group" aria-label="Subtitle position presets">${Object.keys(SUBTITLE_PRESETS).map(name => `<button data-sub-position="${name}" aria-pressed="${atSubtitlePreset(name)}" ${off}>${name}</button>`).join('')}</div><button class="text-button" data-sub-position="Reset" ${off}>Reset position</button>`)}
@@ -1746,6 +1770,7 @@ document.addEventListener('input', event => {
   if (axis) { setSubtitlePosition({ ...subtitlePosition, [axis]: Number(event.target.value) }); return; }
   if (event.target.id !== 'sub-size') return;
   const size = Number(event.target.value); event.target.nextElementSibling.textContent = `${Math.round(size * 100)}%`; fillRange(event.target); setSubStyle({ size }, false);
+  const reset = $('[data-action="size-reset"]'); if (reset) reset.hidden = size === 1;
 });
 function dropSubtitleTrack() {
   const old = $('#subtitle-track'), textTrack = old?.track;
@@ -1905,7 +1930,8 @@ const actions = {
   'picture-in-picture': togglePictureInPicture,
   queue: () => { if (fullscreenActive) fullscreenQueueOpen = !fullscreenQueueOpen; else queueOpen = !queueOpen; renderQueue(); },
   tracks: openTracks, segments: () => openPanel('segments'), mute: () => { video.muted = !video.muted; const btn = document.querySelector('[data-action="mute"]'); btn.innerHTML = icon(video.muted ? 'mute' : 'volume'); btn.setAttribute('aria-label', video.muted ? 'Unmute (M)' : 'Mute (M)'); updateVolume(); },
-  speed: () => { const rates = [.5, .75, 1, 1.25, 1.5, 2]; video.playbackRate = rates[(rates.indexOf(video.playbackRate) + 1) % rates.length]; document.querySelector('[data-action="speed"]').textContent = `${video.playbackRate}×`; },
+  // defaultPlaybackRate is what load() restores after a seek or track change.
+  speed: () => { const rates = [.5, .75, 1, 1.25, 1.5, 2]; video.defaultPlaybackRate = video.playbackRate = rates[(rates.indexOf(video.playbackRate) + 1) % rates.length]; document.querySelector('[data-action="speed"]').textContent = `${video.playbackRate}×`; },
   autoplay: async () => { library.preferences.autoplay = !library.preferences.autoplay; await savePreferences({ autoplay: library.preferences.autoplay }); renderQueue(); },
   'clear-watched': async () => { const previous = library.queue; library.queue = previous.filter(id => id === current.id || !completed(id)); await saveQueue(previous); renderQueue(); },
   'audio-delay-down': () => changeAudioDelay(-.1),
@@ -1913,6 +1939,9 @@ const actions = {
   'audio-delay-reset': () => changeAudioDelay(0, true),
   'delay-down': () => changeSubtitleDelay(-.1),
   'delay-up': () => changeSubtitleDelay(.1),
+  // Reset removes itself, so focus moves to the delay control beside it.
+  'delay-reset': () => { const done = changeSubtitleDelay(-delay); $('[data-action="delay-down"]')?.focus(); return done; },
+  'size-reset': () => { setSubStyle({ size: 1 }); $('#sub-size')?.focus(); },
   'find-subtitles': findOnlineSubtitles,
   'subtitle-search-settings': configureSubtitleSearch,
   'subtitle-file': async () => {
@@ -1946,7 +1975,7 @@ const actions = {
   'skip-segment': () => { const marker = activeMarker(offset + video.currentTime); if (marker) return seek(marker.end); },
   'complete-current': () => markComplete(current.id),
   'detect-segments': () => detectMarkers(current.id, true),
-  retry: () => loadStream(offset + video.currentTime)
+  retry: retryPlayback
 };
 // Mnemo's "Watch in Matro" link: #/title/movie/603 (or tv/1399, tv/1399/s1). The address is consumed so a reload does not reopen it.
 // The same grammar as the server's title keys (no leading zeros, a season only on a show, 0-999), so a link the server would reject is ignored here.

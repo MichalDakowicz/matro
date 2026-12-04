@@ -21,15 +21,7 @@ export const previewFontSize = (size: number) => Math.round(20 * size);
 /** Wait before the nth repeat while a stepper is held: a pause, then faster and faster. */
 export const holdDelay = (count: number) => count === 0 ? 420 : Math.max(45, 170 - count * 14);
 
-/** Matro's own messages are written for people and pass through. Platform errors ("fetch failed: java.io.IOException…") become one plain line, with the raw text kept as details. */
-export function playbackError(message: string) {
-  if (!/exception|java\.|kotlin\.|fetch failed|network request failed/i.test(message) && !/\bE[A-Z]{3,}\b|\w+Error\b/.test(message)) return { text: message, details: '' };
-  const network = /fetch failed|network|IOException|socket|timed? ?out|resolve host|ECONN|ETIMEDOUT|ENOTFOUND/i.test(message);
-  return { text: network ? 'Matro couldn’t reach the server. Check the connection, then try again.' : 'Something went wrong while opening this file.', details: message };
-}
-
-/** One line while the server prepares a file; the elapsed time shows that it is still working. */
-export const preparingLabel = (clock: string) => `Preparing playback · ${clock}`;
+export { playbackError, preparingLabel } from '../../../../packages/core/client/playback-status.js';
 
 /** How far the captions must rise to clear whatever sits over the picture. Zero when nothing overlaps them. */
 export const captionLift = (captionBottom: number, obstacleTops: (number | null)[]) => {

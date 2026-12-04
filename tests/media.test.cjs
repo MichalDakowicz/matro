@@ -355,5 +355,9 @@ test('each probed length is read once per file version', async () => {
     assert.deepEqual([await read(), await read(), item.duration, probes, missing.duration], [true, false, 100, 1, undefined]);
     await fs.writeFile(item.path, 'replaced');
     assert.deepEqual([await read(), item.duration], [true, 200]);
+    await fs.writeFile(item.path, 'another replacement');
+    const changed = await probeDurations([item], async () => { await fs.writeFile(item.path, 'changed during probe'); return { duration: 999 }; });
+    assert.deepEqual([changed, item.duration], [false, 200]);
+    assert.deepEqual([await read(), item.duration], [true, 300]);
   } finally { await fs.rm(temp, { recursive: true, force: true }); }
 });

@@ -59,6 +59,34 @@ test('time left uses the probed file length over a stale saved one', async ({}, 
   } finally { await app.close(); }
 });
 
+test('the first playback probe publishes and saves the file length before any checkpoint', async ({}, testInfo) => {
+  const profile = testInfo.outputPath('profile'), file = path.join(profile, 'North.mkv');
+  await fs.mkdir(profile, { recursive: true });
+  await fs.copyFile((await fixtures()).mkv, file);
+  const item = describe(file), library = path.join(profile, 'library.json');
+  await fs.writeFile(library, JSON.stringify({ libraryVersion: 2, items: [item], folders: [], progress: {} }));
+  const app = await electron.launch(launchOptions(profile));
+  try {
+    const page = await app.firstWindow();
+    await expect(page.getByRole('button', { name: 'Open North', exact: true })).toBeVisible();
+    const length = await page.evaluate(async id => {
+      let published;
+      const unsubscribe = window.matro.onDownloads(({ items }) => { published = items.find(item => item.id === id)?.duration; });
+      try { return { inspected: (await window.matro.inspect(id)).duration, published }; }
+      finally { unsubscribe(); }
+    }, item.id);
+    expect(length.inspected).toBeGreaterThan(0);
+    expect(length.published).toBe(length.inspected);
+    const saved = JSON.parse(await fs.readFile(library, 'utf8'));
+    expect(saved.progress).toEqual({});
+    expect(saved.items[0].duration).toBe(length.inspected);
+    const [size, mtime] = saved.items[0].durationKey.split(':').map(Number);
+    const stat = await fs.stat(file);
+    expect(size).toBe(stat.size);
+    expect(mtime).toBeCloseTo(stat.mtimeMs, 2);
+  } finally { await app.close(); }
+});
+
 test('the featured reel starts on a different title when reopened', async ({}, testInfo) => {
   const profile = testInfo.outputPath('profile');
   await fs.mkdir(profile, { recursive: true });
@@ -509,7 +537,7 @@ test('series repairs mixed saved queue, preserves removals and stops before othe
     await expect.poll(() => page.locator('video').evaluate(v => v.currentTime)).toBeGreaterThan(.1);
     await page.getByRole('button', { name: 'Pause', exact: true }).click();
     await expect(page.locator('#queue .queue-row')).toHaveCount(2);
-    await page.getByRole('button', { name: 'Next in queue', exact: true }).click();
+    await expect(page.getByRole('button', { name: 'Next in queue', exact: true })).toBeDisabled();
     await page.locator('video').evaluate(v => v.dispatchEvent(new Event('ended')));
     await expect(page.locator('.player-heading h1')).toHaveText('Queue');
     await expect(page.locator('.player-heading p')).toHaveText('Northbound · S2 E1');
@@ -739,7 +767,7 @@ test('show continuation crosses seasons, finds a skipped episode and preserves d
   } finally { await app.close(); }
 });
 
-test('subtitles stay right after seeks and 5-second skips, paused or playing', async () => {
+test('subtitles stay right after seeks and 10-second skips, paused or playing', async () => {
   const f = await fixtures(), items = [describe(f.mkv)], profile = path.join(f.dir, `subtitle-seek-profile-${Date.now()}`); await fs.mkdir(profile);
   await fs.writeFile(path.join(profile, 'library.json'), JSON.stringify({ libraryVersion: 2, items, folders: [], queue: [], progress: {}, preferences: { autoplay: false, volume: .3, motion: 'off' } }));
   const app = await electron.launch(launchOptions(profile)), page = await app.firstWindow();
@@ -771,13 +799,13 @@ test('subtitles stay right after seeks and 5-second skips, paused or playing', a
     expect(reset.y + reset.height).toBeLessThanOrEqual(timeline.y);
     await page.getByRole('button', { name: 'Close audio and subtitles' }).click();
     // Paused: a seek that restarts the stream must show the line for the new moment without pressing play.
-    await page.locator('#seek').evaluate(el => { el.value = '6'; el.dispatchEvent(new Event('change', { bubbles: true })); });
+    await page.locator('#seek').evaluate(el => { el.value = '10.2'; el.dispatchEvent(new Event('change', { bubbles: true })); });
     await expect.poll(active).toBe('Subtitles after a seek.');
-    await page.getByRole('button', { name: 'Back 5 seconds' }).click();
+    await page.getByRole('button', { name: 'Back 10 seconds' }).click();
     await expect.poll(active).toBe('A place for your collection.');
     // Playing: after a forward skip only the current line shows, not the one that ended before the jump.
     await page.getByRole('button', { name: 'Play', exact: true }).click();
-    await page.getByRole('button', { name: 'Forward 5 seconds' }).click();
+    await page.getByRole('button', { name: 'Forward 10 seconds' }).click();
     await expect.poll(active).toBe('Subtitles after a seek.');
   } finally { await app.close(); }
 });
@@ -1228,5 +1256,100 @@ test('standalone can add a title to Watch Later and a manual list and keeps both
     const next = await app.firstWindow();
     await expect(next.getByRole('heading', { name: 'Watch Later', exact: true })).toBeVisible();
     await expect(next.getByRole('heading', { name: 'Weekend', exact: true })).toBeVisible();
+  } finally { await app.close(); }
+});
+
+test('player keeps the speed over a reload, names chapters, resets subtitle choices and stops at the ends of the queue', async () => {
+  const f = await fixtures(), folder = path.join(f.dir, `player-parity-${Date.now()}`), profile = path.join(folder, 'profile'); await fs.mkdir(profile, { recursive: true });
+  const chapters = path.join(folder, 'chapters.txt');
+  await fs.writeFile(chapters, ';FFMETADATA1\n[CHAPTER]\nTIMEBASE=1/1000\nSTART=0\nEND=6000\n[CHAPTER]\nTIMEBASE=1/1000\nSTART=6000\nEND=12000\ntitle=The thaw\n');
+  const first = path.join(folder, 'Northbound.S01E01.mkv'), second = path.join(folder, 'Northbound.S01E02.mkv');
+  await run(ffmpeg, ['-y', '-v', 'error', '-i', f.mkv, '-i', chapters, '-map', '0', '-map_chapters', '1', '-c', 'copy', first]);
+  await fs.copyFile(first, second);
+  await fs.writeFile(path.join(profile, 'library.json'), JSON.stringify({ libraryVersion: 2, items: [describe(first), describe(second)], folders: [], queue: [], progress: {}, preferences: { autoplay: false, volume: .3, motion: 'off' } }));
+  const app = await electron.launch(launchOptions(profile)), page = await app.firstWindow();
+  try {
+    await page.getByRole('button', { name: 'Open Northbound', exact: true }).click();
+    await page.getByRole('button', { name: 'Play now', exact: true }).click();
+    const video = page.locator('video');
+    await expect.poll(() => video.evaluate(v => v.currentTime)).toBeGreaterThan(.2);
+    await expect(page.getByRole('button', { name: 'Previous in queue' })).toBeDisabled();
+    await expect(page.getByRole('button', { name: 'Next in queue' })).toBeEnabled();
+    await page.getByRole('button', { name: 'Change playback speed' }).press('Enter');
+    await expect.poll(() => video.evaluate(v => v.playbackRate)).toBe(1.25);
+
+    await page.getByRole('button', { name: 'Audio and subtitles', exact: true }).click();
+    await expect(page.locator('.track-option[data-audio]').first()).toContainText('1 channel');
+    await expect(page.getByRole('heading', { name: 'Chapters' })).toBeVisible();
+    const chapter = page.locator('.chapter-button');
+    await expect(chapter).toHaveText(['Chapter 1 · 0:00', 'The thaw · 0:06']);
+    await expect(chapter.first()).toHaveAttribute('aria-current', 'true');
+    await chapter.nth(1).press('Enter');
+    await expect(chapter.nth(1)).toHaveAttribute('aria-current', 'true');
+    await expect(chapter.first()).not.toHaveAttribute('aria-current', 'true');
+
+    const sample = page.getByText('Sample caption', { exact: true }), size = page.getByRole('slider', { name: 'Subtitle size' });
+    const resetSize = page.getByRole('button', { name: 'Reset size' });
+    await expect(sample).toHaveCSS('font-size', '20px');
+    await expect(resetSize).toBeHidden();
+    await size.press('End');
+    await expect(sample).toHaveCSS('font-size', '40px');
+    await resetSize.press('Enter');
+    await expect(size).toHaveValue('1');
+    await expect(sample).toHaveCSS('font-size', '20px');
+
+    const resetDelay = page.getByRole('button', { name: 'Reset subtitle delay' });
+    await expect(resetDelay).toHaveCount(0);
+    await page.getByRole('button', { name: 'Subtitles later by 0.1 seconds' }).click();
+    await resetDelay.press('Enter');
+    await expect(page.locator('.delay-controls output')).toHaveText('0.0 s');
+    await expect(page.getByRole('button', { name: 'Subtitles earlier by 0.1 seconds' })).toBeFocused();
+
+    // A new audio track loads a new stream into the same element.
+    const source = await video.getAttribute('src');
+    await page.locator('.track-option[data-audio]').nth(1).click();
+    await expect(video).not.toHaveAttribute('src', source);
+    await expect.poll(() => video.evaluate(v => v.currentTime)).toBeGreaterThan(.1);
+    expect(await video.evaluate(v => v.playbackRate)).toBe(1.25);
+
+    await page.getByRole('button', { name: 'Close audio and subtitles' }).click();
+    await page.getByRole('button', { name: 'Next in queue' }).click();
+    await expect(page.getByRole('button', { name: 'Next in queue' })).toBeDisabled();
+    await expect(page.getByRole('button', { name: 'Previous in queue' })).toBeEnabled();
+  } finally { await app.close(); }
+});
+
+test('a file that cannot open offers details, Try again and Back, and a slow one can be cancelled', async () => {
+  const f = await fixtures(), folder = path.join(f.dir, `player-status-${Date.now()}`), profile = path.join(folder, 'profile'); await fs.mkdir(profile, { recursive: true });
+  const broken = path.join(folder, 'Broken.mkv'); await fs.writeFile(broken, 'not a video');
+  await fs.writeFile(path.join(profile, 'library.json'), JSON.stringify({ libraryVersion: 2, items: [describe(broken)], folders: [], queue: [], progress: {}, preferences: { autoplay: false, volume: .3, motion: 'off' } }));
+  const app = await electron.launch(launchOptions(profile)), page = await app.firstWindow();
+  try {
+    const open = async () => {
+      await page.getByRole('button', { name: 'Open Broken', exact: true }).click();
+      await page.getByRole('button', { name: 'Play now', exact: true }).click();
+    };
+    await open();
+    const card = page.getByRole('alert');
+    await expect(card.getByRole('heading', { name: 'Couldn’t play this file.' })).toBeVisible();
+    await expect(card).not.toContainText('Error invoking remote method');
+    const details = card.getByRole('button', { name: 'Show details' });
+    if (await details.count()) {
+      await details.press('Enter');
+      await expect(card.getByRole('button', { name: 'Hide details' })).toHaveAttribute('aria-expanded', 'true');
+      await expect(card.locator('.stage-details')).toBeVisible();
+    }
+    await card.getByRole('button', { name: 'Try again' }).press('Enter');
+    await expect(card.getByRole('button', { name: 'Try again' })).toBeVisible();
+    await card.getByRole('button', { name: 'Back to library', exact: true }).press('Enter');
+    await expect(page.locator('.player-layout')).toHaveCount(0);
+
+    await app.evaluate(({ ipcMain }) => { ipcMain.removeHandler('media:inspect'); ipcMain.handle('media:inspect', () => new Promise(() => {})); });
+    await page.reload();
+    await open();
+    await expect(page.getByRole('status').filter({ hasText: 'Preparing playback' })).toBeVisible();
+    await expect(page.locator('.stage-clock')).toHaveText('· 0:02');
+    await page.getByRole('button', { name: 'Cancel and go back' }).press('Enter');
+    await expect(page.locator('.player-layout')).toHaveCount(0);
   } finally { await app.close(); }
 });

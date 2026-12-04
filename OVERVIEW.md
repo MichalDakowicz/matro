@@ -39,7 +39,7 @@ FFprobe reads real streams, duration, and chapters. FFmpeg decodes the selected 
 
 Recognized import extensions include MKV, MP4/M4V, AVI, MOV, WebM, FLV, WMV, MPG/MPEG, TS/MTS/M2TS, VOB, OGV, 3GP, MP3, FLAC, WAV, AAC, M4A, OGG, Opus, WMA, AIFF, and ALAC. Actual decoding depends on the bundled FFmpeg build and the file's codec, not just its extension. The file dialog also offers an all-files view, though imports currently use the extension allowlist.
 
-Controls include pause, seek, 10-second jumps, volume/mute (boost up to 150% through a Web Audio gain stage), playback speed, fullscreen, previous/next queue entry, and chapter jumps. Progress is persisted periodically, on pause/navigation (including mid-seek, before the new stream starts) and before the window closes. In the last 45 seconds of an item, or once its outro starts, the next queue item is prepared: tracks are chosen, and its stream starts buffering in a detached video element alongside the playing one, so autoplay and Next start it without waiting. A track change discards the preload. Completed titles restart from the beginning. Queue state, autoplay, and volume survive restarts.
+On web touch screens a double tap on the left or right third of the picture jumps 10 seconds. Controls include pause, seek, 10-second jumps, volume/mute (boost up to 150% through a Web Audio gain stage), playback speed, fullscreen, previous/next queue entry, and chapter jumps. Progress is persisted periodically, on pause/navigation (including mid-seek, before the new stream starts) and before the window closes. In the last 45 seconds of an item, or once its outro starts, the next queue item is prepared: tracks are chosen, and its stream starts buffering in a detached video element alongside the playing one, so autoplay and Next start it without waiting. A track change discards the preload. Completed titles restart from the beginning. Queue state, autoplay, and volume survive restarts.
 
 Hovering the seek bar displays a source-frame thumbnail and a target timestamp to tenths of a second. Thumbnail requests are debounced, obsolete decoder work is cancelled, and up to 100 frames are cached in memory in one-second buckets. Audio-only items show the timestamp without a thumbnail. Preview failure leaves seeking available.
 
@@ -60,7 +60,7 @@ The footer (the ? button) has a Theme row: System follows the OS, or pick Light 
 | Shortcut | Action |
 | --- | --- |
 | Space | Play / pause |
-| Left / right | Seek 5 seconds (on the landing reel: previous / next title) |
+| Left / right | Seek 10 seconds (on the landing reel: previous / next title) |
 | Up / down | Adjust volume (0–150%) |
 | M | Mute / unmute |
 | F | Toggle fullscreen |

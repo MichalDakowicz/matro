@@ -158,6 +158,10 @@ Inotify misses writes made by other clients on NFS or SMB shares. Docker Desktop
 or macOS can also miss host file events. These sources rely on the 30-minute rescan or a manual rescan
 from **Folders**. [Linux inotify caveats](https://www.kernel.org/pub/linux/docs/man-pages/book/man-pages-6.7.pdf#page=2564) · [Node.js file watching caveats](https://nodejs.org/api/fs.html#caveats)
 
+Each watched folder uses a thread from libuv's pool; on very large libraries or hung network mounts,
+raise `UV_THREADPOOL_SIZE` or set `MATRO_WATCH_LIBRARY=0` and rescan by hand. If a watch stalls on an
+unreachable mount, Matro releases it after a minute and retries on the next scan.
+
 Viewers and the head account link their own Mnemo accounts separately. Matro sends TMDB
 identifiers for its matched catalog and syncs completed watches and ratings for linked accounts.
 Database backups contain Mnemo link tokens. If Matro unlinks while Mnemo is unreachable, use
@@ -230,7 +234,7 @@ HLS/adaptive bitrate, desktop remote-account linking, HDR-preserving transcoding
 
 ## Host downloads
 
-The head account opens **Profile → Downloads → Open downloads**, or the Downloads dock item. Viewers cannot access download settings or APIs. Movie and series searches, magnet links, preparation, progress, retry and removal use the desktop download browser and qBittorrent 5.1+. Only **Matro host** is offered; the browser device does not receive downloads.
+The head account opens **Profile → Downloads → Open downloads**, or the Downloads dock item. Viewers cannot access download settings or APIs. Movie and series searches, magnet links, preparation, progress, retry and removal use the desktop download browser and qBittorrent 5.1+. Only the server is offered; the browser device does not receive downloads.
 
 Download settings asks only for the qBittorrent username and password. The server operator supplies the address and destinations through MATRO_QBITTORRENT_URL, MATRO_DOWNLOAD_MOVIES and MATRO_DOWNLOAD_SHOWS; defaults are http://127.0.0.1:8080 and Movies/Shows under MATRO_MEDIA. These folders must be within the registered library (using the Docker path mapping when needed). Connect verifies credentials before saving. Browsers cannot override the address or paths. Standard viewers have no Folders, Downloads or edition-comparison controls, and the API rejects access to their management routes. Finished jobs rescan the library automatically. Removing a transfer keeps files. Preparation and automatic transient-error recovery continue while the server runs.
 
