@@ -163,7 +163,7 @@ body.no-fullscreen [data-action="fullscreen"]{display:none!important}
   .player-layout:has(.tracks-panel) video,.player-layout.with-queue video{object-position:50% 0}
   .tracks-panel,.segments-panel{left:10px;right:10px;bottom:calc(var(--seek-clear) + env(safe-area-inset-bottom));width:auto;max-width:none;max-height:max(180px,calc(100% - 56.25vw - var(--seek-clear) - env(safe-area-inset-bottom) - env(safe-area-inset-top) - 24px));padding:14px 14px 28px;overscroll-behavior:contain}
   /* A fade at the foot tells you there is more to scroll. */
-  .tracks-panel::after{content:'';position:sticky;bottom:-28px;display:block;height:34px;margin:-34px -14px -28px;pointer-events:none;background:linear-gradient(#0000,rgb(var(--glass-solid) / .95))}
+  .tracks-panel::after{content:'';position:sticky;bottom:-28px;display:block;height:34px;margin:-6px -14px -28px;pointer-events:none;background:linear-gradient(#0000,rgb(var(--glass-solid) / .95))}
   .tracks-heading .icon-button{width:44px;height:44px}.track-columns{grid-template-columns:1fr}.track-option{min-height:48px}
   .track-bottom{flex-direction:column;align-items:stretch;gap:10px}.delay-controls{justify-content:space-between}.delay-controls .icon-button{width:44px;height:44px}.track-bottom .text-button{height:44px;border:1px solid rgb(var(--ink) / 0.14);border-radius:999px;color:var(--text);font-size:14px}
   .track-bottom [data-action$="reset"]{border:0;color:var(--muted);font-size:13px}.sub-style-row .text-button{min-height:44px}
