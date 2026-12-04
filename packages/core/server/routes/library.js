@@ -26,7 +26,7 @@ function dismissMarker(state, id, marker, legacyOnly = false) {
 function register(app) {
   const { router, db, library, tmdb, scanner, mnemo, userState } = app;
   const q = {
-    items: db.prepare('SELECT i.id, i.path, i.title, i.group_id, i.group_title, i.kind, i.season, i.episode, i.added, i.duration, i.size, i.edition_group, i.edition_label, i.season_group, f.path AS folder FROM active_items i JOIN active_folders f ON f.id = i.folder_id ORDER BY i.path'),
+    items: db.prepare('SELECT i.id, i.path, i.title, i.group_id, i.group_title, i.kind, i.season, i.episode, i.added, i.duration, i.size, i.fingerprint, i.probe_stale, i.edition_group, i.edition_label, i.season_group, f.path AS folder FROM active_items i JOIN active_folders f ON f.id = i.folder_id ORDER BY i.path'),
     folders: db.prepare('SELECT path FROM active_folders ORDER BY path')
   };
   const stateOf = userState.read;
@@ -53,7 +53,9 @@ function register(app) {
     const admin = ctx.user.role === 'admin', label = folder => admin ? folder : path.basename(folder);
     // Viewers see folder names and paths relative to them, never where the files live on the server.
     const items = applyPreludes(q.items.all().map(r => ({ id: r.id, path: admin ? r.path : path.relative(r.folder, r.path), root: label(r.folder), title: r.title, group: r.group_title,
-      groupId: r.group_id, titlePath: r.group_id, kind: r.kind, season: r.season, episode: r.episode, format: path.extname(r.path).slice(1).toUpperCase(), added: r.added, duration: r.duration, size: r.size, ...(r.edition_group ? { editionGroup: r.edition_group, editionLabel: r.edition_label } : {}), ...(r.season_group ? { seasonGroup: r.season_group } : {}) })), library.preludes(), { key: 'id' });
+      groupId: r.group_id, titlePath: r.group_id, kind: r.kind, season: r.season, episode: r.episode, format: path.extname(r.path).slice(1).toUpperCase(), added: r.added, duration: r.duration, size: r.size,
+      sourceRevision: r.probe_stale ? undefined : r.fingerprint ?? undefined,
+      ...(r.edition_group ? { editionGroup: r.edition_group, editionLabel: r.edition_label } : {}), ...(r.season_group ? { seasonGroup: r.season_group } : {}) })), library.preludes(), { key: 'id' });
     for (const item of items) {
       if (!item.prelude) continue;
       item.titlePath = item.groupId;
@@ -132,7 +134,7 @@ function register(app) {
     && Number.isFinite(entry.updated ?? 0) && entry.updated !== null && (entry.updated ?? 0) >= 0;
   const checkpointTime = (entry, now) => Math.min(entry.updated ?? 0, now);
   const previousTime = (state, id) => state.progressTimes[id] ?? state.progress[id]?.updated ?? 0;
-  const sameCheckpoint = (a, b) => a.position === b.position && a.duration === b.duration && a.completed === b.completed && !!a.hidden === !!b.hidden;
+  const sameCheckpoint = (a, b) => a.position === b.position && a.duration === b.duration && a.completed === b.completed;
   // Without the account header the client is older: its `updated` is an echoed server time, not its own clock.
   const legacyRequest = ctx => ctx.req.headers['x-matro-account'] === undefined;
   function mergeProgress(state, sent, now, legacy, completed) {
@@ -143,16 +145,18 @@ function register(app) {
       const timestamp = checkpointTime(entry, now);
       // An echoed server snapshot also counts as a duplicate.
       const order = entry.updated === previous?.updated ? 0 : timestamp - (legacy ? previous?.updated ?? 0 : previousTime(state, id));
-      if (!isObject(previous) || order > 0 || (order === 0 && (!previous.hidden || entry.hidden === true))) {
+      if (!isObject(previous) || order > 0 || (order === 0 && (!previous.hidden || entry.hidden === true) && (previous.manual !== true || entry.manual === true))) {
         // An older client compares against its own stored time, so keep that rather than the server clock.
         const next = { position: entry.position, duration: entry.duration ?? 0, updated: legacy ? timestamp : now };
         if (typeof entry.completed === 'boolean') next.completed = entry.completed;
         if (typeof entry.hidden === 'boolean') next.hidden = entry.hidden;
+        if (typeof entry.manual === 'boolean') next.manual = entry.manual;
+        else if (order === 0 && previous && sameCheckpoint(previous, next)) next.manual = previous.manual;
         // A first paused checkpoint can belong to a show dismissed on another device.
         const item = !previous && next.hidden === undefined ? library.item(id) : null;
         if (next.hidden === undefined && (previous?.hidden || item?.kind === 'show' && isContinueDismissed(library.episodes(item.group_id), state.progress))) next.hidden = true;
         // Preserve recency on retries and on a visibility-only dismissal.
-        if (!isObject(previous) || !sameCheckpoint(previous, next)) {
+        if (!isObject(previous) || !sameCheckpoint(previous, next) || !!previous.hidden !== !!next.hidden || previous.manual !== next.manual) {
           if (previous && order === 0 && next.hidden) next.updated = previous.updated ?? now;
           state.progressTimes[id] = order === 0 && previous ? previousTime(state, id) : timestamp;
           state.progress[id] = next;
@@ -182,10 +186,7 @@ function register(app) {
       const newer = validCheckpoint(checkpoint) && checkpoint.updated !== previous.updated && checkpointTime(checkpoint, now) > (legacyRequest(ctx) ? previous.updated ?? 0 : previousTime(state, item.id));
       const source = newer ? checkpoint : previous;
       const hidden = item.kind === 'show' && (!!previous.hidden || isContinueDismissed(siblings, state.progress));
-      const next = { ...previous, position: source.position ?? 0, duration: source.duration ?? 0, completed: body.completed, hidden, updated: now };
-      // An explicit "not finished" at the corrected end saves the probed length, so it is not judged again.
-      if (!body.completed && reconcileProgress({ [item.id]: next }, [item])[item.id].completed) next.duration = item.duration;
-      progress = { [item.id]: next };
+      progress = { [item.id]: { ...previous, position: source.position ?? 0, duration: source.duration ?? 0, completed: body.completed, hidden, manual: true, updated: now } };
       state.progressTimes[item.id] = now;
       if (body.completed && !isCompleted(previous)) completed.set(item.id, now);
     }
@@ -200,7 +201,7 @@ function register(app) {
     const state = stateOf(ctx.user.id), rows = [...new Set(ids)].map(id => library.item(id)).filter(Boolean);
     const known = Object.fromEntries(Object.entries(state.progress).filter(([, entry]) => isObject(entry)));
     const now = Date.now();
-    const progress = markedProgress(rows, known, completed, { now, episodesOf: row => row.kind === 'show' ? library.episodes(row.group_id) : [row], durationOf: row => row.duration || 0 });
+    const progress = markedProgress(rows, reconcileProgress(known, rows), completed, { now, episodesOf: row => row.kind === 'show' ? library.episodes(row.group_id) : [row], durationOf: row => row.duration || 0 });
     for (const [id, entry] of Object.entries(progress)) {
       entry.updated = now;
       state.progressTimes[id] = now;

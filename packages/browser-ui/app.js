@@ -206,7 +206,7 @@ async function markComplete(id) {
     if (!library.progress[id] || library.progress[id] === old) applyProgress(patch);
   } else {
     const hidden = item.kind === 'show' && (!!old.hidden || isContinueDismissed(orderedEpisodes(item), library.progress));
-    applyProgress({ [id]: { ...old, duration: playedLength(item, old), completed: done, hidden, updated: Date.now() } }, true);
+    applyProgress({ [id]: { ...old, duration: playedLength(item, old), completed: done, hidden, manual: true, updated: Date.now() } }, true);
     await save();
   }
   if (view === 'player') { renderQueue(); renderSegments(); }
@@ -275,7 +275,7 @@ function remember() {
   // Paused seeks can save a new position without overriding a dismissal on the server.
   const hidden = waitingForPlayback ? (old.hidden || dismissedShow || undefined) : false;
   const reachedEnd = !waitingForPlayback && reachedCompletion(position, info.duration, library.markers?.[current.id]);
-  const entry = { ...old, position, duration: info.duration, completed: (!rewatchingShow && !!old.completed) || (!hidden && reachedEnd), hidden, updated: Date.now() };
+  const entry = { ...old, position, duration: info.duration, completed: (!rewatchingShow && !!old.completed) || (!hidden && reachedEnd), hidden, manual: false, updated: Date.now() };
   rewatchingShow = false;
   const sameVisibility = current.kind === 'show' ? old.hidden === hidden : !!old.hidden === hidden;
   if (old.position === position && old.duration === info.duration && old.completed === entry.completed && sameVisibility) return true;
@@ -1085,7 +1085,7 @@ async function play(id, keepQueue = false, compareEdition = false, remotePositio
         if (text === null) subtitle = null;
       }
     }
-    if (saved) info = { ...info, duration: savedDuration(item, saved.info) };
+    if (saved) info = { ...info, duration: savedDuration(item, saved) };
     updateMetadata();
     const start = remotePosition === undefined ? startAt(item, info.duration) : Math.min(remotePosition, Math.max(0, info.duration - .1));
     // Starting an already watched title begins a new viewing session with a resumable position.
@@ -1140,7 +1140,7 @@ async function prepareNext(position) {
 // A saved copy of a file the library no longer has runs as long as it measures.
 function measureSaved() {
   if (!savedAsset || video?.getAttribute('src')?.split('#')[0] !== savedAsset.url) return;
-  const duration = savedDuration(current, savedAsset.info, video.duration);
+  const duration = savedDuration(current, savedAsset, video.duration);
   if (duration !== info.duration) { info = { ...info, duration }; updateMetadata(); }
 }
 async function adoptStream(ready, token) {

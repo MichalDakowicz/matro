@@ -29,7 +29,7 @@ const storageCode = transpile('./storage.ts');
 const smartCode = transpile('./smart-offline.ts');
 
 const base = 'http://test.invalid', user = { id: 1, username: 'viewer', role: 'viewer' };
-const prepared = { state: 'ready', version: 'a'.repeat(64), size: 3, type: 'video/mp4' };
+const prepared = { state: 'ready', version: 'a'.repeat(64), size: 3, type: 'video/mp4', sourceRevision: '300:1234:2' };
 const media = () => new Response(new Uint8Array(3), { status: 206, headers: { 'content-range': 'bytes 0-2/3' } });
 const items = (...ids: string[]) => ids.map(id => ({ id, title: id, kind: 'show', groupId: 'show', group: 'Show', season: 1, episode: 1, format: 'MP4' }));
 const nameOf = (item: { title: string }) => item.title;
@@ -485,6 +485,7 @@ test('the chosen offline variant survives a pause and is used for preparation an
   assert.equal(JSON.stringify((await records())[0].choice), JSON.stringify(choice));
   await offline.saveOffline(base, user, item, item.title);
   await until(async () => (await records()).some(record => record.complete));
+  assert.equal((await offline.savedTitle(base, user, item.id))?.sourceRevision, prepared.sourceRevision);
 });
 
 test('a stalled caption and a 502 or stalled range retry before completing', async t => {
@@ -942,6 +943,27 @@ const hangingFetch = async (_: string, init: RequestInit) => new Promise<Respons
 
 const replacementChoice = { audio: null, burn: null, quality: '480p' };
 const replacementOptions = { batch: { id: 'replacement', label: 'Replacement' }, choices: new Map([['movie', replacementChoice]]) };
+
+test('preparing the same direct-play version stamps a legacy Android save without fetching media', async () => {
+  const { offline, entries, files, fixture } = setup();
+  const movie = items('movie')[0], scope = offlineStorage.offlineAccount(base, user);
+  const key = offlineStorage.offlineMediaPrefix(scope) + movie.id;
+  const uri = `${savedFolder(scope)}/movie-${prepared.version}.mp4`;
+  files.set(uri, prepared.size);
+  entries.set(key, JSON.stringify({ id: movie.id, title: movie.title, uri, version: prepared.version,
+    size: prepared.size, have: prepared.size, complete: true, info: fixture.info, text: {} }));
+  let fetches = 0;
+  fixture.fetch = async () => { fetches++; return media(); };
+
+  assert.equal((await offline.savedTitle(base, user, movie.id))?.sourceRevision, undefined);
+  await offline.saveOfflineBatch(base, user, [movie], nameOf, replacementOptions);
+  await until(() => !fixture.holds);
+  assert.equal(fetches, 0);
+  const restarted = setup(entries, files).offline;
+  const copy = await restarted.savedTitle(base, user, movie.id);
+  assert.equal(copy?.uri, uri);
+  assert.equal(copy?.sourceRevision, prepared.sourceRevision);
+});
 
 async function movieForReplacement({ foreign = false, complete = true } = {}) {
   const context = setup(), { fixture, entries, files } = context;

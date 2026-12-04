@@ -59,6 +59,34 @@ test('time left uses the probed file length over a stale saved one', async ({}, 
   } finally { await app.close(); }
 });
 
+test('the first playback probe publishes and saves the file length before any checkpoint', async ({}, testInfo) => {
+  const profile = testInfo.outputPath('profile'), file = path.join(profile, 'North.mkv');
+  await fs.mkdir(profile, { recursive: true });
+  await fs.copyFile((await fixtures()).mkv, file);
+  const item = describe(file), library = path.join(profile, 'library.json');
+  await fs.writeFile(library, JSON.stringify({ libraryVersion: 2, items: [item], folders: [], progress: {} }));
+  const app = await electron.launch(launchOptions(profile));
+  try {
+    const page = await app.firstWindow();
+    await expect(page.getByRole('button', { name: 'Open North', exact: true })).toBeVisible();
+    const length = await page.evaluate(async id => {
+      let published;
+      const unsubscribe = window.matro.onDownloads(({ items }) => { published = items.find(item => item.id === id)?.duration; });
+      try { return { inspected: (await window.matro.inspect(id)).duration, published }; }
+      finally { unsubscribe(); }
+    }, item.id);
+    expect(length.inspected).toBeGreaterThan(0);
+    expect(length.published).toBe(length.inspected);
+    const saved = JSON.parse(await fs.readFile(library, 'utf8'));
+    expect(saved.progress).toEqual({});
+    expect(saved.items[0].duration).toBe(length.inspected);
+    const [size, mtime] = saved.items[0].durationKey.split(':').map(Number);
+    const stat = await fs.stat(file);
+    expect(size).toBe(stat.size);
+    expect(mtime).toBeCloseTo(stat.mtimeMs, 2);
+  } finally { await app.close(); }
+});
+
 test('the featured reel starts on a different title when reopened', async ({}, testInfo) => {
   const profile = testInfo.outputPath('profile');
   await fs.mkdir(profile, { recursive: true });

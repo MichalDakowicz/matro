@@ -83,8 +83,7 @@ const seconds = value => value && value > 0 && Number.isFinite(value) ? value : 
 export const playedLength = (item, entry) => entry && (entry.position > 0 || entry.duration > 0) ? seconds(item?.duration) || seconds(entry.duration) : 0;
 
 /**
- * A saved length that a probe has since corrected could not see the film end, so its "not finished" is judged again.
- * An explicit "not finished" saves the probed length (or resets the position), so it stays as it is.
+ * A checkpoint at the corrected film end can be completed, including legacy entries without a manual flag.
  * @param {ProgressMap} progress @param {Item[]} items
  */
 export function reconcileProgress(progress, items) {
@@ -92,7 +91,8 @@ export function reconcileProgress(progress, items) {
   return Object.fromEntries(Object.entries(progress).map(([id, entry]) => {
     const length = lengths.get(id);
     // A position well past the file's end belongs to some other length, so it proves nothing.
-    const atEnd = length && entry && reachedPlaybackEnd(entry.position, length) && entry.position <= length + Math.min(10, length * .05);
+    const atEnd = length && entry && entry.manual !== true && !isCompleted(entry) && reachedPlaybackEnd(entry.position, length)
+      && entry.position <= length + Math.min(10, length * .05);
     return [id, atEnd && entry.duration - length > 60 ? { ...entry, completed: true } : entry];
   }));
 }
@@ -100,13 +100,12 @@ export function reconcileProgress(progress, items) {
 /**
  * Seconds a saved copy runs: the probed length when the copy was made from the file the library still has, else what
  * the copy itself measures (the length saved with it until that is known).
- * @param {Item} item @param {{ duration: number, bitrate?: number }} info @param {number} [measured]
+ * @param {Item} item @param {{ info: { duration: number }, sourceRevision?: string }} copy @param {number} [measured]
  */
-export function savedDuration(item, info, measured) {
+export function savedDuration(item, copy, measured) {
   const length = seconds(item.duration);
-  // bitrate is the source's size * 8 / duration, rounded, so it gives that size back within duration / 16 bytes.
-  const sameSource = length && item.size && info.bitrate && Math.abs(info.bitrate * info.duration / 8 - item.size) <= info.duration;
-  return sameSource ? length : seconds(measured) || info.duration;
+  const sameSource = length && typeof copy.sourceRevision === 'string' && copy.sourceRevision && copy.sourceRevision === item.sourceRevision;
+  return sameSource ? length : seconds(measured) || copy.info.duration;
 }
 
 /** @param {Progress | undefined} entry */
@@ -172,7 +171,7 @@ export function markedProgress(items, progress, completed, { now = Date.now(), e
     const previous = progress[item.id];
     if (isCompleted(previous) === completed) continue;
     const hidden = item.kind === 'show' && (!!previous?.hidden || isContinueDismissed(episodesOf(item), progress));
-    patch[item.id] = { ...previous, position: completed ? previous?.position ?? 0 : 0, duration: previous?.duration || durationOf(item) || 0, completed, hidden,
+    patch[item.id] = { ...previous, position: completed ? previous?.position ?? 0 : 0, duration: previous?.duration || durationOf(item) || 0, completed, hidden, manual: true,
       updated: Math.max(now, (previous?.updated || 0) + 1) };
   }
   return patch;

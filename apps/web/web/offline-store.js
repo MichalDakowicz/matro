@@ -134,7 +134,7 @@ export function createStore(backend) {
   }
   // Pulls every missing piece of `size` bytes through `fetchRange(start, end) -> Blob`. Pieces already stored are kept, so calling it
   // again after a failure resumes. Throws AbortError when `signal` fires, leaving the partial download in place.
-  async function download({ id, size, type, version, info, subtitles = {}, title = '', requestId, fetchRange, onProgress = () => {}, signal }) {
+  async function download({ id, size, type, version, sourceRevision, info, subtitles = {}, title = '', requestId, fetchRange, onProgress = () => {}, signal }) {
     const total = chunkCount(size), key = metaKey(id);
     const checkRequest = record => {
       if (requestId && (record?.requestId !== requestId || !resumable(record))) {
@@ -143,7 +143,12 @@ export function createStore(backend) {
     };
     const record = await backend.transaction('readwrite', async tx => {
       const previous = await tx.get(key);
-      if (previous?.complete && previous.version === version && previous.size === size) return previous;
+      if (previous?.complete && previous.version === version && previous.size === size) {
+        if (!sourceRevision || previous.sourceRevision === sourceRevision) return previous;
+        const updated = { ...previous, sourceRevision };
+        await tx.set(key, updated);
+        return updated;
+      }
       checkRequest(previous);
       if (requestId && isSmartBatch(previous.batch)) {
         const { capBytes } = await smartSettings(tx);
@@ -159,7 +164,7 @@ export function createStore(backend) {
       }
       const same = previous?.transfer && previous.size === size && previous.version === version;
       if (!same && previous) await clearPieces(tx, previous);
-      const next = { ...previous, id, size, type, version, info, subtitles, title, chunks: total,
+      const next = { ...previous, id, size, type, version, sourceRevision, info, subtitles, title, chunks: total,
         transfer: same ? previous.transfer : newRequestId(), have: same ? previous.have : 0,
         complete: false, state: 'downloading', blockedBytes: undefined, savedAt: Date.now() };
       await tx.set(key, next);

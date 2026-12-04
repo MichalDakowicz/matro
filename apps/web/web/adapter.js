@@ -433,7 +433,7 @@ export function createAdapter(session, remote = null) {
     const updated = Math.max(Date.now(), (checkpoint?.updated || 0) + 1);
     const changes = change.dismiss ? dismissedProgress(siblings, progress, progress) : { [id]: {
       ...checkpoint, position: checkpoint?.position ?? 0, duration: playedLength(item, checkpoint) || (await offline.store.meta(id))?.info?.duration || 0,
-      completed: change.completed, hidden: item?.kind === 'show' && (!!checkpoint?.hidden || isContinueDismissed(siblings, progress)), updated,
+      completed: change.completed, hidden: item?.kind === 'show' && (!!checkpoint?.hidden || isContinueDismissed(siblings, progress)), manual: true, updated,
     } };
     await offline.queue({ progress: changes });
     return changes;

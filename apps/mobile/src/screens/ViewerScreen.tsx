@@ -250,7 +250,7 @@ export default function ViewerScreen({ base, onSignedOut, onChangeServer, onSwit
       }
       if (offline) {
         const duration = playedLength(item, checkpoint) || (await savedTitle(base, data.user, item.id))?.info.duration || 0;
-        const entry = { ...checkpoint, position: checkpoint?.position || 0, duration, completed: !checkpoint?.completed, updated: Date.now() };
+        const entry = { ...checkpoint, position: checkpoint?.position || 0, duration, completed: !checkpoint?.completed, manual: true, updated: Math.max(Date.now(), (checkpoint?.updated || 0) + 1) };
         await progressRecovery.write(scope, item.id, entry);
         setData(latest => latest?.user.id === data.user.id ? { ...latest, progress: { ...latest.progress, [item.id]: entry } } : latest);
         return;
