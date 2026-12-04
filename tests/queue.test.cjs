@@ -1,0 +1,101 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { autoplayHint, clearQueue, clearWatched, nextInQueue, playQueue, previousInQueue, queueCounts, queueKicker, queueMeta, queueRun, queueToast, splitQueue, queueItems } = require('../packages/core/client/queue.js');
+const { episodeState, markSeasonLabel, markShowLabel, resumeLabel, saveFromLabel, saveLabel, savePace, saveSeasonLabel, seasonChip, stoppedAt } = require('../packages/core/client/title-text.js');
+const { productionFacts, starring } = require('../packages/core/client/title-facts.js');
+
+const ep = (id, show, n) => ({ id, kind: 'show', groupId: show, group: show, season: 1, episode: n });
+const movie = id => ({ id, kind: 'movie', group: id });
+const ids = list => list.map(i => i?.id);
+
+test('after an episode the same show comes first, then the next other queued item', () => {
+  const a1 = ep('a1', 'a', 1), a2 = ep('a2', 'a', 2), m = movie('m'), b1 = ep('b1', 'b', 1), queue = [a1, m, a2, b1];
+  assert.equal(nextInQueue(queue, a1).id, 'a2');
+  assert.equal(nextInQueue(queue, a2).id, 'b1');
+  assert.equal(nextInQueue(queue, b1), undefined);
+  assert.equal(nextInQueue(queue, m).id, 'a2');
+  assert.equal(nextInQueue(queue, movie('gone')), undefined);
+  assert.deepEqual(ids(queueRun(queue, a1)), ['a1', 'a2']);
+  assert.equal(previousInQueue(queue, a2).id, 'a1');
+  assert.equal(previousInQueue(queue, a1), undefined);
+  assert.equal(previousInQueue(queue, b1), undefined);
+  assert.equal(previousInQueue(queue, m).id, 'a1');
+});
+
+test('playing an episode runs its show first and keeps the rest of the queue', () => {
+  const group = [ep('a1', 'a', 1), ep('a2', 'a', 2)], m = movie('m'), b1 = ep('b1', 'b', 1);
+  assert.deepEqual(ids(playQueue([m, group[1], b1], group[0], group)), ['a1', 'a2', 'm', 'b1']);
+  assert.deepEqual(ids(playQueue([], group[1], group)), ['a1', 'a2']);
+  assert.deepEqual(ids(playQueue([m], group[0], undefined)), ['a1', 'm']);
+});
+
+test('playing from the queue keeps its order and a movie that is not queued is appended', () => {
+  const a = movie('a'), b = movie('b');
+  assert.deepEqual(ids(playQueue([a, b], b)), ['a', 'b']);
+  assert.deepEqual(ids(playQueue([a], b)), ['a', 'b']);
+});
+
+test('counts leave out what is watched and what is playing', () => {
+  const queue = ['x', 'y', 'z'].map(movie), done = i => i.id === 'y';
+  assert.deepEqual(queueCounts(queue, done), { toGo: 2, total: 3 });
+  assert.deepEqual(queueCounts(queue, done, 'x'), { toGo: 1, total: 3 });
+  assert.equal(queueMeta({ toGo: 2, total: 3 }), '2 to go · 3 in queue');
+  assert.equal(queueMeta({ toGo: 0, total: 0 }), 'Nothing waiting');
+  const { hero, rest } = splitQueue(queue, done);
+  assert.equal(hero.id, 'x'); assert.deepEqual(ids(rest), ['y', 'z']);
+  assert.equal(splitQueue(queue, () => true).hero, undefined);
+});
+
+test('clearing keeps the playing item; clear watched keeps the unwatched', () => {
+  const queue = ['x', 'y', 'z'].map(movie);
+  assert.deepEqual(ids(clearQueue(queue, queue[1])), ['y']);
+  assert.deepEqual(ids(clearQueue(queue)), []);
+  assert.deepEqual(ids(clearWatched(queue, i => i.id !== 'z', queue[0])), ['x', 'z']);
+});
+
+test('queue items skip ids that left the library', () => {
+  assert.deepEqual(ids(queueItems(['b', 'gone', 'a'], [movie('a'), movie('b')])), ['b', 'a']);
+});
+
+test('queue copy', () => {
+  assert.equal(queueKicker(ep('a', 'a', 1), { name: 'Show', code: 'S1 E2' }), 'Show · S1 E2');
+  assert.equal(queueKicker(movie('m'), { year: 2024 }), 'Movie · 2024');
+  assert.equal(queueKicker(movie('m'), { watched: true }), 'Watched · Movie');
+  assert.equal(queueToast(0, 'x'), 'Already in your queue.');
+  assert.equal(queueToast(1, 'Heat'), 'Added “Heat” to the queue.');
+  assert.equal(queueToast(3, 'x'), 'Added 3 items to the queue.');
+  assert.equal(autoplayHint(ep('a', 'a', 1)), 'Plays the next episode when one ends');
+  assert.equal(autoplayHint(movie('m')), 'Plays the next item when one ends');
+});
+
+test('episode state, resume and history labels', () => {
+  const fmt = s => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+  assert.equal(episodeState({ completed: true, position: 5 }, fmt), 'Watched');
+  assert.equal(episodeState({ completed: false, position: 125 }, fmt), '2:05 watched');
+  assert.equal(episodeState({ completed: false, position: 0 }, fmt), '');
+  assert.equal(episodeState(undefined, fmt), '');
+  assert.equal(resumeLabel('', '12:34'), 'Resume 12:34');
+  assert.equal(resumeLabel('S1 E2', '12:34'), 'Resume S1 E2 · 12:34');
+  assert.equal(resumeLabel('Prelude', '1:00'), 'Resume Prelude · 1:00');
+  assert.equal(stoppedAt({ position: 60, duration: 600 }, fmt), 'Stopped at 1:00 of 10:00');
+  assert.equal(stoppedAt({ position: 60 }, fmt), 'Stopped at 1:00');
+});
+
+test('mark and save labels', () => {
+  assert.equal(markSeasonLabel(false), 'Mark season watched'); assert.equal(markSeasonLabel(true), 'Mark season unwatched');
+  assert.equal(markShowLabel(false), 'Mark show watched'); assert.equal(markShowLabel(true), 'Mark show unwatched');
+  assert.equal(seasonChip('Season 1', 3, 8), 'Season 1 3/8');
+  assert.equal(saveLabel('idle', false), 'Save offline'); assert.equal(saveLabel('idle', true), 'Save episode offline'); assert.equal(saveLabel('saved', true), 'Saved offline');
+  assert.equal(saveSeasonLabel(1), 'Save season 1 offline'); assert.equal(saveSeasonLabel(0), 'Save specials offline'); assert.equal(saveSeasonLabel('Extras'), 'Save Extras offline');
+  assert.equal(saveFromLabel('S1 E2'), 'Save from S1 E2 to season end'); assert.equal(saveFromLabel('S1 E2', 'Extras'), 'Save from S1 E2 to the end of Extras');
+  assert.equal(savePace(8), '8 episodes · saved two at a time'); assert.equal(savePace(1), '1 episode · saved two at a time');
+});
+
+test('production facts and starring', () => {
+  assert.deepEqual(productionFacts(undefined), []); assert.deepEqual(productionFacts({}), []);
+  assert.deepEqual(productionFacts({ type: 'movie', companies: ['A', 'B', 'C'], directors: ['D'], budget: 12e6, revenue: 4e7, countries: ['PL'] }),
+    [['Production companies', 'A, B', '1 more'], ['Directors', 'D', ''], ['Budget', '$12M', '$40M box office'], ['Made in', 'PL', '']]);
+  assert.equal(productionFacts({ type: 'tv', directors: ['D'] }).length, 0);
+  assert.deepEqual(starring({ cast: ['a', 'b', 'c', 'd'].map(name => ({ name })) }), { value: 'a, b', sub: 'c, d' });
+  assert.equal(starring({}), null);
+});
