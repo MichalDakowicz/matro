@@ -27,7 +27,7 @@ export default function DownloadActivity({ base, headers, downloads, onRemove, o
   const { jobs, transfers, listError, reconnecting } = downloads;
   const { pending, active, done } = splitActivity(jobs, transfers);
   if (!pending.length && !active.length && !done.length && !listError) return null;
-  const card = (key: string, banner: string | undefined, state: string, rate: string, title: string, hash: string, body: React.ReactNode) => <MediaArt key={key} base={base} headers={headers} path={banner} quiet style={s.card}>
+  const card = (key: string, artKey: string, banner: string | undefined, state: string, rate: string, title: string, hash: string, body: React.ReactNode) => <MediaArt key={key} base={base} headers={headers} path={banner} artKey={artKey} variant={0} quiet style={s.card}>
     <LinearGradient colors={[overArt.card, overArt.cardDeep]} style={StyleSheet.absoluteFill} />
     <View style={s.top}><Text style={[s.art, { flex: 1 }]}>{state}</Text>{rate ? <Text style={[s.art, s.mono]}>{rate}</Text> : null}<IconButton name="close" color={overArt.text} label={`Remove ${title} from downloads`} onPress={() => onRemove(hash, title)} /></View>
     <View style={s.body}>{body}</View>
@@ -37,7 +37,7 @@ export default function DownloadActivity({ base, headers, downloads, onRemove, o
       <Pressable accessibilityRole="button" onPress={() => void downloads.refresh(true)} style={s.refresh}><Text style={t.muted}>Refresh downloads</Text></Pressable></View>
     {pending.map(job => {
       const title = job.kind !== 'movie' && job.episode ? `${job.title} · ${episodeLabel(job)}` : job.title;
-      return card(job.id, job.banner, STATES[job.phase] || 'Preparing', '', title, job.hash, <>
+      return card(job.id, job.title, job.banner, STATES[job.phase] || 'Preparing', '', title, job.hash, <>
         <Text style={s.title}>{title}</Text>
         <Text style={[s.dim, { marginTop: 8 }, job.phase === 'error' && { color: overArt.warn }]}>{note(job)}</Text>
         {job.phase === 'error' && <Pressable accessibilityRole="button" onPress={() => onRetry(job.id)} style={s.retry}><Text style={s.art}>Retry preparation</Text></Pressable>}
@@ -45,7 +45,7 @@ export default function DownloadActivity({ base, headers, downloads, onRemove, o
     })}
     {active.map(item => {
       const name = releaseName(item.name), job = jobs.find(row => row.hash === item.hash), percent = Math.round(item.progress * 100);
-      return card(item.hash, item.banner, transferLabel(item.state, item.progress), transferRate(item.speed), name.title, item.hash, <>
+      return card(item.hash, item.name, item.banner, transferLabel(item.state, item.progress), transferRate(item.speed), name.title, item.hash, <>
         <View style={[t.row, { justifyContent: 'space-between', marginBottom: 10 }]}><Text style={[s.title, { flex: 1 }]}>{name.title}</Text><Text style={[s.art, s.mono]}>{percent}%</Text></View>
         <View accessibilityRole="progressbar" accessibilityLabel={`${name.title} download progress`} accessibilityValue={{ min: 0, max: 100, now: percent }}><ProgressBar value={item.progress} onArt /></View>
         {[name.detail, ...paths(item, job), outcome(job)].filter(Boolean).map(line => <Text key={line} style={[s.dim, { marginTop: 6 }]}>{line}</Text>)}

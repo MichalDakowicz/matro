@@ -1,6 +1,6 @@
 import { FlatList, Text, View } from 'react-native';
 import { FocusPressable as Pressable, isAndroidTv } from '../components/TvFocus';
-import { episodeHeading, episodeMeta, episodeName, isPrelude, metadataFor, nameFor } from '../../../../packages/core/client/library';
+import { episodeHeading, episodeMeta, episodeName, isPrelude, metadataFor, nameFor, titleKey } from '../../../../packages/core/client/library';
 import { seasonKey, seasonLabel } from '../../../../packages/core/client/watch-progress.js';
 import { Icon, IconButton, MediaArt, styles as t } from '../components/Matro';
 import type { Item, Library } from '../lib/server';
@@ -22,7 +22,7 @@ export function UpNextSheet({ base, headers, data, item, queue, autoplay, canEdi
         {entry.kind === 'show' && (index === 0 || seasonKey(queue[index - 1]) !== seasonKey(entry)) ? <Text style={{ fontSize: 14, color: colors.text, fontFamily: fonts.semibold, marginTop: 14, marginBottom: 10 }}>{seasonLabel(seasonKey(entry))}</Text> : null}
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, borderRadius: 10, marginBottom: 5, backgroundColor: now ? colors.tint : 'transparent' }}>
           <Pressable accessibilityRole="button" accessibilityLabel={`Play ${label}`} onPress={() => onPlay(entry)} style={{ flex: 1, flexDirection: 'row', gap: 12, alignItems: 'center', padding: 8, minHeight: 58 }}>
-            <MediaArt base={base} headers={headers} path={episodeMeta(data, entry)?.still || metadataFor(data, entry).backdrop || metadataFor(data, entry).poster} style={{ width: 88, height: 50, borderRadius: 6 }} />
+            <MediaArt base={base} headers={headers} path={episodeMeta(data, entry)?.still || metadataFor(data, entry).backdrop || metadataFor(data, entry).poster} artKey={titleKey(entry)} style={{ width: 88, height: 50, borderRadius: 6 }} />
             <View style={{ flex: 1, gap: 4 }}>
               <Text style={[t.text, { fontSize: 13 }]} numberOfLines={2}>{entry.kind === 'show' ? episodeHeading(entry, label) : label}</Text>
               <Text style={[t.dim, { fontSize: 11 }]}>{now ? 'Now playing' : watched(entry) ? 'Watched' : isPrelude(entry) ? 'Prelude' : entry.format}</Text>

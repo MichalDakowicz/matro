@@ -1,3 +1,4 @@
+import { browseIdentity } from '../lib/browse-identity';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, AppState, BackHandler, Keyboard, Platform, StyleSheet, Text, View } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
@@ -12,7 +13,7 @@ import { savesNeedingAttention } from '../lib/offline-storage';
 import { continueItems, groupLibrary, metadataFor, nameFor, savedServes, titleKey, trackKey } from '../../../../packages/core/client/library';
 import { markedProgress, normalizeProgress, playedLength, queueChange, sameRun, seasonOf } from '../../../../packages/core/client/watch-progress.js';
 import { applyDismissals } from '../../../../packages/core/client/recovery';
-import { colors, dock, setSceneOverride, themed } from '../theme';
+import { colors, dock, dockBottom, setSceneOverride, themed } from '../theme';
 import { collectionShelves, titleShelves } from '../../../../packages/core/client/title-shelves.js';
 import { Pill, Row, Sheet, styles as t } from '../components/Matro';
 import { AboutSheet, AccountSheet, BottomFade, Corner, Dock, Grain, OfflinePill, Toast, TopFade, useKeyboardOpen, useNotice, type DockTab } from '../components/Shell';
@@ -32,7 +33,9 @@ import HistoryScreen from './HistoryScreen';
 import QueueScreen from './QueueScreen';
 import ServerPage from './ServerPage';
 import AccountScreen from './AccountScreen';
-import { BrowseView, HomeView, LibraryChips, SearchView } from './LibraryScreens';
+import { HomeView, LibraryChips } from './LibraryScreens';
+import { BrowseView } from './BrowseScreen';
+import { SearchView } from './SearchScreen';
 import { useMovieRequestAlerts } from '../lib/movie-request-alerts';
 import { loadSmart, reconcileSmart, saveSmart } from '../lib/smart-offline';
 import { NO_SMART, type SmartRule, type SmartSettings } from '../../../../packages/core/client/smart-plan.js';
@@ -216,7 +219,7 @@ export default function ViewerScreen({ base, onSignedOut, onChangeServer, onSwit
   };
   const found = allGroups.find(items => titleKey(items[0]) === selected);
   const detail = savedOnly ? found?.filter(item => savedIds.has(item.id)) : found;
-  const art = { base, headers };
+  const art = { base, headers, offline };
   const changeTrackDefaults = async (trackDefaults: TrackDefaults) => {
     if (!data || offline) return;
     setData(latest => latest?.user.id === data.user.id ? { ...latest, preferences: { ...latest.preferences, trackDefaults } } : latest);
@@ -510,14 +513,14 @@ export default function ViewerScreen({ base, onSignedOut, onChangeServer, onSwit
     : tab === 'account' && !offline ? <AccountScreen focused={!detail} onMnemo={setMnemo} onPasswordChanged={async () => setHeaders(await mediaHeaders(base))} base={base} data={data} layout={layout} admin={admin} notify={notify} />
     : tab === 'downloads' && admin ? top(<DownloadsScreen {...art} initialRequest={requestSearch} />)
     : tab === 'folders' && !offline ? top(<FoldersScreen base={base} data={data} header={chips} onRefresh={load} onBrowse={path => push('home', path)} />)
-    : tab === 'search' ? <SearchView {...common} data={data} groups={allGroups} />
+    : tab === 'search' ? <SearchView {...common} data={data} groups={allGroups} onPlay={play} />
     : tab === 'queue' ? <QueueScreen {...art} data={data} layout={layout} onPlay={playFromQueue} onQueue={setQueue} onAutoplay={setAutoplay} onBrowse={() => jump('home')} />
     : tab === 'server' ? <ServerPage base={base} data={data} offline={offline} layout={layout} requests={requestsLabel} onGo={go} onBrowseFolder={path => push('home', path)} onRefresh={load} onChangeServer={onChangeServer} onSwitchServer={onSwitchServer} notify={notify} />
-    : tab.startsWith('list:') ? <BrowseView {...common} data={data} groups={list?.groups || []} title={list?.name || 'List'} chips={null} />
-    : folder ? <BrowseView {...common} data={data} groups={folderGroups} title={folder.split(/[\\/]/).filter(Boolean).pop()} chips={null} />
-    : ['movie', 'show'].includes(tab) ? <BrowseView {...common} data={data} kind={tab} groups={allGroups.filter(items => items[0].kind === tab)} chips={chips} onCollection={tab === 'movie' ? id => push('list:' + id) : undefined} />
+    : tab.startsWith('list:') ? <BrowseView key={browseIdentity(tab, folder || '')} {...common} data={data} groups={list?.groups || []} title={list?.name || 'List'} chips={null} {...tab.startsWith('list:tmdb-') ? { kind: 'movie', onAllMovies: () => jump('movie') } : {}} />
+    : folder ? <BrowseView key={browseIdentity(tab, folder || '')} {...common} data={data} groups={folderGroups} title={folder.split(/[\\/]/).filter(Boolean).pop()} chips={null} folder={{ path: folder, continues: continueItems(data, folderGroups), onPlay: play, onRemove: removeContinue, onAll: admin ? () => jump('folders') : undefined }} />
+    : ['movie', 'show'].includes(tab) ? <BrowseView key={browseIdentity(tab, folder || '')} {...common} data={data} kind={tab} title={tab === 'movie' ? 'Movies' : 'Shows'} groups={allGroups.filter(items => items[0].kind === tab)} chips={chips} onCollection={tab === 'movie' ? id => push('list:' + id) : undefined} />
     : <HomeView {...common} data={data} groups={allGroups} featured={featured} continues={continues} chips={chips} onPlay={play} onRemoveContinue={removeContinue} onSeeAll={jump} onAddFolder={() => jump('folders')} onWhatToWatch={!offline && data.whatToWatchEnabled ? () => setWatchOpen(true) : undefined} />;
-  const overlay = !!(detail && data), toastBottom = overlay || keyboard ? insets.bottom + 24 : insets.bottom + dock.bottom + dock.height + 18;
+  const overlay = !!(detail && data), toastBottom = overlay || keyboard ? insets.bottom + 24 : dockBottom(insets.bottom) + dock.height + 18;
   const shell = <View style={s.fill}>
     <View style={s.fill} importantForAccessibility={overlay ? 'no-hide-descendants' : 'auto'} accessibilityElementsHidden={overlay}>
       {/* What the corner, dock and sheets blur. The fades belong to the content, so the glass blurs them too. */}
@@ -548,6 +551,7 @@ export default function ViewerScreen({ base, onSignedOut, onChangeServer, onSwit
         }} />}
       <AccountSheet visible={account} onClose={() => setAccount(false)} data={data} base={base} offline={offline} requests={requestsLabel} onGo={go} onRefresh={() => void load()} onAbout={() => setAbout(true)} onServer={onChangeServer} onSignOut={onSignedOut} onTrackDefaults={changeTrackDefaults} onDevices={openDevices} />
       {data && !offline && <WatchSheet {...art} visible={watchOpen} onClose={() => setWatchOpen(false)} data={data} onOpen={id => { const group = allGroups.find(items => items.some(item => item.id === id)); if (group) showTitle(group); }}
+        onPlay={id => { const item = data.items.find(item => item.id === id); if (item) play(item); }}
         onSearch={admin ? searchPick : undefined} onRequest={data.movieRequestsEnabled ? requestPick : undefined} />}
       {data && <Sheet visible={!!linkChoices} onClose={() => setLinkChoices(null)} title="Which one?">
         <Text style={[t.muted, { marginBottom: 8 }]}>Your library has more than one title for this.</Text>

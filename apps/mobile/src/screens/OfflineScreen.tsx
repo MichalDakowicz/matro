@@ -121,7 +121,7 @@ export default function OfflineScreen({ data, offline, smart, onResume, onOpenTi
         : record?.paused ? 'Paused' : 'Waiting to resume';
       const item = data.items.find(entry => entry.id === id), name = job?.title || record?.title || item?.title || '';
       return <View style={{ flexDirection: 'row', gap: 14, paddingVertical: 10 }}>
-        <MediaArt {...art} path={item ? metadataFor(data, item).poster : undefined} title={name} style={{ width: 56, height: 84, borderRadius: 6 }} />
+        <MediaArt {...art} path={item ? metadataFor(data, item).poster : undefined} artKey={item ? titleKey(item) : name} title={name} style={{ width: 56, height: 84, borderRadius: 6 }} />
         <View style={{ flex: 1, gap: 8 }}><Text style={t.text} numberOfLines={2}>{name}</Text>
         <Text style={t.dim}>{status}{!job && record && recordSize ? ` · ${size(savedBytes(record))} of ${recordSize}` : ''}</Text>
         {!job && record?.error && !record.capped ? <Text style={t.dim}>{record.error}</Text> : null}

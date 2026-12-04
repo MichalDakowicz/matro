@@ -43,14 +43,14 @@ export function Backdrop({ style, children }: { style?: StyleProp<ViewStyle>; ch
 }
 
 /**
- * Matro glass: `fill` over an 18 dp blur of the Backdrop. Without blur (no Backdrop, Android below 12, TV,
+ * Matro glass: `fill` over an 18 dp blur (`blurDp`) of the Backdrop. Without blur (no Backdrop, Android below 12, TV,
  * high text contrast, battery saver) it is a plain View and keeps the solid fill in `style`.
  */
-export function Glass({ fill = colors.glassBlur, modal, style, children, ...props }: ViewProps & { fill?: string; modal?: boolean }) {
+export function Glass({ fill = colors.glassBlur, blurDp, modal, style, children, ...props }: ViewProps & { fill?: string; blurDp?: number; modal?: boolean }) {
   const target = useContext(Target), inside = useContext(InsideTarget), blur = useBlur() && !!target && (modal || !inside);
   if (!blur) return <View {...props} style={style}>{children}</View>;
   return <View {...props} style={[style, s.clear]}>
-    <BlurView pointerEvents="none" blurTarget={target} blurMethod="dimezisBlurViewSdk31Plus" tint={activeScheme()} {...blurProps(PixelRatio.get())} style={StyleSheet.absoluteFill}>
+    <BlurView pointerEvents="none" blurTarget={target} blurMethod="dimezisBlurViewSdk31Plus" tint={activeScheme()} {...blurProps(PixelRatio.get(), blurDp)} style={StyleSheet.absoluteFill}>
       <View style={[StyleSheet.absoluteFill, { backgroundColor: fill }]} />
     </BlurView>
     {children}

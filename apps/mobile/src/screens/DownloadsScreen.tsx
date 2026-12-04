@@ -82,7 +82,7 @@ export default function DownloadsScreen({ base, headers, initialRequest }: ArtPr
   </View>;
 }
 const s = themed(() => StyleSheet.create({
-  search: { height: 54, borderRadius: radius.pill, borderWidth: 1, borderColor: colors.hairlineStrong, flexDirection: 'row', alignItems: 'center', gap: 12, paddingLeft: 18, paddingRight: 5, backgroundColor: colors.fill },
+  search: { height: 52, borderRadius: radius.pill, flexDirection: 'row', alignItems: 'center', gap: 12, paddingLeft: 18, paddingRight: 5, backgroundColor: colors.chip },
   input: { flex: 1, color: colors.text, fontFamily: fonts.regular, fontSize: 16, paddingVertical: 0 },
   connect: { gap: 10, padding: 18, borderRadius: radius.panel, borderWidth: 1, borderColor: colors.hairline, backgroundColor: colors.panel, marginTop: 6 },
   cardTitle: { color: colors.text, fontFamily: fonts.medium, fontSize: 12.5, marginTop: 8 },

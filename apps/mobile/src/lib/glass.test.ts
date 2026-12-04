@@ -20,5 +20,7 @@ test('the blur is 18 dp at any density and leaves the colour to the fill', () =>
     const radius = intensity / blurReductionFactor * 4, sigma = .57735 * radius + .5;
     assert.equal(intensity, 1);
     assert.ok(Math.abs(sigma - 18 * density) < 1e-6, `density ${density}`);
+    const dock = blurProps(density, 20); // the dock's heavier blur
+    assert.ok(Math.abs(.57735 * (dock.intensity / dock.blurReductionFactor * 4) + .5 - 20 * density) < 1e-6, `dock at ${density}`);
   }
 });

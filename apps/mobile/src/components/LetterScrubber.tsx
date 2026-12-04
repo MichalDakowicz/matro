@@ -1,0 +1,55 @@
+import { useEffect, useRef, useState } from 'react';
+import { PanResponder, StyleSheet, Text, View } from 'react-native';
+import { letterAt } from '../lib/letters';
+import { colors, fonts, radius, themed } from '../theme';
+import { Glass } from './Glass';
+
+// shortcut: React Native does not expose Android's system gesture insets, so the strip keeps clear of the default
+// 24 dp back-gesture edge; read WindowInsets.systemGestures from a native module if users with wide edges miss drags.
+const scrubEdge = 24, scrubWidth = 32;
+/** Right padding a grid keeps free for the strip, so it never covers a poster. */
+export const scrubGutter = scrubEdge + scrubWidth;
+/** Letters get up to 18 dp each; below 11 dp (a landscape phone) they would overlap, so the strip stays away. */
+export const scrubSlot = (space: number, count: number) => { const slot = Math.min(18, space / count); return slot >= 11 ? slot : 0; };
+
+/**
+ * A–Z jump strip in the right gutter of a title-sorted grid: tap or drag picks a letter, a glass bubble names it while
+ * the finger is down. Screen readers get one adjustable control (swipe up/down steps a letter). Phones only.
+ */
+export function LetterScrubber({ letters, top, bottom, slot, onPick }: { letters: string[]; top: number; bottom: number; slot: number; onPick: (letter: string) => void }) {
+  const [picked, setPicked] = useState(letters[0]), [dragging, setDragging] = useState(false);
+  // The selection follows a letter, not a position, and falls back to the first letter once a filter drops it.
+  const current = letters.includes(picked) ? picked : letters[0];
+  useEffect(() => { if (current !== picked) setPicked(current); }, [current, picked]);
+  const strip = useRef<View>(null), frame = useRef({ y: 0, height: 1 }), latest = useRef({ letters, onPick, current: current as string | null });
+  latest.current = { letters, onPick, current };
+  const go = (index: number) => {
+    const letter = latest.current.letters[index];
+    if (letter === undefined || letter === latest.current.current) return;
+    latest.current.current = letter; setPicked(letter); latest.current.onPick(letter);
+  };
+  const responder = useRef(PanResponder.create({
+    onStartShouldSetPanResponder: () => true, onMoveShouldSetPanResponder: () => true, onPanResponderTerminationRequest: () => false,
+    onPanResponderGrant: event => { setDragging(true); latest.current.current = null; go(letterAt(latest.current.letters.length, event.nativeEvent.pageY - frame.current.y, frame.current.height)); },
+    onPanResponderMove: event => go(letterAt(latest.current.letters.length, event.nativeEvent.pageY - frame.current.y, frame.current.height)),
+    onPanResponderRelease: () => setDragging(false), onPanResponderTerminate: () => setDragging(false),
+  })).current;
+  const step = (by: number) => go(Math.max(0, Math.min(letters.length - 1, letters.indexOf(current) + by)));
+  return <View pointerEvents="box-none" style={[s.scrubArea, { top, bottom }]}>
+    <View ref={strip} {...responder.panHandlers} style={[s.scrubber, { height: slot * letters.length }]}
+      onLayout={() => strip.current?.measure((_x, _y, _width, height, _pageX, pageY) => { frame.current = { y: pageY, height }; })}
+      accessible accessibilityRole="adjustable" accessibilityLabel="Jump to letter" accessibilityValue={{ text: current }}
+      accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }]}
+      onAccessibilityAction={({ nativeEvent }) => step(nativeEvent.actionName === 'increment' ? 1 : -1)}>
+      {letters.map(letter => <Text key={letter} style={[s.scrubLetter, dragging && letter === current && s.scrubCurrent]}>{letter}</Text>)}
+    </View>
+    {dragging && <Glass pointerEvents="none" importantForAccessibility="no-hide-descendants" style={s.bubble}><Text style={s.bubbleLetter}>{current}</Text></Glass>}
+  </View>;
+}
+
+const s = themed(() => StyleSheet.create({
+  scrubArea: { position: 'absolute', left: 0, right: 0, paddingRight: scrubEdge, justifyContent: 'center', alignItems: 'flex-end' },
+  scrubber: { width: scrubWidth, alignItems: 'center' }, scrubLetter: { flex: 1, color: colors.dim, fontFamily: fonts.medium, fontSize: 11, textAlignVertical: 'center' }, scrubCurrent: { color: colors.text, fontFamily: fonts.semibold },
+  bubble: { position: 'absolute', right: 64, width: 64, height: 64, borderRadius: radius.panel, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.glassStrong, borderWidth: 1, borderColor: colors.hairlineStrong },
+  bubbleLetter: { color: colors.text, fontFamily: fonts.semibold, fontSize: 30 },
+}));
