@@ -1587,6 +1587,9 @@ test('web at phone size: status taps leave the queue alone, the player Back is r
     await open();
     const video = page.locator('video');
     await expect.poll(() => video.evaluate(v => v.currentTime)).toBeGreaterThan(.2);
+    await expect(page.locator('#remaining')).toBeVisible();
+    await expect(page.locator('#remaining')).toHaveText(/^-0:\d\d$/);
+    await expect(page.locator('#duration')).toBeHidden();
     // A touch that wakes the controls and is cancelled must not swallow the next mouse click.
     const box = await video.boundingBox(), middle = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
     const cdp = await page.context().newCDPSession(page);
