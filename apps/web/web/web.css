@@ -60,7 +60,7 @@ body.in-player .offline-indicator,body.fullscreen .offline-indicator{display:non
 .web-command{margin:22px 0 0;padding:14px 18px;border-radius:12px;background:rgb(var(--ink) / 0.05);border:1px solid var(--line);font-size:13px;user-select:all;overflow-x:auto;max-width:520px}
 .web-login{display:flex;flex-direction:column;gap:12px;margin-top:26px;max-width:420px}
 .web-login .search-field{height:56px}.web-login .search-field input{font-size:17px}.web-login .pill{height:52px;font-size:15px}
-.web-login .show-hint{margin-top:6px}
+.web-login .show-hint{margin-top:6px}.web-login .web-error{color:var(--warn)}
 .web-picker{display:flex;flex-direction:column;gap:12px}.web-picker .picker{display:flex;flex-direction:column;max-height:46vh;overflow:auto}
 dialog.web-dialog{width:min(520px,calc(100vw - 32px));max-height:calc(100vh - 48px);overflow:auto}
 dialog.web-dialog .muted{margin:10px 0}
@@ -205,6 +205,7 @@ body.no-fullscreen [data-action="fullscreen"]{display:none!important}
 /* Readable disabled pills, glass chrome on light, and the pill select and switch used by the footer and smart saves. */
 .pill:not(.primary):disabled{opacity:1;color:var(--dim);border-color:var(--line)}
 :root[data-theme=light] .help-button:not([aria-expanded=true]),:root[data-theme=light] .web-back{background:rgb(var(--ink) / .07);border-color:rgb(var(--ink) / .16);backdrop-filter:blur(18px)}
+:root[data-theme=light] .help-button[aria-expanded=true]{background:var(--white)}
 :root[data-theme=light] .help-button:not([aria-expanded=true]):hover,:root[data-theme=light] .web-back:hover{background:rgb(var(--ink) / .12)}
 .track-defaults select{height:28px;padding:0 28px 0 12px;border:1px solid rgb(var(--ink) / .16);border-radius:999px;background-color:transparent;color:var(--soft);appearance:none;background-image:linear-gradient(45deg,transparent 50%,currentColor 50%),linear-gradient(135deg,currentColor 50%,transparent 50%);background-position:calc(100% - 15px) 12px,calc(100% - 10px) 12px;background-size:5px 5px;background-repeat:no-repeat}
 .track-defaults select option{background:var(--sheet);color:var(--text)}

@@ -118,7 +118,7 @@ test('the visible switch connects, remembers receiver mode, preserves remote iso
     await expect(settings.getByRole('radio', { name: address })).toBeChecked();
     await expect(settings.getByRole('button', { name: `Forget ${address}` })).toHaveCount(0);
     await expect(settings.getByRole('img', { name: 'QR code' })).toBeVisible();
-    if (process.env.MATRO_SHOTS) await settings.screenshot({ path: path.join(process.env.MATRO_SHOTS, 'source-window.png') });
+    if (process.env.MATRO_SHOTS) await settings.screenshot({ path: path.join(process.env.MATRO_SHOTS, 'source-window.png'), fullPage: true });
     await settings.getByRole('button', { name: 'Use this PC', exact: true }).click();
     await expect.poll(async () => JSON.parse(await fs.readFile(path.join(root, 'server.json'), 'utf8').catch(() => 'null'))).toEqual({ url: address, enabled: false });
     await close(app); app = await launch(root); page = await app.firstWindow();
