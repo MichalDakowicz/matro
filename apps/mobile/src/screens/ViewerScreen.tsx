@@ -1,3 +1,4 @@
+import { browseIdentity } from '../lib/browse-identity';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, AppState, BackHandler, Keyboard, Platform, StyleSheet, Text, View } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
@@ -218,7 +219,7 @@ export default function ViewerScreen({ base, onSignedOut, onChangeServer, onSwit
   };
   const found = allGroups.find(items => titleKey(items[0]) === selected);
   const detail = savedOnly ? found?.filter(item => savedIds.has(item.id)) : found;
-  const art = { base, headers };
+  const art = { base, headers, offline };
   const changeTrackDefaults = async (trackDefaults: TrackDefaults) => {
     if (!data || offline) return;
     setData(latest => latest?.user.id === data.user.id ? { ...latest, preferences: { ...latest.preferences, trackDefaults } } : latest);
@@ -515,9 +516,9 @@ export default function ViewerScreen({ base, onSignedOut, onChangeServer, onSwit
     : tab === 'search' ? <SearchView {...common} data={data} groups={allGroups} onPlay={play} />
     : tab === 'queue' ? <QueueScreen {...art} data={data} layout={layout} onPlay={playFromQueue} onQueue={setQueue} onAutoplay={setAutoplay} onBrowse={() => jump('home')} />
     : tab === 'server' ? <ServerPage base={base} data={data} offline={offline} layout={layout} requests={requestsLabel} onGo={go} onBrowseFolder={path => push('home', path)} onRefresh={load} onChangeServer={onChangeServer} onSwitchServer={onSwitchServer} notify={notify} />
-    : tab.startsWith('list:') ? <BrowseView {...common} data={data} groups={list?.groups || []} title={list?.name || 'List'} chips={null} {...tab.startsWith('list:tmdb-') ? { kind: 'movie', onAllMovies: () => jump('movie') } : {}} />
-    : folder ? <BrowseView {...common} data={data} groups={folderGroups} title={folder.split(/[\\/]/).filter(Boolean).pop()} chips={null} folder={{ path: folder, continues: continueItems(data, folderGroups), onPlay: play, onRemove: removeContinue, onAll: admin ? () => jump('folders') : undefined }} />
-    : ['movie', 'show'].includes(tab) ? <BrowseView {...common} data={data} kind={tab} title={tab === 'movie' ? 'Movies' : 'Shows'} groups={allGroups.filter(items => items[0].kind === tab)} chips={chips} onCollection={tab === 'movie' ? id => push('list:' + id) : undefined} />
+    : tab.startsWith('list:') ? <BrowseView key={browseIdentity(tab, folder || '')} {...common} data={data} groups={list?.groups || []} title={list?.name || 'List'} chips={null} {...tab.startsWith('list:tmdb-') ? { kind: 'movie', onAllMovies: () => jump('movie') } : {}} />
+    : folder ? <BrowseView key={browseIdentity(tab, folder || '')} {...common} data={data} groups={folderGroups} title={folder.split(/[\\/]/).filter(Boolean).pop()} chips={null} folder={{ path: folder, continues: continueItems(data, folderGroups), onPlay: play, onRemove: removeContinue, onAll: admin ? () => jump('folders') : undefined }} />
+    : ['movie', 'show'].includes(tab) ? <BrowseView key={browseIdentity(tab, folder || '')} {...common} data={data} kind={tab} title={tab === 'movie' ? 'Movies' : 'Shows'} groups={allGroups.filter(items => items[0].kind === tab)} chips={chips} onCollection={tab === 'movie' ? id => push('list:' + id) : undefined} />
     : <HomeView {...common} data={data} groups={allGroups} featured={featured} continues={continues} chips={chips} onPlay={play} onRemoveContinue={removeContinue} onSeeAll={jump} onAddFolder={() => jump('folders')} onWhatToWatch={!offline && data.whatToWatchEnabled ? () => setWatchOpen(true) : undefined} />;
   const overlay = !!(detail && data), toastBottom = overlay || keyboard ? insets.bottom + 24 : dockBottom(insets.bottom) + dock.height + 18;
   const shell = <View style={s.fill}>

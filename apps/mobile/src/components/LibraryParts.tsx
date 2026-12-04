@@ -8,7 +8,7 @@ import { freeAnchor, settleAnchor, viewedAnchor, type Anchor, type GridLayout } 
 import { colors, fonts, isSceneActive, overArt, radius, themed, useSceneActive } from '../theme';
 import { Icon, MediaArt, ProgressBar, styles as t } from './Matro';
 import { Lift } from './Motion';
-export type ArtProps = { base: string; headers: Record<string, string> };
+export type ArtProps = { base: string; headers: Record<string, string>; offline?: boolean };
 
 /** Phones under 380 dp get two columns; wider ones three or more. */
 export const gridColumns = (width: number) => width < 380 ? 2 : Math.max(3, Math.floor((width - 24) / (isAndroidTv ? 158 : 108)));

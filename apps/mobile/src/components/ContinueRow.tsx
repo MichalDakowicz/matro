@@ -8,12 +8,13 @@ import { colors, fonts, overArt, radius, themed } from '../theme';
 import { Icon, MediaArt, ProgressBar, styles as t } from './Matro';
 import { Lift } from './Motion';
 import type { ArtProps } from './LibraryParts';
-import { framePath } from '../player/playerTools';
+import { frameFailed } from '../lib/browse-identity';
+import { continueFramePath } from '../player/playerTools';
 
 /** The moment playback stopped, over the backdrop; a frame the server cannot give leaves the backdrop showing. */
 function StoppedFrame({ uri, headers }: { uri: string; headers: Record<string, string> }) {
-  const [failed, setFailed] = useState('');
-  return failed === uri ? null : <Image source={{ uri, headers }} resizeMode="cover" onError={() => setFailed(uri)} style={StyleSheet.absoluteFill} />;
+  const [failed, setFailed] = useState<{ uri: string; headers: object } | null>(null);
+  return frameFailed(failed, uri, headers) ? null : <Image source={{ uri, headers }} resizeMode="cover" onError={() => setFailed({ uri, headers })} style={StyleSheet.absoluteFill} />;
 }
 
 export function ContinueRow({ data, items, onPlay, onRemove, ...art }: ArtProps & { data: Library; items: Item[]; onPlay: (item: Item) => void; onRemove: (item: Item) => void }) {
@@ -21,7 +22,7 @@ export function ContinueRow({ data, items, onPlay, onRemove, ...art }: ArtProps 
   return <View style={t.section}><View style={t.sectionHeading}><Text accessibilityRole="header" style={t.sectionTitle}>Continue watching</Text><Text style={t.dim}>{items.length} in progress</Text></View>
     <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginHorizontal: -18 }} contentContainerStyle={{ paddingHorizontal: 18, gap: 12 }}>
       {items.map((item, index) => { const m = metadataFor(data, item), progress = data.progress[item.id], length = playedLength(item, progress), known = length > 0, spoiler = data.preferences.spoilerSafe === true && item.kind === 'show' && !progress?.completed; return <View key={item.id} style={{ width: 240, marginBottom: isAndroidTv ? 30 : 0 }}><Lift flat hasTVPreferredFocus={isAndroidTv && index === 0} accessibilityRole="button" accessibilityLabel={`Resume ${nameFor(data, item)}`} onPress={() => onPlay(item)}><MediaArt {...art} quiet path={m.backdrop} artKey={titleKey(item)} title={nameFor(data, item)} style={{ width: 240, height: 135, borderRadius: radius.panel }}>
-        {!spoiler && <StoppedFrame uri={art.base + framePath(item.id, (progress?.position || 0) - 1, 480)} headers={art.headers} />}
+        {!spoiler && !art.offline && <StoppedFrame uri={art.base + continueFramePath(item.id, (progress?.position || 0) - 1, 480)} headers={art.headers} />}
         <LinearGradient colors={[colors.clear, overArt.shadeDeep]} style={StyleSheet.absoluteFill} />
         <View style={s.cwPlay}><Icon name="play" size={19} color={overArt.text} /></View><View style={s.cwText}><Text numberOfLines={1} style={[t.text, t.onArt, { fontSize: 13, fontFamily: fonts.medium }]}>{nameFor(data, item)}{item.kind === 'show' ? ` · ${episodeCode(item)}` : ''}</Text><Text style={[t.dim, t.onArtDim, { fontSize: 11 }]}>{known ? `${formatTime(Math.max(0, length - progress.position))} left` : 'Up next'}</Text>{known && <ProgressBar onArt thick value={progress.position / length} />}</View>
       </MediaArt></Lift><Pressable accessibilityRole="button" accessibilityLabel={`Remove ${nameFor(data, item)} from Continue watching`} onPress={() => onRemove(item)} hitSlop={8} style={[s.remove, isAndroidTv && { top: undefined, bottom: -26 }]}><Icon name="close" size={14} color={overArt.text} /></Pressable></View>; })}
