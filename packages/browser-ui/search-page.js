@@ -20,15 +20,18 @@ export function createSearch({ scope, esc, icon }) {
     ${sections}${files}
     ${active && !total ? '<div class="empty-results"><p>Nothing in your library matches. Check the spelling, or try part of a title or file name.</p></div>' : ''}`;
     },
-    // `search(query)` re-renders the page with that query; a search counts as used on Enter or once a result is opened.
-    wire(page, { query, search }) {
-      const input = page.querySelector('#search');
-      input.addEventListener('input', () => { const caret = input.selectionStart; search(input.value); const next = document.querySelector('#search'); next.focus(); next.setSelectionRange(caret, caret); });
-      input.addEventListener('keydown', event => { if (event.key === 'Enter') remember(input.value); });
-      page.querySelectorAll('[data-detail], [data-play]').forEach(result => result.addEventListener('click', () => remember(query)));
-      page.querySelector('[data-search-unwatched]').addEventListener('click', () => { unwatched = !unwatched; search(query); document.querySelector('[data-search-unwatched]').focus(); });
-      page.querySelector('[data-search-clear]')?.addEventListener('click', () => { write([]); search(query); document.querySelector('#search').focus(); });
-      page.querySelectorAll('[data-search-recent]').forEach(row => row.addEventListener('click', () => { remember(row.dataset.searchRecent); search(row.dataset.searchRecent); document.querySelector('#search').focus(); }));
+    // `search(query)` redraws the results; a search counts as used on Enter or once a result is opened. Safe to call after each redraw.
+    wire(page, { search }) {
+      const input = page.querySelector('#search'), current = () => input.value;
+      if (!input.dataset.wired) {
+        input.dataset.wired = '1';
+        input.addEventListener('input', () => search(input.value));
+        input.addEventListener('keydown', event => { if (event.key === 'Enter') remember(input.value); });
+      }
+      page.querySelectorAll('[data-detail], [data-play]').forEach(result => result.addEventListener('click', () => remember(current())));
+      page.querySelector('[data-search-unwatched]').addEventListener('click', () => { unwatched = !unwatched; search(current()); document.querySelector('[data-search-unwatched]').focus(); });
+      page.querySelector('[data-search-clear]')?.addEventListener('click', () => { write([]); search(current()); input.focus(); });
+      page.querySelectorAll('[data-search-recent]').forEach(row => row.addEventListener('click', () => { const text = row.dataset.searchRecent; remember(text); input.value = text; search(text); input.focus(); }));
     }
   };
 }

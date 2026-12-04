@@ -69,12 +69,13 @@ export function createAdapter(session, remote = null) {
     }
   }
 
-  async function load() {
+  // `strict`: an explicit refresh reports a failed request instead of swapping in the saved library.
+  async function load({ strict = false } = {}) {
     if (session.offline) return latest = await offline.library();
     let data;
     try { data = await stateRequest('GET', '/api/library'); }
     catch (error) {
-      if (!networkLost(error)) throw error;
+      if (strict || !networkLost(error)) throw error;
       latest = await offline.library();
       session.offline = true;
       return latest;

@@ -27,9 +27,8 @@ export function wireLetterRail(page) {
   const rove = button => buttons.forEach(other => { other.tabIndex = other === button ? 0 : -1; });
   // A click from the keyboard (detail 0) moves focus to the title as well; a pointer click leaves it.
   rail.addEventListener('click', event => { const button = event.target.closest('button'); if (button) { rove(button); jump(button.dataset.letter, !event.detail); } });
-  rail.addEventListener('pointerdown', event => { if (event.button === 0) rail.setPointerCapture(event.pointerId); });
   rail.addEventListener('pointermove', event => {
-    if (!rail.hasPointerCapture(event.pointerId)) return;
+    if (!(event.buttons & 1)) return; // dragging only; capture would retarget the click away from the letter
     const button = document.elementFromPoint(event.clientX, event.clientY)?.closest('.letter-rail button');
     if (button) { rove(button); jump(button.dataset.letter); }
   });

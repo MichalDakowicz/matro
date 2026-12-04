@@ -66,7 +66,7 @@ $('#ssh-form').addEventListener('submit', async event => {
 });
 const browseOptions = new Map();
 const search = createSearch({ scope: api?.recoveryScope || 'desktop', esc, icon });
-let listFilter = null, refreshing = false;
+let listFilter = null, listScroll = 0, refreshing = false;
 let tab = 'home', query = '', view = 'library', selected = null, folderFilter = null, collectionFilter = null, statusFilter = 'all';
 let current = null, info = null, video = null, offset = 0, audio = null, subtitle = null, subtitleText = null, subtitleUrl = null, delay = 0, audioDelay = 0;
 let savedAsset = null; // the saved copy chosen for this title, if any
@@ -459,7 +459,7 @@ function renderLibrary() {
   root.innerHTML = `<div class="shell">${dock()}<main class="page">${page}</main>${footer()}</div>`;
   if (api.configureSubtitleSearch) $('#library-footer').insertAdjacentHTML('beforeend', '<button class="text-button" data-action="subtitle-search-settings">OpenSubtitles settings</button>');
   applyStyles(root);
-  if (tab === 'search') search.wire($('.page'), { query, search: value => { query = value; renderLibrary(); } });
+  if (tab === 'search') search.wire($('.page'), { search: updateSearch });
   wireLetterRail($('.page'));
   if (tab === 'downloads') void downloads.mount($('#download-browser'));
   if (tab === 'movie-requests') movieRequests.mount($('#movie-requests'), request => {
@@ -474,6 +474,18 @@ function renderLibrary() {
     root.querySelector('[data-browse-option="' + key + '"]')?.focus();
   }));
   setupReel(); renderScannerStatus(); void loadFrames();
+}
+// Typing re-draws everything under the field and leaves the field itself alone, so focus and caret stay.
+function updateSearch(value) {
+  query = value;
+  const page = $('.page'), hero = page.querySelector('.search-hero'), field = hero.querySelector('.search-field'), next = document.createElement('div');
+  next.innerHTML = searchPage();
+  const fresh = next.querySelector('.search-hero'), after = [...fresh.children].slice([...fresh.children].findIndex(node => node.matches('.search-field')) + 1);
+  while (field.nextSibling) field.nextSibling.remove();
+  field.after(...after);
+  while (hero.nextSibling) hero.nextSibling.remove();
+  page.append(...[...next.children].filter(node => node !== fresh));
+  applyStyles(page); search.wire(page, { search: updateSearch });
 }
 function rerender() {
   if (!stateLoaded || view !== 'library' || tab === 'downloads' || tab === 'movie-requests') return;
@@ -1920,12 +1932,15 @@ async function refreshLibrary() {
   try {
     if (api.savePreferences) {
       await save();
-      const next = await api.load();
+      const next = await api.load({ strict: true });
       library = { ...next, progress: { ...normalizeProgress(next.progress), ...Object.fromEntries(pendingProgress) }, markers: next.markers || {} };
       metadata = library.metadata || {}; metadataEnabled = !!library.metadataEnabled;
     } else library = await api.rescan();
     if (view === 'library') rerender();
-    toast(api.isOffline ? 'Couldn’t reach the server. Showing what is saved.' : library.warnings?.join('\n') || 'Library is up to date.');
+    toast(library.warnings?.join('\n') || 'Library is up to date.');
+  } catch (error) {
+    // The catalog on screen stays; the toast offers the retry in place.
+    toast(error.message || 'Couldn’t refresh your library.'); $('#toast').insertAdjacentHTML('beforeend', ' <button class="text-button" data-action="refresh">Try again</button>');
   } finally { refreshing = false; }
 }
 const actions = {
@@ -1935,7 +1950,7 @@ const actions = {
   files: async () => { const before = new Set(library.items.map(i => i.id)); library = await api.openFiles(); const added = library.items.find(i => !before.has(i.id)); if (added) await play(added.id); else if (view === 'library') renderLibrary(); },
   rescan: async () => { toast('Refreshing your folders…'); library = await api.rescan(); renderLibrary(); toast(library.warnings?.join('\n') || 'Library is up to date.'); },
   refresh: refreshLibrary,
-  'close-list': () => { const id = listFilter; listFilter = null; statusFilter = 'all'; renderLibrary(); root.querySelector(`[data-open-list="${CSS.escape(id)}"]`)?.focus(); },
+  'close-list': () => { const id = listFilter; listFilter = null; statusFilter = 'all'; renderLibrary(); $('.shell').scrollTop = listScroll; root.querySelector(`[data-open-list="${CSS.escape(id)}"]`)?.focus({ preventScroll: true }); },
   'all-folders': () => { folderFilter = null; renderLibrary(); }, 'all-movies': () => { const id = collectionFilter; collectionFilter = null; renderLibrary(); root.querySelector(`[data-collection="${CSS.escape(id)}"]`)?.focus(); }, 'close-detail': closeDetail,
   about: () => { footerOpen = !footerOpen; $('#library-footer')?.classList.toggle('open', footerOpen); $('.help-button')?.setAttribute('aria-expanded', String(footerOpen)); },
   'fix-match': () => openMatch(selected), 'open-tmdb': () => openTitlePage('tmdb'), 'open-imdb': () => openTitlePage('imdb'), 'open-mnemo': () => mnemoUi.open(selected && meta(selected), selected?.kind), 'what-to-watch': () => watchSheet.open(), 'pick-prelude': () => setPrelude(false), 'clear-prelude': () => setPrelude(true), 'close-match': () => { $('#match-dialog')?.close(); matchItem = null; },
@@ -2110,7 +2125,7 @@ document.addEventListener('click', event => {
     }
     if (btn.dataset.statusFilter) { statusFilter = btn.dataset.statusFilter; renderLibrary(); return; }
     if (btn.dataset.collection) { collectionFilter = btn.dataset.collection; renderLibrary(); $('.shell')?.scrollTo(0, 0); $('.page-title')?.focus(); return; }
-    if (btn.dataset.openList) { listFilter = btn.dataset.openList; statusFilter = 'all'; browseOptions.delete('list'); renderLibrary(); $('.shell')?.scrollTo(0, 0); $('.page-title')?.focus(); return; }
+    if (btn.dataset.openList) { listScroll = $('.shell')?.scrollTop || 0; listFilter = btn.dataset.openList; statusFilter = 'all'; browseOptions.delete('list'); renderLibrary(); $('.shell')?.scrollTo(0, 0); $('.page-title')?.focus(); return; }
     if (btn.dataset.folder !== undefined) { folderFilter = library.folders[Number(btn.dataset.folder)]; tab = 'home'; listFilter = null; renderLibrary(); $('.shell')?.scrollTo(0, 0); return; }
     if (btn.dataset.removeFolder !== undefined) {
       const folder = library.folders[Number(btn.dataset.removeFolder)];
