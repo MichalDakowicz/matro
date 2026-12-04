@@ -144,7 +144,7 @@ test('an unreachable remembered server leaves the source settings available', as
   try {
     await expect.poll(() => app.windows().length).toBe(2);
     const settings = app.windows().find(page => page.url().endsWith('/source.html'));
-    await expect(settings.getByRole('status')).toContainText('Could not reach the saved server');
+    await expect(settings.getByRole('status')).toContainText("Couldn't reach a Matro server at that address.");
     await expect(settings.getByRole('button', { name: 'Use this PC', exact: true })).toBeVisible();
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find(win => win.webContents.getURL().endsWith('/source.html')).close());
     const fallback = app.windows().find(page => page.url().endsWith('/receiver-error.html'));
