@@ -87,4 +87,3 @@ export const AboutSheet = ({ visible, onClose, files, metadata }: { visible: boo
     <SwitchRow label="Check for updates" value={updates.enabled} disabled={updates.busy} onChange={updates.setEnabled} />
   </Sheet>;
 };
-
