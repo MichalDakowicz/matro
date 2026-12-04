@@ -48,7 +48,7 @@ export const canResumeDownload = (record?: Pick<DownloadRecord, 'capped'>) => !r
 const withDownload = (record: OfflineRecord, download: DownloadRecord): OfflineRecord =>
   record.complete ? { ...record, replacement: download } : download;
 type OfflineJob = {
-  id: string; title: string; have: number; size: number; prepared: number | null; controller: AbortController;
+  id: string; title: string; have: number; size: number; /** Where this run began (bytes and time), for the transfer rate. */ initial: number; started: number; prepared: number | null; controller: AbortController;
   task: Promise<void>; wifiInterrupted?: boolean; dismissNotice(): void; makeManual(batch?: Batch): Promise<void>;
 };
 class DiskFullError extends Error {
@@ -644,7 +644,7 @@ function startDownload(base: string, user: MatroUser, saved: OfflineRecord) {
     try { notice.done(); } catch { /* Notification failures cannot undo the completed row. */ }
   }
   const job: OfflineJob = {
-    id: record.id, title: record.title, have: 0, size: 0, prepared: record.prepared ?? null, controller, task: Promise.resolve(),
+    id: record.id, title: record.title, have: 0, size: 0, initial: 0, started: 0, prepared: record.prepared ?? null, controller, task: Promise.resolve(),
     dismissNotice: notice.dismiss,
     async makeManual(batch) {
       if (!isSmartBatch(record.batch)) return;
@@ -774,6 +774,7 @@ function startDownload(base: string, user: MatroUser, saved: OfflineRecord) {
       if (signal.aborted) return;
       const writer = file.open();
       try { writer.offset = start; writer.writeBytes(bytes); } finally { writer.close(); }
+      if (!job.started) Object.assign(job, { started: Date.now(), initial: start });
       record.have = job.have = start + bytes.length;
       await persist();
       notice.progress(record.have, size); changed();

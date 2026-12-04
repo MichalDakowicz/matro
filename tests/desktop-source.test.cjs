@@ -64,6 +64,13 @@ test('saved-title statuses use one wording on every platform', async () => {
   assert.equal(copy.preparingText(.2), 'Preparing on the server · 20%');
   assert.equal(copy.transferText(0, 2e9, 1024 ** 2), '0 B of 2.0 GB · 1.0 MiB/s · 32m left');
   assert.equal(copy.capReached(1), 'Storage cap reached: 1 episode was not saved. Free space or raise the cap.');
+  assert.equal(copy.savingMany(1), 'Saving 1 title. Follow progress under Saved.');
+  assert.equal(copy.savingMany(3), 'Saving 3 titles. Follow progress under Saved.');
+  assert.equal(copy.requestHandled('Dune (2021)'), 'Dune (2021) marked handled.');
+  assert.equal(copy.requestDeclined('Dune (2021)'), 'Dune (2021) declined.');
+  assert.equal(copy.removeRequestLabel('Dune (2021)'), 'Remove request for Dune (2021)');
+  assert.equal(copy.REQUEST_COPY.nonePending, 'Nothing pending');
+  assert.equal(copy.ACCOUNT_COPY.signOutTitle, 'Sign out?');
 });
 
 test('server detection accepts LAN addresses and verifies the Matro status response', async () => {

@@ -22,6 +22,8 @@ import { mergePreferences } from '../../../../packages/core/client/track-prefere
 import { BottomFade, Corner, Dock, Grain, OfflinePill, Toast, TopFade, useKeyboardOpen, useNotice, type DockTab } from '../components/Shell';
 import { Backdrop, GlassScope } from '../components/Glass';
 import { plural } from '../lib/text';
+import { requestNotice } from '../lib/request-notice';
+import { SAVED_COPY, savingMany, savingOne } from '../../../../packages/core/client/offline-copy.js';
 import { episodeTitle } from '../lib/episodes';
 import NativePlayer, { type RemotePlayer } from './NativePlayer';
 import TitleScreen from './TitleScreen';
@@ -370,11 +372,16 @@ export default function ViewerScreen({ base, onSignedOut, onChangeServer, onSwit
     return () => subscription.remove();
   }, [base, offline, offlineUser]);
   const savedLink = { label: 'View', run: () => push('offline') };
+  const toldRequests = useRef(new Set<number>());
+  useEffect(() => {
+    const message = requestNotice(toldRequests.current, data?.requestUpdates);
+    if (message) notify(message, { label: 'View', run: () => push('movie-requests') });
+  }, [data?.requestUpdates]);
   const resumeSave = (item: Item) => {
     if (!data) return;
-    if (offline) return notify('Reconnect to save titles for offline.');
+    if (offline) return notify(SAVED_COPY.reconnect);
     void saveOffline(base, data.user, item, saveName(item)).catch(error => notify(`Couldn’t save “${saveName(item)}”. ${friendly(error.message)}`));
-    notify(`Saving “${saveName(item)}”. Follow it under Saved.`, savedLink);
+    notify(savingOne(saveName(item)), savedLink);
   };
   const openOfflineChoices = (list: Item[]) => {
     const pending = list.filter(item => !savedIds.has(item.id));
@@ -530,7 +537,7 @@ export default function ViewerScreen({ base, onSignedOut, onChangeServer, onSwit
       onOpenTitle={items => { setSavedOnly(true); setSelected(titleKey(items[0])); }}
       onResume={id => { const item = data.items.find(item => item.id === id); if (item) resumeSave(item); }}
       onRemoved={() => { if (offline) void load(); }} /></View>
-    : tab === 'movie-requests' && !offline && data.movieRequestsEnabled ? top(<MovieRequestsScreen key={alerts.opened} base={base} admin={data.user.role === 'admin'} legacy={legacyServer(data)} alerts={alerts} onSearch={request => { push('downloads'); setRequestSearch(request); }} draft={requestDraft} />)
+    : tab === 'movie-requests' && !offline && data.movieRequestsEnabled ? top(<MovieRequestsScreen key={alerts.opened} {...art} admin={data.user.role === 'admin'} legacy={legacyServer(data)} alerts={alerts} onSearch={request => { push('downloads'); setRequestSearch(request); }} draft={requestDraft} />)
     : tab === 'history' ? <HistoryScreen {...art} data={data} layout={layout} onOpen={item => open(allGroups.find(items => items.some(i => i.id === item.id)) || [item], item)} />
     : tab === 'account' && !offline ? <AccountScreen focused={!detail} onMnemo={setMnemo} onPasswordChanged={async () => setHeaders(await mediaHeaders(base))} base={base} data={data} layout={layout} admin={admin} notify={notify} />
     : tab === 'downloads' && admin ? top(<DownloadsScreen {...art} initialRequest={requestSearch} />)
@@ -569,7 +576,7 @@ export default function ViewerScreen({ base, onSignedOut, onChangeServer, onSwit
         save={async choices => {
           const skipped = (await saveOfflineBatch(base, data.user, offlineChoices, saveName, { choices })).length, started = offlineChoices.length - skipped;
           setOfflineChoices(null);
-          notify([started ? `Saving ${plural(started, 'title')}. Follow progress under Saved.` : '', skipped ? `${plural(skipped, 'title')} can’t be saved on this version.` : ''].filter(Boolean).join(' '), savedLink);
+          notify([started ? savingMany(started) : '', skipped ? `${plural(skipped, 'title')} can’t be saved on this version.` : ''].filter(Boolean).join(' '), savedLink);
         }} />}
       <AccountSheet visible={account} onClose={() => setAccount(false)} data={data} base={base} offline={offline} requests={requestsLabel} onGo={go} onRefresh={() => void load()} onAbout={() => setAbout(true)} onServer={onChangeServer} onSignOut={onSignedOut} busy={profileWriting} onTrackDefaults={trackDefaults => void changeProfile({ trackDefaults })} onSpoilers={spoilerSafe => void changeProfile({ spoilerSafe })} onForget={() => void changeProfile({ tracks: null })} onDevices={openDevices} />
       {data && !offline && <WatchSheet {...art} visible={watchOpen} onClose={() => setWatchOpen(false)} data={data} onOpen={id => { const group = allGroups.find(items => items.some(item => item.id === id)); if (group) showTitle(group); }}
