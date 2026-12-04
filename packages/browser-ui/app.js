@@ -1046,9 +1046,9 @@ async function play(id, keepQueue = false, compareEdition = false, remotePositio
   if (keepQueue) {
     if (!library.queue.includes(id)) library.queue = [...library.queue, id];
   } else {
-    const queued = queueItems(library.queue, library.items);
-    const known = new Set(queued.map(entry => entry.id));
-    library.queue = [...playQueue(queued, item, orderedEpisodes(item)).map(entry => entry.id), ...library.queue.filter(entry => !known.has(entry))];
+    const byId = new Map(queueItems(library.queue, library.items).map(entry => [entry.id, entry]));
+    const queued = library.queue.map(id => byId.get(id) || { id });
+    library.queue = playQueue(queued, item, orderedEpisodes(item)).map(entry => entry.id);
   }
   if (api.changeQueue) void attempt(() => saveQueue(previousQueue));
   info = { duration: 0, audio: [], subtitles: [], chapters: [] }; renderPlayer(ready?.element);
@@ -1535,9 +1535,10 @@ function updateSkip(position) {
   const button = $('#skip-segment'); if (!button || !current) return;
   const marker = activeMarker(position);
   const next = $('#credits-next');
-  const nextId = nextInQueue(1), nextItem = library.items.find(item => item.id === nextId);
-  next.hidden = current.kind !== 'show' || !nextItem || !reachedOutro(position, info?.duration, library.markers?.[current.id] || []);
-  if (!next.hidden) next.textContent = nextLabel(nextItem);
+  const nextId = current.kind === 'show' && reachedOutro(position, info?.duration, library.markers?.[current.id] || []) ? nextInQueue(1) : null;
+  const nextItem = nextId ? library.items.find(item => item.id === nextId) : null;
+  next.hidden = !nextItem;
+  if (nextItem) next.textContent = nextLabel(nextItem);
   button.hidden = !marker;
   if (!button.hidden) button.innerHTML = `Skip ${esc(marker.type)}<kbd class="key-hint" aria-hidden="true">Enter</kbd>`;
 }

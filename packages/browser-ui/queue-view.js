@@ -33,7 +33,7 @@ export function createQueueView({ getLibrary, getCurrent, completed, saveQueue, 
     const still = show ? episode?.still : title?.backdrop;
     const duration = hideEpisodeSpoilers(item) ? episodeState(progress, fmt) :
       (!watched && timeLeftText(length, progress?.position, fmt)) || runtimeText(show ? episode?.runtime : title?.runtime);
-    const kicker = queueKicker(item, { name: panel ? undefined : displayName(item), code: code(item), year: title?.year, watched });
+    const kicker = queueKicker(item, { name: panel ? undefined : displayName(item), code: code(item), year: title?.year || item.year, watched });
     const label = markLabel(watched);
     return `<div class="queue-row ${now ? 'current' : ''} ${watched ? 'done' : ''} ${hero ? 'queue-hero' : ''}">
       <button class="qplay" data-play="${esc(id)}" aria-label="Play ${esc(item.title)}">
