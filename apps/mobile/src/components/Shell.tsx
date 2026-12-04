@@ -128,7 +128,7 @@ export function AccountSheet({ visible, onClose, data, base, offline, requests, 
     {!offline && data?.scanStatus && <Text accessibilityLiveRegion="polite" style={[t.muted, { marginTop: 8 }]}>{scanMessage(data.scanStatus)}</Text>}
     {data && !offline && <TrackDefaultsRows value={trackDefaults(data.preferences)} onChange={onTrackDefaults} />}
     <SectionLabel>Library</SectionLabel>
-    {data && <Row icon="queue" label="Queue" detail={upNext ? `${upNext} up next` : undefined} chevron onPress={() => go('queue')} />}
+    {data && <Row icon="queue" label="Queue" detail={upNext ? `${upNext} to go` : undefined} chevron onPress={() => go('queue')} />}
     {admin && <Row icon="folder" label="Folders" chevron onPress={() => go('folders')} />}
     {admin && <Row icon="arrows" label="Downloads" detail="Find releases and add them to the server" chevron onPress={() => go('downloads')} />}
     {!offline && !!requests && <Row icon="requests" label={requests} chevron onPress={() => go('movie-requests')} />}

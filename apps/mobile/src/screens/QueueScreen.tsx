@@ -1,56 +1,63 @@
 import { Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import type { Item, Library } from '../lib/server';
-import { episodeCode, episodeMeta, episodeName, formatTime, isPrelude, metadataFor, nameFor, playedLength, titleKey } from '../../../../packages/core/client/library';
-import { cleanEpisodeName, plural } from '../lib/text';
+import { episodeCode, episodeMeta, formatTime, metadataFor, nameFor, playedLength, titleKey } from '../../../../packages/core/client/library';
+import { autoplayHint, CLEAR_QUEUE_BODY, CLEAR_QUEUE_TITLE, queueCounts, queueItems, queueKicker, queueMeta, splitQueue } from '../../../../packages/core/client/queue.js';
+import { markLabel } from '../../../../packages/core/client/title-text.js';
 import { runtimeText } from '../../../../packages/core/client/media-text.js';
+import { episodeArt, episodeTitle, hidesSpoilers, progressText } from '../lib/episodes';
 import { colors, fonts, radius, themed } from '../theme';
 import { IconButton, MediaArt, Pill, ProgressBar, styles as t } from '../components/Matro';
 import type { ArtProps } from '../components/LibraryParts';
 
-type Props = ArtProps & { data: Library; layout: { top: number; bottom: number }; onPlay: (item: Item) => void; onQueue: (ids: string[]) => void; onAutoplay: (on: boolean) => void; onBrowse: () => void };
+type Props = ArtProps & { data: Library; layout: { top: number; bottom: number }; onPlay: (item: Item) => void; onMark: (item: Item, done: boolean) => void; onQueue: (ids: string[]) => void; onAutoplay: (on: boolean) => void; onBrowse: () => void };
 
 /** MobileQueue artboard: what plays next, in order, with autoplay. The player itself stays a full-screen takeover. */
-export default function QueueScreen({ data, layout, onPlay, onQueue, onAutoplay, onBrowse, ...art }: Props) {
-  const items = data.queue.flatMap(id => data.items.find(item => item.id === id) || []).filter(item => !data.progress[item.id]?.completed), [next, ...rest] = items, autoplay = data.preferences.autoplay !== false;
-  const artFor = (item: Item) => { const m = metadataFor(data, item); return episodeMeta(data, item)?.still || m.backdrop || m.poster; };
-  const kicker = (item: Item) => item.kind === 'show' ? `${nameFor(data, item)} · ${episodeCode(item)}` : `Movie${metadataFor(data, item).year ? ' · ' + metadataFor(data, item).year : ''}`;
-  const title = (item: Item) => item.kind === 'show' ? (isPrelude(item) ? item.title : cleanEpisodeName(episodeName(data, item), nameFor(data, item), item.episode)) : nameFor(data, item);
+export default function QueueScreen({ data, layout, onPlay, onMark, onQueue, onAutoplay, onBrowse, ...art }: Props) {
+  const done = (item: Item) => !!data.progress[item.id]?.completed, items = queueItems(data.queue, data.items), { hero, rest } = splitQueue(items, done), autoplay = data.preferences.autoplay !== false;
+  const kicker = (item: Item) => queueKicker(item, { name: nameFor(data, item), code: episodeCode(item), year: metadataFor(data, item).year, watched: done(item) });
   const length = (item: Item) => {
-    const progress = data.progress[item.id], m = metadataFor(data, item), minutes = item.kind === 'show' ? episodeMeta(data, item)?.runtime : m.runtime;
-    return playedLength(item, progress) && progress.position > 0 && !progress.completed ? `${formatTime(Math.max(0, playedLength(item, progress) - progress.position))} left` : runtimeText(minutes) || item.format;
+    const progress = data.progress[item.id], m = metadataFor(data, item), minutes = hidesSpoilers(data, item) ? undefined : item.kind === 'show' ? episodeMeta(data, item)?.runtime : m.runtime;
+    return playedLength(item, progress) && progress.position > 0 && !progress.completed ? progressText(data, item, formatTime(Math.max(0, playedLength(item, progress) - progress.position)), formatTime(progress.position)) : runtimeText(minutes) || item.format;
   };
-  const clear = () => Alert.alert('Clear the queue?', 'Everything waiting in Up next is removed. Your library and watch progress are not touched.', [{ text: 'Cancel', style: 'cancel' }, { text: 'Clear', style: 'destructive', onPress: () => onQueue([]) }], { cancelable: true });
-  const progress = next && data.progress[next.id], resume = !!progress && progress.position > 0 && !progress.completed;
+  const clearAll = () => Alert.alert(CLEAR_QUEUE_TITLE, CLEAR_QUEUE_BODY, [{ text: 'Cancel', style: 'cancel' }, { text: 'Clear all', style: 'destructive', onPress: () => onQueue([]) }], { cancelable: true });
+  const progress = hero && data.progress[hero.id], resume = !!progress && progress.position > 0 && !progress.completed;
+  const actions = (item: Item) => <>
+    <IconButton name="check" label={`${markLabel(done(item))}: ${episodeTitle(data, item)}`} active={done(item)} onPress={() => onMark(item, !done(item))} />
+    <IconButton name="close" label={`Remove ${episodeTitle(data, item)} from the queue`} onPress={() => onQueue(data.queue.filter(id => id !== item.id))} />
+  </>;
   return <ScrollView contentContainerStyle={{ paddingTop: layout.top + 76, paddingBottom: layout.bottom + 120, paddingHorizontal: 18 }} showsVerticalScrollIndicator={false}>
     <View style={[t.row, { justifyContent: 'space-between', alignItems: 'flex-end', marginBottom: 20 }]}>
-      <View><Text accessibilityRole="header" style={t.heading}>Queue</Text><Text style={[t.muted, { marginTop: 2 }]}>{items.length ? `${plural(items.length, 'item')} waiting` : 'Nothing waiting'}</Text></View>
-      {items.length > 0 && <Pressable onPress={clear} accessibilityRole="button" accessibilityLabel="Clear the queue" hitSlop={8} style={s.textButton}><Text style={[t.text, { fontFamily: fonts.medium }]}>Clear</Text></Pressable>}
+      <View><Text accessibilityRole="header" style={t.heading}>Queue</Text><Text style={[t.muted, { marginTop: 2 }]}>{queueMeta(queueCounts(items, done))}</Text></View>
+      <View style={t.row}>
+        {items.some(done) && <Pressable onPress={() => onQueue(data.queue.filter(id => !data.progress[id]?.completed))} accessibilityRole="button" style={s.textButton}><Text style={[t.text, { fontFamily: fonts.medium }]}>Clear watched</Text></Pressable>}
+        {items.length > 0 && <Pressable onPress={clearAll} accessibilityRole="button" style={s.textButton}><Text style={[t.text, { fontFamily: fonts.medium }]}>Clear all</Text></Pressable>}
+      </View>
     </View>
-    {next && <View style={s.hero}>
-      <MediaArt {...art} path={artFor(next)} artKey={titleKey(next)} title={nameFor(data, next)} style={{ height: 170 }} />
+    {hero && <View style={s.hero}>
+      <MediaArt {...art} path={episodeArt(data, hero)} artKey={titleKey(hero)} title={nameFor(data, hero)} style={{ height: 170 }} />
       <View style={{ padding: 18, gap: 12 }}>
-        <View style={{ gap: 2 }}><Text style={t.muted} numberOfLines={1}>{resume ? 'Resume · ' : 'Next · '}{kicker(next)}</Text><Text style={[t.sectionTitle, { fontSize: 20 }]} numberOfLines={2}>{title(next)}</Text></View>
-        {resume && playedLength(next, progress) > 0 && <ProgressBar value={progress!.position / playedLength(next, progress)} />}
-        <Pill label={resume ? 'Resume' : 'Play'} icon="play" primary onPress={() => onPlay(next)} />
+        <View style={{ gap: 2 }}><Text style={t.muted} numberOfLines={1}>{kicker(hero)}</Text><Text style={[t.sectionTitle, { fontSize: 20 }]} numberOfLines={2}>{episodeTitle(data, hero)}</Text></View>
+        {resume && !hidesSpoilers(data, hero) && playedLength(hero, progress) > 0 && <ProgressBar value={progress!.position / playedLength(hero, progress)} />}
+        <View style={t.row}><Pill label={resume ? 'Resume' : 'Play'} icon="play" primary onPress={() => onPlay(hero)} style={{ flex: 1 }} />{actions(hero)}</View>
       </View>
     </View>}
     {rest.length > 0 && <View style={{ marginTop: 24 }}>
-      <Text accessibilityRole="header" style={[t.subTitle, { marginBottom: 8 }]}>Up next</Text>
-      {rest.map(item => <View key={item.id} style={s.row}>
-        <Pressable onPress={() => onPlay(item)} accessibilityRole="button" accessibilityLabel={`Play ${title(item)}`} style={({ pressed }) => [s.play, pressed && { opacity: .7 }]}>
-          <MediaArt {...art} path={artFor(item)} artKey={titleKey(item)} title={nameFor(data, item)} quiet style={{ width: 96, height: 54, borderRadius: radius.poster }} />
-          <View style={{ flex: 1, gap: 2 }}><Text style={[t.dim, { fontFamily: fonts.medium }]} numberOfLines={1}>{kicker(item)}</Text><Text style={[t.text, { fontSize: 15, fontFamily: fonts.semibold }]} numberOfLines={1}>{title(item)}</Text><Text style={t.dim}>{length(item)}</Text></View>
+      {hero && <Text accessibilityRole="header" style={[t.subTitle, { marginBottom: 8 }]}>Up next</Text>}
+      {rest.map(item => <View key={item.id} style={[s.row, done(item) && { opacity: .55 }]}>
+        <Pressable onPress={() => onPlay(item)} accessibilityRole="button" accessibilityLabel={`Play ${episodeTitle(data, item)}`} style={({ pressed }) => [s.play, pressed && { opacity: .7 }]}>
+          <MediaArt {...art} path={episodeArt(data, item)} artKey={titleKey(item)} title={nameFor(data, item)} quiet style={{ width: 96, height: 54, borderRadius: radius.poster }} />
+          <View style={{ flex: 1, gap: 2 }}><Text style={[t.dim, { fontFamily: fonts.medium }]} numberOfLines={1}>{kicker(item)}</Text><Text style={[t.text, { fontSize: 15, fontFamily: fonts.semibold }]} numberOfLines={1}>{episodeTitle(data, item)}</Text><Text style={t.dim}>{length(item)}</Text></View>
         </Pressable>
-        <IconButton name="close" label={`Remove ${title(item)} from the queue`} onPress={() => onQueue(data.queue.filter(id => id !== item.id))} />
+        {actions(item)}
       </View>)}
     </View>}
     {!items.length && <View style={s.empty}>
       <Text style={[t.text, { fontFamily: fonts.semibold, fontSize: 15 }]}>Nothing up next</Text>
-      <Text style={[t.muted, { textAlign: 'center' }]}>Add episodes or movies from their title page, or press + Add to queue.</Text>
+      <Text style={[t.muted, { textAlign: 'center' }]}>Add episodes or movies from their title page.</Text>
       <Pill label="Browse library" primary onPress={onBrowse} style={{ alignSelf: 'stretch' }} />
     </View>}
     <Pressable onPress={() => onAutoplay(!autoplay)} accessibilityRole="switch" accessibilityState={{ checked: autoplay }} accessibilityLabel="Autoplay next" style={s.autoplay}>
-      <View style={{ flex: 1, gap: 2 }}><Text style={[t.text, { fontFamily: fonts.medium, fontSize: 15 }]}>Autoplay next</Text><Text style={t.dim}>Plays the next item when one ends</Text></View>
+      <View style={{ flex: 1, gap: 2 }}><Text style={[t.text, { fontFamily: fonts.medium, fontSize: 15 }]}>Autoplay next</Text><Text style={t.dim}>{autoplayHint(hero ?? items[0])}</Text></View>
       <View style={[s.toggle, autoplay && { backgroundColor: colors.primary }]}><View style={[s.knob, autoplay ? { left: 23, backgroundColor: colors.onPrimary } : { left: 3, backgroundColor: colors.text }]} /></View>
     </Pressable>
   </ScrollView>;

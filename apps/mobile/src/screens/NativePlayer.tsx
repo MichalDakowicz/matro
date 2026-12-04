@@ -25,6 +25,8 @@ import { chrome, motion } from '../player/playerTheme';
 import { captionLift, movieFacts, speedLabel, speeds } from '../player/playerView';
 import { useGlide } from '../player/useMotion';
 import { UpNextSheet } from '../player/UpNextSheet';
+import { hidesSpoilers } from '../lib/episodes';
+import { clearQueue, clearWatched, nextInQueue, nextLabel, previousInQueue } from '../../../../packages/core/client/queue.js';
 import { showCreditsNext } from '../player/playerTools';
 import { parseSubtitleStyle, subtitleTextStyle } from '../player/subtitleStyle';
 import { useBackgroundAudio } from '../player/useBackgroundAudio';
@@ -39,7 +41,7 @@ import type { SavedMedia } from '../lib/offline';
 import type { RemoteCommand, RemotePlayback } from '../../../../packages/core/client/remote';
 
 export type RemotePlayer = { playback: () => RemotePlayback | null; receive: (command: RemoteCommand) => void; pause: () => Promise<void> };
-type Props = ArtProps & { item: Item; data: Library; initialPosition?: number; saved?: SavedMedia; offline?: boolean; queue: Item[]; onBack: () => void; onSelect: (item: Item) => void; onNext: () => void; onPreferences: (patch: Partial<Preferences>) => void; onQueue: (queue: Item[]) => void; onComplete: (item: Item) => void;
+type Props = ArtProps & { item: Item; data: Library; initialPosition?: number; saved?: SavedMedia; offline?: boolean; queue: Item[]; onBack: () => void; onSelect: (item: Item) => void; onNext: () => void; onPreferences: (patch: Partial<Preferences>) => void; onQueue: (queue: Item[], removed: string[]) => void; onComplete: (item: Item) => void;
   onDevices?: () => void; registerRemote?: (player: RemotePlayer | null) => void; confirmRemoteStart?: (ok: boolean) => void };
 
 const orientationLocks: Record<OrientationLockTarget, ScreenOrientation.OrientationLock> = {
@@ -124,7 +126,7 @@ export default function NativePlayer({ base, headers, item, data, initialPositio
   const [subtitlePosition, setSubtitlePosition] = useSubtitlePosition();
   const [captionSize, setCaptionSize] = useState({ width: 0, height: 0 });
   const [floating, setFloating] = useState(false), [headerEnd, setHeaderEnd] = useState(0), [controlsTop, setControlsTop] = useState<number | null>(null);
-  const queueIndex = queue.findIndex(i => i.id === item.id), hasPrevious = queueIndex > 0, hasNext = queueIndex >= 0 && queueIndex < queue.length - 1;
+  const previous = previousInQueue(queue, item), next = nextInQueue(queue, item, i => !!data.progress[i.id]?.completed), hasPrevious = !!previous, hasNext = !!next;
   const duration = p.info?.duration || 0;
   const segment = p.markers.find(m => p.position >= m.start && p.position < m.end);
   const title = item.kind === 'show' ? episodeName(data, item) : nameFor(data, item);
@@ -172,7 +174,7 @@ export default function NativePlayer({ base, headers, item, data, initialPositio
   const subStyle = parseSubtitleStyle(p.settings.subtitles), styled = p.settings.subtitles ? subtitleTextStyle(subStyle) : null;
   const changeSubtitleStyle = (change: Partial<typeof subStyle>) => setPreference({ subtitles: { ...(typeof p.settings.subtitles === 'object' ? p.settings.subtitles : {}), ...subStyle, ...change } });
   const setPreference = (patch: Partial<Preferences>) => { p.setPreference(patch); onPreferences(patch); };
-  const changeQueue = (next: Item[]) => onQueue(next);
+  const changeQueue = (next: Item[]) => onQueue(next, queue.filter(i => !next.includes(i)).map(i => i.id));
   const videoAspect = p.info?.video?.width && p.info.video.height ? p.info.video.width / p.info.video.height : 16 / 9;
   const pictureHeight = fit === 'cover' ? height : Math.min(height, width / videoAspect);
   // Captions and the Skip pill keep one place. They rise only when the controls (or the pills) would cover them, and glide on the player's curve.
@@ -215,7 +217,7 @@ export default function NativePlayer({ base, headers, item, data, initialPositio
           : <IconButton name="fullscreen" label={landscape ? 'Exit fullscreen' : 'Fullscreen'} onPress={toggleFullscreen} />}
       </View>
       {!p.busy && !p.error ? <View pointerEvents="box-none" style={s.center}>
-        <Transport playing={p.playing} hasPrevious={hasPrevious} hasNext={hasNext} landscape={landscape} onPrevious={() => void select(queue[queueIndex - 1])} onNext={() => void select(queue[queueIndex + 1])} onSkip={skip} onToggle={() => { setControls(true); p.toggle(); }} />
+        <Transport playing={p.playing} hasPrevious={hasPrevious} hasNext={hasNext} landscape={landscape} onPrevious={() => void select(previous!)} onNext={() => void select(next!)} onSkip={skip} onToggle={() => { setControls(true); p.toggle(); }} />
       </View> : null}
       <LinearGradient pointerEvents="none" colors={['transparent', chrome.fadeEnd]} style={[s.bottomFade, { height: (landscape ? 120 : 150) + insets.bottom }]} />
       <View onLayout={({ nativeEvent }) => setControlsTop(nativeEvent.layout.y)} style={[s.controls, { left: Math.max(14, insets.left), right: Math.max(14, insets.right), bottom: landscape ? Math.max(6, insets.bottom) : insets.bottom + 8 }]}>
@@ -223,7 +225,7 @@ export default function NativePlayer({ base, headers, item, data, initialPositio
           <Pill label="−30 s" compact disabled={!duration} onPress={() => skip(-30)} />
           <View style={{ flex: 1 }}><ProgressBar onArt value={duration ? p.position / duration : 0} /></View>
           <Pill label="+30 s" compact disabled={!duration} onPress={() => skip(30)} />
-        </View> : <SeekBar duration={duration} position={p.position} buffered={p.buffered} scrub={scrub} chapters={p.info?.chapters} markers={p.markers} frames={!offline && p.info?.video ? { base, headers, id: item.id } : null}
+        </View> : <SeekBar duration={duration} position={p.position} buffered={p.buffered} scrub={scrub} chapters={p.info?.chapters} markers={p.markers} frames={!offline && p.info?.video && !hidesSpoilers(data, item) ? { base, headers, id: item.id } : null}
           onScrubStart={() => setControls(true)} onScrub={setScrub} onSeek={p.seek} />}
         <UtilityRow rate={p.rate} panel={sheet} landscape={landscape} onPanel={open} onPiP={p.allowPiP ? enterPictureInPicture : undefined} pipDisabled={p.busy || !!p.error} />
       </View>
@@ -233,7 +235,7 @@ export default function NativePlayer({ base, headers, item, data, initialPositio
       <Text accessibilityLiveRegion="polite" style={s.indicatorLabel}>{indicator || gestures.label}</Text>
     </View> : null}
     {pills ? <View style={{ position: 'absolute', right: Math.max(18, insets.right), bottom: skipBottom, gap: 8, alignItems: 'flex-end' }}>
-      {creditsNext ? <Pill label="Next episode" primary onPress={() => void select(queue[queueIndex + 1])} /> : null}
+      {creditsNext ? <Pill label={nextLabel(next!)} primary onPress={() => void select(next!)} /> : null}
       {segment ? <Pill label={`Skip ${segment.type}`} onPress={() => { setControls(true); p.seek(segment.end); }} /> : null}
     </View> : null}
     <PlayerSheet open={!!sheet} landscape={landscape} height={height} onClose={() => setSheet(null)}
@@ -247,7 +249,7 @@ export default function NativePlayer({ base, headers, item, data, initialPositio
         : sheet === 'more' ? <PlaybackSheet chapters={p.info?.chapters} markers={p.markers} position={p.position} isShow={item.kind === 'show'} canEdit={!offline} editing={editing}
           autoSkip={p.settings.autoSkip === true} onAutoSkip={value => setPreference({ autoSkip: value })} sleep={sleep.mode} onSleep={sleep.choose} background={background} onBackground={setBackground} onSeek={time => { setSheet(null); p.seek(time); }} />
         : <UpNextSheet base={base} headers={headers} data={data} item={item} queue={queue} autoplay={p.settings.autoplay !== false} canEdit={!offline} onAutoplay={value => setPreference({ autoplay: value })}
-          onPlay={entry => void select(entry)} onComplete={onComplete} onRemove={entry => changeQueue(queue.filter(i => i.id !== entry.id))} onClearWatched={() => changeQueue(queue.filter(i => i.id === item.id || !data.progress[i.id]?.completed))} />}
+          onPlay={entry => void select(entry)} onComplete={onComplete} onRemove={entry => changeQueue(queue.filter(i => i.id !== entry.id))} onClearWatched={() => changeQueue(clearWatched(queue, i => !!data.progress[i.id]?.completed, item))} onClearAll={() => changeQueue(clearQueue(queue, item))} />}
     </PlayerSheet>
   </View>;
 }
