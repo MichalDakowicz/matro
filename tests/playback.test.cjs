@@ -477,12 +477,15 @@ test('a stray subtitle cue past the film does not lengthen it, and time left use
   const judge = (entry, of = item) => reconcileProgress({ film: entry }, [of]).film.completed;
   const stale = { position: 7930, duration: 11508.693, completed: false, manual: false, updated: 1 };
   assert.equal(judge(stale), true);
-  assert.equal(judge({ ...stale, manual: undefined }), false, 'legacy playback and marks are indistinguishable');
+  const { manual, ...legacy } = stale;
+  assert.equal(judge(legacy), true, 'legacy checkpoint at the corrected end');
+  assert.equal(judge({ ...legacy, position: 7924 }), true, 'the completion threshold includes its lower bound');
+  assert.equal(judge({ ...legacy, position: 7923 }), false, 'legacy checkpoint outside the completion threshold');
   assert.equal(judge({ ...stale, manual: true }), false, 'an explicit mark survives reprobe');
   assert.equal(judge({ ...stale, position: 39 }), false);
   assert.equal(judge({ ...stale, position: 9000 }), false, 'past the end of this file');
   assert.equal(judge({ ...stale, duration: 7934 }), false, 'saved with the right length, so "not finished" stands');
-  assert.equal(judge({ ...stale, completed: true, position: 39 }), true, 'a watched mark stays');
+  assert.equal(judge({ ...stale, manual: true, completed: true, position: 39 }), true, 'a watched mark stays');
   assert.equal(judge(stale, { ...item, duration: null }), false);
   assert.equal(resumeTarget([item], reconcileProgress({ film: stale }, [item])).id, 'film');
   // A bulk unmark resets the position, so it is not judged again.

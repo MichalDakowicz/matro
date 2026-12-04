@@ -724,7 +724,7 @@ test('a saved copy keeps its measured duration while the catalog probe is stale'
   } finally { update.run(item.duration, 0, item.id); }
 });
 
-test('a corrected file length completes only a known playback checkpoint', async () => {
+test('a corrected file length completes legacy and current checkpoints and preserves manual marks', async () => {
   const { groups, user } = await catalog('eve');
   const movie = groups[0][0];
   const previous = app.library.item(movie.id).duration;
@@ -740,13 +740,17 @@ test('a corrected file length completes only a known playback checkpoint', async
   try {
     duration(7934);
     await put(checkpoint);
-    assert.equal((await read()).completed, false);
+    assert.equal((await read()).manual, undefined);
+    assert.equal((await read()).completed, true);
     assert.equal((await put({ ...checkpoint, manual: false, updated: 101 })).manual, false);
     assert.equal((await read()).completed, true);
 
     duration(checkpoint.duration);
     const mark = async completed => (await call('eve', 'PATCH', `/api/items/${movie.id}/progress`, { completed }, headers)).data.progress[movie.id];
-    await mark(true);
+    const watched = await mark(true);
+    duration(7934);
+    assert.deepEqual(await read(), watched);
+    duration(checkpoint.duration);
     const marked = await mark(false);
     assert.deepEqual([marked.duration, marked.completed, marked.manual], [checkpoint.duration, false, true]);
     duration(7934);

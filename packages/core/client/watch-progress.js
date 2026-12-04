@@ -83,7 +83,7 @@ const seconds = value => value && value > 0 && Number.isFinite(value) ? value : 
 export const playedLength = (item, entry) => entry && (entry.position > 0 || entry.duration > 0) ? seconds(item?.duration) || seconds(entry.duration) : 0;
 
 /**
- * A checkpoint at the corrected film end can be completed. Older entries without a known origin stay as saved.
+ * A checkpoint at the corrected film end can be completed, including legacy entries without a manual flag.
  * @param {ProgressMap} progress @param {Item[]} items
  */
 export function reconcileProgress(progress, items) {
@@ -91,7 +91,7 @@ export function reconcileProgress(progress, items) {
   return Object.fromEntries(Object.entries(progress).map(([id, entry]) => {
     const length = lengths.get(id);
     // A position well past the file's end belongs to some other length, so it proves nothing.
-    const atEnd = length && entry?.manual === false && !isCompleted(entry) && reachedPlaybackEnd(entry.position, length)
+    const atEnd = length && entry && entry.manual !== true && !isCompleted(entry) && reachedPlaybackEnd(entry.position, length)
       && entry.position <= length + Math.min(10, length * .05);
     return [id, atEnd && entry.duration - length > 60 ? { ...entry, completed: true } : entry];
   }));
