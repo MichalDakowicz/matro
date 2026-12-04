@@ -46,7 +46,7 @@ export function createCoalescer(task: (superseded: () => boolean) => Promise<voi
 
 export type SeedAnswer = { seed: boolean; rememberSeed: boolean } | null;
 /** What a send carries about seeding. The host is asked again each time: a saved choice is applied there, so nothing is sent. */
-export async function seedFields(fetchConfig: () => Promise<Config>, ask: () => Promise<SeedAnswer>) {
+export async function seedFields(fetchConfig: () => Promise<Config>, ask: () => Promise<SeedAnswer>): Promise<Partial<NonNullable<SeedAnswer>> | null> {
   return typeof (await fetchConfig()).seeding === 'boolean' ? {} : ask();
 }
 /** A new page of results repeats the submitted query, whatever has been typed since. */

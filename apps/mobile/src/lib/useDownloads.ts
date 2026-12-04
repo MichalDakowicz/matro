@@ -60,7 +60,7 @@ export function useDownloads(base: string, playerUp: boolean) {
       if (!choice) return null;
       const result: SendResult = await call('add', { target: 'server', ...body, ...choice });
       setSent(previous => markSent(previous, body, result));
-      if ('seed' in choice && choice.rememberSeed && configRef.current) keep({ ...configRef.current, seeding: choice.seed });
+      if (choice.rememberSeed && configRef.current) keep({ ...configRef.current, seeding: choice.seed });
       void refresh(true);
       return result;
     } finally { mark(key, false); }
