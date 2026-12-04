@@ -158,6 +158,10 @@ Inotify misses writes made by other clients on NFS or SMB shares. Docker Desktop
 or macOS can also miss host file events. These sources rely on the 30-minute rescan or a manual rescan
 from **Folders**. [Linux inotify caveats](https://www.kernel.org/pub/linux/docs/man-pages/book/man-pages-6.7.pdf#page=2564) · [Node.js file watching caveats](https://nodejs.org/api/fs.html#caveats)
 
+Each watched folder uses a thread from libuv's pool; on very large libraries or hung network mounts,
+raise `UV_THREADPOOL_SIZE` or set `MATRO_WATCH_LIBRARY=0` and rescan by hand. If a watch stalls on an
+unreachable mount, Matro releases it after a minute and retries on the next scan.
+
 Viewers and the head account link their own Mnemo accounts separately. Matro sends TMDB
 identifiers for its matched catalog and syncs completed watches and ratings for linked accounts.
 Database backups contain Mnemo link tokens. If Matro unlinks while Mnemo is unreachable, use

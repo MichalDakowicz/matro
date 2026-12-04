@@ -139,7 +139,7 @@ const scanLibraryFolder = (root, knownShows = existingShowGroups(state.items), o
 const folderWatcher = watchFolders(async root => {
   await rescan([root], true);
   publishDownloads();
-});
+}, { onError: (_root, _dir, _code, error) => console.warn('[matro] folder watch failed:', error) });
 const syncFolderWatcher = () => folderWatcher.sync(state.folders.filter(root => !remote.isRemote(root)));
 function rescan(roots = state.folders, fromWatcher = false) {
   scanQueue = scanQueue.catch(() => {}).then(() => scanFolders(roots.filter(root => state.folders.includes(root)), fromWatcher));
