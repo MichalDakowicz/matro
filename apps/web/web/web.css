@@ -199,7 +199,7 @@ body.no-fullscreen [data-action="fullscreen"]{display:none!important}
   .title-pills{display:flex;gap:8px;margin-top:12px}
   .detail-actions .menu.split,.detail-actions .title-mark-menu{flex:1 1 calc(50% - 4px);min-width:0}
   .detail-actions .split .split-main{padding:6px 8px}
-  .detail-actions .split .split-main svg{display:none}
+  .detail-actions .split .split-main:not(:disabled) svg{display:none}
   .title-mark-menu.popover .menu-items{left:auto;right:0}
   .queue-page .queue-header{padding-bottom:14px}
   .queue-list .queue-row{padding:8px}
