@@ -513,6 +513,21 @@ export function createAdapter(session, remote = null) {
     setOfflineRule: (key, rule) => updateOfflineSmart({ key, rule }),
     setOfflineCap: capBytes => updateOfflineSmart({ capBytes }),
     refreshOfflineSmart,
+    onOfflineChange: listener => offline.onChange(listener),
+    async offlineStatus() {
+      const records = await offline.store.list();
+      const status = new Map([...offline.jobs.keys()].map(id => [id, 'saving']));
+      for (const record of records) {
+        if (record.complete) status.set(record.id, 'saved');
+        else if (!['paused', 'failed'].includes(record.state)) status.set(record.id, 'saving');
+      }
+      return status;
+    },
+    async offlineRemove(ids) {
+      const saved = new Set((await offline.store.list()).filter(record => record.complete).map(record => record.id));
+      for (const id of ids) if (saved.has(id)) await offline.remove(id);
+      await refreshOfflineSmart();
+    },
     async offlineUnsaved(ids) {
       const saved = new Set((await offline.store.list()).filter(record => record.complete).map(record => record.id));
       return ids.filter(id => !saved.has(id));
