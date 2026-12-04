@@ -2127,6 +2127,7 @@ document.addEventListener('click', event => {
     const action = actions[btn.dataset.action]; if (action) { btn.classList.add('busy'); try { await action(); } finally { btn.classList.remove('busy'); } }
   });
 });
+document.addEventListener('matro:refresh', () => void attempt(refreshLibrary));
 document.addEventListener('matro:devices', () => { openDevices(); });
 // Menus (the Save split pill, per-episode ⋯ on phones): a tap on the toggle opens or closes it; a tap anywhere else, choosing an item or Escape closes it.
 const closeMenus = keep => document.querySelectorAll('.menu.open').forEach(open => { if (open !== keep) { open.classList.remove('open'); open.querySelector('[data-menu]').setAttribute('aria-expanded', 'false'); } });
