@@ -4,7 +4,7 @@ import type { Segment } from '../lib/server';
 import { formatTime } from '../../../../packages/core/client/library';
 import { colors, fonts, themed } from '../theme';
 import { chrome } from './playerTheme';
-import { chapterIndex, framePath, type Chapter } from './playerTools';
+import { sectionAt, framePath, type Chapter } from './playerTools';
 
 const markerTint: Record<Segment['type'], string> = { intro: colors.good, recap: colors.warn, outro: colors.text };
 
@@ -18,28 +18,28 @@ export function SeekMarks({ duration, chapters, markers }: { duration: number; c
   </View>;
 }
 
-/** A time pill above the thumb while scrubbing, with the chapter name when there is one. Used when there is no frame to show. */
-export function SeekBubble({ time, duration, width, chapters }: { time: number; duration: number; width: number; chapters?: Chapter[] }) {
+/** A time pill above the thumb while scrubbing, with the current skip segment or chapter. Used when there is no frame to show. */
+export function SeekBubble({ time, duration, width, chapters, markers }: { time: number; duration: number; width: number; chapters?: Chapter[]; markers: Segment[] }) {
   const [size, setSize] = useState(0), center = duration ? time / duration * width : 0, left = Math.max(0, Math.min(width - size, center - size / 2));
-  const chapter = chapters?.[chapterIndex(chapters, time)];
+  const section = sectionAt(time, markers, chapters);
   return <View pointerEvents="none" onLayout={({ nativeEvent }) => setSize(nativeEvent.layout.width)} style={[s.bubble, { left }]}>
     <Text style={s.previewTime}>{formatTime(time)}</Text>
-    {chapter?.title ? <Text numberOfLines={1} style={s.previewChapter}>{chapter.title}</Text> : null}
+    {section ? <Text numberOfLines={1} style={s.previewChapter}>{section}</Text> : null}
   </View>;
 }
 
-/** A frame from the server above the seek bar while scrubbing, with the chapter name when there is one. */
-export function SeekPreview({ base, headers, id, time, duration, width, chapters }: { base: string; headers: Record<string, string>; id: string; time: number; duration: number; width: number; chapters?: Chapter[] }) {
+/** A frame from the server above the seek bar while scrubbing, with the current skip segment or chapter. */
+export function SeekPreview({ base, headers, id, time, duration, width, chapters, markers }: { base: string; headers: Record<string, string>; id: string; time: number; duration: number; width: number; chapters?: Chapter[]; markers: Segment[] }) {
   // Dragging sends many values; only the last one settles into a request.
-  const [settled, setSettled] = useState(time), [failed, setFailed] = useState(false);
+  const [settled, setSettled] = useState(time), [failedFrame, setFailedFrame] = useState<string | null>(null);
   useEffect(() => { const timer = setTimeout(() => setSettled(time), 120); return () => clearTimeout(timer); }, [time]);
-  useEffect(() => setFailed(false), [id]);
+  const uri = base + framePath(id, settled);
   const boxWidth = 168, center = duration ? time / duration * width : 0, left = Math.max(0, Math.min(width - boxWidth, center - boxWidth / 2));
-  const chapter = chapters?.[chapterIndex(chapters, time)];
+  const section = sectionAt(time, markers, chapters);
   return <View pointerEvents="none" style={[s.preview, { left, width: boxWidth }]}>
-    {failed ? null : <Image accessibilityLabel="Preview frame" source={{ uri: base + framePath(id, settled), headers }} resizeMode="cover" onError={() => setFailed(true)} style={s.frame} />}
+    {failedFrame !== uri && <Image accessibilityLabel="Preview frame" source={{ uri, headers }} resizeMode="cover" onError={() => setFailedFrame(uri)} style={s.frame} /> }
     <Text style={s.previewTime}>{formatTime(time)}</Text>
-    {chapter?.title ? <Text numberOfLines={1} style={s.previewChapter}>{chapter.title}</Text> : null}
+    {section ? <Text numberOfLines={1} style={s.previewChapter}>{section}</Text> : null}
   </View>;
 }
 

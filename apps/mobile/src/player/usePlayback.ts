@@ -1,19 +1,23 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AppState, Platform } from 'react-native';
 import { useVideoPlayer } from 'expo-video';
-import { inspect, legacyServer, mediaHeaders, playbackPath, playbackState, request, saveProgress, stopPlayback, updateWatchOptions, type Info, type Item, type Library, type Preferences, type Progress, type Track, type TrackPreference } from '../lib/server';
-import { initialTracks, savedServes, subtitleTracks, titleKey, trackKey } from '../../../../packages/core/client/library';
+import { inspect, legacyServer, mediaHeaders, playbackState, stopPlayback, updateWatchOptions, type Info, type Item, type Library, type Preferences, type Track, type TrackPreference } from '../lib/server';
+import { initialTracks, savedServes, subtitleTracks, trackKey } from '../../../../packages/core/client/library';
 import { sidecarSubtitleIndex, subtitleRouteKey, uploadSubtitleIndex } from '../../../../packages/core/client/subtitle-index.js';
-import { isContinueDismissed, reachedCompletion, reachedPlaybackEnd, savedDuration } from '../../../../packages/core/client/watch-progress.js';
+import { reachedPlaybackEnd, savedDuration } from '../../../../packages/core/client/watch-progress.js';
 import { createAutoSkip } from '../../../../packages/core/client/auto-skip.js';
 import { parseVtt, type Cue } from '../../../../packages/core/client/subtitles';
 import { downloadPlayback } from './diskBuffer';
 import { createPictureInPictureLifecycle } from './pictureInPicture';
-import { progressRecovery, recoveryScope, saveQuality } from '../lib/storage';
+import { saveQuality } from '../lib/storage';
 import { loadStreamSettings, onMeteredNetwork } from '../lib/stream-settings';
-import { playbackQualities, streamQuality } from '../../../../packages/core/client/quality.js';
+import { playbackQualities } from '../../../../packages/core/client/quality.js';
 import { savedCaption, savedTitle, type SavedMedia } from '../lib/offline';
 import { describePlayback, savedPlayback } from '../../../../packages/core/client/playback-info.js';
+import { usePlaybackProgress } from './usePlaybackProgress';
+import { useSeasonScan } from './useSeasonScan';
+import { PROGRESS_INTERVAL_MS } from './progressCadence';
+import { initialTiming, streamSource } from './streamSource';
 import { clampVolume } from './volume';
 import { seekSettled } from './playerTools';
 import { maxVolume, releaseBoost, setBoost } from './volumeBoost';
@@ -25,18 +29,18 @@ export function usePlayback({ base, data, item, initialPosition, saved, offline 
   const legacy = legacyServer(data);
   const [info, setInfo] = useState<Info | null>(null), [busy, setBusy] = useState(true), [error, setError] = useState(''), [position, setPosition] = useState(initial), [buffered, setBuffered] = useState(initial), [playing, setPlaying] = useState(false), [caption, setCaption] = useState('');
   const [savedCopy, setSavedCopy] = useState(saved), [notice, setNotice] = useState(''), [attempt, setAttempt] = useState(0);
-  const [audio, setAudio] = useState<number | null>(null), [subtitle, setSubtitle] = useState<number | null>(null), [delay, setDelayValue] = useState(pref?.delay || 0), [audioDelay, setAudioDelayValue] = useState(legacy ? 0 : pref?.audioDelay || 0), [subtitleSize, setSubtitleSizeValue] = useState(pref?.size || 1), [rate, setRate] = useState(1);
-  // A saved 0 still opens audible: the phone player has no mute to undo it.
-  const [volume, setVolumeValue] = useState(() => clampVolume(Number(data.preferences.volume) || .72, maxVolume));
+  const [audio, setAudio] = useState<number | null>(null), [subtitle, setSubtitle] = useState<number | null>(null), [delay, setDelayValue] = useState(initialTiming(pref).delay), [audioDelay, setAudioDelayValue] = useState(legacy ? 0 : initialTiming(pref).audioDelay), [rate, setRate] = useState(1);
+  const [muted, setMuted] = useState(false);
+  const [volume, setVolumeValue] = useState(() => clampVolume(data.preferences.volume ?? .72, maxVolume));
   const [session] = useState(() => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`);
-  const choices = useRef({ audio, subtitle, delay, audioDelay, size: subtitleSize, quality: 'auto' }), [quality, setQualityValue] = useState('auto'), prefChanges = useRef<TrackPreference>({}), dataRef = useRef(data), infoRef = useRef<Info | null>(null), endRef = useRef(onEnd);
+  const choices = useRef({ audio, subtitle, delay, audioDelay, quality: 'auto' }), [quality, setQualityValue] = useState('auto'), prefChanges = useRef<TrackPreference>({}), dataRef = useRef(data), infoRef = useRef<Info | null>(null), endRef = useRef(onEnd);
   const sourceReady = useRef(false), advanced = useRef(false), sampledPlayback = useRef(false), playbackStart = useRef<number | null>(null);
   const pendingStart = useRef<{ time: number; since: number } | null>(null);
   const replacement = useRef<Promise<void>>(Promise.resolve()), localSource = useRef(false);
   const offlineRef = useRef(offline), recovering = useRef(false);
   const disk = useRef<{ uri: string; offset: number; audio: number | null; burn: number | null; delay: number; audioDelay: number; quality: string; diagnostics: typeof savedPlayback } | null>(null), cancelDownload = useRef<(() => void) | null>(null);
   dataRef.current = data; endRef.current = onEnd; offlineRef.current = offline;
-  const at = useRef(initial), offset = useRef(0), direct = useRef(false), replacing = useRef(true), mounted = useRef(true), intent = useRef(true), generation = useRef(0), subtitleRun = useRef(0), retries = useRef(0), moved = useRef(Date.now()), lastSaved = useRef(0), forceTranscode = useRef(false), mkvAllowed = useRef(true), mkvDirect = useRef(false), cues = useRef<Cue[]>([]), prefTimer = useRef<ReturnType<typeof setTimeout> | null>(null), bitmapTimer = useRef<ReturnType<typeof setTimeout> | null>(null), rateRef = useRef(1);
+  const at = useRef(initial), offset = useRef(0), direct = useRef(false), replacing = useRef(true), mounted = useRef(true), intent = useRef(true), generation = useRef(0), subtitleRun = useRef(0), retries = useRef(0), moved = useRef(Date.now()), forceTranscode = useRef(false), mkvAllowed = useRef(true), mkvDirect = useRef(false), cues = useRef<Cue[]>([]), prefTimer = useRef<ReturnType<typeof setTimeout> | null>(null), bitmapTimer = useRef<ReturnType<typeof setTimeout> | null>(null), rateRef = useRef(1);
   const player = useVideoPlayer(null, p => {
     p.timeUpdateEventInterval = .25;
     p.keepScreenOnWhilePlaying = true;
@@ -44,46 +48,30 @@ export function usePlayback({ base, data, item, initialPosition, saved, offline 
     p.bufferOptions = { preferredForwardBufferDuration: 60, minBufferForPlayback: 2, maxBufferBytes: 64 * 1024 * 1024, waitsToMinimizeStalling: true };
     p.volume = Math.min(1, volume);
   });
-  const lastLocal = useRef(0), rewatching = useRef(!!data.progress[item.id]?.completed);
   const [markers, setMarkers] = useState(data.markers?.[item.id] || []);
   const [diagnostics, setDiagnostics] = useState<typeof savedPlayback | null>(null);
   const markersRef = useRef(markers), seekRef = useRef<(value: number, automatic: boolean) => void>(() => {}), autoSkip = useRef<ReturnType<typeof createAutoSkip> | null>(null), backgroundRef = useRef(background);
   autoSkip.current ??= createAutoSkip();
   markersRef.current = markers; backgroundRef.current = background;
   const [settings, setSettings] = useState<Preferences>(data.preferences), settingsRef = useRef(settings);
-  useEffect(() => { setBoost(player, volume * 100); }, [player, volume]);
+  useEffect(() => { setBoost(player, muted ? 0 : volume * 100); }, [player, volume, muted]);
   useEffect(() => releaseBoost, [player]);
   // Background audio keeps the decoder alive with the screen off and shows a media notification. Both need the expo-video plugin option.
   useEffect(() => { player.staysActiveInBackground = background; player.showNowPlayingNotification = background; }, [player, background]);
-  useEffect(() => {
-    if (offline) return;
-    let active = true;
-    const poll = async () => { try { const update = await request(base, '/api/segments'); if (active) { markersRef.current = update.markers[item.id] || []; setMarkers(markersRef.current); } } catch { /* Keep the last known markers offline. */ } };
-    void poll();
-    if (item.kind === 'show') void request(base, `/api/items/${item.id}/segments`, { method: 'POST', body: {}, accountId: dataRef.current.user.id }, 600000).catch(() => {});
-    const timer = setInterval(poll, 5000);
-    return () => { active = false; clearInterval(timer); };
-  }, [base, item.id, item.kind, offline]);
-  const savedEntry = useRef<Progress | null>(null), confirmedEntry = useRef<Progress | null>(null);
-  const persist = useCallback(async (sync = true) => {
-    const { items, progress, user } = dataRef.current;
-    const duration = infoRef.current?.duration || 0, previous = progress[item.id];
-    if (!duration || (!at.current && !previous?.position)) return;
-    const waitingForPlayback = item.kind === 'show' && !sampledPlayback.current;
-    const position = Math.min(duration, at.current);
-    if (waitingForPlayback && (rewatching.current || position === previous?.position)) return;
-    const hidden = waitingForPlayback
-      ? (previous?.hidden || isContinueDismissed(items.filter(i => i.kind === 'show' && titleKey(i) === titleKey(item)), progress) || undefined)
-      : false;
-    const reachedEnd = !waitingForPlayback && reachedCompletion(position, duration, markersRef.current);
-    let entry: Progress = { ...previous, position, duration, hidden, completed: (!rewatching.current && !!previous?.completed) || reachedEnd, manual: false, updated: Date.now() };
-    if (savedEntry.current?.position === entry.position && savedEntry.current.duration === entry.duration && savedEntry.current.completed === entry.completed && savedEntry.current.hidden === hidden) entry = savedEntry.current;
-    if (confirmedEntry.current === entry) return;
-    savedEntry.current = entry;
-    try { await progressRecovery.write(recoveryScope(base, user), item.id, entry); }
-    catch { if (mounted.current) setError('Could not save playback recovery on this device. Check available storage.'); }
-    if (sync && !offlineRef.current && (await saveProgress(base, item.id, entry, user))?.[item.id]) confirmedEntry.current = entry;
-  }, [base, item]);
+  const applyMarkers = (next: typeof markers) => { markersRef.current = next; setMarkers(next); };
+  const online = !offline && !savedCopy;
+  const scan = useSeasonScan(base, item, data.user.id, !online, applyMarkers);
+  const { persist, markWatched } = usePlaybackProgress({
+    base, item, data: dataRef, at, info: infoRef, markers: markersRef, sampled: sampledPlayback, offline: offlineRef,
+    onRecoveryError: () => { if (mounted.current) setError('Could not save playback recovery on this device. Check available storage.'); },
+  });
+  const noticeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const showNotice = useCallback((message: string, ms = 5000) => {
+    if (noticeTimer.current) clearTimeout(noticeTimer.current);
+    setNotice(message);
+    noticeTimer.current = setTimeout(() => { if (mounted.current) setNotice(''); }, ms);
+  }, []);
+  useEffect(() => () => { if (noticeTimer.current) clearTimeout(noticeTimer.current); }, []);
   // A download may have finished after playback was opened. A copy without the chosen tracks is used only when the
   // server cannot be reached, with a notice.
   const trySavedCopy = useCallback(async (run: number, unreachable = false) => {
@@ -96,17 +84,17 @@ export function usePlayback({ base, data, item, initialPosition, saved, offline 
     if (!serves && !unreachable) return false;
     setSavedCopy(copy);
     if (!serves) {
-      setNotice('The server can’t be reached, so the saved copy is playing. Its audio or subtitles differ from your choice.');
-      setTimeout(() => { if (mounted.current) setNotice(''); }, 8000);
+      showNotice('The server can’t be reached, so the saved copy is playing. Its audio or subtitles differ from your choice.', 8000);
     }
     return true;
-  }, [base, item.id, savedCopy]);
+  }, [base, item.id, savedCopy, showNotice]);
   const flushPreferences = useCallback(() => {
     prefTimer.current = null;
     const changes = prefChanges.current;
     prefChanges.current = {};
     if (!offline && Object.keys(changes).length) void updateWatchOptions(base, dataRef.current, { preferences: { tracks: { [trackKey(item)]: changes } } }).catch(() => {});
   }, [base, item, offline]);
+  const keepPreload = useRef(false);
   const reportsActivity = !offline && !savedCopy;
   const reportsActivityRef = useRef(reportsActivity);
   reportsActivityRef.current = reportsActivity;
@@ -150,12 +138,11 @@ export function usePlayback({ base, data, item, initialPosition, saved, offline 
     player.pause();
     if (!disk.current) { cancelDownload.current?.(); cancelDownload.current = null; }
     try {
-      const headers = savedCopy ? undefined : await mediaHeaders(base), burn = details.embedded.find(t => t.index === choices.current.subtitle && t.bitmap)?.index ?? null;
-      const compatible = forceTranscode.current || (Platform.OS === 'ios' && item.format === 'WEBM') ? { ...details, directPlay: false, mkvDirect: false } : details;
-      const { audio, delay: subtitleDelay, quality: preference, audioDelay } = choices.current;
-      const quality = savedCopy ? 'original' : streamQuality(preference, details, new URL(base).hostname);
-      const streamOptions = { position, audio, burn, subtitleDelay, session, quality, audioDelay, mkv: mkvAllowed.current && Platform.OS === 'android' };
-      const source = savedCopy ? { path: '', start: position, offset: 0 } : playbackPath(item.id, compatible, streamOptions);
+      const headers = savedCopy ? undefined : await mediaHeaders(base);
+      const { audio, delay: subtitleDelay, audioDelay } = choices.current;
+      const stream = savedCopy ? null : streamSource({ base, item, info: details, position, choice: choices.current, session,
+        platform: Platform.OS, mkv: mkvAllowed.current, force: forceTranscode.current });
+      const { source, burn, quality, compatible } = stream ?? { source: { path: '', start: position, offset: 0 }, burn: null, quality: 'original', compatible: details };
       if (!mounted.current || run !== generation.current) return;
       const diskCopy = disk.current;
       const local = savedCopy ? { uri: savedCopy.uri, offset: 0, diagnostics: savedPlayback } : diskCopy && position >= diskCopy.offset && diskCopy.audio === audio && diskCopy.burn === burn && diskCopy.delay === subtitleDelay && diskCopy.audioDelay === audioDelay && diskCopy.quality === quality ? diskCopy : null;
@@ -238,7 +225,7 @@ export function usePlayback({ base, data, item, initialPosition, saved, offline 
     };
   }, [base, item.id, load, loadText, persist, flushPreferences, savedCopy, trySavedCopy, attempt]);
   useEffect(() => {
-    if (reportsActivity) return () => { void stopPlayback(base, session).catch(() => {}); };
+    if (reportsActivity) return () => { void stopPlayback(base, session, keepPreload.current).catch(() => {}); };
   }, [base, reportsActivity, session]);
   useEffect(() => {
     const sample = (currentTime: number) => {
@@ -262,16 +249,12 @@ export function usePlayback({ base, data, item, initialPosition, saved, offline 
       at.current = next; setPosition(next); setBuffered(disk.current ? infoRef.current?.duration || 0 : offset.current + Math.max(0, player.bufferedPosition));
       const subtitleTime = next - choices.current.delay;
       setCaption(cues.current.filter(cue => cue.start <= subtitleTime && cue.end > subtitleTime).map(cue => cue.text).join('\n'));
-      if (Date.now() - lastLocal.current > 1000) {
-        lastLocal.current = Date.now(); const sync = Date.now() - lastSaved.current > 5000;
-        if (sync) lastSaved.current = Date.now();
-        void persist(sync).catch(() => {});
-      }
+      void persist(true).catch(() => {});
     };
     // An event can still be queued from before a seek or source replacement.
     // Read the live native clock so old payloads cannot rewind subtitles/progress.
     const time = player.addListener('timeUpdate', () => sample(player.currentTime));
-    const checkpoint = setInterval(() => { if (sourceReady.current && player.playing) sample(player.currentTime); }, 1000);
+    const checkpoint = setInterval(() => { if (sourceReady.current && player.playing) sample(player.currentTime); }, PROGRESS_INTERVAL_MS);
     const status = player.addListener('statusChange', event => {
       setBusy(event.status === 'loading');
       if (event.status === 'loading' && intent.current && (AppState.currentState === 'active' || pictureInPicture.isFloating() || backgroundRef.current)) reportActivity(true, true);
@@ -345,8 +328,9 @@ export function usePlayback({ base, data, item, initialPosition, saved, offline 
     const file = infoRef.current?.files?.find(t => sidecarSubtitleIndex(t.id) === index);
     remember({ subtitle: file ? { title: file.title, language: file.language, codec: file.codec } : uploaded ? { title: uploaded.name, language: uploaded.language, codec: 'vtt' } : choice(infoRef.current?.embedded.find(t => t.index === index)), off: index === null });
     const nextBurn = infoRef.current?.embedded.find(t => t.index === index && t.bitmap)?.index ?? null;
-    void loadText(index).catch(e => setError(e.message));
+    const text = loadText(index);
     if (previousBurn !== nextBurn) void load(at.current);
+    return text;
   };
   const setDelay = (value: number) => {
     const next = Math.max(-60, Math.min(60, Math.round(value * 10) / 10)); choices.current.delay = next; setDelayValue(next); remember({ delay: next });
@@ -364,14 +348,21 @@ export function usePlayback({ base, data, item, initialPosition, saved, offline 
     void onMeteredNetwork().then(metered => { if (!metered && choices.current.quality === id) void saveQuality(id); }).catch(() => {});
     void load(at.current);
   };
-  const setSubtitleSize = (value: number) => { choices.current.size = value; setSubtitleSizeValue(value); remember({ size: value }); };
-  const setVolume = (value: number) => { const next = clampVolume(value, maxVolume); player.volume = Math.min(1, next); setVolumeValue(next); return next; };
+  const setVolume = (value: number) => { const next = clampVolume(value, maxVolume); player.volume = Math.min(1, next); player.muted = false; setMuted(false); setVolumeValue(next); return next; };
+  const toggleMute = () => { player.muted = !player.muted; setMuted(player.muted); };
+  const reloadSubtitles = async (index: number) => {
+    const details = await inspect(base, item.id);
+    if (!mounted.current) return;
+    infoRef.current = details;
+    setInfo(details);
+    await chooseSubtitle(index);
+    if (mounted.current) showNotice('Subtitles saved.');
+  };
   const setSpeed = (next: number) => { rateRef.current = next; player.playbackRate = next; setRate(next); };
   const setPreference = (patch: Partial<Preferences>) => {
     settingsRef.current = { ...settingsRef.current, ...patch };
     setSettings(settingsRef.current);
     if (!offlineRef.current) void updateWatchOptions(base, dataRef.current, { preferences: patch }).catch(() => {});
   };
-  const applyMarkers = (next: typeof markers) => { markersRef.current = next; setMarkers(next); };
-  return { player, info, notice, diagnostics, markers, applyMarkers, settings, setPreference, busy, error, playing: replacing.current && !error ? intent.current : playing, position, buffered, caption, audio, subtitle, delay, audioDelay, subtitleSize, volume, maxVolume, setVolume, rate, quality, qualities: savedCopy || legacy ? [] : playbackQualities(info?.video), chooseQuality, persist, toggle, setPlaybackPlaying, seek, chooseAudio, chooseSubtitle, setDelay, setAudioDelay: savedCopy || legacy ? undefined : setAudioDelay, setSubtitleSize, setSpeed, allowPiP, autoPiP, pictureInPicture, retry: () => { retries.current = 0; intent.current = true; if (infoRef.current) void load(at.current, true); else { setError(''); setBusy(true); setAttempt(value => value + 1); } } };
+  return { player, session, keepPreload, info, notice, showNotice, reloadSubtitles, scan, online, markWatched, diagnostics, markers, applyMarkers, settings, setPreference, busy, error, playing: replacing.current && !error ? intent.current : playing, position, buffered, caption, audio, subtitle, delay, audioDelay, muted, toggleMute, volume, maxVolume, setVolume, rate, quality, qualities: savedCopy || legacy ? [] : playbackQualities(info?.video), chooseQuality, persist, toggle, setPlaybackPlaying, seek, chooseAudio, chooseSubtitle, setDelay, setAudioDelay: savedCopy || legacy ? undefined : setAudioDelay, setSpeed, allowPiP, autoPiP, pictureInPicture, retry: () => { retries.current = 0; intent.current = true; if (infoRef.current) void load(at.current, true); else { setError(''); setBusy(true); setAttempt(value => value + 1); } } };
 }

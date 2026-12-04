@@ -1,3 +1,4 @@
+import { remainingTime } from './playerView';
 import { useRef, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import Slider from '@react-native-community/slider';
@@ -15,19 +16,19 @@ type Props = {
   onScrubStart: () => void; onScrub: (time: number | null) => void; onSeek: (time: number) => void;
 };
 
-/** One 44 dp row: elapsed time, the seeker, total time. Scrubbing raises a bubble (a frame when there is one) over the thumb. */
+/** One 44 dp row: elapsed time, the seeker, remaining time. Scrubbing raises a bubble (a frame when there is one) over the thumb. */
 export function SeekBar({ duration, position, buffered, scrub, chapters, markers, frames, onScrubStart, onScrub, onSeek }: Props) {
   const [width, setWidth] = useState(0), dragging = useRef(false), shown = scrub ?? position;
   return <View style={s.row}>
     <Text style={[s.time, { textAlign: 'left' }]}>{formatTime(shown)}</Text>
     <View onLayout={({ nativeEvent }) => setWidth(nativeEvent.layout.width)} style={s.seeker}>
-      {scrub !== null ? frames ? <SeekPreview base={frames.base} headers={frames.headers} id={frames.id} time={scrub} duration={duration} width={width} chapters={chapters} /> : <SeekBubble time={scrub} duration={duration} width={width} chapters={chapters} /> : null}
+      {scrub !== null ? frames ? <SeekPreview base={frames.base} headers={frames.headers} id={frames.id} time={scrub} duration={duration} width={width} chapters={chapters} markers={markers} /> : <SeekBubble time={scrub} duration={duration} width={width} chapters={chapters} markers={markers} /> : null}
       <View pointerEvents="none" style={s.bufferTrack}><View style={{ height: 3, width: `${duration ? Math.min(100, buffered / duration * 100) : 0}%`, backgroundColor: chrome.buffer }} /></View>
       <SeekMarks duration={duration} chapters={chapters} markers={markers} />
       <Slider accessibilityLabel="Seek" accessibilityValue={{ text: `${formatTime(shown)} of ${formatTime(duration)}` }} minimumValue={0} maximumValue={duration || 1} value={shown} minimumTrackTintColor={colors.primary} maximumTrackTintColor={chrome.track} thumbTintColor={colors.primary} step={.1} style={s.slider}
         onSlidingStart={value => { dragging.current = true; onScrubStart(); onScrub(value); }} onValueChange={value => { if (dragging.current) onScrub(value); }} onSlidingComplete={value => { dragging.current = false; onScrub(null); onSeek(value); }} />
     </View>
-    <Text style={[s.time, { textAlign: 'right' }]}>{formatTime(duration)}</Text>
+    <Text style={[s.time, { textAlign: 'right', width: 62 }]}>{remainingTime(duration, shown)}</Text>
   </View>;
 }
 

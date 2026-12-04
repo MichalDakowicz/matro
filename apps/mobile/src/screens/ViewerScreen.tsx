@@ -262,9 +262,11 @@ export default function ViewerScreen({ base, onSignedOut, onChangeServer, onSwit
       setData(latest => latest?.user.id === data.user.id && latest.progress[item.id] === checkpoint ? { ...latest, progress: { ...latest.progress, ...resolved } } : latest);
       await rememberProgress(base, data.user, resolved);
       if (checkpoint) await progressRecovery.confirm(scope, { [item.id]: checkpoint }, resolved);
+      return true;
     } catch (e) {
       if (accountChanged(e)) onSignedOut();
       else setError(e instanceof Error ? e.message : 'Could not save progress.');
+      return false;
     }
   };
   const removeContinue = (item: Item) => void updateProgress(item, true);
@@ -418,7 +420,7 @@ export default function ViewerScreen({ base, onSignedOut, onChangeServer, onSwit
     } : undefined} /> : null;
   const player = playing && data ? <View style={StyleSheet.absoluteFill}><StatusBar style="light" /><NativePlayer key={`${playing.item.id}:${playing.start ?? 'resume'}:${playing.remoteStart?.run ?? 'local'}`} {...art} item={playing.item} data={data} initialPosition={playing.start} queue={playing.queue}
     onDevices={openDevices ? () => openDevices() : undefined} registerRemote={remote ? registerRemote : undefined} confirmRemoteStart={playing.remoteStart?.confirm}
-    saved={playing.saved} offline={offline} onQueue={changeQueue} onComplete={item => void updateProgress(item, false)} onPreferences={patch => setData(current => current && { ...current, preferences: { ...current.preferences, ...patch } })} onBack={() => { playRun.current++; setPlaying(null); void load(); }} onSelect={item => void startPlayback(item, playing.queue)} onNext={() => {
+    saved={playing.saved} offline={offline} onQueue={changeQueue} onComplete={item => updateProgress(item, false)} onPreferences={patch => setData(current => current && { ...current, preferences: { ...current.preferences, ...patch } })} onBack={() => { playRun.current++; setPlaying(null); void load(); }} onSelect={item => void startPlayback(item, playing.queue)} onNext={() => {
       const next = playing.queue[playing.queue.findIndex(i => i.id === playing.item.id) + 1];
       if (next && data.preferences.autoplay !== false) void startPlayback(next, playing.queue);
       else { setPlaying(null); void load(); }
