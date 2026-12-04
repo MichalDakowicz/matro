@@ -26,7 +26,7 @@ function dismissMarker(state, id, marker, legacyOnly = false) {
 function register(app) {
   const { router, db, library, tmdb, scanner, mnemo, userState } = app;
   const q = {
-    items: db.prepare('SELECT i.id, i.path, i.title, i.group_id, i.group_title, i.kind, i.season, i.episode, i.added, i.duration, i.size, i.fingerprint, i.edition_group, i.edition_label, i.season_group, f.path AS folder FROM active_items i JOIN active_folders f ON f.id = i.folder_id ORDER BY i.path'),
+    items: db.prepare('SELECT i.id, i.path, i.title, i.group_id, i.group_title, i.kind, i.season, i.episode, i.added, i.duration, i.size, i.fingerprint, i.probe_stale, i.edition_group, i.edition_label, i.season_group, f.path AS folder FROM active_items i JOIN active_folders f ON f.id = i.folder_id ORDER BY i.path'),
     folders: db.prepare('SELECT path FROM active_folders ORDER BY path')
   };
   const stateOf = userState.read;
@@ -53,7 +53,9 @@ function register(app) {
     const admin = ctx.user.role === 'admin', label = folder => admin ? folder : path.basename(folder);
     // Viewers see folder names and paths relative to them, never where the files live on the server.
     const items = applyPreludes(q.items.all().map(r => ({ id: r.id, path: admin ? r.path : path.relative(r.folder, r.path), root: label(r.folder), title: r.title, group: r.group_title,
-      groupId: r.group_id, titlePath: r.group_id, kind: r.kind, season: r.season, episode: r.episode, format: path.extname(r.path).slice(1).toUpperCase(), added: r.added, duration: r.duration, size: r.size, sourceRevision: r.fingerprint ?? undefined, ...(r.edition_group ? { editionGroup: r.edition_group, editionLabel: r.edition_label } : {}), ...(r.season_group ? { seasonGroup: r.season_group } : {}) })), library.preludes(), { key: 'id' });
+      groupId: r.group_id, titlePath: r.group_id, kind: r.kind, season: r.season, episode: r.episode, format: path.extname(r.path).slice(1).toUpperCase(), added: r.added, duration: r.duration, size: r.size,
+      sourceRevision: r.probe_stale ? undefined : r.fingerprint ?? undefined,
+      ...(r.edition_group ? { editionGroup: r.edition_group, editionLabel: r.edition_label } : {}), ...(r.season_group ? { seasonGroup: r.season_group } : {}) })), library.preludes(), { key: 'id' });
     for (const item of items) {
       if (!item.prelude) continue;
       item.titlePath = item.groupId;

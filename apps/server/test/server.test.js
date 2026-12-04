@@ -702,6 +702,28 @@ test('watch state is saved per person and merged into the catalog they load', as
   assert.equal((await call(null, 'PUT', '/api/state', state)).status, 401);
 });
 
+test('a saved copy keeps its measured duration while the catalog probe is stale', async () => {
+  const { groups } = await catalog('sam');
+  const item = groups[1][0];
+  assert.ok(item.sourceRevision);
+  const { savedDuration } = await import('../../../packages/core/client/watch-progress.js');
+  const copy = { sourceRevision: item.sourceRevision, info: { duration: 11508 } };
+  const update = app.db.prepare('UPDATE items SET duration = ?, probe_stale = ? WHERE id = ?');
+  const read = async () => (await catalog('sam')).items.find(entry => entry.id === item.id);
+  try {
+    update.run(11508, 1, item.id);
+    const stale = await read();
+    assert.equal(stale.duration, 11508);
+    assert.equal(Object.hasOwn(stale, 'sourceRevision'), false);
+    assert.equal(savedDuration(stale, copy, 7933), 7933);
+
+    update.run(7934, 0, item.id);
+    const refreshed = await read();
+    assert.equal(refreshed.sourceRevision, copy.sourceRevision);
+    assert.equal(savedDuration(refreshed, copy, 7933), 7934);
+  } finally { update.run(item.duration, 0, item.id); }
+});
+
 test('a corrected file length completes only a known playback checkpoint', async () => {
   const { groups, user } = await catalog('eve');
   const movie = groups[0][0];
