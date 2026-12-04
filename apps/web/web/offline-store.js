@@ -141,7 +141,12 @@ export function createStore(backend) {
     };
     const record = await backend.transaction('readwrite', async tx => {
       const previous = await tx.get(key);
-      if (previous?.complete && previous.version === version && previous.size === size) return previous;
+      if (previous?.complete && previous.version === version && previous.size === size) {
+        if (!sourceRevision || previous.sourceRevision === sourceRevision) return previous;
+        const updated = { ...previous, sourceRevision };
+        await tx.set(key, updated);
+        return updated;
+      }
       checkRequest(previous);
       if (requestId && isSmartBatch(previous.batch)) {
         const { capBytes } = await smartSettings(tx);

@@ -914,6 +914,27 @@ const hangingFetch = async (_: string, init: RequestInit) => new Promise<Respons
 const replacementChoice = { audio: null, burn: null, quality: '480p' };
 const replacementOptions = { batch: { id: 'replacement', label: 'Replacement' }, choices: new Map([['movie', replacementChoice]]) };
 
+test('preparing the same direct-play version stamps a legacy Android save without fetching media', async () => {
+  const { offline, entries, files, fixture } = setup();
+  const movie = items('movie')[0], scope = offlineStorage.offlineAccount(base, user);
+  const key = offlineStorage.offlineMediaPrefix(scope) + movie.id;
+  const uri = `${savedFolder(scope)}/movie-${prepared.version}.mp4`;
+  files.set(uri, prepared.size);
+  entries.set(key, JSON.stringify({ id: movie.id, title: movie.title, uri, version: prepared.version,
+    size: prepared.size, have: prepared.size, complete: true, info: fixture.info, text: {} }));
+  let fetches = 0;
+  fixture.fetch = async () => { fetches++; return media(); };
+
+  assert.equal((await offline.savedTitle(base, user, movie.id))?.sourceRevision, undefined);
+  await offline.saveOfflineBatch(base, user, [movie], nameOf, replacementOptions);
+  await until(() => !fixture.holds);
+  assert.equal(fetches, 0);
+  const restarted = setup(entries, files).offline;
+  const copy = await restarted.savedTitle(base, user, movie.id);
+  assert.equal(copy?.uri, uri);
+  assert.equal(copy?.sourceRevision, prepared.sourceRevision);
+});
+
 async function movieForReplacement({ foreign = false, complete = true } = {}) {
   const context = setup(), { fixture, entries, files } = context;
   const account = { ...user, accountKey: 'test-key', legacyScope: true };
