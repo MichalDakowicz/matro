@@ -301,7 +301,7 @@ test('an open web library picks up a catalog change without a reload', async () 
     expect(await page.evaluate(() => performance.timeOrigin)).toBe(timeOrigin);
 
     await page.getByRole('button', { name: 'Folders', exact: true }).press('Enter');
-    const note = page.getByText(/Uploaded subtitles are kept too/);
+    const note = page.getByText(/uploaded subtitles are kept/);
     await page.evaluate(() => window.matroTheme.set('dark'));
     await expect(note).toBeVisible();
     await page.setViewportSize({ width: 390, height: 800 });

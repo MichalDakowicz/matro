@@ -63,3 +63,10 @@ test('the shared client flags only sidecar tracks and only preloads transcoded p
   assert.equal(playbackPath('id', info, options).path, '/api/items/id/direct?session=player');
   assert.equal(playbackPath('id', { ...info, directPlay: false }, options).path, '/api/items/id/transcode?session=player&preload=1&t=15');
 });
+
+test('recent searches and letter starts are shared by every client', () => {
+  const { rememberQuery, letterStarts } = require('../packages/core/client/library-browse.js');
+  assert.deepEqual(rememberQuery(['North', 'Ice'], '  ice ', 2), ['ice', 'North']);
+  assert.deepEqual(rememberQuery(['North'], 'a'), ['North']);
+  assert.deepEqual(letterStarts(['9 Lives', 'Amber', 'The Anchor', 'Łódź']), [{ letter: '#', index: 0 }, { letter: 'A', index: 1 }, { letter: 'L', index: 3 }]);
+});
