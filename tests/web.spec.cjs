@@ -746,16 +746,16 @@ test('web marks a season watched with one server request and keeps it after a re
     await page.getByLabel('Password', { exact: true }).fill('native-and-web-test');
     await page.getByRole('button', { name: 'Sign in', exact: true }).click();
     await page.getByRole('button', { name: 'Open Batchweb', exact: true }).click();
-    await page.locator('[data-mark-season="1"]').click();
+    await page.locator('.season-bar [data-mark-season="1"]').click();
     await expect(page.getByText('Marked 2 episodes watched.')).toBeVisible();
     expect(batches).toHaveLength(1);
     await page.reload();
     await page.getByRole('button', { name: 'Open Batchweb', exact: true }).click();
-    await expect(page.locator('[data-mark-season="1"]')).toHaveText('Mark season unwatched');
+    await expect(page.locator('.season-bar [data-mark-season="1"]')).toHaveText('Mark season unwatched');
     // A failed request changes nothing on the page.
     await page.route('**/api/progress', route => route.abort());
-    await page.locator('[data-mark-season="1"]').click();
-    await expect(page.locator('[data-mark-season="1"]')).toHaveText('Mark season unwatched');
+    await page.locator('.season-bar [data-mark-season="1"]').click();
+    await expect(page.locator('.season-bar [data-mark-season="1"]')).toHaveText('Mark season unwatched');
   } finally {
     await browser?.close(); app.downloads.close(); app.closePlayback();
     server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); db.close();
@@ -792,7 +792,7 @@ test('web shows a show folder such as Director\'s Cut as its own season tab with
     await expect(panel.locator('.season-heading')).toHaveText("Director's Cut · 1 episode · 0 watched");
     await panel.getByRole('button', { name: 'Mark season watched', exact: true }).click();
     await expect(page.getByText('Marked as watched.')).toBeVisible();
-    await expect(page.locator('[data-mark-season="1"]')).toHaveText('Mark season watched');
+    await expect(page.locator('.season-bar [data-mark-season="1"]')).toHaveText('Mark season watched');
     await panel.locator(`[data-play="${cut.id}"]`).click();
     await expect.poll(async () => page.evaluate(async () => (await (await fetch('/api/library')).json()).queue)).toEqual([cut.id]);
   } finally {
