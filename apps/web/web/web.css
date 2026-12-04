@@ -92,7 +92,7 @@ body.no-fullscreen [data-action="fullscreen"]{display:none!important}
   .section-heading h2{font-size:18px}
   /* Top corner: just the mark and the avatar. */
   .offline-indicator{position:fixed;top:64px;right:14px;max-width:calc(100vw - 28px);height:auto;min-height:36px;white-space:normal;background:rgb(var(--glass) / .85);backdrop-filter:blur(18px)}
-  .window-zone{padding:12px 14px 8px;gap:10px}body:not(.in-player) .window-zone:before{content:'';position:fixed;top:0;left:0;right:0;height:68px;z-index:-1;pointer-events:none;background:linear-gradient(var(--bg) 55%,rgb(var(--bg-rgb) / 0))}.brand{height:44px;padding:0}.brand span{display:none}.brand-mark{width:34px;height:34px}.web-avatar{width:36px;height:36px;font-size:14px}
+  .window-zone{padding:12px 14px 8px;gap:10px}body:not(.in-player):not(:has(#detail-overlay)) .window-zone:before{content:'';position:fixed;top:0;left:0;right:0;height:68px;z-index:-1;pointer-events:none;background:linear-gradient(var(--bg) 55%,rgb(var(--bg-rgb) / 0))}.brand{height:44px;padding:0}.brand span{display:none}.brand-mark{width:34px;height:34px}.web-avatar{width:36px;height:36px;font-size:14px}
   .title-links{display:none!important}
   /* Dock moves to the bottom as an icon-only pill. */
   .dock-wrap{top:auto;left:14px;right:14px;margin:0 auto;bottom:calc(14px + env(safe-area-inset-bottom));max-width:420px}
@@ -211,7 +211,7 @@ body.no-fullscreen [data-action="fullscreen"]{display:none!important}
   .detail-actions .title-mark-menu{flex:1 1 calc(50% - 4px);min-width:0}
   .detail-actions .split .split-main{white-space:nowrap}
   .episodes .panel-actions{flex-basis:100%}
-  .episodes .panel-actions .pill{height:44px}
+  .episodes .panel-actions .pill{height:44px;padding:0 10px;font-size:12px}
   .detail-actions .split .split-main{padding:6px 8px}
   .detail-actions .split .split-main:not(:disabled) svg{display:none}
   .title-mark-menu.popover .menu-items{left:auto;right:0}
