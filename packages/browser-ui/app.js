@@ -1434,7 +1434,12 @@ function showMessage() {
   playerStatus(message, { error: playbackError, loading, idle: !info.video ? `<div class="audio-art ${artFor(current)}">${icon('music')}</div><h2>${esc(current.group)}</h2><p>${esc(current.format)} · Audio</p>` : '' });
   applyStyles(message);
 }
-function playbackFailed(error) { loading = false; playbackError = error.message || String(error); showMessage(); }
+// On a phone the queue is a sheet over the picture; it makes way for the error card. Same query as touch.js.
+const queueSheet = matchMedia('(max-width:720px), (pointer:coarse) and (max-height:480px)');
+function playbackFailed(error) {
+  if (!playbackError && queueSheet.matches) { queueOpen = fullscreenQueueOpen = false; renderQueue(); }
+  loading = false; playbackError = error.message || String(error); showMessage();
+}
 async function retryPlayback() {
   // Nothing was inspected yet, so there is no stream to ask for again: start the title over.
   if (!info.duration) return play(current.id, true);

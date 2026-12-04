@@ -1599,18 +1599,28 @@ test('web at phone size: status taps leave the queue alone, the player Back is r
     await gone();
 
     // With the queue open, a tap on the loading pill is the pill's own.
-    const info = '**/api/items/*/info*', held = [];
-    await page.route(info, route => held.push(route));
+    const info = '**/api/items/*/info*', held = [], queued = /with-queue/;
+    let failing = false;
+    await page.route(info, route => failing ? route.abort() : held.push(route));
     await page.reload();
     await open();
     await expect(page.locator('.stage-loading')).toBeVisible();
     await page.locator('[data-action="queue"]').click();
-    await expect(page.locator('.player-layout')).toHaveClass(/with-queue/);
-    // Dispatched: on a tall phone the sheet lies over the middle of the picture.
-    await page.getByRole('button', { name: 'Cancel and go back' }).dispatchEvent('click');
+    await expect(page.locator('.player-layout')).toHaveClass(queued);
+    // Sideways the sheet docks at the right, leaving part of the pill to tap.
+    await page.setViewportSize({ width: 700, height: 375 });
+    await page.locator('.stage-loading [role=status]').click();
+    await expect(page.locator('.player-layout')).toHaveClass(queued);
+    // A tall phone's sheet would cover the error card, so an error closes it.
+    await page.setViewportSize({ width: 375, height: 800 });
+    failing = true;
+    await Promise.all(held.splice(0).map(route => route.abort()));
+    await expect(page.locator('.stage-card')).toBeVisible();
+    await expect(page.locator('.player-layout')).not.toHaveClass(queued);
+    await page.getByRole('button', { name: 'Try again', exact: true }).click();
+    await page.getByRole('button', { name: 'Back to library', exact: true }).click();
     await gone();
     await page.unroute(info);
-    await Promise.all(held.splice(0).map(route => route.abort().catch(() => {})));
 
     // Phone turned sideways, with details far longer than the card.
     await page.route(info, route => route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: 'TypeError: ' + 'the probe stopped early. '.repeat(80) }) }));
