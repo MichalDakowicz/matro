@@ -1140,16 +1140,16 @@ test('on a phone the show page keeps every action labelled and reachable, with m
     const box = async locator => locator.evaluate(el => { const r = el.getBoundingClientRect(); return { width: r.width, height: r.height }; });
     // Episode names drop the show name and the S01E01 code, which the row already shows.
     await expect(page.getByText('1. Arrival', { exact: true })).toBeVisible();
-    // Every action has a visible label; one Save pill holds the season save and, behind its chevron, the other save options.
-    const save = page.getByRole('button', { name: 'More save options', exact: true }), season = page.getByRole('button', { name: /^Save season 1 offline/i });
+    // Every action has a visible label; one Save pill holds the episode save and, behind its chevron, the season saves.
+    const save = page.getByRole('button', { name: 'More save options', exact: true }), episode = page.getByRole('button', { name: 'Save episode offline', exact: true });
     await expect(page.getByRole('button', { name: 'Add to queue' })).toContainText('Add to queue');
     await expect(page.getByRole('button', { name: 'Mark complete', exact: true }).first()).toContainText('Mark complete');
-    await expect(season).toBeVisible();
-    await expect(page.getByRole('menuitem', { name: 'Save episode offline' })).toBeHidden();
+    await expect(episode).toBeVisible();
+    await expect(page.getByRole('menuitem', { name: /^Save season 1 offline/i })).toBeHidden();
     expect((await box(save)).height).toBeGreaterThanOrEqual(44);
     await save.focus(); await page.keyboard.press('Enter');
     await expect(save).toHaveAttribute('aria-expanded', 'true');
-    await expect(page.getByRole('menuitem', { name: 'Save episode offline' })).toBeVisible();
+    await expect(page.getByRole('menuitem', { name: /^Save season 1 offline/i })).toBeVisible();
     const icons = await page.locator('.split .menu-items [role=menuitem] svg').evaluateAll(nodes => nodes.map(n => {
       const r = n.getBoundingClientRect();
       return { width: r.width, height: r.height, left: Math.round(r.left) };
@@ -1157,7 +1157,7 @@ test('on a phone the show page keeps every action labelled and reachable, with m
     expect(icons.length).toBe(3);
     expect(icons.every(i => i.width >= 16 && i.height >= 16 && i.left === icons[0].left)).toBe(true);
     await page.keyboard.press('Escape');
-    await expect(page.getByRole('menuitem', { name: 'Save episode offline' })).toBeHidden();
+    await expect(page.getByRole('menuitem', { name: /^Save season 1 offline/i })).toBeHidden();
     await expect(save).toBeFocused();
     await page.keyboard.press('Space');
     await expect(save).toHaveAttribute('aria-expanded', 'true');
@@ -1165,7 +1165,7 @@ test('on a phone the show page keeps every action labelled and reachable, with m
     await expect(save).toHaveAttribute('aria-expanded', 'false');
     await page.keyboard.press('ArrowDown');
     await expect(save).toHaveAttribute('aria-expanded', 'true');
-    await expect(page.getByRole('menuitem', { name: 'Save episode offline' })).toBeFocused();
+    await expect(page.getByRole('menuitem', { name: /^Save season 1 offline/i })).toBeFocused();
     await page.keyboard.press('Escape');
     await expect(page.locator('#detail-overlay')).toBeVisible();
     // Each episode has its own 44px menu for Save offline and Mark complete.
@@ -1178,12 +1178,12 @@ test('on a phone the show page keeps every action labelled and reachable, with m
     await expect(page.getByRole('button', { name: 'Save Arrival offline' })).toBeHidden();
     // Wide screens keep the same split pill; only the episode menus turn into plain buttons.
     await page.setViewportSize({ width: 1200, height: 800 });
-    await expect(season).toBeVisible();
-    await expect(page.getByRole('menuitem', { name: 'Save episode offline' })).toBeHidden();
+    await expect(episode).toBeVisible();
+    await expect(page.getByRole('menuitem', { name: /^Save season 1 offline/i })).toBeHidden();
     await save.click();
-    await expect(page.getByRole('menuitem', { name: 'Save episode offline' })).toBeVisible();
+    await expect(page.getByRole('menuitem', { name: /^Save season 1 offline/i })).toBeVisible();
     await page.mouse.click(5, 400);
-    await expect(page.getByRole('menuitem', { name: 'Save episode offline' })).toBeHidden();
+    await expect(page.getByRole('menuitem', { name: /^Save season 1 offline/i })).toBeHidden();
     await expect(more).toBeHidden();
   } finally {
     await browser?.close();

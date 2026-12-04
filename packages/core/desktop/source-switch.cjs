@@ -56,7 +56,8 @@ function installSourceSwitch(server) {
   async function change(url, enabled) {
     if (switching) return;
     switching = true;
-    try { await saveSource(dir, { url, enabled }); if (url) await rememberServer(dir, url); }
+    // server.json is written last, so nothing is still in flight once the choice is visible on disk.
+    try { if (url) await rememberServer(dir, url); await saveSource(dir, { url, enabled }); }
     catch (error) { switching = false; throw error; }
     delete process.env.MATRO_SERVER_URL;
     app.releaseSingleInstanceLock(); app.relaunch({ args: relaunchArgs(process.argv) }); app.quit();
