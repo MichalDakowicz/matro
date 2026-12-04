@@ -435,7 +435,9 @@ export default function ViewerScreen({ base, onSignedOut, onChangeServer, onSwit
   // The queue opens from the profile sheet and the "View queue" toast; it sits under Library.
   const dockTab: DockTab = tab === 'search' ? 'search' : tab === 'offline' ? 'offline' : ['server', 'downloads', 'movie-requests', 'history', 'account'].includes(tab) ? 'server' : 'home';
   const chips = data && libraryTab && !folder ? <LibraryChips tab={tab} admin={admin} onPick={jump} /> : null;
-  const open = (items: Item[]) => { setOpenSeason(undefined); setSelected(titleKey(items[0])); };
+  const [openedId, setOpenedId] = useState<string>();
+  // `opened` is the file the person chose (a history row); Play falls back to it when nothing is in progress.
+  const open = (items: Item[], opened?: Item) => { setOpenSeason(undefined); setOpenedId(opened?.id); setSelected(titleKey(items[0])); };
   // matro://title/<type>/<tmdbId>[/sN] from Mnemo: find the library title(s) behind the TMDB id. Several (separate copies) get a choice; none gets a plain message.
   const groupsRef = useRef(allGroups); groupsRef.current = allGroups;
   const showTitle = (items: Item[], season?: number) => {
@@ -509,7 +511,7 @@ export default function ViewerScreen({ base, onSignedOut, onChangeServer, onSwit
       onResume={id => { const item = data.items.find(item => item.id === id); if (item) resumeSave(item); }}
       onRemoved={() => { if (offline) void load(); }} /></View>
     : tab === 'movie-requests' && !offline && data.movieRequestsEnabled ? top(<MovieRequestsScreen key={alerts.opened} base={base} admin={data.user.role === 'admin'} legacy={legacyServer(data)} alerts={alerts} onSearch={request => { push('downloads'); setRequestSearch(request); }} draft={requestDraft} />)
-    : tab === 'history' ? <HistoryScreen {...art} data={data} layout={layout} onOpen={item => open(allGroups.find(items => items.some(i => i.id === item.id)) || [item])} />
+    : tab === 'history' ? <HistoryScreen {...art} data={data} layout={layout} onOpen={item => open(allGroups.find(items => items.some(i => i.id === item.id)) || [item], item)} />
     : tab === 'account' && !offline ? <AccountScreen focused={!detail} onMnemo={setMnemo} onPasswordChanged={async () => setHeaders(await mediaHeaders(base))} base={base} data={data} layout={layout} admin={admin} notify={notify} />
     : tab === 'downloads' && admin ? top(<DownloadsScreen {...art} initialRequest={requestSearch} />)
     : tab === 'folders' && !offline ? top(<FoldersScreen base={base} data={data} header={chips} onRefresh={load} onBrowse={path => push('home', path)} />)
@@ -530,7 +532,7 @@ export default function ViewerScreen({ base, onSignedOut, onChangeServer, onSwit
       <Dock active={dockTab} onChange={jump} saving={saving} hidden={keyboard} />
     </View>
     {/* The title page is an overlay, so the list underneath stays mounted and keeps its scroll position. */}
-    {detail && data && <View style={s.overlay}><TitleScreen key={`${selected}:${openSeason ?? ''}`} {...art} rate={rate} initialSeason={openSeason} data={data} items={detail} onBack={() => setSelected(null)} onPlay={play} onDevices={offline || savedOnly ? undefined : openDevices} smart={offline || savedOnly || !smartReady ? undefined : { rule: smart.rules[titleKey(detail[0])], onChange: rule => keepRule(detail, rule) }} onEditLists={!offline && !savedOnly && data.lists ? editLists : undefined} onEnqueue={enqueue} onMark={(list, done) => void markMany(list, done)} online={offline || savedOnly ? undefined : { admin, tmdb: data.metadataEnabled === true, notify, onMetadata: metadata => setData(latest => latest && { ...latest, metadata }) }} onSave={offline || savedOnly ? undefined : item => openOfflineChoices([item])} onSaveMany={offline || savedOnly ? undefined : openOfflineChoices} onRemoveSaved={savedOnly ? removeSaved : undefined} savedIds={savedIds} savingIds={savingIds} unavailableIds={unavailableIds} /></View>}
+    {detail && data && <View style={s.overlay}><TitleScreen key={`${selected}:${openSeason ?? ''}`} {...art} rate={rate} initialSeason={openSeason} opened={openedId} data={data} items={detail} onBack={() => setSelected(null)} onPlay={play} onDevices={offline || savedOnly ? undefined : openDevices} smart={offline || savedOnly || !smartReady ? undefined : { rule: smart.rules[titleKey(detail[0])], onChange: rule => keepRule(detail, rule) }} onEditLists={!offline && !savedOnly && data.lists ? editLists : undefined} onEnqueue={enqueue} onMark={(list, done) => void markMany(list, done)} online={offline || savedOnly ? undefined : { admin, tmdb: data.metadataEnabled === true, notify, onMetadata: metadata => setData(latest => latest && { ...latest, metadata }) }} onSave={offline || savedOnly ? undefined : item => openOfflineChoices([item])} onSaveMany={offline || savedOnly ? undefined : openOfflineChoices} onRemoveSaved={savedOnly ? removeSaved : undefined} savedIds={savedIds} savingIds={savingIds} unavailableIds={unavailableIds} /></View>}
     <Grain />
     <Toast notice={notice} bottom={toastBottom} onDismiss={dismiss} />
   </View>;
