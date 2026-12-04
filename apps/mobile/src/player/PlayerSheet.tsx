@@ -4,7 +4,7 @@ import { IconButton, styles as t } from '../components/Matro';
 import { FocusPressable as Pressable, isAndroidTv } from '../components/TvFocus';
 import { colors, themed } from '../theme';
 import { chrome } from './playerTheme';
-import { useReduceMotion } from './useMotion';
+import { useReduceMotion } from '../components/Motion';
 
 /** The player's bottom sheet (a side panel in landscape): scrim, header with a labelled close button, and the content. */
 export function PlayerSheet({ open, title, closeLabel, onClose, landscape, height, children }: { open: boolean; title: string; closeLabel: string; onClose: () => void; landscape: boolean; height: number; children: React.ReactNode }) {

@@ -1,6 +1,8 @@
 import { useRef, useSyncExternalStore, type ReactNode } from 'react';
 import { AccessibilityInfo, Animated, Easing, type PressableProps, type StyleProp, type ViewStyle } from 'react-native';
 import { FocusPressable as Pressable, isAndroidTv } from './TvFocus';
+import { useMotionChoice } from '../lib/motion-choice';
+import { motionReduced } from '../lib/motion-rule';
 
 /** Matro's one motion curve, cubic-bezier(.2,.75,.15,1). */
 export const curve = Easing.bezier(.2, .75, .15, 1);
@@ -12,8 +14,8 @@ AccessibilityInfo.isReduceMotionEnabled().then(setReduced).catch(() => {});
 AccessibilityInfo.addEventListener('reduceMotionChanged', setReduced);
 const subscribe = (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; };
 
-/** The system "remove animations" setting. Tilt, lift and scale motion check it; fades and colour changes may stay. */
-export const useReduceMotion = () => useSyncExternalStore(subscribe, () => reduced, () => false);
+/** The Motion setting over the system "remove animations" one. Tilt, lift and scale motion check it; fades and colour changes may stay. */
+export const useReduceMotion = () => motionReduced(useMotionChoice(), useSyncExternalStore(subscribe, () => reduced, () => false));
 
 /** Press feedback for cards: the card rises and grows a little on the Matro curve. With reduce-motion on it only dims. */
 export function Lift({ style, children, ...props }: PressableProps & { style?: StyleProp<ViewStyle>; children?: ReactNode }) {
