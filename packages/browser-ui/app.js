@@ -558,7 +558,8 @@ const reachAt = a => { const i = Math.min(63.999, a * 4), lo = Math.floor(i); re
 function reelFrame() {
   const el = $('#reel'), show = $('#showcase'); if (!el || !show) return null;
   const box = el.getBoundingClientRect(), area = show.getBoundingClientRect(), start = parseFloat(getComputedStyle(show).getPropertyValue('--reel-start')) || 400;
-  const k = Math.max(.62, Math.min(1.1, (area.width - start) / 1040)) * POSTER_SIZE, cx = area.left - box.left + start + (area.width - start) / 2;
+  // A short reel (phones) caps the 510px poster so it fits whole, clear of the top bar's fade.
+  const k = Math.min(Math.max(.62, Math.min(1.1, (area.width - start) / 1040)) * POSTER_SIZE, (box.height - 64) / 510), cx = area.left - box.left + start + (area.width - start) / 2;
   return { k, cx, width: box.width, stretchL: Math.max(1, (cx - 60) / (reachAt(6) * k)), stretchR: Math.max(1, (box.width - cx - 60) / (reachAt(6) * k)) };
 }
 function placeAt(off, f) {
