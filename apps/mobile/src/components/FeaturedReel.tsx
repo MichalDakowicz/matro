@@ -1,5 +1,5 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Animated, FlatList, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { FocusPressable as Pressable } from './TvFocus';
 import type { Item, Library } from '../lib/server';
@@ -43,6 +43,11 @@ function ReelStrip({ data, groups, onPlay, onDetail, start, ...art }: ReelProps 
   const scroll = useRef(new Animated.Value(start * stride)).current, list = useRef<FlatList<Item[]>>(null), activeRef = useRef(start);
   const [active, setActive] = useState(start), box = posterWidth * 1.5 + 62;
   const slots = useMemo(() => groups.length > 1 ? [...groups, ...groups, ...groups] : groups, [groups]);
+  useLayoutEffect(() => {
+    const offset = activeRef.current * stride;
+    scroll.setValue(offset);
+    list.current?.scrollToOffset({ offset, animated: false });
+  }, [stride, scroll]);
   const centre = active % (groups.length || 1), items = groups[centre];
   if (!items) return null;
   const item = items[0], m = metadataFor(data, item), target = resumeItem(data, items), resume = data.progress[target.id]?.position > 0 && !data.progress[target.id]?.completed;
