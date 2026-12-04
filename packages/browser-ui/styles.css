@@ -351,5 +351,6 @@ body.reduce-motion .rating-chevron,body.reduce-motion .rate-tick span{transition
 [data-match-none]{text-align:left}
 [data-offline-remove][hidden],[data-offline-save][hidden]{display:none!important}
 .history-row .cover{width:38px;flex:none}
-.history-row .cover-title{font-size:7px;line-height:1.05;padding:3px}
+.history-row .cover img{width:100%;height:100%}
+.history-row .cover-title{left:3px;right:3px;bottom:5px;font-size:6px;line-height:1.1;letter-spacing:0;text-align:center}
 #toast .text-button{color:inherit;text-decoration:underline;padding:4px}
