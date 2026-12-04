@@ -1,13 +1,14 @@
 import { useEffect, useState } from 'react';
 import { Alert, Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Paths } from 'expo-file-system';
-import { logout, request, type Item, type Library } from '../lib/server';
+import { logout, type Item, type Library } from '../lib/server';
 import { groupLibrary } from '../../../../packages/core/client/library';
 import { savedBytes, savedTitles, watchOffline } from '../lib/offline';
 import { loadMkvDirect, loadMobileQuality, loadServerHistory, removeServerFromHistory, saveMkvDirect, saveMobileQuality } from '../lib/storage';
 import { mobileQualityPreference, type MobileQuality } from '../lib/stream-choice';
 import { totalSavedBytes } from '../lib/storage-meter';
 import { savedServers, type SavedServer } from '../lib/server-history';
+import { rescanFolders } from '../lib/rescan';
 import { exclusive } from '../lib/exclusive';
 import { plural } from '../lib/text';
 import { colors, fonts, radius, themed } from '../theme';
@@ -46,7 +47,7 @@ export default function ServerPage({ base, data, offline, layout, requests, onGo
     : (['show', 'movie'] as const).map(kind => ({ key: kind, name: { show: 'Shows', movie: 'Movies' }[kind], path: '', count: count(data.items.filter(item => item.kind === kind)), open: () => onGo(kind), total: data.items.filter(item => item.kind === kind).length })).filter(row => row.total);
   const scan = async () => {
     setScanning(true);
-    try { await request(base, '/api/admin/rescan', { method: 'POST', body: {} }); await onRefresh(); notify('Scan finished.'); }
+    try { await rescanFolders(base, user.id, onRefresh, notify); }
     catch { notify('Couldn’t scan the folders. Check the server and try again.'); }
     finally { setScanning(false); }
   };

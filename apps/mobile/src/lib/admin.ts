@@ -2,22 +2,22 @@
 import { fetch } from 'expo/fetch';
 import { mediaHeaders, request, ServerError, type Metadata } from './server';
 import type { DiscoveryRelease } from './release-groups';
-import { SUBTITLE_TYPES } from './names';
+import { subtitleFileProblem } from './names';
 export { alternateTitles, subtitleName } from './names';
 
 export type SubtitleKind = 'full' | 'forced' | 'sdh';
 export const SUBTITLE_KINDS: [SubtitleKind, string][] = [['full', 'Full'], ['forced', 'Forced only'], ['sdh', 'SDH / captions']];
-export const SUBTITLE_LIMIT = 5 * 1024 * 1024; // server MAX_UPLOAD
 
-export async function uploadSubtitle(base: string, itemId: string, file: { name: string; size?: number | null; arrayBuffer: () => Promise<ArrayBuffer> }, label: { name: string; language: string; kind: SubtitleKind }) {
-  if (!SUBTITLE_TYPES.test(file.name)) throw new ServerError('Choose an SRT, VTT, ASS or SSA file.');
-  if ((file.size ?? 0) > SUBTITLE_LIMIT) throw new ServerError('Subtitle files must be smaller than 5 MB.');
-  const query = new URLSearchParams({ name: label.name, lang: label.language, kind: label.kind, filename: file.name });
-  const response = await fetch(`${base}/api/items/${encodeURIComponent(itemId)}/subtitles?${query}`, {
-    method: 'POST', headers: { 'x-matro': '1', 'x-matro-client': 'native', ...await mediaHeaders(base) }, body: await file.arrayBuffer(),
-  });
+export async function uploadSubtitle(base: string, itemId: string, file: { name: string; size?: number | null; arrayBuffer: () => Promise<ArrayBuffer> }, label: { name: string; language: string; kind: SubtitleKind }, { queued = false, accountId, signal }: { queued?: boolean; accountId?: number; signal?: AbortSignal } = {}) {
+  const problem = subtitleFileProblem(file.name, file.size);
+  if (problem) throw new ServerError(problem);
+  const query = new URLSearchParams({ name: label.name, lang: label.language, kind: label.kind, filename: file.name, ...(queued ? { queued: '1' } : {}) });
+  const headers = { 'x-matro': '1', 'x-matro-client': 'native', ...(accountId === undefined ? {} : { 'x-matro-account': String(accountId) }), ...await mediaHeaders(base) };
+  const body = await file.arrayBuffer();
+  if (signal?.aborted) throw new ServerError('The signed-in account changed.', 409, 'account-changed');
+  const response = await fetch(`${base}/api/items/${encodeURIComponent(itemId)}/subtitles?${query}`, { method: 'POST', headers, body, signal });
   const json = await response.json().catch(() => null);
-  if (!response.ok) throw new ServerError(json?.error ?? `Server answered ${response.status}.`, response.status);
+  if (!response.ok) throw new ServerError(json?.error ?? `Server answered ${response.status}.`, response.status, json?.code);
   return json;
 }
 

@@ -5,6 +5,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
 import { File } from 'expo-file-system';
 import type { Item, Library, ListChange, Metadata } from '../lib/server';
+import type { SubtitleKind } from '../lib/admin';
 import { compareEpisodes, sameRun, seasonKey, seasonKeys, seasonLabel, seasonOf } from '../../../../packages/core/client/watch-progress.js';
 import { episodeCode, episodeHeading, formatTime, metadataFor, nameFor, resumeItem, titleKey } from '../../../../packages/core/client/library';
 import { markLabel, markSeasonLabel, markShowLabel, resumeLabel, saveFromLabel, saveLabel as saveText, savePace, saveSeasonLabel, seasonChip } from '../../../../packages/core/client/title-text.js';
@@ -29,6 +30,8 @@ type Props = ArtProps & {
   /** Marks every item watched (done) or unwatched; items already in that state are skipped. */
   onMark: (items: Item[], done: boolean) => void;
   /** Present when the server can be reached: subtitle upload for everyone, TMDB fixes for the head account when the server has TMDB. */
+  /** Adds a picked subtitle file: uploaded now, or queued when the server cannot be reached. Offline it only applies to saved titles. */
+  subtitles?: { send: (item: Item, file: File, label: { name: string; language: string; kind: SubtitleKind }) => Promise<{ result: 'sent' | 'queued'; id?: number }>; notify: (text: string) => void };
   online?: { admin: boolean; tmdb: boolean; notify: (text: string) => void; onMetadata: (metadata: Record<string, Metadata>) => void };
   onDevices?: (item: Item) => void;
   onEditLists?: (change: ListChange) => Promise<void>;
@@ -39,7 +42,7 @@ type Props = ArtProps & {
 };
 type Menu = null | 'save' | 'watched' | 'metadata' | 'lists' | { episode: Item };
 
-export default function TitleScreen({ data, items, onBack, onPlay, onEnqueue, onMark, onDevices, online, onEditLists, onSave, onSaveMany, onRemoveSaved, savedIds, savingIds, unavailableIds, smart, rate, initialSeason, opened, ...art }: Props) {
+export default function TitleScreen({ data, items, onBack, onPlay, onEnqueue, onMark, onDevices, online, onEditLists, onSave, onSaveMany, onRemoveSaved, savedIds, savingIds, unavailableIds, smart, rate, initialSeason, opened, subtitles, ...art }: Props) {
   const item = items[0], m = metadataFor(data, item), target = resumeItem(data, items, items.find(i => i.id === opened)), p = data.progress[target.id], name = nameFor(data, item);
   const insets = useSafeAreaInsets(), seasons = seasonKeys(items);
   const [season, setSeason] = useState(() => seasons.find(value => initialSeason !== undefined && String(value) === String(initialSeason)) ?? seasonKey(target)), [menu, setMenu] = useState<Menu>(null), [scrolled, setScrolled] = useState(false), [picked, setPicked] = useState<{ item: Item; file: File } | null>(null);
@@ -62,11 +65,12 @@ export default function TitleScreen({ data, items, onBack, onPlay, onEnqueue, on
   const state = (id: string) => savedIds?.has(id) ? 'saved' : savingIds?.has(id) ? 'saving' : unavailableIds?.has(id) ? 'unavailable' : 'idle';
   const saveLabel = (id: string, episode = false) => saveText(state(id), episode);
   const close = (run: () => void) => { setMenu(null); run(); };
+  const canSubtitle = (target: Item) => !!subtitles && (!!online || savedIds?.has(target.id) === true);
   const pickSubtitles = async (target: Item) => {
     try {
       const result = await File.pickFileAsync({ mimeTypes: ['*/*'] });
       if (!result.canceled) setPicked({ item: target, file: result.result });
-    } catch { online?.notify('Couldn’t open the file picker.'); }
+    } catch { subtitles?.notify('Couldn’t open the file picker.'); }
   };
   const episodeTitle = (episode: Item) => episodeName(data, episode);
 
@@ -89,7 +93,7 @@ export default function TitleScreen({ data, items, onBack, onPlay, onEnqueue, on
           : <Pill label={markLabel(done([target]))} icon="check" style={s.action} onPress={() => onMark([target], !done([target]))} />}
         {onSave && (show ? onSaveMany && <Pill label="Save offline" icon="download" style={s.action} onPress={() => setMenu('save')} />
           : <Pill label={saveLabel(target.id)} icon={state(target.id) === 'saved' ? 'check' : 'download'} style={s.action} disabled={state(target.id) !== 'idle'} onPress={() => onSave(target)} />)}
-        {online && !show && <Pill label="Add subtitles" icon="plus" style={s.action} onPress={() => void pickSubtitles(target)} />}
+        {canSubtitle(target) && !show && <Pill label="Add subtitles" icon="plus" style={s.action} onPress={() => void pickSubtitles(target)} />}
         {online?.admin && online.tmdb && <Pill label="Fix metadata" icon="search" style={s.action} onPress={() => setMenu('metadata')} />}
         {onRemoveSaved && <Pill label="Remove from this device" icon="trash" style={s.action} onPress={() => onRemoveSaved(items)} />}
       </View>
@@ -143,7 +147,7 @@ export default function TitleScreen({ data, items, onBack, onPlay, onEnqueue, on
       <Row icon="download" label={saveSeasonLabel(season)} detail={savePace(inSeason.length)} last={rest.length <= 1} onPress={() => close(() => onSaveMany?.(inSeason))} />
       {rest.length > 1 && <Row icon="download" label={saveFromLabel(episodeCode(target), target.seasonGroup)} detail={savePace(rest.length)} last onPress={() => close(() => onSaveMany?.(rest))} />}
     </Sheet>
-    {online && <SubtitleSheet base={art.base} picked={picked} onClose={() => setPicked(null)} onDone={online.notify} />}
+    {subtitles && <SubtitleSheet send={subtitles.send} picked={picked} onClose={() => setPicked(null)} onDone={subtitles.notify} />}
     {online?.admin && online.tmdb && <MetadataSheet {...art} visible={menu === 'metadata'} items={items} name={name} onClose={() => setMenu(null)} onChanged={(metadata, message) => { online.onMetadata(metadata); online.notify(message); }} />}
     <Sheet visible={!!episode} onClose={() => setMenu(null)} title={episode ? episodeHeading(episode, episodeTitle(episode)) : 'Episode'}>
       {episode && <>
@@ -151,7 +155,7 @@ export default function TitleScreen({ data, items, onBack, onPlay, onEnqueue, on
         <Row icon="check" label={markLabel(!!data.progress[episode.id]?.completed)} onPress={() => close(() => onMark([episode], !data.progress[episode.id]?.completed))} />
         {earlier.length > 0 && <Row icon="check" label="Mark earlier episodes watched" detail={plural(earlier.length, 'episode')} onPress={() => close(() => onMark(earlier, true))} />}
         <Row icon="plus" label="Add to queue" onPress={() => close(() => onEnqueue([episode]))} />
-        {online && <Row icon="plus" label="Add subtitles" last={!onSave} onPress={() => close(() => void pickSubtitles(episode))} />}
+        {canSubtitle(episode) && <Row icon="plus" label="Add subtitles" last={!onSave} onPress={() => close(() => void pickSubtitles(episode))} />}
         {onSave && <Row icon={state(episode.id) === 'saved' ? 'check' : 'download'} label={saveLabel(episode.id, true)} last onPress={() => state(episode.id) === 'idle' ? close(() => onSave(episode)) : setMenu(null)} />}
       </>}
     </Sheet>

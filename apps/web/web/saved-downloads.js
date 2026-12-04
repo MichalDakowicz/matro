@@ -5,7 +5,7 @@ import { alertControl } from './alerts.js';
 import { formatBytes as size } from '../../../packages/core/client/media-text.js';
 import { CAP_CHOICES, batchesOf } from '../../../packages/core/client/smart-plan.js';
 import { offlineRows } from '../../../packages/core/client/offline-rows.js';
-import { SAVED_COPY, capReached, smartSummary } from '../../../packages/core/client/offline-copy.js';
+import { SAVED_COPY, SUBTITLE_UPLOAD_COPY, capReached, smartSummary, subtitleUploadsWaiting } from '../../../packages/core/client/offline-copy.js';
 
 const group = (title, children) => children.length ? h('section', {}, h('h3', { class: 'web-sub' }, title), ...children) : null;
 
@@ -80,12 +80,12 @@ export function savedDownloads({ offline, matro, state, onOpenTitle }) {
       group(SAVED_COPY.keptReady, rules),
       ...rows,
       !rows.length && !gone.length ? h('p', { class: 'muted' }, SAVED_COPY.empty) : null,
-      queued ? h('p', { role: 'status' }, `${queued} subtitle ${queued === 1 ? 'upload' : 'uploads'} waiting for a connection`) : null,
-      ...failed.map(({ body: file, query, error, key }) => row(new URLSearchParams(query).get('filename') || file.name || 'Subtitle upload',
+      queued ? h('p', { role: 'status' }, subtitleUploadsWaiting(queued)) : null,
+      ...failed.map(({ body: file, query, error, key }) => row(new URLSearchParams(query).get('filename') || file.name || SUBTITLE_UPLOAD_COPY.fallbackName,
         h('p', { class: 'dim' }, error),
         h('div', { class: 'show-actions' },
-          button('Retry upload', act(() => offline.retrySubtitle(key)), !matro.offlineSave),
-          button('Discard upload', act(() => offline.discardSubtitle(key)))))),
+          button(SUBTITLE_UPLOAD_COPY.retry, act(() => offline.retrySubtitle(key)), !matro.offlineSave),
+          button(SUBTITLE_UPLOAD_COPY.discard, act(() => offline.discardSubtitle(key)))))),
       group(SAVED_COPY.unavailable, gone.map(unavailableRow)),
     ].filter(Boolean));
     if (focused?.batch) {

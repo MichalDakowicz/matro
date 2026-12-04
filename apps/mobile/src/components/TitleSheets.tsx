@@ -1,39 +1,36 @@
 import { useEffect, useRef, useState } from 'react';
-import { ScrollView, StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, Text, View } from 'react-native';
 import type { File } from 'expo-file-system';
 import { titleKey } from '../../../../packages/core/client/library';
 import type { Item, Metadata } from '../lib/server';
-import { assignTmdb, SUBTITLE_KINDS, searchTmdb, setMetadataLanguage, subtitleName, uploadSubtitle, type SubtitleKind, type TmdbMatch } from '../lib/admin';
+import { assignTmdb, searchTmdb, setMetadataLanguage, subtitleName, type SubtitleKind, type TmdbMatch } from '../lib/admin';
+import { SUBTITLE_UPLOAD_COPY } from '../../../../packages/core/client/offline-copy.js';
 import { LANGUAGES, languageName } from '../lib/languages';
 import { colors, themed } from '../theme';
+import { SubtitleFields } from './SubtitleFields';
 import { Field } from '../ui';
-import { Chip, MediaArt, Pill, Row, SectionLabel, Sheet, styles as t } from './Matro';
+import { MediaArt, Pill, Row, SectionLabel, Sheet, styles as t } from './Matro';
 import type { ArtProps } from './LibraryParts';
 
 const failure = (error: unknown, fallback: string) => error instanceof Error ? error.message : fallback;
 
 /** Name, language and type for a subtitle file the person just picked. Everyone who watches the title can then choose it in the player. */
-export function SubtitleSheet({ base, picked, onClose, onDone }: { base: string; picked: { item: Item; file: File } | null; onClose: () => void; onDone: (message: string, id?: number) => void }) {
+export function SubtitleSheet({ send: add, picked, onClose, onDone }: { send: (item: Item, file: File, label: { name: string; language: string; kind: SubtitleKind }) => Promise<{ result: 'sent' | 'queued'; id?: number }>; picked: { item: Item; file: File } | null; onClose: () => void; onDone: (message: string, id?: number) => void }) {
   const [name, setName] = useState(''), [language, setLanguage] = useState('en'), [kind, setKind] = useState<SubtitleKind>('full'), [busy, setBusy] = useState(false), [error, setError] = useState('');
   useEffect(() => { if (picked) { setName(subtitleName(picked.file.name)); setError(''); } }, [picked]);
   const send = async () => {
     if (!picked || busy) return;
     setBusy(true); setError('');
     try {
-      const uploaded = await uploadSubtitle(base, picked.item.id, picked.file, { name: name.trim(), language, kind });
-      onDone(`Added “${name.trim()}”. Pick it in the player’s subtitle list.`, uploaded?.subtitle?.id); onClose();
+      const { result, id } = await add(picked.item, picked.file, { name: name.trim(), language, kind });
+      onDone(result === 'queued' ? SUBTITLE_UPLOAD_COPY.queued : `Added “${name.trim()}”. Pick it in the player’s subtitle list.`, id); onClose();
     } catch (e) { setError(failure(e, 'Couldn’t upload the subtitles.')); }
     finally { setBusy(false); }
   };
   return <Sheet visible={!!picked} onClose={onClose} title="Add subtitles">
     <Text style={t.muted}>Everyone who watches this title can pick these subtitles. You and the head account can change them later.</Text>
     <Text style={[t.dim, { marginTop: 12 }]} numberOfLines={1}>{picked?.file.name}</Text>
-    <SectionLabel>Name shown to everyone</SectionLabel>
-    <Field accessibilityLabel="Subtitle name" value={name} onChangeText={setName} maxLength={60} placeholder="e.g. English (fan-timed)" />
-    <SectionLabel>Language</SectionLabel>
-    <ScrollView horizontal showsHorizontalScrollIndicator={false} style={s.chips} contentContainerStyle={{ gap: 8, paddingHorizontal: 22 }}>{LANGUAGES.map(([code, label]) => <Chip key={code} small label={label} selected={language === code} onPress={() => setLanguage(code)} />)}</ScrollView>
-    <SectionLabel>Type</SectionLabel>
-    <View style={[t.row, { flexWrap: 'wrap' }]}>{SUBTITLE_KINDS.map(([value, label]) => <Chip key={value} small label={label} selected={kind === value} onPress={() => setKind(value)} />)}</View>
+    <SubtitleFields {...{ name, setName, language, setLanguage, kind, setKind }} />
     {error ? <Text accessibilityRole="alert" style={[t.muted, { color: colors.warn, marginTop: 14 }]}>{error}</Text> : null}
     <Pill label={busy ? 'Uploading…' : 'Add subtitles'} icon="plus" primary disabled={busy || !name.trim()} onPress={() => void send()} style={{ marginTop: 18 }} />
   </Sheet>;
@@ -76,7 +73,6 @@ export function MetadataSheet({ base, headers, visible, items, name, onClose, on
   </Sheet>;
 }
 const s = themed(() => StyleSheet.create({
-  chips: { marginHorizontal: -22 },
   match: { flexDirection: 'row', gap: 12, alignItems: 'center', paddingVertical: 12, borderTopWidth: 1, borderTopColor: colors.hairline },
   thumb: { width: 46, height: 69, borderRadius: 6 },
 }));

@@ -9,6 +9,7 @@ import { offlineRows } from '../../../../packages/core/client/offline-rows.js';
 import * as client from '../../../../packages/core/client/server.ts';
 import * as library from '../../../../packages/core/client/library.ts';
 import { subtitleTracks } from '../../../../packages/core/client/library.ts';
+import { attachSubtitle, detachSubtitle, reconcileSubtitle } from './offline-subtitles.ts';
 import * as subtitleIndex from '../../../../packages/core/client/subtitle-index.js';
 const { sidecarSubtitleIndex, uploadSubtitleIndex } = subtitleIndex;
 import * as offlineStorage from './offline-storage.ts';
@@ -2288,4 +2289,25 @@ test('a queued smart save skips the planned episodes when the rule is stopped', 
   await Promise.all([blocked, stopped, reconcile]);
   assert.deepEqual(await ids(records), []);
   await offline.cancelBatch(base, user, 'smart:show');
+});
+
+test('a subtitle added on the phone plays from the saved copy, then is swapped for the server track or removed', async () => {
+  const { offline, records } = setup();
+  await offline.saveOffline(base, user, items('one')[0], 'One');
+  await until(async () => (await records()).some(record => record.complete));
+  const tracks = async () => plain((await offline.savedTitle(base, user, 'one'))!.info.uploaded.map(track => track.id));
+  const caption = async (id: number) => offline.savedCaption((await offline.savedTitle(base, user, 'one'))!, uploadSubtitleIndex(id));
+  const attach = (key: string) => offline.changeSavedSubtitles(base, user, 'one', info => attachSubtitle(info, key, { language: 'pl', name: key, kind: 'full' }, `WEBVTT ${key}`));
+  assert.deepEqual(await Promise.all([attach('a'), attach('b')]), [true, true]);
+  const [first, second] = await tracks();
+  assert.notEqual(first, second, 'ids are allocated one edit at a time');
+  assert.equal(await caption(first), 'WEBVTT a');
+  await offline.changeSavedSubtitles(base, user, 'one', (info, read) => reconcileSubtitle(info, 'a', { id: 9, language: 'pl', name: 'a' }, read));
+  assert.deepEqual(await tracks(), [second, 9]);
+  assert.equal(await caption(9), 'WEBVTT a');
+  assert.equal(await caption(first), '', 'the local caption file is gone');
+  await offline.changeSavedSubtitles(base, user, 'one', info => detachSubtitle(info, 'b'));
+  assert.deepEqual(await tracks(), [9]);
+  assert.equal(await offline.changeSavedSubtitles(base, user, 'one', info => detachSubtitle(info, 'b')), false);
+  assert.equal(await offline.changeSavedSubtitles(base, user, 'missing', info => ({ info })), false);
 });

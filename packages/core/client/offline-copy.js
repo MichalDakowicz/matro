@@ -40,7 +40,7 @@ export const removeBody = name => `${name} will be deleted from this device. You
 /** @param {string} name */
 export const savingOne = name => `Saving “${name}”. Follow it under Saved.`;
 /** @param {number} count */
-export const savingMany = count => `Saving ${count} titles. Follow progress under Saved.`;
+export const savingMany = count => `Saving ${count} ${count === 1 ? 'title' : 'titles'}. Follow progress under Saved.`;
 /** @param {string} title */
 export const readyTitle = title => `${title} is ready offline`;
 /** @param {string} title */
@@ -75,3 +75,41 @@ export function waitingText({ queued, offline, capped, error, paused }) {
   if (error) return paused ? 'Download stopped' : 'Waiting to retry';
   return paused ? 'Paused' : 'Waiting to resume';
 }
+
+/** What the phone and the browser say about the account and the server connection. */
+export const ACCOUNT_COPY = {
+  signOutTitle: 'Sign out?',
+  signOutBody: 'You will need your password to sign back in. Titles saved on this device stay here.',
+  signOut: 'Sign out',
+  savedServers: 'Saved servers',
+  noServer: "Couldn't reach a Matro server at that address.",
+  noServerHint: 'Check the address and that this device can reach it. A local address like 192.168.1.5:8484 needs the same network as the server.',
+};
+
+/** Movie requests: the same empty states and outcomes on every platform. */
+export const REQUEST_COPY = {
+  nonePending: 'Nothing pending',
+  nonePendingHint: 'Requests you send stay here until they are handled.',
+  noneWaiting: 'Nothing waiting',
+  noneWaitingHint: 'Requests from the people you share with show up here.',
+  noneHandled: 'Nothing handled yet',
+  noneHandledHint: 'Handled requests are kept here for a while.',
+  fresh: ' · New',
+  remove: 'Remove',
+};
+/** @param {string} name */
+export const requestHandled = name => `${name} marked handled.`;
+/** @param {string} name */
+export const requestDeclined = name => `${name} declined.`;
+/** @param {string} name */
+export const removeRequestLabel = name => `Remove request for ${name}`;
+
+/** Subtitle files picked while offline wait here until the server can be reached. */
+export const SUBTITLE_UPLOAD_COPY = {
+  queued: 'Queued to upload when Matro reconnects.',
+  retry: 'Retry upload',
+  discard: 'Discard upload',
+  fallbackName: 'Subtitle upload',
+};
+/** @param {number} count */
+export const subtitleUploadsWaiting = count => `${count} subtitle ${count === 1 ? 'upload' : 'uploads'} waiting for a connection`;

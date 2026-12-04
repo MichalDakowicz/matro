@@ -5,7 +5,7 @@ import { subtitleTracks } from '../../../../packages/core/client/library';
 import { uploadSubtitleIndex } from '../../../../packages/core/client/subtitle-index.js';
 import { SubtitleSheet } from '../components/TitleSheets';
 import type { ArtProps } from '../components/LibraryParts';
-import { subtitleSearchEnabled } from '../lib/admin';
+import { subtitleSearchEnabled, uploadSubtitle } from '../lib/admin';
 import type { Item, Library, Preferences } from '../lib/server';
 import { PlaybackSheet } from './PlaybackSheet';
 import { pickSubtitleFile } from './pickSubtitleFile';
@@ -100,7 +100,7 @@ export function PlayerSheets({ base, headers, panel, close, landscape, height, d
           onRemove={entry => changeQueue(queue.filter(i => i.id !== entry.id))}
           onClearWatched={() => changeQueue(clearWatched(queue, entry => !!data.progress[entry.id]?.completed, item))} onClearAll={() => changeQueue(clearQueue(queue, item))} /> : null}
     </PlayerSheet>
-    {online && picked && <SubtitleSheet base={base} picked={picked} onClose={() => setPicked(null)}
+    {online && picked && <SubtitleSheet send={async (target, file, label) => ({ result: 'sent', id: (await uploadSubtitle(base, target.id, file, label))?.subtitle?.id })} picked={picked} onClose={() => setPicked(null)}
       onDone={(_, id) => { if (typeof id === 'number') void selectUploaded(id); }} />}
   </>;
 }
