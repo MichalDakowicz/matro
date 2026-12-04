@@ -137,7 +137,8 @@ body.no-fullscreen [data-action="fullscreen"]{display:none!important}
   dialog{padding:22px;max-width:calc(100vw - 24px)}.match-dialog,#ssh-dialog{width:calc(100vw - 24px)}
   .web-stats{grid-template-columns:1fr 1fr;gap:18px 16px}.web-stats strong{font-size:26px}.web-page{padding-top:76px}.web-page .page-head{gap:14px}.web-page .page-head>.pill{width:100%}
   /* Player: transport on one row, utilities on another, nothing hover-only. */
-  body.in-player .window-zone{display:none}
+  /* The receiver's drag strip would otherwise lie over the player's Back. */
+  body.in-player .window-zone,body.in-player .titlebar{display:none}
   .player-top{padding:calc(12px + env(safe-area-inset-top)) 14px 20px;min-height:0;gap:8px}.player-chips{display:none}.player-heading h1{font-size:15px}.player-heading p{font-size:12px}
   .player-actions [data-action="complete-current"]{display:none}
   .stage:not(.idle) .segment-tools{right:14px;bottom:calc(188px + env(safe-area-inset-bottom))}
