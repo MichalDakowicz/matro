@@ -4,17 +4,29 @@ const { autoplayHint, clearQueue, clearWatched, nextInQueue, playQueue, previous
 const { episodeState, markSeasonLabel, markShowLabel, resumeLabel, saveFromLabel, saveLabel, savePace, saveSeasonLabel, seasonChip, stoppedAt } = require('../packages/core/client/title-text.js');
 const { productionFacts, starring } = require('../packages/core/client/title-facts.js');
 
-const ep = (id, show, n) => ({ id, kind: 'show', groupId: show, group: show, season: 1, episode: n });
-const movie = id => ({ id, kind: 'movie', group: id });
+const ep = (id, show, n) => ({ id, title: id, kind: 'show', groupId: show, group: show, season: 1, episode: n });
+const movie = id => ({ id, title: id, kind: 'movie', group: id });
 const ids = list => list.map(i => i?.id);
 
-test('after an episode the same show comes first, then the next other queued item', () => {
+test('after an episode the same show comes first, then the first unwatched other item', () => {
   const a1 = ep('a1', 'a', 1), a2 = ep('a2', 'a', 2), m = movie('m'), b1 = ep('b1', 'b', 1), queue = [a1, m, a2, b1];
-  assert.equal(nextInQueue(queue, a1).id, 'a2');
-  assert.equal(nextInQueue(queue, a2).id, 'b1');
-  assert.equal(nextInQueue(queue, b1), undefined);
-  assert.equal(nextInQueue(queue, m).id, 'a2');
+  const seen = new Set(['a1']), done = i => seen.has(i.id);
+  assert.equal(nextInQueue(queue, a1, done).id, 'a2');
+  seen.add('a2'); assert.equal(nextInQueue(queue, a2, done).id, 'm');
+  seen.add('m'); assert.equal(nextInQueue(queue, m, done).id, 'b1');
+  seen.add('b1'); assert.equal(nextInQueue(queue, b1, done), undefined);
   assert.equal(nextInQueue(queue, movie('gone')), undefined);
+});
+
+test('a movie between two shows is not skipped and nothing is left when all is watched', () => {
+  const a1 = ep('a1', 'a', 1), a2 = ep('a2', 'a', 2), m = movie('m'), b1 = ep('b1', 'b', 1), queue = [a1, a2, m, b1];
+  assert.equal(nextInQueue(queue, a2, i => i.id === 'a1' || i.id === 'a2').id, 'm');
+  assert.equal(nextInQueue([b1, m, a1], a1, i => i.id !== 'm').id, 'm');
+  assert.equal(nextInQueue(queue, m, () => true), undefined);
+});
+
+test('runs and previous follow the queue', () => {
+  const a1 = ep('a1', 'a', 1), a2 = ep('a2', 'a', 2), m = movie('m'), b1 = ep('b1', 'b', 1), queue = [a1, m, a2, b1];
   assert.deepEqual(ids(queueRun(queue, a1)), ['a1', 'a2']);
   assert.equal(previousInQueue(queue, a2).id, 'a1');
   assert.equal(previousInQueue(queue, a1), undefined);
@@ -98,4 +110,20 @@ test('production facts and starring', () => {
   assert.equal(productionFacts({ type: 'tv', directors: ['D'] }).length, 0);
   assert.deepEqual(starring({ cast: ['a', 'b', 'c', 'd'].map(name => ({ name })) }), { value: 'a, b', sub: 'c, d' });
   assert.equal(starring({}), null);
+});
+
+test('additions count unique new ids and removals touch only what is named', () => {
+  const { newIds, withoutIds } = require('../packages/core/client/queue.js');
+  assert.deepEqual(newIds(['a', 'a', 'b'], [movie('b'), movie('c'), movie('c')]), ['c']);
+  assert.deepEqual(newIds(['a'], [movie('a')]), []);
+  assert.deepEqual(withoutIds(['a', 'gone', 'b'], ['b']), ['a', 'gone']);
+});
+
+test('kicker without a show name, clear copy and credits label', () => {
+  const { queueKicker, CLEAR_QUEUE_TITLE, CLEAR_QUEUE_BODY, nextLabel } = require('../packages/core/client/queue.js');
+  assert.equal(queueKicker(ep('a', 'a', 1), { code: 'S1 E2' }), 'S1 E2');
+  assert.equal(queueKicker(ep('a', 'a', 1), { code: 'S1 E2', watched: true }), 'Watched · S1 E2');
+  assert.equal(CLEAR_QUEUE_TITLE, 'Clear the queue?');
+  assert.equal(CLEAR_QUEUE_BODY, 'Everything waiting in the queue is removed. Your library and watch progress are not touched.');
+  assert.equal(nextLabel(ep('a', 'a', 2)), 'Next episode'); assert.equal(nextLabel(movie('m')), 'Next movie');
 });

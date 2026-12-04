@@ -1,3 +1,5 @@
+import { compareEpisodes } from './watch-progress.js';
+
 /** @typedef {{ id: string, kind?: string, group?: string, groupId?: string, seasonGroup?: string }} QueueItem */
 
 // One show's episodes in one folder group; a different seasonGroup is a different run.
@@ -16,15 +18,14 @@ export function queueItems(ids, items) {
 export const queueRun = (queue, current) => current.kind === 'show' ? queue.filter(item => sameShow(item, current)) : queue;
 
 /**
- * The item after `current`: the same show's next queued episode first; when that run ends, the next other queued item.
- * Items that sit before `current` in the queue are never revisited.
- * @template {QueueItem} T @param {T[]} queue @param {QueueItem} current @returns {T | undefined}
+ * The item after `current`: the same show's next queued episode (episode order) if any; otherwise the first entry in
+ * queue order that is not `current` and not `done`. No cursor: what is watched is what moves the queue on.
+ * @template {QueueItem} T @param {T[]} queue @param {QueueItem & { season?: number | null, episode?: number | null }} current @param {(item: T) => boolean} [done] @returns {T | undefined}
  */
-export function nextInQueue(queue, current) {
-  const at = queue.findIndex(item => item.id === current.id);
-  if (at < 0) return undefined;
-  if (current.kind !== 'show') return queue[at + 1];
-  return queue.slice(at + 1).find(item => sameShow(item, current)) || queue.slice(at + 1).find(item => !sameShow(item, current));
+export function nextInQueue(queue, current, done = () => false) {
+  if (!queue.some(item => item.id === current.id)) return undefined;
+  const later = current.kind === 'show' ? queue.filter(item => sameShow(item, current) && compareEpisodes(item, current) > 0).sort(compareEpisodes)[0] : undefined;
+  return later || queue.find(item => item.id !== current.id && !done(item));
 }
 
 /** @template {QueueItem} T @param {T[]} queue @param {QueueItem} current @returns {T | undefined} */
@@ -76,9 +77,21 @@ export function queueToast(added, name) {
   return !added ? 'Already in your queue.' : added === 1 ? `Added “${name}” to the queue.` : `Added ${added} items to the queue.`;
 }
 
-/** Line above a queue entry: `Show · S1 E2`, `Movie · 2024`; watched entries are prefixed.
+/** Line above a queue entry: `Show · S1 E2` (just `S1 E2` without a `name`, as in the DOM player panel), `Movie · 2024`; watched entries are prefixed.
  * @param {QueueItem} item @param {{ name?: string, code?: string, year?: string | number, watched?: boolean }} info */
 export function queueKicker(item, { name, code, year, watched }) {
-  const line = item.kind === 'show' ? `${name} · ${code}` : year ? `Movie · ${year}` : 'Movie';
+  const line = item.kind === 'show' ? [name, code].filter(Boolean).join(' · ') : year ? `Movie · ${year}` : 'Movie';
   return watched ? `Watched · ${line}` : line;
 }
+
+/** Ids from `items` that the saved queue does not hold yet, each once. @param {string[]} saved @param {{ id: string }[]} items */
+export const newIds = (saved, items) => [...new Set(items.map(item => item.id))].filter(id => !saved.includes(id));
+
+/** The saved queue minus exactly the ids an action removes, so ids whose files are absent are kept. @param {string[]} saved @param {string[]} removed */
+export const withoutIds = (saved, removed) => saved.filter(id => !removed.includes(id));
+
+export const CLEAR_QUEUE_TITLE = 'Clear the queue?';
+export const CLEAR_QUEUE_BODY = 'Everything waiting in the queue is removed. Your library and watch progress are not touched.';
+
+/** Name of the credits action by where it really goes. @param {QueueItem} next */
+export const nextLabel = next => next.kind === 'show' ? 'Next episode' : 'Next movie';

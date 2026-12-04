@@ -1,10 +1,10 @@
 import { Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import type { Item, Library } from '../lib/server';
 import { episodeCode, episodeMeta, formatTime, metadataFor, nameFor, playedLength, titleKey } from '../../../../packages/core/client/library';
-import { autoplayHint, queueCounts, queueItems, queueKicker, queueMeta, splitQueue } from '../../../../packages/core/client/queue.js';
+import { autoplayHint, CLEAR_QUEUE_BODY, CLEAR_QUEUE_TITLE, queueCounts, queueItems, queueKicker, queueMeta, splitQueue } from '../../../../packages/core/client/queue.js';
 import { markLabel } from '../../../../packages/core/client/title-text.js';
 import { runtimeText } from '../../../../packages/core/client/media-text.js';
-import { episodeArt, episodeTitle, hidesSpoilers } from '../lib/episodes';
+import { episodeArt, episodeTitle, hidesSpoilers, progressText } from '../lib/episodes';
 import { colors, fonts, radius, themed } from '../theme';
 import { IconButton, MediaArt, Pill, ProgressBar, styles as t } from '../components/Matro';
 import type { ArtProps } from '../components/LibraryParts';
@@ -17,9 +17,9 @@ export default function QueueScreen({ data, layout, onPlay, onMark, onQueue, onA
   const kicker = (item: Item) => queueKicker(item, { name: nameFor(data, item), code: episodeCode(item), year: metadataFor(data, item).year, watched: done(item) });
   const length = (item: Item) => {
     const progress = data.progress[item.id], m = metadataFor(data, item), minutes = hidesSpoilers(data, item) ? undefined : item.kind === 'show' ? episodeMeta(data, item)?.runtime : m.runtime;
-    return playedLength(item, progress) && progress.position > 0 && !progress.completed ? `${formatTime(Math.max(0, playedLength(item, progress) - progress.position))} left` : runtimeText(minutes) || item.format;
+    return playedLength(item, progress) && progress.position > 0 && !progress.completed ? progressText(data, item, formatTime(Math.max(0, playedLength(item, progress) - progress.position)), formatTime(progress.position)) : runtimeText(minutes) || item.format;
   };
-  const clearAll = () => Alert.alert('Clear the queue?', 'Everything waiting in the queue is removed. Your library and watch progress are not touched.', [{ text: 'Cancel', style: 'cancel' }, { text: 'Clear all', style: 'destructive', onPress: () => onQueue([]) }], { cancelable: true });
+  const clearAll = () => Alert.alert(CLEAR_QUEUE_TITLE, CLEAR_QUEUE_BODY, [{ text: 'Cancel', style: 'cancel' }, { text: 'Clear all', style: 'destructive', onPress: () => onQueue([]) }], { cancelable: true });
   const progress = hero && data.progress[hero.id], resume = !!progress && progress.position > 0 && !progress.completed;
   const actions = (item: Item) => <>
     <IconButton name="check" label={`${markLabel(done(item))}: ${episodeTitle(data, item)}`} active={done(item)} onPress={() => onMark(item, !done(item))} />
@@ -37,7 +37,7 @@ export default function QueueScreen({ data, layout, onPlay, onMark, onQueue, onA
       <MediaArt {...art} path={episodeArt(data, hero)} artKey={titleKey(hero)} title={nameFor(data, hero)} style={{ height: 170 }} />
       <View style={{ padding: 18, gap: 12 }}>
         <View style={{ gap: 2 }}><Text style={t.muted} numberOfLines={1}>{kicker(hero)}</Text><Text style={[t.sectionTitle, { fontSize: 20 }]} numberOfLines={2}>{episodeTitle(data, hero)}</Text></View>
-        {resume && playedLength(hero, progress) > 0 && <ProgressBar value={progress!.position / playedLength(hero, progress)} />}
+        {resume && !hidesSpoilers(data, hero) && playedLength(hero, progress) > 0 && <ProgressBar value={progress!.position / playedLength(hero, progress)} />}
         <View style={t.row}><Pill label={resume ? 'Resume' : 'Play'} icon="play" primary onPress={() => onPlay(hero)} style={{ flex: 1 }} />{actions(hero)}</View>
       </View>
     </View>}
