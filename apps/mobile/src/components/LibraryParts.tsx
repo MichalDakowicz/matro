@@ -70,26 +70,28 @@ export const gridRowHeight = (cardWidth: number, fontScale: number) => cardWidth
 export const PosterCard = memo(function PosterCard({ data, items, width, onPress, ...art }: ArtProps & { data: Library; items: Item[]; width: number; onPress: () => void }) {
   const item = items[0], m = metadataFor(data, item), status = statusOf(data, items), target = resumeItem(data, items), progress = data.progress[target.id];
   const meta = titleMeta(item.kind, m.year, new Set(items.map(i => i.season)).size, items.length), text = cardText(useWindowDimensions().fontScale);
-  return <Lift accessibilityRole="button" accessibilityLabel={`Open ${nameFor(data, item)}`} onPress={onPress} style={{ width, marginBottom: 22 }}>
-    <MediaArt {...art} sheen path={m.poster} artKey={titleKey(item)} title={nameFor(data, item)} style={{ width, height: width * 1.5, borderRadius: radius.poster }}>
-      {status === 'done' && <View style={s.watched}><Icon name="check" size={13} color={overArt.text} /></View>}
-      {status === 'progress' && playedLength(target, progress) > 0 && <View style={s.posterProgress}><ProgressBar onArt value={progress.position / playedLength(target, progress)} /></View>}
-    </MediaArt>
+  return <Lift accessibilityRole="button" accessibilityLabel={`Open ${nameFor(data, item)}${status === 'done' ? ', watched' : ''}`} onPress={onPress} style={{ width, marginBottom: 22 }} caption={<>
     <Text numberOfLines={2} style={[s.cardName, text.name]}>{nameFor(data, item)}</Text>
     <Text numberOfLines={1} style={[s.cardMeta, text.meta]}>{meta}</Text>
+  </>}>
+    <MediaArt {...art} sheen path={m.poster} artKey={titleKey(item)} title={nameFor(data, item)} style={[{ width, height: width * 1.5, borderRadius: radius.poster }, t.posterShadow]}>
+      {status === 'done' && <View style={s.watched}><Icon name="check" size={12} stroke={2.6} color={overArt.text} /></View>}
+      {status === 'progress' && playedLength(target, progress) > 0 && <View style={s.posterProgress}><ProgressBar onArt value={progress.position / playedLength(target, progress)} /></View>}
+    </MediaArt>
   </Lift>;
 });
 
 /** A TMDB collection packed into one Movies tile: its first poster with two sheets peeking out behind. */
 export function CollectionCard({ data, name, groups, width, onPress, ...art }: ArtProps & { data: Library; name: string; groups: Item[][]; width: number; onPress: () => void }) {
   const height = width * 1.5, text = cardText(useWindowDimensions().fontScale), sheet =(shift: number, scale: number, opacity: number) => <View style={[s.sheet, { width, height, opacity, transform: [{ translateX: shift }, { translateY: -shift }, { scale }] }]} />;
-  return <Lift accessibilityRole="button" accessibilityLabel={`Open ${name}, ${groups.length} films`} onPress={onPress} style={{ width, marginBottom: 22 }}>
-    <View>
-      {sheet(10, .9, .5)}{sheet(5, .95, 1)}
-      <MediaArt {...art} sheen path={metadataFor(data, groups[0][0]).poster} artKey={titleKey(groups[0][0])} title={name} style={{ width, height, borderRadius: radius.poster }} />
-    </View>
+  return <Lift accessibilityRole="button" accessibilityLabel={`Open ${name}, ${groups.length} films`} onPress={onPress} style={{ width, marginBottom: 22 }} caption={<>
     <Text numberOfLines={2} style={[s.cardName, text.name]}>{name}</Text>
     <Text numberOfLines={1} style={[s.cardMeta, text.meta]}>{groups.length} films</Text>
+  </>}>
+    <View>
+      {sheet(10, .9, .5)}{sheet(5, .95, 1)}
+      <MediaArt {...art} sheen path={metadataFor(data, groups[0][0]).poster} artKey={titleKey(groups[0][0])} title={name} style={[{ width, height, borderRadius: radius.poster }, t.posterShadow]} />
+    </View>
   </Lift>;
 }
 
@@ -97,7 +99,7 @@ export function FeaturedShelf({ data, groups, onDetail, ...art }: ArtProps & { d
   if (!groups.length) return null;
   return <View style={t.section}>
     <Text style={[t.sectionTitle, { marginBottom: 16 }]}>Featured from your library</Text>
-    <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginHorizontal: -18 }} contentContainerStyle={{ paddingHorizontal: 18, gap: 18 }}>
+    <ScrollView horizontal showsHorizontalScrollIndicator={false} style={s.shelf} contentContainerStyle={{ paddingHorizontal: 18, paddingVertical: 10, gap: 18 }}>
       {groups.map(items => <PosterCard key={items[0].id} {...art} data={data} items={items} width={156} onPress={() => onDetail(items[0])} />)}
     </ScrollView>
   </View>;
@@ -108,7 +110,7 @@ export function Shelf({ title, count, noun, onSeeAll, children }: { title: strin
   return <View style={t.section}>
     <View style={t.sectionHeading}><Text accessibilityRole="header" style={t.sectionTitle}>{title}</Text>
       <Pressable onPress={onSeeAll} accessibilityRole="button" accessibilityLabel={`See all ${count} ${noun}`} hitSlop={{ top: 8, bottom: 8, left: 8, right: 0 }} style={s.seeAll}><Text style={t.dim}>See all {count}</Text><Icon name="chevron" size={14} color={colors.dim} /></Pressable></View>
-    <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginHorizontal: -18 }} contentContainerStyle={{ paddingHorizontal: 18, gap: 12 }}>{children}</ScrollView>
+    <ScrollView horizontal showsHorizontalScrollIndicator={false} style={s.shelf} contentContainerStyle={{ paddingHorizontal: 18, paddingVertical: 10, gap: 12 }}>{children}</ScrollView>
   </View>;
 }
 
@@ -204,7 +206,7 @@ function ReelStrip({ data, groups, onPlay, onDetail, start, ...art }: ReelProps 
           return <View style={{ width: stride, height: box, zIndex: index === active ? 10 : 1 }}><Animated.View style={{ position: 'absolute', top: 19, left: (stride - posterWidth) / 2,
             opacity: scroll.interpolate({ inputRange: range, outputRange: [.2, .55, 1, .55, .2], extrapolate: 'clamp' }),
             transform: reduce ? [] : [{ translateY: scroll.interpolate({ inputRange: range, outputRange: [78.86 * reelScale, 42.71 * reelScale, 0, -24.14 * reelScale, -44.57 * reelScale], extrapolate: 'clamp' }) }, { rotate: scroll.interpolate({ inputRange: range, outputRange: ['-11deg', '-7deg', '-2deg', '3deg', '7deg'], extrapolate: 'clamp' }) }, { scale: scroll.interpolate({ inputRange: range, outputRange: [.72, .86, 1, .86, .72], extrapolate: 'clamp' }) }] }}>
-            <Pressable accessibilityRole="button" accessibilityLabel={`${nameFor(data, group[0])}, featured`} onPress={() => onDetail(group[0])}><MediaArt {...art} sheen path={metadataFor(data, group[0]).poster} artKey={titleKey(group[0])} title={nameFor(data, group[0])} style={{ width: posterWidth, height: posterWidth * 1.5, borderRadius: radius.poster }} /></Pressable>
+            <Pressable accessibilityRole="button" accessibilityLabel={`${nameFor(data, group[0])}, featured`} onPress={() => onDetail(group[0])}><MediaArt {...art} sheen path={metadataFor(data, group[0]).poster} artKey={titleKey(group[0])} title={nameFor(data, group[0])} style={[{ width: posterWidth, height: posterWidth * 1.5, borderRadius: radius.poster }, t.posterShadow]} /></Pressable>
           </Animated.View></View>;
         }} />
       <View pointerEvents="none" style={[s.dots, { top: box + 4 }]}>{groups.length > 12 ? <Text style={t.mono}>{centre + 1} / {groups.length}</Text> : groups.map((group, index) => <View key={group[0].id} style={[s.dot, index === centre && { backgroundColor: colors.text }]} />)}</View>
@@ -220,23 +222,24 @@ export function ContinueRow({ data, items, onPlay, onRemove, ...art }: ArtProps 
   if (!items.length) return null;
   return <View style={t.section}><View style={t.sectionHeading}><Text accessibilityRole="header" style={t.sectionTitle}>Continue watching</Text><Text style={t.dim}>{items.length} in progress</Text></View>
     <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginHorizontal: -18 }} contentContainerStyle={{ paddingHorizontal: 18, gap: 12 }}>
-      {items.map((item, index) => { const m = metadataFor(data, item), progress = data.progress[item.id], length = playedLength(item, progress), known = length > 0; return <View key={item.id} style={{ width: 240, marginBottom: isAndroidTv ? 30 : 0 }}><Lift hasTVPreferredFocus={isAndroidTv && index === 0} accessibilityRole="button" accessibilityLabel={`Resume ${nameFor(data, item)}`} onPress={() => onPlay(item)}><MediaArt {...art} quiet sheen path={m.backdrop || m.poster} artKey={titleKey(item)} title={nameFor(data, item)} style={{ width: 240, height: 138, borderRadius: radius.panel }}>
+      {items.map((item, index) => { const m = metadataFor(data, item), progress = data.progress[item.id], length = playedLength(item, progress), known = length > 0; return <View key={item.id} style={{ width: 240, marginBottom: isAndroidTv ? 30 : 0 }}><Lift flat hasTVPreferredFocus={isAndroidTv && index === 0} accessibilityRole="button" accessibilityLabel={`Resume ${nameFor(data, item)}`} onPress={() => onPlay(item)}><MediaArt {...art} quiet path={m.backdrop || m.poster} artKey={titleKey(item)} title={nameFor(data, item)} style={{ width: 240, height: 135, borderRadius: radius.panel }}>
         <LinearGradient colors={[colors.clear, overArt.shadeDeep]} style={StyleSheet.absoluteFill} />
-        <View style={s.cwPlay}><Icon name="play" size={19} color={overArt.text} /></View><View style={s.cwText}><Text numberOfLines={1} style={[t.text, t.onArt, { fontSize: 13, fontFamily: fonts.medium }]}>{nameFor(data, item)}{item.kind === 'show' ? ` · ${episodeCode(item)}` : ''}</Text><Text style={[t.dim, t.onArtDim, { fontSize: 11 }]}>{known ? `${formatTime(Math.max(0, length - progress.position))} left` : 'Up next'}</Text>{known && <ProgressBar onArt value={progress.position / length} />}</View>
+        <View style={s.cwPlay}><Icon name="play" size={19} color={overArt.text} /></View><View style={s.cwText}><Text numberOfLines={1} style={[t.text, t.onArt, { fontSize: 13, fontFamily: fonts.medium }]}>{nameFor(data, item)}{item.kind === 'show' ? ` · ${episodeCode(item)}` : ''}</Text><Text style={[t.dim, t.onArtDim, { fontSize: 11 }]}>{known ? `${formatTime(Math.max(0, length - progress.position))} left` : 'Up next'}</Text>{known && <ProgressBar onArt thick value={progress.position / length} />}</View>
       </MediaArt></Lift><Pressable accessibilityRole="button" accessibilityLabel={`Remove ${nameFor(data, item)} from Continue watching`} onPress={() => onRemove(item)} hitSlop={8} style={[s.remove, isAndroidTv && { top: undefined, bottom: -26 }]}><Icon name="close" size={14} color={overArt.text} /></Pressable></View>; })}
     </ScrollView>
   </View>;
 }
 
 const s = themed(() => StyleSheet.create({
-  watched: { position: 'absolute', top: 7, right: 7, width: 22, height: 22, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.veil, borderRadius: radius.pill }, posterProgress: { position: 'absolute', left: 0, right: 0, bottom: 0 },
+  watched: { position: 'absolute', top: 8, right: 8, width: 22, height: 22, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.veil, borderRadius: radius.pill }, posterProgress: { position: 'absolute', left: 0, right: 0, bottom: 0 },
   sheet: { position: 'absolute', top: 0, left: 0, borderRadius: radius.poster, backgroundColor: colors.hairlineStrong },
-  cardName: { color: colors.text, fontFamily: fonts.medium, fontSize: 13, marginTop: 8, lineHeight: 17 }, cardMeta: { color: colors.dim, fontFamily: fonts.regular, fontSize: 12, marginTop: 3, lineHeight: 16 },
+  shelf: { marginHorizontal: -18, marginVertical: -10 },
+  cardName: { color: colors.text, fontFamily: fonts.regular, fontSize: 13.5, marginTop: 8, lineHeight: 17 }, cardMeta: { color: colors.dim, fontFamily: fonts.regular, fontSize: 12, marginTop: 3, lineHeight: 16 },
   seeAll: { minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 2, justifyContent: 'flex-end', marginVertical: -12 },
   dots: { position: 'absolute', alignSelf: 'center', flexDirection: 'row', gap: 7, alignItems: 'center' }, dot: { width: 5, height: 5, borderRadius: 9, backgroundColor: colors.track }, kicker: { color: colors.dim, fontSize: 13, fontFamily: fonts.medium, marginBottom: 12 },
   scrubArea: { position: 'absolute', left: 0, right: 0, paddingRight: scrubEdge, justifyContent: 'center', alignItems: 'flex-end' },
   scrubber: { width: scrubWidth, alignItems: 'center' }, scrubLetter: { flex: 1, color: colors.dim, fontFamily: fonts.medium, fontSize: 11, textAlignVertical: 'center' }, scrubCurrent: { color: colors.text, fontFamily: fonts.semibold },
   bubble: { position: 'absolute', right: 64, width: 64, height: 64, borderRadius: radius.panel, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.glassStrong, borderWidth: 1, borderColor: colors.hairlineStrong },
   bubbleLetter: { color: colors.text, fontFamily: fonts.semibold, fontSize: 30 },
-  cwPlay: { position: 'absolute', top: 48, left: 108 }, cwText: { position: 'absolute', left: 12, right: 12, bottom: 12, gap: 5 }, remove: { position: 'absolute', top: 7, right: 7, backgroundColor: colors.veil, borderRadius: radius.pill, width: 28, height: 28, alignItems: 'center', justifyContent: 'center' },
+  cwPlay: { position: 'absolute', top: 48, left: 108 }, cwText: { position: 'absolute', left: 14, right: 14, bottom: 12, gap: 5 }, remove: { position: 'absolute', top: 7, right: 7, backgroundColor: colors.veil, borderRadius: radius.pill, width: 28, height: 28, alignItems: 'center', justifyContent: 'center' },
 }));

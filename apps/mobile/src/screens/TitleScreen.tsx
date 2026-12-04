@@ -117,7 +117,7 @@ export default function TitleScreen({ data, items, onBack, onPlay, onEnqueue, on
       renderItem={({ item: ep }) => {
         const e = episodeMeta(data, ep), progress = data.progress[ep.id], watched = progress?.completed, label = episodeTitle(ep);
         return <View style={s.episodeEntry}>
-          <Pressable onPress={() => onPlay(ep)} onLongPress={() => setMenu({ episode: ep })} accessibilityLabel={`Play ${label}`} accessibilityHint="Long press for more actions" style={s.episodeRow}>
+          <Pressable onPress={() => onPlay(ep)} onLongPress={() => setMenu({ episode: ep })} accessibilityLabel={`Play ${label}${watched ? ', watched' : ''}`} accessibilityHint="Long press for more actions" style={s.episodeRow}>
             <MediaArt {...art} quiet path={e?.still} artKey={titleKey(ep)} title={name} style={s.episodeStill}><LinearGradient colors={[colors.clear, overArt.shade]} style={StyleSheet.absoluteFill} /><Text style={s.episodeCode}>{episodeCode(ep)}</Text>{playedLength(ep, progress) > 0 && !watched && <View style={s.episodeProgress}><ProgressBar onArt value={progress.position / playedLength(ep, progress)} /></View>}</MediaArt>
             <View style={{ flex: 1, gap: 4 }}><Text style={[t.text, { fontFamily: fonts.medium, lineHeight: 20 }, watched && { color: colors.dim }]} numberOfLines={2}>{episodeHeading(ep, label)}</Text><Text style={[t.dim, { fontSize: 11 }]}>{[runtimeText(e?.runtime), watched ? 'Watched' : progress?.position ? formatTime(progress.position) + ' watched' : '', state(ep.id) !== 'idle' ? saveLabel(ep.id) : ''].filter(Boolean).join(' · ')}</Text>{e?.overview && <Text numberOfLines={2} style={[t.dim, { fontSize: 11, lineHeight: 17 }]}>{e.overview}</Text>}</View>
           </Pressable>
