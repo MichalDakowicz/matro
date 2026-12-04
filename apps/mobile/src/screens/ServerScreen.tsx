@@ -4,7 +4,7 @@ import { Camera, CameraView, type BarcodeScanningResult } from 'expo-camera';
 import { connect, logout, ServerError, type Status } from '../lib/server';
 import { loadServerHistory, removeServerFromHistory } from '../lib/storage';
 import { serverHost } from '../lib/server-history';
-import { parseServerCode } from '../lib/server-code';
+import { parseServerCode, serverTarget } from '../lib/server-code';
 import { exclusive } from '../lib/exclusive';
 import { IconButton } from '../components/Matro';
 import { useReduceMotion } from '../components/Motion';
@@ -45,11 +45,16 @@ export default function ServerScreen({ initial = '', notice = '', current, onBac
 
   const go = (target: string, code?: string) => once(async () => {
     setError(''); setHint(''); setSettings(false);
+    const parsed = serverTarget(target);
+    if (!parsed) {
+      setError('That link could not be read.');
+      setHint('Type the server address on its own, then enter the invite code on the next screen.');
+      return;
+    }
     setBusy(true);
     try {
-      const parsed = parseServerCode(target);
-      const { base, status } = await connect(parsed?.address ?? target);
-      if (mounted.current) onConnected(base, status, parsed?.invite ?? code);
+      const { base, status } = await connect(parsed.address);
+      if (mounted.current) onConnected(base, status, parsed.invite ?? code);
     } catch (e) {
       if (!mounted.current) return;
       if (e instanceof ServerError && (e.status || /^Enter your server/.test(e.message))) {

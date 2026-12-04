@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react';
 import { Text, type TextInput } from 'react-native';
-import { parseServerCode } from '../lib/server-code';
+import { inviteFor } from '../lib/server-code';
 import { fonts } from '../theme';
 import { styles as t } from '../components/Matro';
 import { login, ServerError, signup, type MatroUser } from '../lib/server';
@@ -19,6 +19,12 @@ export default function LoginScreen({ base, setup, invite = '', onSignedIn, onCh
   const userRef = useRef<TextInput>(null);
   const passRef = useRef<TextInput>(null);
   const host = base.replace(/^https?:\/\//, '');
+  // A pasted link shrinks to its code; one for another server is explained and left unsent.
+  const typeCode = (text: string) => {
+    const read = /\/join\/|invite=/i.test(text) ? inviteFor(text, base) : null;
+    setCode(read && 'code' in read ? read.code : text);
+    setError(read && 'error' in read ? read.error : ''); setHint('');
+  };
 
   if (setup) {
     return (
@@ -32,9 +38,11 @@ export default function LoginScreen({ base, setup, invite = '', onSignedIn, onCh
 
   async function submit() {
     setError(''); setHint('');
+    const read = inviteFor(joining ? code : '', base);
+    if ('error' in read) { setError(read.error); return; }
     setBusy(true);
     try {
-      const { user } = joining ? await signup(base, code.trim(), username.trim(), password) : await login(base, username.trim(), password);
+      const { user } = joining ? await signup(base, read.code, username.trim(), password) : await login(base, username.trim(), password);
       onSignedIn(user);
     } catch (e) {
       if (e instanceof ServerError) {
@@ -58,7 +66,7 @@ export default function LoginScreen({ base, setup, invite = '', onSignedIn, onCh
       lede={joining ? `Joining ${host}. Enter the one-time code you were sent, then choose your own username and password.` : `Signing in to ${host}. Your progress, dubs and subtitle choices follow your account on every device.`}
     >
       {joining && (
-        <Field value={code} onChangeText={text => setCode(parseServerCode(text)?.invite ?? text)} placeholder="Invite code, e.g. ABCD-EFGH-JKMN" autoCapitalize="characters" autoCorrect={false} returnKeyType="next" onSubmitEditing={() => userRef.current?.focus()} accessibilityLabel="Invite code" />
+        <Field value={code} onChangeText={typeCode} placeholder="Invite code, e.g. ABCD-EFGH-JKMN" autoCapitalize="characters" autoCorrect={false} returnKeyType="next" onSubmitEditing={() => userRef.current?.focus()} accessibilityLabel="Invite code" />
       )}
       <Field ref={userRef} value={username} onChangeText={setUsername} placeholder="Username" autoCapitalize="none" autoCorrect={false} maxLength={32} textContentType="username" autoComplete="username" returnKeyType="next" onSubmitEditing={() => passRef.current?.focus()} accessibilityLabel="Username" />
       <Field ref={passRef} value={password} onChangeText={setPassword} placeholder={joining ? 'Choose a password (8 or more characters)' : 'Password'} secureTextEntry textContentType={joining ? 'newPassword' : 'password'} autoComplete={joining ? 'new-password' : 'current-password'} returnKeyType="go" onSubmitEditing={submit} accessibilityLabel="Password" />

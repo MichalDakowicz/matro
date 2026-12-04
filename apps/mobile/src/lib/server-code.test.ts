@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { MAX_CODE_LENGTH, parseServerCode } from './server-code.ts';
+import { inviteFor, MAX_CODE_LENGTH, parseServerCode, serverTarget } from './server-code.ts';
 import { candidates } from '../../../../packages/core/client/server.ts';
 
 test('a server URL reads as its canonical origin', () => {
@@ -40,4 +40,22 @@ test('fragment invite links work for pasting and scanning without a query string
   assert.deepEqual(parseServerCode(base + '/#/join/abcd-efgh-jkmn'), { address: base, invite: 'ABCD-EFGH-JKMN' });
   assert.deepEqual(parseServerCode(base + '/#/join/ABCD-EFGH-JKML'), { address: base });
   assert.deepEqual(parseServerCode(base + '/#/join/ABCD-EFGH-JKMN/extra'), { address: base });
+});
+
+test('only an origin or a bare address is probed, and malformed invite links are refused', () => {
+  const code = 'ABCD-EFGH-JKMN';
+  assert.deepEqual(serverTarget(`https://a.example/#/join/${code}`), { address: 'https://a.example', invite: code });
+  assert.deepEqual(serverTarget(`https://a.example?invite=${code}`), { address: 'https://a.example', invite: code });
+  assert.deepEqual(serverTarget(' 192.168.1.5:8484 '), { address: '192.168.1.5:8484' });
+  assert.deepEqual(serverTarget('https://a.example'), { address: 'https://a.example' });
+  for (const input of [`a.example?invite=${code}`, `a.example/#/join/${code}`, `a.example/join/${code}`, 'https://a.example?invite=nope', 'https://a.example/#/join/nope', `https://u:p@a.example?invite=${code}`, `https://a.example/ ?invite=${code}`])
+    assert.equal(serverTarget(input), null, input);
+});
+test('an invite link for another server is not used', () => {
+  const code = 'ABCD-EFGH-JKMN', base = 'https://b.example';
+  assert.deepEqual(inviteFor(code, base), { code });
+  assert.deepEqual(inviteFor(`https://b.example/#/join/${code}`, base), { code });
+  assert.deepEqual(inviteFor(`https://a.example/#/join/${code}`, base), { error: 'That invite is for a.example. Change server to use it.' });
+  for (const input of [`a.example/#/join/${code}`, 'https://b.example/#/join/nope', `?invite=${code}`])
+    assert.ok('error' in inviteFor(input, base), input);
 });
