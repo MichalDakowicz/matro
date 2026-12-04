@@ -1,4 +1,4 @@
-import { useRef, useSyncExternalStore, type ReactNode } from 'react';
+import { useEffect, useRef, useSyncExternalStore, type ReactNode } from 'react';
 import { AccessibilityInfo, Animated, Easing, StyleSheet, type PressableProps, type StyleProp, type ViewStyle } from 'react-native';
 import { FocusPressable as Pressable, isAndroidTv } from './TvFocus';
 import { useMotionChoice } from '../lib/motion-choice';
@@ -24,11 +24,13 @@ export const useReduceMotion = () => motionReduced(useMotionChoice(), useSyncExt
  */
 export function Lift({ style, children, caption, flat, ...props }: PressableProps & { style?: StyleProp<ViewStyle>; children?: ReactNode; caption?: ReactNode; flat?: boolean }) {
   const reduce = useReduceMotion(), value = useRef(new Animated.Value(0)).current;
-  const to = (target: number) => { if (!reduce && !isAndroidTv) Animated.timing(value, { toValue: target, duration: 450, easing: curve, useNativeDriver: true }).start(); };
+  useEffect(() => { if (reduce) { value.stopAnimation(); value.setValue(0); } }, [reduce, value]);
+  useEffect(() => () => value.stopAnimation(), [value]);
+  const to = (target: number) => { if (reduce) { value.stopAnimation(); value.setValue(0); } else if (!isAndroidTv) Animated.timing(value, { toValue: target, duration: 450, easing: curve, useNativeDriver: true }).start(); };
   const between = <T extends number | string>(from: T, until: T) => value.interpolate({ inputRange: [0, 1], outputRange: [from, until] as number[] | string[] });
   return <Pressable {...props} style={({ pressed }) => [style as ViewStyle, reduce && pressed && { opacity: .7 }]} onPressIn={event => { to(1); props.onPressIn?.(event); }} onPressOut={event => { to(0); props.onPressOut?.(event); }}>
     <Animated.View style={{ transform: reduce ? [] : flat ? [{ translateY: between(0, -3) }] : [{ translateY: between(0, -6) }, { rotate: between('0deg', '-1deg') }, { scale: between(1, 1.03) }] }}>
-      {!flat && <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, { borderRadius: radius.poster, boxShadow: colors.liftShadow, opacity: value }]} />}
+      {!flat && !reduce && <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, { borderRadius: radius.poster, boxShadow: colors.liftShadow, opacity: value }]} />}
       {children}
     </Animated.View>
     {caption}

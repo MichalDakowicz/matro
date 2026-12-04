@@ -1,4 +1,5 @@
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { FocusPressable as Pressable } from './TvFocus';
+import { StyleSheet, Text, View } from 'react-native';
 import { setMotionChoice, useMotionChoice } from '../lib/motion-choice';
 import { setThemeChoice, useThemeChoice } from '../lib/theme-choice';
 import { colors, fonts, themed } from '../theme';
@@ -28,6 +29,6 @@ export function ThemeRow() {
 
 const s = themed(() => StyleSheet.create({
   track: { flexDirection: 'row', gap: 2, padding: 3, borderRadius: 999, backgroundColor: colors.segmentTrack },
-  segment: { flex: 1, height: 38, borderRadius: 999, alignItems: 'center', justifyContent: 'center' },
+  segment: { flex: 1, minHeight: 44, borderRadius: 999, alignItems: 'center', justifyContent: 'center' },
   label: { color: colors.text, fontFamily: fonts.medium, fontSize: 13 },
 }));

@@ -79,7 +79,7 @@ export function WatchSheet({ visible, onClose, data, onOpen, onSearch, onRequest
         <View style={s.text}><Text style={s.name}>{pick.title}{pick.year ? <Text style={t.dim}>  {pick.year}</Text> : null}</Text><Text style={t.muted}>{pick.reason}</Text></View>
       </Pressable>)}</>}
       {discover.length > 0 && <><Text style={s.heading}>Not in your library yet</Text>{discover.map(pick => <View key={pick.key} style={s.pick}>
-        <MediaArt {...art} title={pick.title} style={s.cover} />
+        <MediaArt {...art} artKey={pick.key} title={pick.title} style={s.cover} />
         <View style={s.text}><Text style={s.name}>{pick.title}{pick.year ? <Text style={t.dim}>  {pick.year}</Text> : null}</Text><Text style={t.muted}>{pick.reason}</Text>
           {search ? <Pill compact label="Search downloads" accessibilityLabel={`Search downloads for ${pick.title}${pick.year ? ` (${pick.year})` : ''}`} disabled={busy} focusable={!busy} onPress={() => close(() => search(pick))} style={s.action} />
             : ask ? <Pill compact label="Request" accessibilityLabel={`Request ${pick.title}${pick.year ? ` (${pick.year})` : ''}`} disabled={busy} focusable={!busy} onPress={() => close(() => ask(pick))} style={s.action} /> : null}</View>

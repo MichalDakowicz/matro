@@ -1,3 +1,4 @@
+import { useReduceMotion } from '../components/Motion';
 import { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Modal, ScrollView, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -16,7 +17,7 @@ export default function OfflineChoices({ base, items, preferences, legacy = fals
   base: string; items: Item[]; preferences: Preferences; legacy?: boolean; close: () => void; save: (choices: Map<string, OfflineChoice>) => Promise<void>;
   onTracks: (key: string, patch: TrackPreference) => void;
 }) {
-  const insets = useSafeAreaInsets();
+  const insets = useSafeAreaInsets(), reduce = useReduceMotion();
   const [first, setFirst] = useState<Info | null>(null), [error, setError] = useState('');
   const [choice, setChoice] = useState<OfflineChoice>({ audio: null, burn: null, quality: 'original' });
   const [saving, setSaving] = useState(false), [start, setStart] = useState<ReturnType<typeof offlineStart>>({ audio: null, burn: null });
@@ -61,7 +62,7 @@ export default function OfflineChoices({ base, items, preferences, legacy = fals
       setSaving(false);
     }
   }
-  return <Modal visible animationType="slide" presentationStyle="pageSheet" onRequestClose={() => { if (!saving) close(); }}>
+  return <Modal visible animationType={reduce ? 'none' : 'slide'} presentationStyle="pageSheet" onRequestClose={() => { if (!saving) close(); }}>
     <ScrollView style={{ flex: 1, backgroundColor: colors.ground }} contentContainerStyle={{ padding: 18, paddingTop: insets.top + 18, paddingBottom: insets.bottom + 24, gap: 12 }}>
       <View style={t.sectionHeading}><Text accessibilityRole="header" style={t.sectionTitle}>Save offline</Text><IconButton name="close" label="Close offline choices" disabled={saving} onPress={close} /></View>
       {first ? <>
