@@ -79,7 +79,7 @@ export default function ServerPage({ base, data, offline, layout, requests, onGo
     <SectionLabel>On this server</SectionLabel>
     <Row icon="restart" label="Watch history" detail="What you played, and when" chevron onPress={() => onGo('history')} />
     {admin && <Row icon="folder" label="Folders" detail="Add or remove media folders" chevron onPress={() => onGo('folders')} />}
-    {admin && <Row icon="arrows" label="Host downloads" detail="Find releases and add them to the server" chevron onPress={() => onGo('downloads')} />}
+    {admin && <Row icon="arrows" label="Downloads" detail="Find releases and add them to the server" chevron onPress={() => onGo('downloads')} />}
     {!offline && !!requests && <Row icon="requests" label={requests} chevron last onPress={() => onGo('movie-requests')} />}
     <Text accessibilityRole="header" style={[t.sectionTitle, { marginTop: 24 }]}>Streaming</Text>
     <Text style={[t.muted, { marginTop: 10, marginBottom: 8 }]}>Quality on mobile data</Text>

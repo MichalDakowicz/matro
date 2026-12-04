@@ -2,7 +2,7 @@
 // the page's content security policy blocks inline style attributes.
 import { seedText } from './downloads-discovery.js';
 import { episodeLabel, releaseName, transferLabel, transferRate } from '../core/client/download-text.js';
-import { runtimeText } from '../core/client/media-text.js';
+import { previewFacts } from '../core/client/download-rules.js';
 import { coverSeed } from '../core/client/cover-seed.js';
 export const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const svg = body => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`;
@@ -57,11 +57,11 @@ const banner = item => artworkPath(item?.banner) ? `<img class="xfer-banner" src
 const removeButton = (hash, title) => `<button type="button" class="xfer-remove" data-remove-download="${esc(hash)}" aria-label="Remove ${esc(title)} from downloads" title="Remove download (keep files)">×</button>`;
 export function transferCard(item, job, seedLabel) {
   const percent = Math.round(item.progress * 100), done = ['ready', 'complete'].includes(job?.phase);
-  const { title } = releaseName(item.name ?? '');
+  const { title, detail } = releaseName(item.name ?? '');
   const state = transferLabel(item.state, item.progress);
-  return `<div class="download-transfer xfer art${item.progress >= 1 ? ' done' : ''}" data-hue="${coverSeed(item.name).hue}">${banner(item)}<div class="xfer-state"><b>${esc(state)}</b><span class="mono">${item.progress < 1 ? transferRate(item.speed) : ''}</span>${removeButton(item.hash, job?.title || item.title || title)}</div>
+  return `<div class="download-transfer xfer art${item.progress >= 1 ? ' done' : ''}" data-hue="${coverSeed(item.name).hue}">${banner(item)}<div class="xfer-state"><b>${esc(state)}</b><span class="mono">${item.progress < 1 ? transferRate(item.speed) : ''}</span>${removeButton(item.hash, title)}</div>
     <div class="xfer-text"><div class="xfer-line"><span class="card-name">${esc(title)}</span><span class="card-meta mono">${percent}%</span></div><span class="progress-track" role="progressbar" aria-label="${esc(title)} download progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${percent}"><span class="progress-fill" data-p="${percent}"></span></span>
-    <span class="xfer-path mono">Final: ${esc(job?.finalRoot || item.savePath)}</span>${item.temporaryPath && item.temporaryPath !== item.savePath ? `<span class="xfer-path mono">Temporary: ${esc(item.temporaryPath)}</span>` : ''}${job ? `<span class="xfer-path">${esc(seedLabel(job))}${done ? ` · ${job.selected} media/subtitle files · ${job.skipped} extras skipped` : ''}</span>` : ''}</div></div>`;
+    ${detail ? `<span class="xfer-path">${esc(detail)}</span>` : ''}    <span class="xfer-path mono">Final: ${esc(job?.finalRoot || item.savePath)}</span>${item.temporaryPath && item.temporaryPath !== item.savePath ? `<span class="xfer-path mono">Temporary: ${esc(item.temporaryPath)}</span>` : ''}${job ? `<span class="xfer-path">${esc(seedLabel(job))}${done ? ` · ${job.selected} media/subtitle files · ${job.skipped} extras skipped` : ''}</span>` : ''}</div></div>`;
 }
 export function jobCard(job) {
   const code = job.kind === 'show' && job.episode > 0 ? ` · ${episodeLabel(job)}` : '';
@@ -82,14 +82,13 @@ const episodeName = item => Number.isInteger(item.season) && item.episode > 0 &&
 export function setDetailPreview(dialog, metadata, source) {
   dialog.querySelector('[data-preview-title]').textContent = metadata.title;
   dialog.querySelector('[data-preview-year]').textContent = metadata.year || source.year || '';
-  const aliases = [...new Set([metadata.originalTitle, ...(metadata.aliases || [])])].filter(title => title && title !== metadata.title);
-  const facts = [ ...(metadata.genres || []), metadata.rating != null && `TMDB ${metadata.rating}/10`, runtimeText(metadata.runtime), metadata.seasonCount && plural(metadata.seasonCount, 'season') ].filter(Boolean);
+  const text = previewFacts(metadata, source), line = (value, cls = '') => value ? `<p class="dlg-meta${cls}">${esc(value)}</p>` : '';
   const slot = dialog.querySelector('[data-preview-detail]');
   slot.classList.remove('has-download-poster');
-  slot.innerHTML = `<div>${facts.length ? `<p class="dlg-meta">${esc(facts.join(' · '))}</p>` : ''}<p class="muted lede">${esc(metadata.overview || source.overview || source.summary || 'No description available.')}</p>${aliases.length ? `<p class="dlg-meta download-aliases">Also known as ${esc(aliases.slice(0, 6).join(' · '))}</p>` : ''}${metadata.cast?.length ? `<p class="dlg-meta">Cast · ${esc(metadata.cast.slice(0, 5).map(person => person.name).join(', '))}</p>` : ''}<p class="dlg-meta download-credit">Metadata${metadata.poster ? ' and artwork' : ''} from TMDB</p></div>`;
+  slot.innerHTML = `<div>${line(text.facts)}<p class="muted lede">${esc(text.overview)}</p>${line(text.aliases, ' download-aliases')}${line(text.cast)}${line(text.credit, ' download-credit')}</div>`;
   loadPoster(slot, metadata.poster, 'download-detail-poster');
   const aliasButton = dialog.querySelector('[data-preview-aliases]');
-  if (aliasButton) aliasButton.hidden = !aliases.length;
+  if (aliasButton) aliasButton.hidden = !text.aliases;
   const seasonPicker = dialog.querySelector('.download-episode-picker');
   if (seasonPicker) seasonPicker.hidden = metadata.type !== 'tv';
   for (const node of dialog.querySelectorAll('[data-episode-season]')) {
@@ -129,7 +128,7 @@ export function seriesDetail(show, data, filters, context) {
   if (!show.indexed) return `${intro}<p class="muted detail-note">No release index is available for this series. You can add a series magnet on the Downloads page.</p>${credit}`;
   const qualities = ['480p', '720p', '1080p', '1440p', '2160p'];
   const rows = data ? (data.releases.length ? data.releases.map(item => {
-    const key = `${target}:${item.hash}`, code = episodeLabel(item, { seriesIndex: true });
+    const key = `${target}:${item.hash}`, code = episodeLabel({ ...item, downloadKind: 'show' }, { seriesIndex: true });
     return releaseRow({ label: `${esc(code)}${episodeName(item)} · ${esc(item.quality)} ${esc(item.codec)}`, hash: item.hash, note: `<small class="series-release-title">${esc(item.title)}</small><small>${esc(item.size)} · ${item.seeds} seeds · ${item.peers} peers</small>`, cls: ' series-release', disabled: !configured || sending.has(key) || sent.has(key) || searching, text: sent.has(key) ? 'Added' : sending.has(key) ? 'Sending…' : `Download to ${label}` });
   }).join('') : '<p class="muted detail-note">No matching releases on the scanned pages. Try More releases or relax the filters.</p>') : `<p class="muted detail-note">${searching ? 'Loading series releases…' : 'Could not load releases. Retry with Apply series filters.'}</p>`;
   return `${intro}

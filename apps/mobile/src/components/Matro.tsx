@@ -1,5 +1,5 @@
 import { memo, type ReactNode } from 'react';
-import { Image, Modal, ScrollView, StyleSheet, Text, View, type StyleProp, type ViewStyle } from 'react-native';
+import { Image, KeyboardAvoidingView, Modal, ScrollView, StyleSheet, Text, View, type StyleProp, type ViewStyle } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { FocusPressable as Pressable, isAndroidTv } from './TvFocus';
 import Svg, { Path, Text as SvgText, SvgXml } from 'react-native-svg';
@@ -48,15 +48,17 @@ export const MediaArt = memo(function MediaArt({ base, headers, path, title, sty
 export const ProgressBar = ({ value, onArt }: { value: number; onArt?: boolean }) => <View style={[styles.progress, onArt && { backgroundColor: overArt.rule }]}><View style={[styles.progressFill, onArt && { backgroundColor: overArt.text }, { width: `${Math.max(0, Math.min(1, value)) * 100}%` }]} /></View>;
 
 /** Bottom sheet on a scrim. Android Back and a tap outside both close it. Glass over the screen's Backdrop where blur is on, the solid ground otherwise. */
-export function Sheet({ visible, onClose, title, children }: { visible: boolean; onClose: () => void; title: string; children: ReactNode }) {
+export function Sheet({ visible, onClose, title, keyboard, children }: { visible: boolean; onClose: () => void; title: string; /** Lifts the sheet above the on-screen keyboard. */ keyboard?: boolean; children: ReactNode }) {
   const insets = useSafeAreaInsets(), playerUp = useSceneActive(); // a sheet left open under the player must not cover it
   return <Modal transparent visible={visible && !playerUp} animationType={isAndroidTv ? "none" : "fade"} statusBarTranslucent onRequestClose={onClose}>
+    <KeyboardAvoidingView style={styles.sheetRoot} behavior="padding" enabled={!!keyboard}>
     <Pressable focusable={isAndroidTv ? false : undefined} style={styles.scrim} onPress={onClose} accessibilityLabel={`Close ${title}`} />
-    <Glass modal fill={colors.glassStrong} style={[styles.sheet, { paddingBottom: insets.bottom + 20 }]}>
+    <Glass modal fill={colors.glassStrong} style={[styles.sheet, keyboard && styles.sheetInFlow, { paddingBottom: insets.bottom + 20 }]}>
       <View style={styles.handle} />
       <View style={[styles.sectionHeading, { marginBottom: 12 }]}><Text accessibilityRole="header" style={[styles.sheetTitle, { flex: 1 }]}>{title}</Text><IconButton name="close" preferredFocus={isAndroidTv} label={`Close ${title}`} onPress={onClose} /></View>
       <ScrollView style={{ flexGrow: 0 }} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">{children}</ScrollView>
     </Glass>
+    </KeyboardAvoidingView>
   </Modal>;
 }
 /** One tappable row inside a sheet or list: icon, label, optional detail and a chevron when it opens something. */
@@ -85,6 +87,7 @@ export const styles = themed(() => StyleSheet.create({
   art: { backgroundColor: colors.panel, overflow: 'hidden' }, fallback: { color: overArt.text, fontFamily: fonts.semibold, fontSize: 20, letterSpacing: -.5, margin: 12, marginTop: 'auto', marginBottom: 16 },
   progress: { height: 3, width: '100%', backgroundColor: colors.track, overflow: 'hidden', borderRadius: 2 }, progressFill: { height: '100%', backgroundColor: colors.primary },
   scrim: { ...StyleSheet.absoluteFill, backgroundColor: colors.scrim },
+  sheetRoot: { flex: 1, justifyContent: 'flex-end' }, sheetInFlow: { position: 'relative' },
   sheet: { position: 'absolute', bottom: 0, left: 0, right: 0, maxHeight: '88%', paddingHorizontal: 22, paddingTop: 10, backgroundColor: colors.ground, borderTopLeftRadius: radius.sheet, borderTopRightRadius: radius.sheet, borderWidth: 1, borderColor: colors.hairline },
   handle: { alignSelf: 'center', width: 40, height: 5, borderRadius: radius.pill, backgroundColor: colors.hairlineStrong, marginBottom: 10 },
   listRow: { minHeight: 56, flexDirection: 'row', alignItems: 'center', gap: 14, paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: colors.hairline },

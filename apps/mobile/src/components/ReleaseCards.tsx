@@ -21,7 +21,7 @@ export default function ReleaseCards({ base, headers, view, cardWidth, onOpen, o
         <Text numberOfLines={1} style={s.name}>{group.title}</Text>
         <Text numberOfLines={2} style={[t.dim, { fontSize: 11, marginTop: 3 }]}>{[group.year, plural(group.releases.length, 'release'), seedText(best.seeds)].filter(Boolean).join(' · ')}</Text>
       </Pressable>;
-    })}</View> : <Text style={[t.muted, { marginVertical: 14 }]}>{view.pending ? 'Loading releases…' : view.searched ? 'No matching releases from these sources.' : 'Browse the most seeded releases or search a title.'}</Text>}
+    })}</View> : <Text style={[t.muted, { marginVertical: 14 }]}>{view.pending ? 'Loading releases…' : view.searched ? 'No matching releases from these sources.' : 'Search a title or browse the most seeded releases.'}</Text>}
     {view.groups.length > view.limit && <Pill label="Show more titles" compact onPress={onMore} style={{ alignSelf: 'flex-start', marginBottom: 14 }} />}
   </View>;
 }

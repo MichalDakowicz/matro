@@ -1,10 +1,11 @@
 import { createSettingsDialog } from './downloads-settings.js';
 import { esc, icons, paint, movieCard, showCard, discoveryCard, transferCard, jobCard, movieDetail, seriesDetail, discoveryDetail, setCardPreview, setDetailPreview, upgradePanel } from './downloads-view.js';
 import { groupReleases, kinds, previewTitle } from './downloads-discovery.js';
+import { addMessage, MAGNET_ADDED, reconnectDelay, RECONNECTING, SEED_COPY, temporaryError } from '../core/client/download-rules.js';
+import { releaseName } from '../core/client/download-text.js';
 const posterBatch = 24;
 const qualityHeight = value => /4k/i.test(value) ? 2160 : +(String(value).match(/(\d{3,4})p/i)?.[1] || 0);
 const seedLabel = job => job.seed ? 'Seed after completion' : 'Stop after completion';
-const temporaryConnectionError = error => /Could not reach the service|qBittorrent (?:returned|login returned) HTTP (?:408|429|5\d\d)\b/.test(error?.message || '');
 function removeChoice(title) {
   return new Promise(resolve => {
     const dialog = document.createElement('dialog'); dialog.className = 'download-seed-dialog';
@@ -20,12 +21,12 @@ function removeChoice(title) {
   });
 }
 const noFilters = () => ({ season: '', episode: '', quality: '' });
-function seedChoice(saved) {
-  if (typeof saved === 'boolean') return Promise.resolve({ seed: saved, rememberSeed: false });
+function askSeed() {
   return new Promise(resolve => {
     const dialog = document.createElement('dialog'); dialog.className = 'download-seed-dialog';
-    dialog.setAttribute('aria-label', 'Seed after downloading?');
-    dialog.innerHTML = '<h2>Seed after downloading?</h2><p>Seeding shares the downloaded media with other people.</p><p>Choose No to stop when the download finishes. BitTorrent may still upload while downloading.</p><label><input type="checkbox" id="remember-seeding" checked> Remember my choice</label><div class="show-actions"><button class="pill primary" data-seed="yes">Yes, keep seeding</button><button class="pill" data-seed="no">No, stop when complete</button><button class="text-button" data-seed="cancel">Cancel</button></div>';
+    dialog.setAttribute('aria-label', SEED_COPY.title);
+    const { title, shares, stops, remember, yes, no, cancel } = SEED_COPY;
+    dialog.innerHTML = `<h2>${title}</h2><p>${shares}</p><p>${stops}</p><label><input type="checkbox" id="remember-seeding" checked> ${remember}</label><div class="show-actions"><button class="pill primary" data-seed="yes">${yes}</button><button class="pill" data-seed="no">${no}</button><button class="text-button" data-seed="cancel">${cancel}</button></div>`;
     let choice = null;
     dialog.addEventListener('click', event => { const value = event.target.closest('[data-seed]')?.dataset.seed; if (!value) return; choice = value === 'cancel' ? null : { seed: value === 'yes', rememberSeed: dialog.querySelector('input').checked }; dialog.close(); });
     dialog.addEventListener('close', () => { dialog.remove(); resolve(choice); }, { once: true });
@@ -37,7 +38,7 @@ function seedChoice(saved) {
 const PHONE = '(max-width:720px), (pointer:coarse) and (max-height:480px)';
 export function createDownloadBrowser(api, { play = () => {} } = {}) {
   const hostOnly = api.downloadHostOnly === true;
-  const labels = hostOnly ? { server: 'Matro host' } : { local: 'This PC', server: 'Server' };
+  const labels = hostOnly ? { server: 'the server' } : { local: 'This PC', server: 'Server' };
   const defaults = hostOnly ? { server: 'http://127.0.0.1:8080' } : { local: 'http://127.0.0.1:8080', server: '' };
   let config = { local: null, server: null }, target = localStorage.getItem('download-destination') === 'server' ? 'server' : 'local';
   if (hostOnly) target = 'server';
@@ -54,6 +55,12 @@ export function createDownloadBrowser(api, { play = () => {} } = {}) {
   const sending = new Set(), sent = new Set(), resolvedSelections = new Map();
   let seasonDownload = null, seasonNotice = '', animeSeason = '1';
   const current = () => container?.isConnected;
+  // What a send carries about seeding. The saved choice is read again and applied by the host, so only an answer given here is sent.
+  async function seedChoice() {
+    const { seeding } = await api.downloadConfig();
+    config.seeding = seeding;
+    return typeof seeding === 'boolean' ? {} : askSeed();
+  }
   function announce(value) { message = value; const node = container?.querySelector('#download-message'); if (node) node.textContent = value; }
   const roots = () => config[target]?.storage;
   const context = () => ({ target, label: labels[target], configured: !!config[target], sending, sent, upgrade: kind === 'movie' ? upgrade : null, qualityHeight, searching: loadingSeries, seasonDownload, seasonNotice, animeSeason, storage: roots() });
@@ -167,10 +174,10 @@ export function createDownloadBrowser(api, { play = () => {} } = {}) {
       count.textContent = ''; node.innerHTML = '';
     } else if (kind === 'show') {
       count.textContent = seriesShows?.length ? `${plural(seriesShows.length, 'series', 'series')} · metadata: TVmaze` : '';
-      node.innerHTML = seriesShows === null ? '<div class="empty-results"><h2>Find your next series.</h2><p>Search a show, then choose its season, episode and resolution.</p></div>' : seriesShows.length ? `<div class="grid">${seriesShows.map(showCard).join('')}</div><p class="series-credit dim">Metadata from TVmaze · summaries shortened · <button class="text-button" data-series-source="license">CC BY-SA 4.0</button></p>` : '<div class="empty-results"><h2>No series found.</h2><p>Try another title or spelling, or add a series magnet below.</p></div>';
+      node.innerHTML = seriesShows === null ? '<div class="empty-results"><h2>Find your next series.</h2><p>Search a show, then choose its season, episode and resolution.</p></div>' : seriesShows.length ? `<div class="grid">${seriesShows.map(showCard).join('')}</div><p class="series-credit dim">Metadata from TVmaze · summaries shortened · <button class="text-button" data-series-source="license">CC BY-SA 4.0</button></p>` : '<div class="empty-results"><h2>No series found.</h2><p>Try another title or spelling, or add a series magnet.</p></div>';
     } else {
       count.textContent = results ? `${plural(results.total, 'movie')} · page ${results.page} · catalog: YTS` : '';
-      node.innerHTML = results ? (results.movies.length ? `<div class="grid">${results.movies.map(movie => movieCard(movie, addedMovie(movie))).join('')}</div>` : '<div class="empty-results"><h2>No movies found.</h2><p>Try another title or spelling.</p></div>') + `<div class="show-actions pager"><button class="pill" data-results-page="${results.page - 1}" ${results.page <= 1 || searching ? 'disabled' : ''}>Previous page</button><button class="pill" data-results-page="${results.page + 1}" ${results.page * 20 >= results.total || searching ? 'disabled' : ''}>Next page</button></div>` : '<div class="empty-results"><h2>Find your next movie.</h2><p>Search the catalog, choose a release, and send it to your selected destination.</p></div>';
+      node.innerHTML = results ? (results.movies.length ? `<div class="grid">${results.movies.map(movie => movieCard(movie, addedMovie(movie))).join('')}</div>` : '<div class="empty-results"><h2>No movies found.</h2><p>Try another title or spelling.</p></div>') + `<div class="show-actions pager"><button class="pill" data-results-page="${results.page - 1}" ${results.page <= 1 || searching ? 'disabled' : ''}>Previous page</button><button class="pill" data-results-page="${results.page + 1}" ${results.page * 20 >= results.total || searching ? 'disabled' : ''}>Next page</button></div>` : `<div class="empty-results"><h2>Find your next movie.</h2><p>Search the catalog, choose a release, and send it to ${esc(labels[target])}.</p></div>`;
     }
     node.insertAdjacentHTML('beforeend', '<div id="discovery-results"></div>');
     node.setAttribute('aria-busy', String(searching)); paint(node); drawDiscovery();
@@ -179,10 +186,20 @@ export function createDownloadBrowser(api, { play = () => {} } = {}) {
   function drawList() {
     const section = container.querySelector('#download-activity'), node = container.querySelector('#download-transfers');
     const preparing = jobs.filter(job => !['ready', 'complete'].includes(job.phase));
-    const cards = config[target] ? preparing.map(jobCard).concat(listError && !listRetryable ? [] : list.filter(item => !preparing.some(job => job.hash === item.hash)).map(item => transferCard(item, jobs.find(job => job.hash === item.hash), seedLabel))) : [];
-    section.hidden = !cards.length && !listError;
-    node.innerHTML = cards.join('') + (listError ? `<p class="${listRetryable ? 'note' : 'download-error'}" role="status">${listRetryable ? 'Connection interrupted. Reconnecting automatically…' : esc(listError)}</p>` : '');
-    paint(node);
+    const transfers = listError && !listRetryable ? [] : list.filter(item => !preparing.some(job => job.hash === item.hash));
+    const card = item => transferCard(item, jobs.find(job => job.hash === item.hash), seedLabel);
+    const cards = config[target] ? preparing.map(jobCard).concat(transfers.filter(item => item.progress < 1).map(card)) : [];
+    const done = config[target] ? transfers.filter(item => item.progress >= 1).map(card) : [];
+    section.hidden = !cards.length && !done.length && !listError;
+    node.innerHTML = cards.join('') + (listError ? `<p class="${listRetryable ? 'note' : 'download-error'}" role="status">${listRetryable ? RECONNECTING : esc(listError)}</p>` : '');
+    node.hidden = !node.innerHTML;
+    // The poll redraws the list: the fold stays as the person left it, and so does keyboard focus on its summary.
+    const fold = container.querySelector('#download-done'), focused = fold.contains(document.activeElement) && document.activeElement.matches('summary');
+    fold.hidden = !done.length;
+    fold.querySelector('span').textContent = done.length;
+    fold.querySelector('.cw-row').innerHTML = done.join('');
+    if (focused) fold.querySelector('summary').focus({ preventScroll: true });
+    paint(section);
   }
   function drawUpgrade() {
     const node = container?.querySelector('#download-upgrade-panel'); if (!node) return;
@@ -207,10 +224,10 @@ export function createDownloadBrowser(api, { play = () => {} } = {}) {
     } catch (error) {
       if (id !== listId || destination !== target || mount !== mountId || !current()) return;
       listError = error.message;
-      listRetryable = temporaryConnectionError(error);
+      listRetryable = temporaryError(error);
       if (listRetryable) {
         connectionFailures++;
-        nextRefreshAt = Date.now() + Math.min(60000, 10000 * 2 ** Math.min(connectionFailures - 1, 3));
+        nextRefreshAt = Date.now() + reconnectDelay(connectionFailures);
       }
     } finally { if (id === listId && mount === mountId) refreshing = false; }
     drawList();
@@ -288,8 +305,8 @@ export function createDownloadBrowser(api, { play = () => {} } = {}) {
       options = { animeSelections, aliases: alternateTitles(detailMetadata), season: animeSeason };
     } else {
       if (page === 1) seriesFilters = { ...seriesFilters, ...Object.fromEntries(new FormData(form)) };
-      if (seriesFilters.season === '' || seriesFilters.episode !== '') {
-        seasonDownload = null; seasonNotice = 'Enter a season and leave Episode blank to find a season download.'; drawDetail(); return;
+      if (seriesFilters.season === '') {
+        seasonDownload = null; seasonNotice = 'Enter a season to find a season download. Add an episode to start from it.'; drawDetail(); return;
       }
       options = { id: seriesSelected.id, season: seriesFilters.season, quality: seriesFilters.quality, page, seasonDownload: true, ...(seriesFilters.episode !== '' ? { fromEpisode: seriesFilters.episode } : {}) };
     }
@@ -328,10 +345,10 @@ export function createDownloadBrowser(api, { play = () => {} } = {}) {
   function draw() {
     const titleKind = kinds[kind][1], magnetKind = kind === 'anime' ? 'show' : kind, storage = roots();
     const paths = kind === 'anime' ? [['Movies', storage?.movieRoot], ['Series', storage?.showRoot]].filter(([, value]) => value).map(([name, value]) => `${name} · ${value}`).join(' / ') : storage?.[kind === 'show' ? 'showRoot' : 'movieRoot'];
-    container.innerHTML = `<div class="page-head"><div><h1 class="page-title">Downloads</h1><p class="page-sub">Find movies, series, and anime. Choose where they go.</p></div><button class="pill" id="open-download-settings">Download settings</button></div>
-      <div class="download-destination"><div class="chip-row" role="group" aria-label="Download to">${Object.entries(labels).map(([id, label]) => `<button class="chip" data-destination="${id}" aria-pressed="${target === id}" aria-label="${label}${config[id] ? '' : ' — not configured'}">${label}</button>`).join('')}</div><span class="path"><span class="status-dot${config[target] ? '' : ' off'}"></span><span class="mono dim">${esc(paths || 'Open Download settings to connect this destination')}</span></span></div>
+    container.innerHTML = `<div class="page-head"><div><h1 class="page-title">Downloads</h1><p class="page-sub">Find movies, series, and anime.</p></div><button class="pill" id="open-download-settings">Download settings</button></div>
+      <div class="download-destination"><div class="chip-row" role="group" aria-label="Download to">${Object.entries(hostOnly ? { server: 'Server' } : labels).map(([id, label]) => `<button class="chip" data-destination="${id}" aria-pressed="${target === id}" aria-label="${label}${config[id] ? '' : ' — not configured'}">${label}</button>`).join('')}</div><span class="path"><span class="status-dot${config[target] ? '' : ' off'}"></span><span class="mono dim">${esc(paths || 'Open Download settings to connect this destination')}</span></span></div>
       <p id="download-message" role="status" aria-live="polite">${esc(message)}</p>${loaded && !config[target] ? `<section class="download-connect" aria-labelledby="download-connect-title"><h2 id="download-connect-title">Connect a download client</h2><p class="muted">Downloads go through qBittorrent on ${esc(labels[target])}. Connect it to add downloads; you can browse and search the catalog first.</p><button class="pill primary" type="button" data-connect>Connect download client</button></section>` : ''}<div id="download-upgrade-panel"></div>
-      <section class="section" id="download-activity" hidden><div class="section-heading"><h2>On ${labels[target]}</h2><span><button class="text-button" id="refresh-downloads">Refresh downloads</button></span></div><div class="cw-row" id="download-transfers" aria-live="off"></div></section>
+      <section class="section" id="download-activity" hidden><div class="section-heading"><h2>On ${labels[target]}</h2><span><button class="text-button" id="refresh-downloads">Refresh downloads</button></span></div><div class="cw-row" id="download-transfers" aria-live="off"></div><details class="download-done" id="download-done" hidden><summary>Done <span class="dim"></span></summary><div class="cw-row"></div></details></section>
       <div class="download-catalog-controls"><div class="chip-row" role="group" aria-label="Media type">${Object.entries(kinds).map(([key, [label]]) => `<button type="button" class="chip" data-download-kind="${key}" aria-pressed="${kind === key}">${label}</button>`).join('')}</div><button type="button" class="pill small" id="download-browse" aria-pressed="${catalogs[kind].mode === 'browse'}">Most seeded</button></div>
       <form id="torrent-search-form" class="search-hero" role="search"><label for="torrent-query" class="sr-only">Search ${titleKind} torrents</label><div class="search-field">${icons.search}<input id="torrent-query" type="search" maxlength="200" placeholder="Search ${kind === 'anime' ? 'an' : 'a'} ${titleKind} title" value="${esc(kind === 'show' ? seriesQuery : kind === 'anime' ? animeQuery : query)}" required autocomplete="off"><button class="pill small" type="submit">Search</button></div></form>
       ${kind === 'movie' && requestedMovie?.year ? `<p class="note">Requested movie · ${esc(requestedMovie.title)} (${esc(requestedMovie.year)})</p>` : ''}
@@ -359,7 +376,7 @@ export function createDownloadBrowser(api, { play = () => {} } = {}) {
     if (sending.has(key) || sent.has(key)) return;
     sending.add(key); button.disabled = true; button.textContent = 'Sending…';
     try {
-      const choice = await seedChoice(config.seeding); if (!choice || mount !== mountId || !current()) return;
+      const choice = await seedChoice(); if (!choice || mount !== mountId || !current()) return;
       const release = batchId ? { seasonDownloadId: batchId } : selectionId ? { selectionId, ...(downloadKind ? { downloadKind } : {}) } : { hash };
       const result = await api.downloadAdd({ target: destination, ...release, ...(upgradeId ? { upgradeId } : {}), ...choice }); sent.add(key);
       if (selectionId && !hash && result.hash) {
@@ -369,11 +386,8 @@ export function createDownloadBrowser(api, { play = () => {} } = {}) {
       if (choice.rememberSeed) config.seeding = choice.seed;
       if (batchId) {
         for (const episodeHash of [...result.queued, ...result.duplicates]) sent.add(`${destination}:${episodeHash}`);
-        const duplicates = result.duplicates.length ? ` ${result.duplicates.length} already in Downloads.` : '';
-        report(`${plural(result.queued.length, 'episode')} queued on ${labels[destination]}.${duplicates}`);
-      } else {
-        report(result.queued ? `Already queued on ${labels[destination]}.` : result.duplicate ? `Already in qBittorrent on ${labels[destination]}.` : `Sent to qBittorrent on ${labels[destination]}. Preparing media files before starting.`);
       }
+      report(addMessage(result, labels[destination], { batch: !!batchId }));
     } catch (error) { report(error.message); }
     finally {
       sending.delete(key);
@@ -392,7 +406,8 @@ export function createDownloadBrowser(api, { play = () => {} } = {}) {
     const data = button.dataset;
     if (data.removeDownload) {
       const destination = target, hash = data.removeDownload, mount = mountId;
-      const title = jobs.find(job => job.hash === hash)?.title || list.find(item => item.hash === hash)?.name || 'This download';
+      const name = list.find(item => item.hash === hash)?.name;
+      const title = jobs.find(job => job.hash === hash)?.title || (name && releaseName(name).title) || 'This download';
       if (!await removeChoice(title) || mount !== mountId) return;
       button.disabled = true;
       try {
@@ -487,7 +502,7 @@ export function createDownloadBrowser(api, { play = () => {} } = {}) {
     if (event.target.id === 'download-magnet-form') {
       const values = Object.fromEntries(new FormData(event.target)), destination = target, mount = mountId, button = event.target.querySelector('button');
       button.disabled = true;
-      try { const choice = await seedChoice(config.seeding); if (!choice || mount !== mountId) return; await api.downloadAdd({ target: destination, ...values, ...choice }); if (choice.rememberSeed) config.seeding = choice.seed; if (current() && mount === mountId) { announce('Magnet added. Preparing selected media files.'); await refresh(); } }
+      try { const choice = await seedChoice(); if (!choice || mount !== mountId) return; await api.downloadAdd({ target: destination, ...values, ...choice }); if (choice.rememberSeed) config.seeding = choice.seed; if (current() && mount === mountId) { announce(MAGNET_ADDED); await refresh(); } }
       catch (error) { if (current() && mount === mountId) announce(error.message); }
       finally { if (button.isConnected) button.disabled = false; }
     }
