@@ -1246,6 +1246,7 @@ test('player keeps the speed over a reload, names chapters, resets subtitle choi
     await page.getByRole('button', { name: 'Subtitles later by 0.1 seconds' }).click();
     await resetDelay.press('Enter');
     await expect(page.locator('.delay-controls output')).toHaveText('0.0 s');
+    await expect(page.getByRole('button', { name: 'Subtitles earlier by 0.1 seconds' })).toBeFocused();
 
     // A new audio track loads a new stream into the same element.
     const source = await video.getAttribute('src');

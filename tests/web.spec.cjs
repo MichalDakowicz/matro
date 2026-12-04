@@ -1558,3 +1558,77 @@ test('web touch: a double tap on a side of the picture seeks 10 seconds and a si
     await fs.rm(root, { recursive: true, force: true, maxRetries: 8, retryDelay: 100 });
   }
 });
+
+test('web at phone size: status taps leave the queue alone, the player Back is reachable and error buttons stay in view', async () => {
+  const f = await fixtures(), root = await fs.mkdtemp(path.join(f.dir, 'web-status-'));
+  const media = path.join(root, 'media'); await fs.mkdir(media);
+  await fs.copyFile(f.mkv, path.join(media, 'Northbound.mkv'));
+  const { app, server, db, library } = createApp({ dataDir: path.join(root, 'data'), tmdb: { env: {} } });
+  let browser;
+  try {
+    await app.createUser('head', 'fixture-web-status', 'admin');
+    await library.addFolder(media);
+    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+    const env = { ...process.env, MATRO_USER_DATA: path.join(root, 'profile'), MATRO_WEB_URL: `http://127.0.0.1:${server.address().port}`, MATRO_METADATA: 'off' };
+    delete env.ELECTRON_RUN_AS_NODE;
+    browser = await electron.launch({ args: [path.resolve(__dirname, 'web-host.cjs')], env });
+    const page = await browser.firstWindow();
+    await page.setViewportSize({ width: 375, height: 800 });
+    await page.getByLabel('Username', { exact: true }).fill('head');
+    await page.getByLabel('Password', { exact: true }).fill('fixture-web-status');
+    await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+    const open = async () => {
+      await page.getByRole('button', { name: 'Open Northbound', exact: true }).click();
+      await page.locator('#detail-overlay .detail-actions .pill.primary').click();
+    };
+    const gone = () => expect(page.locator('.player-layout')).toHaveCount(0);
+
+    // The receiver's drag strip must not lie over the player's Back.
+    await open();
+    const video = page.locator('video');
+    await expect.poll(() => video.evaluate(v => v.currentTime)).toBeGreaterThan(.2);
+    // A touch that wakes the controls and is cancelled must not swallow the next mouse click.
+    const box = await video.boundingBox(), middle = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+    const cdp = await page.context().newCDPSession(page);
+    await page.locator('.stage').evaluate(stage => stage.classList.add('idle'));
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [middle] });
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchCancel', touchPoints: [] });
+    await page.mouse.click(middle.x, middle.y);
+    await expect.poll(() => video.evaluate(v => v.paused)).toBe(true);
+    await page.getByRole('button', { name: 'Back to library (Esc)' }).click();
+    await gone();
+
+    // With the queue open, a tap on the loading pill is the pill's own.
+    const info = '**/api/items/*/info*', held = [];
+    await page.route(info, route => held.push(route));
+    await page.reload();
+    await open();
+    await expect(page.locator('.stage-loading')).toBeVisible();
+    await page.locator('[data-action="queue"]').click();
+    await expect(page.locator('.player-layout')).toHaveClass(/with-queue/);
+    // Dispatched: on a tall phone the sheet lies over the middle of the picture.
+    await page.getByRole('button', { name: 'Cancel and go back' }).dispatchEvent('click');
+    await gone();
+    await page.unroute(info);
+    await Promise.all(held.splice(0).map(route => route.abort().catch(() => {})));
+
+    // Phone turned sideways, with details far longer than the card.
+    await page.route(info, route => route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: 'TypeError: ' + 'the probe stopped early. '.repeat(80) }) }));
+    await page.reload();
+    await open();
+    await page.setViewportSize({ width: 812, height: 375 });
+    await page.getByRole('button', { name: 'Show details' }).click();
+    const card = await page.locator('.stage-card').boundingBox();
+    for (const name of ['Try again', 'Back to library']) {
+      const button = await page.getByRole('button', { name, exact: true }).boundingBox();
+      expect(button.y).toBeGreaterThanOrEqual(card.y);
+      expect(button.y + button.height).toBeLessThanOrEqual(card.y + card.height);
+    }
+    expect(card.y + card.height).toBeLessThanOrEqual(375);
+    expect(await page.locator('.stage-details').evaluate(el => el.scrollHeight > el.clientHeight)).toBe(true);
+  } finally {
+    await browser?.close();
+    server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); db.close();
+    await fs.rm(root, { recursive: true, force: true, maxRetries: 8, retryDelay: 100 });
+  }
+});
