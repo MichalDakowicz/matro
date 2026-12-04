@@ -55,6 +55,8 @@ test('library states: load error, recent searches, letter jump, a list page and 
     const rail = page.getByRole('navigation', { name: 'Jump to a letter' });
     await expect(rail.getByRole('button')).toHaveText(['A', 'H', 'M', 'Z']);
     const last = page.getByRole('button', { name: 'Open Zephyr Line', exact: true });
+    await rail.getByRole('button', { name: 'Jump to M' }).click();
+    await expect(page.getByRole('button', { name: 'Open Meridian', exact: true })).toBeInViewport();
     await rail.getByRole('button', { name: 'Jump to A' }).focus();
     await page.keyboard.press('End');
     await page.keyboard.press('Enter');
@@ -64,10 +66,19 @@ test('library states: load error, recent searches, letter jump, a list page and 
     await expect(page.getByRole('button', { name: 'Open Amber Road', exact: true })).toBeFocused();
     await page.getByRole('button', { name: 'Refresh library', exact: true }).first().click();
     await expect(page.locator('#toast')).toHaveText('Library is up to date.');
+    // A refresh that fails keeps the catalog and offers Try again; it never swaps in the offline library.
+    await page.route('**/api/library', failure);
+    await page.getByRole('button', { name: 'Refresh library', exact: true }).first().click();
+    await expect(page.locator('#toast').getByRole('button', { name: 'Try again' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Open Zephyr Line', exact: true })).toHaveCount(1);
+    await page.unroute('**/api/library', failure);
+    await page.locator('#toast').getByRole('button', { name: 'Try again' }).click();
+    await expect(page.locator('#toast')).toHaveText('Library is up to date.');
 
     await page.keyboard.press('Control+k');
     const search = page.getByRole('searchbox', { name: 'Search library' });
     await search.fill('meridian');
+    await expect(search).toBeFocused();
     await expect(page.locator('.search-summary')).toHaveText('2 results across 31 files');
     await search.press('Enter');
     await search.fill('nothing like this');
