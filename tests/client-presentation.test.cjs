@@ -1,7 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { searchText } = require('../packages/core/client/library-browse.js');
-const { formatBytes, runtimeText } = require('../packages/core/client/media-text.js');
+const { formatBytes, runtimeText, timeLeftText } = require('../packages/core/client/media-text.js');
 const { coverSeed } = require('../packages/core/client/cover-seed.js');
 
 test('library search indexes group, metadata, people, episode titles and file paths', () => {
@@ -40,4 +40,13 @@ test('cover seeds preserve the library hash, including Unicode and overflow', ()
   assert.deepEqual(coverSeed('movie:603'), { hue: 120, variant: 0 });
   assert.deepEqual(coverSeed('🌙'), { hue: 186, variant: 2 });
   assert.deepEqual(coverSeed('archive/av1/directors-cut'), { hue: 205, variant: 1 });
+});
+
+test('remaining time appears only for partial playback', () => {
+  const format = seconds => `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
+  assert.equal(timeLeftText(125, 60, format), '1:05 left');
+  assert.equal(timeLeftText(60, 59, format), '0:01 left');
+  assert.equal(timeLeftText(60, 0, format), '');
+  assert.equal(timeLeftText(60, 60, format), '');
+  assert.equal(timeLeftText(undefined, 20, format), '');
 });
