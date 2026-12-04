@@ -512,12 +512,12 @@ export default function ViewerScreen({ base, onSignedOut, onChangeServer, onSwit
     : tab === 'account' && !offline ? <AccountScreen focused={!detail} onMnemo={setMnemo} onPasswordChanged={async () => setHeaders(await mediaHeaders(base))} base={base} data={data} layout={layout} admin={admin} notify={notify} />
     : tab === 'downloads' && admin ? top(<DownloadsScreen {...art} initialRequest={requestSearch} />)
     : tab === 'folders' && !offline ? top(<FoldersScreen base={base} data={data} header={chips} onRefresh={load} onBrowse={path => push('home', path)} />)
-    : tab === 'search' ? <SearchView {...common} data={data} groups={allGroups} />
+    : tab === 'search' ? <SearchView {...common} data={data} groups={allGroups} onPlay={play} />
     : tab === 'queue' ? <QueueScreen {...art} data={data} layout={layout} onPlay={playFromQueue} onQueue={setQueue} onAutoplay={setAutoplay} onBrowse={() => jump('home')} />
     : tab === 'server' ? <ServerPage base={base} data={data} offline={offline} layout={layout} requests={requestsLabel} onGo={go} onBrowseFolder={path => push('home', path)} onRefresh={load} onChangeServer={onChangeServer} onSwitchServer={onSwitchServer} notify={notify} />
-    : tab.startsWith('list:') ? <BrowseView {...common} data={data} groups={list?.groups || []} title={list?.name || 'List'} chips={null} />
-    : folder ? <BrowseView {...common} data={data} groups={folderGroups} title={folder.split(/[\\/]/).filter(Boolean).pop()} chips={null} />
-    : ['movie', 'show'].includes(tab) ? <BrowseView {...common} data={data} kind={tab} groups={allGroups.filter(items => items[0].kind === tab)} chips={chips} onCollection={tab === 'movie' ? id => push('list:' + id) : undefined} />
+    : tab.startsWith('list:') ? <BrowseView {...common} data={data} groups={list?.groups || []} title={list?.name || 'List'} chips={null} {...tab.startsWith('list:tmdb-') ? { kind: 'movie', onAllMovies: () => jump('movie') } : {}} />
+    : folder ? <BrowseView {...common} data={data} groups={folderGroups} title={folder.split(/[\\/]/).filter(Boolean).pop()} chips={null} folder={{ path: folder, continues: continueItems(data, folderGroups), onPlay: play, onRemove: removeContinue, onAll: admin ? () => jump('folders') : undefined }} />
+    : ['movie', 'show'].includes(tab) ? <BrowseView {...common} data={data} kind={tab} title={tab === 'movie' ? 'Movies' : 'Shows'} groups={allGroups.filter(items => items[0].kind === tab)} chips={chips} onCollection={tab === 'movie' ? id => push('list:' + id) : undefined} />
     : <HomeView {...common} data={data} groups={allGroups} featured={featured} continues={continues} chips={chips} onPlay={play} onRemoveContinue={removeContinue} onSeeAll={jump} onAddFolder={() => jump('folders')} onWhatToWatch={!offline && data.whatToWatchEnabled ? () => setWatchOpen(true) : undefined} />;
   const overlay = !!(detail && data), toastBottom = overlay || keyboard ? insets.bottom + 24 : dockBottom(insets.bottom) + dock.height + 18;
   const shell = <View style={s.fill}>
@@ -550,6 +550,7 @@ export default function ViewerScreen({ base, onSignedOut, onChangeServer, onSwit
         }} />}
       <AccountSheet visible={account} onClose={() => setAccount(false)} data={data} base={base} offline={offline} requests={requestsLabel} onGo={go} onRefresh={() => void load()} onAbout={() => setAbout(true)} onServer={onChangeServer} onSignOut={onSignedOut} onTrackDefaults={changeTrackDefaults} onDevices={openDevices} />
       {data && !offline && <WatchSheet {...art} visible={watchOpen} onClose={() => setWatchOpen(false)} data={data} onOpen={id => { const group = allGroups.find(items => items.some(item => item.id === id)); if (group) showTitle(group); }}
+        onPlay={id => { const item = data.items.find(item => item.id === id); if (item) play(item); }}
         onSearch={admin ? searchPick : undefined} onRequest={data.movieRequestsEnabled ? requestPick : undefined} />}
       {data && <Sheet visible={!!linkChoices} onClose={() => setLinkChoices(null)} title="Which one?">
         <Text style={[t.muted, { marginBottom: 8 }]}>Your library has more than one title for this.</Text>

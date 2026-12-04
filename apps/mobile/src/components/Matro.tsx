@@ -63,11 +63,12 @@ export function Sheet({ visible, onClose, title, keyboard, children }: { visible
   </Modal>;
 }
 /** One tappable row inside a sheet or list: icon, label, optional detail and a chevron when it opens something. */
-export function Row({ icon, label, detail, onPress, destructive, chevron, last }: { icon?: Glyph; label: string; detail?: string; onPress: () => void; destructive?: boolean; chevron?: boolean; last?: boolean }) {
+export function Row({ icon, label, detail, onPress, destructive, chevron, selected, last }: { /** Marks the current choice in a pick-one list. */ selected?: boolean; icon?: Glyph; label: string; detail?: string; onPress: () => void; destructive?: boolean; chevron?: boolean; last?: boolean }) {
   const reduce = useReduceMotion();
-  return <Pressable accessibilityRole="button" accessibilityLabel={detail ? `${label}, ${detail}` : label} onPress={onPress} style={({ pressed: down }) => [styles.listRow, last && { borderBottomWidth: 0 }, down && pressed(reduce)]}>
+  return <Pressable accessibilityRole="button" accessibilityLabel={detail ? `${label}, ${detail}` : label} accessibilityState={{ selected }} onPress={onPress} style={({ pressed: down }) => [styles.listRow, last && { borderBottomWidth: 0 }, down && pressed(reduce)]}>
     {icon && <Icon name={icon} size={20} color={destructive ? colors.warn : colors.text} />}
     <View style={{ flex: 1 }}><Text style={[styles.text, { fontSize: 15 }, destructive && { color: colors.warn }]}>{label}</Text>{detail ? <Text style={[styles.dim, { marginTop: 2 }]} numberOfLines={2}>{detail}</Text> : null}</View>
+    {selected && <Icon name="check" size={18} />}
     {chevron && <Icon name="chevron" size={16} color={colors.dim} />}
   </Pressable>;
 }

@@ -64,7 +64,7 @@ export const gridRowHeight = (cardWidth: number, fontScale: number) => cardWidth
 
 export const PosterCard = memo(function PosterCard({ data, items, width, onPress, ...art }: ArtProps & { data: Library; items: Item[]; width: number; onPress: () => void }) {
   const item = items[0], m = metadataFor(data, item), status = statusOf(data, items), target = resumeItem(data, items), progress = data.progress[target.id];
-  const meta = titleMeta(item.kind, m.year, new Set(items.map(i => i.season)).size, items.length), text = cardText(useWindowDimensions().fontScale);
+  const meta = titleMeta(item.kind, m.year, new Set(items.map(i => i.season)).size, item.format), text = cardText(useWindowDimensions().fontScale);
   return <Lift accessibilityRole="button" accessibilityLabel={`Open ${nameFor(data, item)}${status === 'done' ? ', watched' : ''}`} onPress={onPress} style={{ width, marginBottom: 22 }} caption={<>
     <Text numberOfLines={2} style={[s.cardName, text.name]}>{nameFor(data, item)}</Text>
     <Text numberOfLines={1} style={[s.cardMeta, text.meta]}>{meta}</Text>

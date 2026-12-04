@@ -9,6 +9,7 @@ import { colors, fonts, radius, themed } from '../theme';
 import { MediaArt, Pill, styles as t } from './Matro';
 import { useReduceMotion } from './Motion';
 import type { ArtProps } from './LibraryParts';
+import { reelLine } from '../lib/text';
 
 /** The reel is capped to about 300 dp (52% of the window) so its title and Play button sit above the dock on first paint. */
 const reelScaleFor = (width: number, height: number) => Math.min(Math.max(.62, Math.min(1.1, (width - 1) / 1040)) * 1.08, (Math.min(300, height * .52) - 96) / 1.5 / 340);
@@ -45,8 +46,6 @@ function ReelStrip({ data, groups, onPlay, onDetail, start, ...art }: ReelProps 
   const centre = active % (groups.length || 1), items = groups[centre];
   if (!items) return null;
   const item = items[0], m = metadataFor(data, item), target = resumeItem(data, items), resume = data.progress[target.id]?.position > 0 && !data.progress[target.id]?.completed;
-  const rows = [[m.peopleLabel || 'Director', m.people?.slice(0, 2).join(', ')], ['Year', m.year], ['Genre', m.genres?.slice(0, 2).join(', ')]].filter(([, value]) => value);
-  if (!rows.length) rows.push(['Type', item.kind === 'show' ? 'Series' : 'Movie'], ['Format', item.format], ['Folder', item.root?.split(/[\\/]/).filter(Boolean).pop() || 'Library']);
   return <View style={{ marginBottom: 32 }}>
     <View style={{ height: box + 34, marginHorizontal: -18 }}>
       <Animated.FlatList ref={list} horizontal data={slots} keyExtractor={(group, index) => group[0].id + ':' + index} initialScrollIndex={start} showsHorizontalScrollIndicator={false} snapToInterval={stride} decelerationRate="fast" disableIntervalMomentum
@@ -64,13 +63,14 @@ function ReelStrip({ data, groups, onPlay, onDetail, start, ...art }: ReelProps 
         }} />
       <View pointerEvents="none" style={[s.dots, { top: box + 4 }]}>{groups.length > 12 ? <Text style={t.mono}>{centre + 1} / {groups.length}</Text> : groups.map((group, index) => <View key={group[0].id} style={[s.dot, index === centre && { backgroundColor: colors.text }]} />)}</View>
     </View>
-    <Text style={s.kicker}>{resume ? 'Pick up where you left off' : 'Featured from your library'}</Text>
+    <View style={s.kickerRow}><Text numberOfLines={1} style={[s.kicker, { flex: 1 }]}>{resume ? 'Pick up where you left off' : 'Featured from your library'}</Text>
+      {m.rating ? <Text style={t.mono} accessibilityLabel={`TMDB rating ${m.rating.toFixed(1)}`}>TMDB {m.rating.toFixed(1)}</Text> : null}</View>
     <Text numberOfLines={2} style={[t.display, { marginBottom: 8 }]}>{nameFor(data, item)}</Text>
-    <Text numberOfLines={1} style={[t.muted, { marginBottom: 18 }]}>{rows.map(([, value]) => value).join(' · ')}</Text>
+    <Text numberOfLines={1} style={[t.muted, { marginBottom: 18 }]}>{reelLine(item.kind, m, items)}</Text>
     <View style={t.row}><Pill label={resume ? 'Resume watching' : 'Play'} icon="play" primary style={{ flex: 1 }} onPress={() => onPlay(target)} /><Pill label="Details" style={{ flex: 1 }} onPress={() => onDetail(item)} /></View>
   </View>;
 }
 
 const s = themed(() => StyleSheet.create({
-  dots: { position: 'absolute', alignSelf: 'center', flexDirection: 'row', gap: 7, alignItems: 'center' }, dot: { width: 5, height: 5, borderRadius: 9, backgroundColor: colors.track }, kicker: { color: colors.dim, fontSize: 13, fontFamily: fonts.medium, marginBottom: 12 },
+  dots: { position: 'absolute', alignSelf: 'center', flexDirection: 'row', gap: 7, alignItems: 'center' }, dot: { width: 5, height: 5, borderRadius: 9, backgroundColor: colors.track }, kickerRow: { flexDirection: 'row', alignItems: 'center', gap: 12, marginBottom: 12 }, kicker: { color: colors.dim, fontSize: 13, fontFamily: fonts.medium },
 }));
