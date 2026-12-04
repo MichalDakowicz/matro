@@ -226,8 +226,8 @@ test('the selected movie metadata language updates the grid title and poster', a
     await page.getByRole('button', { name: 'Movies 1', exact: true }).click();
     const card = name => page.getByRole('button', { name: `Open ${name}`, exact: true }).and(page.locator('.card'));
     await card('Day of the Wacko').click();
-    await page.getByRole('button', { name: 'TMDB settings' }).click();
-    const dialog = page.getByRole('dialog', { name: 'TMDB settings' });
+    await page.getByRole('button', { name: 'Fix metadata' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Fix metadata' });
     await dialog.getByLabel('Metadata language').selectOption({ label: 'Polski' });
     await dialog.getByRole('button', { name: 'Apply', exact: true }).click();
     await expect(page.getByRole('heading', { name: 'Dzień świra', exact: true })).toBeVisible();
@@ -318,7 +318,7 @@ test('desktop library, MKV playback, tracks, seeking, queue and persistence', as
     await expect(page.getByRole('button', { name: 'Open Northbound', exact: true })).toBeVisible();
     await page.screenshot({ path: 'test-results/library-filled.png' });
     await page.getByRole('button', { name: 'Open Northbound', exact: true }).click();
-    await page.getByRole('button', { name: /^(Play now|Resume)$/ }).click();
+    await page.getByRole('button', { name: /^(Play now|Resume .+)$/ }).click();
     await expect.poll(() => page.locator('video').evaluate(v => v.currentTime)).toBeGreaterThan(.2);
     await page.getByRole('button', { name: 'Pause', exact: true }).click();
     const seekBounds = await page.locator('#seek').boundingBox();
@@ -468,8 +468,8 @@ test('show tracking, early progress, completion, season groups, skip markers and
     await expect(page.getByRole('button', { name: 'Skip intro', exact: true })).toBeVisible();
     await page.getByRole('button', { name: 'Skip intro', exact: true }).click();
     await expect(page.locator('#position')).toHaveText('0:07');
-    await page.getByRole('button', { name: 'Mark complete', exact: true }).click();
-    await expect(page.getByRole('button', { name: 'Completed ✓', exact: true })).toBeVisible();
+    await page.getByRole('button', { name: 'Mark watched', exact: true }).click();
+    await expect(page.getByRole('button', { name: 'Mark unwatched', exact: true })).toBeVisible();
     await page.getByRole('button', { name: 'Next in queue' }).click();
     await expect(page.locator('.player-heading h1')).toHaveText('Second');
     await expect(page.locator('.player-heading p')).toHaveText('Northbound · S1 E4');
@@ -514,34 +514,40 @@ test('show tracking, early progress, completion, season groups, skip markers and
   } finally { await app.close(); }
 });
 
-test('series repairs mixed saved queue, preserves removals and stops before other titles', async () => {
+test('title playback keeps the mixed queue and autoplay continues from the show to other titles', async () => {
   const f = await fixtures();
   const second = path.join(f.dir, 'Northbound.S01E04.Queue.mkv'), last = path.join(f.dir, 'Northbound.S02E01.Queue.mkv');
   const other = path.join(f.dir, 'Elsewhere.S01E01.Queue.mkv'), movie = path.join(f.dir, 'QueueMovie.mkv');
   for (const file of [second, last, other, movie]) await fs.copyFile(f.mkv, file);
   const items = [f.mkv, second, last, other, movie].map(file => describe(file));
   const profile = path.join(f.dir, `queue-profile-${Date.now()}`); await fs.mkdir(profile, { recursive: true });
-  await fs.writeFile(path.join(profile, 'library.json'), JSON.stringify({ libraryVersion: 2, folders: [], items, queue: [items[4].id, items[2].id, items[3].id, items[0].id, items[1].id], progress: {}, preferences: { autoplay: true, volume: .3 } }));
+  await fs.writeFile(path.join(profile, 'library.json'), JSON.stringify({ libraryVersion: 2, folders: [], items, queue: [items[3].id, items[2].id, items[4].id, items[0].id, items[1].id], progress: {}, preferences: { autoplay: true, volume: .3 } }));
   const app = await electron.launch(launchOptions(profile)), page = await app.firstWindow();
   try {
     await page.getByRole('button', { name: 'Open Northbound', exact: true }).click();
     await page.getByRole('button', { name: 'Play now', exact: true }).click();
     await expect.poll(() => page.locator('video').evaluate(v => v.currentTime)).toBeGreaterThan(.1);
-    expect((await page.evaluate(() => window.matro.load())).queue).toEqual(items.slice(0, 3).map(i => i.id));
-    await expect(page.locator('#queue .queue-row')).toHaveCount(3);
+    const queue = () => page.evaluate(() => window.matro.load()).then(state => state.queue);
+    await expect.poll(queue).toEqual(items.map(i => i.id));
+    await expect(page.locator('#queue .queue-row')).toHaveCount(5);
     await page.getByRole('button', { name: 'Queue', exact: true }).click();
+    await expect(page.locator('#queue .current [data-complete]')).toHaveCount(0);
     await page.locator(`[data-remove-queue="${items[1].id}"]`).click();
     await page.getByRole('button', { name: 'Next in queue', exact: true }).click();
-    await expect(page.locator('.player-heading h1')).toHaveText('Queue');
     await expect(page.locator('.player-heading p')).toHaveText('Northbound · S2 E1');
     await expect.poll(() => page.locator('video').evaluate(v => v.currentTime)).toBeGreaterThan(.1);
     await page.getByRole('button', { name: 'Pause', exact: true }).click();
-    await expect(page.locator('#queue .queue-row')).toHaveCount(2);
-    await expect(page.getByRole('button', { name: 'Next in queue', exact: true })).toBeDisabled();
-    await page.locator('video').evaluate(v => v.dispatchEvent(new Event('ended')));
-    await expect(page.locator('.player-heading h1')).toHaveText('Queue');
-    await expect(page.locator('.player-heading p')).toHaveText('Northbound · S2 E1');
-    expect((await page.evaluate(() => window.matro.load())).queue).toEqual([items[0].id, items[2].id]);
+    await page.locator('video').evaluate(v => {
+      v.currentTime = v.duration - .02;
+      v.dispatchEvent(new Event('ended'));
+    });
+    await expect(page.locator('.player-heading p')).toHaveText('Elsewhere · S1 E1');
+    await expect.poll(queue).toEqual([items[0].id, items[2].id, items[3].id, items[4].id]);
+    await page.getByRole('button', { name: 'Back to library (Esc)' }).click();
+    await page.getByRole('button', { name: /^Queue, / }).click();
+    await page.locator(`.queue-list [data-play="${items[4].id}"]`).click();
+    await expect(page.locator('.player-heading h1')).toHaveText('QueueMovie');
+    await expect.poll(queue).toEqual([items[0].id, items[2].id, items[3].id, items[4].id]);
   } finally { await app.close(); }
 });
 
@@ -691,7 +697,8 @@ test('show continuation crosses seasons, finds a skipped episode and preserves d
   const continuePlay = page.locator('.continue-card [data-play]');
   const title = page.getByRole('button', { name: 'Open Northbound', exact: true });
   const detailPlay = page.locator('.detail-actions .primary');
-  const markSkipped = page.locator(`.detail-actions [data-complete="${skipped.id}"]`);
+  const markSkipped = page.locator(`.episode-entry [data-complete="${skipped.id}"]`);
+  const openEpisode = id => page.locator('.episode-entry').filter({ has: page.locator(`[data-play="${id}"]`) }).locator('[data-menu]').click();
   const state = () => page.evaluate(() => window.matro.load());
   try {
     await expect(continuePlay).toHaveAttribute('data-play', seasonStart.id);
@@ -699,6 +706,7 @@ test('show continuation crosses seasons, finds a skipped episode and preserves d
     await title.press('Enter');
     await expect(detailPlay).toHaveAttribute('data-play', seasonStart.id);
     await expect(page.getByRole('tab', { name: /Season 2/ })).toHaveAttribute('aria-selected', 'true');
+    await openEpisode(seasonStart.id);
     await page.locator(`.episode-entry [data-complete="${seasonStart.id}"]`).click();
     await expect(detailPlay).toHaveAttribute('data-play', skipped.id);
     expect((await state()).progress[seasonEnd.id]).toMatchObject({ completed: true, updated: 0 });
@@ -711,11 +719,13 @@ test('show continuation crosses seasons, finds a skipped episode and preserves d
     await expect(title).toBeVisible();
     await expect(continuePlay).toHaveCount(0);
     await title.click();
+    await openEpisode(skipped.id);
     await markSkipped.click();
-    await expect(markSkipped).toHaveText('Mark incomplete');
+    await expect(markSkipped).toHaveText('Mark unwatched');
     await expect.poll(async () => (await state()).progress[skipped.id]).toMatchObject({ completed: true, hidden: true });
+    await openEpisode(skipped.id);
     await markSkipped.click();
-    await expect(markSkipped).toHaveText('Mark complete');
+    await expect(markSkipped).toHaveText('Mark watched');
     await expect.poll(async () => (await state()).progress[skipped.id]).toMatchObject({ completed: false, hidden: true });
     await expect(continuePlay).toHaveCount(0);
 
@@ -1186,6 +1196,7 @@ test('a season, the earlier episodes or a whole show are marked watched in one s
     // The first episode has nothing before it, so it offers no "earlier" action.
     await expect(page.locator(`[data-mark-before="${one.id}"]`)).toHaveCount(0);
     await page.getByRole('tab', { name: /Season 2/ }).click();
+    await page.locator('.episode-entry').filter({ has: page.locator(`[data-play="${three.id}"]`) }).locator('[data-menu]').click();
     await page.locator(`[data-mark-before="${three.id}"]`).click();
     await expect.poll(done).toEqual([one.id, two.id].sort());
     await expect(page.locator('[data-mark-before]')).toHaveCount(0);

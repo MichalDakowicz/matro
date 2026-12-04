@@ -365,7 +365,7 @@ async function playAndPauseAfterAdvance(page) {
     };
     document.addEventListener('timeupdate', pauseAfterAdvance, true);
   });
-  await page.getByRole('button', { name: /^(Play now|Resume)$/ }).click();
+  await page.getByRole('button', { name: /^(Play now|Resume .+)$/ }).click();
   await expect.poll(() => page.locator('video').evaluate(v => v.paused && v.currentTime > .2 && v.currentTime < 3)).toBe(true);
 }
 
@@ -404,7 +404,7 @@ for (const scenario of ['new movie', 'resumed movie', 'rewatching', 'missing med
     await page.getByLabel('Password', { exact: true }).fill('local-recovery-test');
     await page.getByRole('button', { name: 'Sign in', exact: true }).click();
     await page.getByRole('button', { name: 'Open Northbound', exact: true }).click();
-    await page.getByRole('button', { name: /^(Play now|Resume)$/ }).click();
+    await page.getByRole('button', { name: /^(Play now|Resume .+)$/ }).click();
     await expect.poll(() => page.locator('video').evaluate(v => v.currentTime)).toBeGreaterThan(.2);
     const itemId = db.prepare('SELECT id FROM items LIMIT 1').get().id;
     const saved = () => JSON.parse(db.prepare('SELECT data FROM user_state WHERE user_id = ?').get(userId)?.data || '{}').progress?.[itemId];
@@ -573,7 +573,7 @@ for (const kind of ['movie', 'episode']) test(`leaving playback keeps the latest
     await expect(page.locator('video')).toHaveCount(0);
     expect(saved()).toBeGreaterThanOrEqual(before);
     await page.getByRole('button', { name: 'Open Northbound', exact: true }).click();
-    await expect(page.getByRole('button', { name: 'Resume', exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: /^Resume / })).toBeVisible();
   } finally {
     releaseStop?.(); await browser?.close(); app.downloads.close(); app.closePlayback();
     server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); db.close();
@@ -678,7 +678,7 @@ test('Vite production UI signs in, plays through the HTTP adapter and saves prog
     await page.getByLabel('Password', { exact: true }).fill('native-and-web-test');
     await page.getByRole('button', { name: 'Sign in', exact: true }).click();
     await page.getByRole('button', { name: 'Open Northbound', exact: true }).click();
-    await page.getByRole('button', { name: /^(Play now|Resume)$/ }).click();
+    await page.getByRole('button', { name: /^(Play now|Resume .+)$/ }).click();
     await expect.poll(() => page.locator('video').evaluate(v => v.currentTime)).toBeGreaterThan(.2);
     await pauseFromControls(page);
     // Pausing the decoder must not stop downloading the rest of the movie.
@@ -898,12 +898,12 @@ test('a receiver plays saved media during an outage and syncs offline changes af
     });
     expect(source[0]).toBeTruthy();
     expect(source[1]).toBe(source[0]);
-    await page.getByRole('button', { name: 'Save offline', exact: true }).click();
-    await expect(page.getByRole('status').filter({ hasText: 'This title is already saved on this device.' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Saved offline', exact: true })).toBeDisabled();
+    await expect(page.getByRole('button', { name: 'Remove from this device', exact: true })).toBeVisible();
     await expect(optionsDialog).toHaveCount(0);
     await expect.poll(() => page.evaluate(() => !!navigator.serviceWorker.controller)).toBe(true);
     hangPlayback = true;
-    await page.getByRole('button', { name: /^(Play now|Resume)$/ }).click();
+    await page.getByRole('button', { name: /^(Play now|Resume .+)$/ }).click();
     await expect.poll(() => page.locator('video').evaluate(v => v.currentTime)).toBeGreaterThan(.2);
     expect(await page.locator('video').evaluate(v => v.src.startsWith('blob:'))).toBe(true);
     expect(blocked.some(url => url.endsWith('/info'))).toBe(false);
@@ -930,7 +930,7 @@ test('a receiver plays saved media during an outage and syncs offline changes af
     page = await browser.firstWindow();
     await expect(page.getByRole('button', { name: 'Offline · Reconnect' })).toBeVisible();
     await page.getByRole('button', { name: 'Open Northbound', exact: true }).click();
-    await page.getByRole('button', { name: /^(Play now|Resume)$/ }).click();
+    await page.getByRole('button', { name: /^(Play now|Resume .+)$/ }).click();
     await page.getByRole('button', { name: 'Audio and subtitles', exact: true }).click();
     await expect(page.locator('.track-option[data-audio] strong')).toHaveText('Polish');
     await page.getByRole('button', { name: 'Close audio and subtitles' }).click();
@@ -940,11 +940,11 @@ test('a receiver plays saved media during an outage and syncs offline changes af
     await expect(page.locator('#duration')).toHaveText('0:12');
     await page.getByRole('button', { name: 'Back to library (Esc)' }).click();
     await page.getByRole('button', { name: 'Open Northbound', exact: true }).click();
-    await page.getByRole('button', { name: 'Mark complete', exact: true }).click();
-    await expect(page.getByRole('button', { name: 'Mark incomplete', exact: true })).toBeVisible();
+    await page.getByRole('button', { name: 'Mark watched', exact: true }).click();
+    await expect(page.getByRole('button', { name: 'Mark unwatched', exact: true })).toBeVisible();
     expect(await page.evaluate(async () => Object.values((await window.matro.load()).progress)[0].completed)).toBe(true);
-    await page.getByRole('button', { name: 'Mark incomplete', exact: true }).click();
-    await expect(page.getByRole('button', { name: 'Mark complete', exact: true })).toBeVisible();
+    await page.getByRole('button', { name: 'Mark unwatched', exact: true }).click();
+    await expect(page.getByRole('button', { name: 'Mark watched', exact: true })).toBeVisible();
     expect(await page.evaluate(async () => Object.values((await window.matro.load()).progress)[0].manual)).toBe(true);
     await page.keyboard.press('Escape');
     const removeContinue = page.getByRole('button', { name: 'Remove Northbound from Continue watching' });
@@ -1123,51 +1123,46 @@ test('on a phone the show page keeps every action labelled and reachable, with m
     const box = async locator => locator.evaluate(el => { const r = el.getBoundingClientRect(); return { width: r.width, height: r.height }; });
     // Episode names drop the show name and the S01E01 code, which the row already shows.
     await expect(page.getByText('1. Arrival', { exact: true })).toBeVisible();
-    // Every action has a visible label; one Save pill holds the season save and, behind its chevron, the other save options.
-    const save = page.getByRole('button', { name: 'More save options', exact: true }), season = page.getByRole('button', { name: /^Save season 1 offline$/i });
-    await expect(page.getByRole('button', { name: 'Add to queue' })).toContainText('Add to queue');
-    await expect(page.getByRole('button', { name: 'Mark complete', exact: true }).first()).toContainText('Mark complete');
-    await expect(season).toBeVisible();
-    await expect(page.getByRole('menuitem', { name: 'Save episode offline' })).toBeHidden();
+    const save = page.getByRole('button', { name: 'More save options', exact: true });
+    const season = page.getByRole('menuitem', { name: /^Save season 1 offline/ });
+    await expect(page.getByRole('button', { name: 'Save episode offline', exact: true })).toBeVisible();
+    await expect(season).toBeHidden();
     expect((await box(save)).height).toBeGreaterThanOrEqual(44);
-    await save.focus(); await page.keyboard.press('Enter');
-    await expect(save).toHaveAttribute('aria-expanded', 'true');
-    await expect(page.getByRole('menuitem', { name: 'Save episode offline' })).toBeVisible();
-    const icons = await page.locator('.split .menu-items [role=menuitem] svg').evaluateAll(nodes => nodes.map(n => {
-      const r = n.getBoundingClientRect();
-      return { width: r.width, height: r.height, left: Math.round(r.left) };
-    }));
-    expect(icons.length).toBe(3);
-    expect(icons.every(i => i.width >= 16 && i.height >= 16 && i.left === icons[0].left)).toBe(true);
+    await save.focus(); await page.keyboard.press('ArrowDown');
+    await expect(season).toBeFocused();
+    await expect(season).toContainText('2 episodes · saved two at a time');
     await page.keyboard.press('Escape');
-    await expect(page.getByRole('menuitem', { name: 'Save episode offline' })).toBeHidden();
+    await expect(season).toBeHidden();
     await expect(save).toBeFocused();
-    await page.keyboard.press('Space');
-    await expect(save).toHaveAttribute('aria-expanded', 'true');
+    const mark = page.getByRole('button', { name: 'Mark watched', exact: true });
+    await mark.click();
+    await expect(page.getByRole('menuitem', { name: /^Mark season watched/ })).toBeVisible();
+    await expect(page.getByRole('menuitem', { name: 'Mark show watched', exact: true })).toBeVisible();
     await page.keyboard.press('Escape');
-    await expect(save).toHaveAttribute('aria-expanded', 'false');
-    await page.keyboard.press('ArrowDown');
-    await expect(save).toHaveAttribute('aria-expanded', 'true');
-    await expect(page.getByRole('menuitem', { name: 'Save episode offline' })).toBeFocused();
-    await page.keyboard.press('Escape');
-    await expect(page.locator('#detail-overlay')).toBeVisible();
-    // Each episode has its own 44px menu for Save offline and Mark complete.
     const more = page.getByRole('button', { name: 'More for Arrival', exact: true });
     const size = await box(more); expect(size.width).toBeGreaterThanOrEqual(44); expect(size.height).toBeGreaterThanOrEqual(44);
     await more.click();
-    await expect(page.getByRole('button', { name: 'Save Arrival offline' })).toBeVisible();
-    await expect(page.getByRole('button', { name: /^Mark complete Lighthouse Keepers S01E01/ })).toBeVisible();
-    await page.mouse.click(5, 400);
-    await expect(page.getByRole('button', { name: 'Save Arrival offline' })).toBeHidden();
-    // Wide screens keep the same split pill; only the episode menus turn into plain buttons.
+    await expect(page.getByRole('menuitem', { name: 'Save episode offline', exact: true })).toBeVisible();
+    await expect(page.getByRole('menuitem', { name: 'Mark watched', exact: true })).toBeVisible();
+    await page.keyboard.press('Escape');
     await page.setViewportSize({ width: 1200, height: 800 });
-    await expect(season).toBeVisible();
-    await expect(page.getByRole('menuitem', { name: 'Save episode offline' })).toBeHidden();
-    await save.click();
-    await expect(page.getByRole('menuitem', { name: 'Save episode offline' })).toBeVisible();
-    await page.mouse.click(5, 400);
-    await expect(page.getByRole('menuitem', { name: 'Save episode offline' })).toBeHidden();
-    await expect(more).toBeHidden();
+    await expect(more).toBeVisible();
+    await page.locator('.detail-actions [data-enqueue]').click();
+    await expect(page.getByRole('status').filter({ hasText: 'Added “Arrival” to the queue.' })).toBeVisible();
+    await page.getByRole('button', { name: 'View queue', exact: true }).click();
+    const dock = page.getByRole('button', { name: 'Queue, 1 items', exact: true });
+    await expect(dock.locator('.dock-badge')).toHaveText('1');
+    await expect(page.locator('.queue-hero')).toContainText('Arrival');
+    const clear = page.getByRole('button', { name: 'Clear all', exact: true });
+    const confirm = page.getByRole('dialog', { name: 'Clear the queue?' });
+    await clear.click();
+    await expect(confirm.getByText('Everything waiting in the queue is removed. Your library and watch progress are not touched.')).toBeVisible();
+    await confirm.getByRole('button', { name: 'Cancel' }).click();
+    await expect(dock).toBeVisible();
+    await clear.click();
+    await confirm.getByRole('button', { name: 'Clear all' }).click();
+    await expect(page.getByText('Nothing up next', { exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Queue, 0 items', exact: true }).locator('.dock-badge')).toHaveCount(0);
   } finally {
     await browser?.close();
     server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); db.close();
@@ -1283,7 +1278,7 @@ test('movie editions share a TMDB match and default to the unlabelled file', asy
     await expect(rows.first()).toHaveAttribute('data-play', theatrical.id);
     await expect(rows.last()).toHaveAttribute('data-play', cut.id);
     await expect(page.getByRole('button', { name: 'Play now', exact: true })).toHaveAttribute('data-play', theatrical.id);
-    await page.getByRole('button', { name: 'Find on TMDB' }).click();
+    await page.getByRole('button', { name: 'Fix metadata' }).click();
     const assigned = page.waitForRequest(request => new URL(request.url()).pathname === '/api/admin/metadata/assign');
     await page.getByRole('button', { name: /Matched Film/ }).click();
     expect((await assigned).postDataJSON()).toEqual({ key: theatrical.edition_group, tmdbId: 123 });
@@ -1408,7 +1403,7 @@ test('the head account turns on OpenSubtitles search and a viewer saves a result
     await page.getByLabel('Password', { exact: true }).fill('native-and-web-test');
     await page.getByRole('button', { name: 'Sign in', exact: true }).click();
     await page.getByRole('button', { name: 'Open Northbound', exact: true }).click();
-    await page.getByRole('button', { name: /^(Play now|Resume)$/ }).click();
+    await page.getByRole('button', { name: /^(Play now|Resume .+)$/ }).click();
     await page.getByRole('button', { name: 'Audio and subtitles' }).click();
     await expect(page.getByRole('button', { name: 'Load subtitle file…' })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Find subtitles…' })).toHaveCount(0);
@@ -1424,7 +1419,7 @@ test('the head account turns on OpenSubtitles search and a viewer saves a result
     await page.locator('.web-back').click();
 
     await page.getByRole('button', { name: 'Open Northbound', exact: true }).click();
-    await page.getByRole('button', { name: /^(Play now|Resume)$/ }).click();
+    await page.getByRole('button', { name: /^(Play now|Resume .+)$/ }).click();
     await page.getByRole('button', { name: 'Audio and subtitles' }).click();
     await page.getByRole('button', { name: 'Find subtitles…' }).click();
     await page.getByLabel('Subtitle language').selectOption('pl');
