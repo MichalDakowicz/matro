@@ -80,6 +80,10 @@ test('host downloads enforce roles, protect credentials and prepare without dele
   for (const [seeding, stored] of [['yes', true], [undefined, true], ['ask', null]]) {
     assert.equal((await request(head, api + 'configure', { username: settings.username, password: '', seeding })).body.result.seeding, stored);
   }
+  // Anything else is refused before qBittorrent is contacted.
+  const before = calls.length;
+  for (const seeding of ['maybe', true, null, '']) assert.equal((await request(head, api + 'configure', { username: settings.username, password: '', seeding })).status, 400);
+  assert.equal(calls.length, before);
   const reopened = createDownloads({ dataDir, library, tmdb: app.tmdb, fetch: mock, hostConfig: { url: settings.url, ...storage } });
   await reopened.configure({ ...settings, password: '' }); reopened.close();
   const legacy = await request(head, api + 'add', { target: 'server', magnet: `magnet:?xt=urn:btih:${hash}`, title: 'Example', kind: 'movie', seed: false });

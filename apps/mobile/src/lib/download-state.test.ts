@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createBackoff, filterReleases, filterValues, forgetSent, isSent, isTemporary, markSent, splitActivity, type Job, type Release, type Transfer } from './download-state.ts';
+import { createBackoff, createCoalescer, queryFor, seedFields, filterReleases, filterValues, forgetSent, isSent, isTemporary, markSent, splitActivity, type Job, type Release, type Transfer } from './download-state.ts';
 
 test('a failed poll waits 10, 20, 40 then 60 seconds until it succeeds', () => {
   let clock = 0;
@@ -43,4 +43,40 @@ test('anime filters offer only known values and combine', () => {
   assert.deepEqual(filterValues(releases, 'quality'), ['1080p', '720p']);
   assert.equal(filterReleases(releases, { quality: '1080p', audioHint: 'Dual audio' }).length, 1);
   assert.equal(filterReleases(releases, {}).length, 3);
+});
+
+test('a saved seeding choice sends nothing, and only an unset one asks', async () => {
+  let asked = 0;
+  const ask = async () => { asked++; return { seed: true, rememberSeed: false }; };
+  for (const seeding of [true, false]) assert.deepEqual(await seedFields(async () => ({ seeding }), ask), {});
+  assert.equal(asked, 0);
+  assert.deepEqual(await seedFields(async () => ({ seeding: null }), ask), { seed: true, rememberSeed: false });
+  assert.equal(await seedFields(async () => ({}), async () => null), null);
+});
+
+test('refreshes during a slow poll share one follow-up and outdate the slow answer', async () => {
+  const gates: (() => void)[] = [], applied: number[] = [];
+  let runs = 0;
+  const polls = createCoalescer(async superseded => {
+    const run = ++runs;
+    await new Promise<void>(resolve => gates.push(resolve));
+    if (!superseded()) applied.push(run);
+  });
+  const first = polls.run(), second = polls.run(), third = polls.run();
+  assert.equal(runs, 1);
+  gates[0](); await new Promise(resolve => setImmediate(resolve));
+  assert.equal(runs, 2);
+  gates[1](); await Promise.all([first, second, third]);
+  assert.deepEqual([runs, applied, polls.busy()], [2, [2], false]);
+});
+
+test('server trouble backs off', () => {
+  for (const status of [408, 429, 500, 503]) assert.equal(isTemporary(Object.assign(new Error('x'), { status })), true);
+  for (const status of [400, 401, 403, 409]) assert.equal(isTemporary(Object.assign(new Error('x'), { status })), false);
+});
+
+test('pages repeat the submitted query, and only a new one clears results', () => {
+  assert.deepEqual(queryFor(2, 'typed since', 'dune'), { value: 'dune', changed: false });
+  assert.deepEqual(queryFor(1, ' heat ', 'dune'), { value: 'heat', changed: true });
+  assert.deepEqual(queryFor(1, 'dune', 'dune'), { value: 'dune', changed: false });
 });

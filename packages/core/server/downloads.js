@@ -99,6 +99,7 @@ function createDownloads({ dataDir, library, tmdb, pathMap = JSON.parse(process.
     },
     async configure(value) {
       if (value?.target && value.target !== 'server') throw new HttpError(400, 'Downloads run on the Matro host.');
+      if (value?.seeding !== undefined && !['ask', 'yes', 'no'].includes(value.seeding)) throw new HttpError(400, 'Choose Ask each time, Keep seeding or Stop when done.');
       for (const field of ['movieRoot', 'showRoot']) await validate(host[field]);
       const previous = await torrents.config();
       return torrents.configure({ target: 'server', url: host.url, username: value.username, password: value.password,

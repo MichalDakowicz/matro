@@ -4,7 +4,7 @@ import { discover as discoverReleases, previewTitles, type Discovery, type Disco
 import { alternateTitles } from './names';
 import { groupReleases } from './release-groups';
 import { mergeTitlePosters } from './title-posters';
-import type { Title } from './download-state';
+import { queryFor, type Title } from './download-state';
 import type { MovieRequest } from './server';
 
 export type Found = { mode: 'browse' | 'search'; value: string; aliases: string[]; response: Discovery | null; pending: boolean; error: string; limit: number };
@@ -14,7 +14,7 @@ export function useCatalog(base: string, call: (route: string, body?: unknown) =
   const [query, setQuery] = useState(initialRequest?.title || ''), [titles, setTitles] = useState<Title[] | null>(null), [page, setPage] = useState(1), [total, setTotal] = useState(0);
   const [busy, setBusy] = useState(false), [error, setError] = useState(''), [found, setFound] = useState<Found | null>(null), [posters, setPosters] = useState<Record<string, string>>({});
   const [previewsOff, setPreviewsOff] = useState(false);
-  const searchRun = useRef(0), discoverRun = useRef(0);
+  const searchRun = useRef(0), discoverRun = useRef(0), submitted = useRef('');
 
   /** TMDB posters for the release cards. Without TMDB the generated cover stays. */
   const hydrate = async (releases: Discovery['results'], tab: DiscoveryKind, id: number) => {
@@ -40,8 +40,11 @@ export function useCatalog(base: string, call: (route: string, body?: unknown) =
     }
   };
   const search = async (at = 1) => {
-    const value = query.trim();
+    const { value, changed } = queryFor(at, query, submitted.current);
     if (!value) return;
+    // The previous query's results must not stay actionable, even if this search fails.
+    if (changed) { setTitles(null); setFound(null); setTotal(0); setPage(1); }
+    submitted.current = value;
     if (at === 1) void discover(value);
     if (kind === 'anime') { setTitles(null); return; }
     const current = ++searchRun.current;
@@ -61,7 +64,7 @@ export function useCatalog(base: string, call: (route: string, body?: unknown) =
     } catch (e) { if (current === searchRun.current) setError(e instanceof Error ? e.message : 'Download request failed.'); }
     finally { if (current === searchRun.current) setBusy(false); }
   };
-  const reset = () => { searchRun.current++; discoverRun.current++; setTitles(null); setFound(null); setBusy(false); setError(''); };
+  const reset = () => { submitted.current = ''; searchRun.current++; discoverRun.current++; setTitles(null); setFound(null); setBusy(false); setError(''); };
   const changeKind = (next: DiscoveryKind) => { if (next !== kind) { reset(); setKind(next); } };
   const browse = () => { reset(); void discover(''); };
   const searchAlternates = async () => {
