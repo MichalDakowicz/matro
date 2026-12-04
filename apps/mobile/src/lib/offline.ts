@@ -255,6 +255,30 @@ export async function savedCaption(saved: SavedMedia, index: number) {
   if (typeof saved.text[legacy] === 'string') return saved.text[legacy];
   return await readWhole(captionFile(saved.uri, legacy), vtt => vtt.length > 0) ?? '';
 }
+/**
+ * Adds, swaps or removes captions the person attached to a saved copy on this device. `edit` changes the track list;
+ * `write` and `remove` are caption files by index. False when the title is not saved here.
+ */
+export function changeSavedSubtitles(base: string, user: MatroUser, id: string, { edit, write = {}, remove = [] }: { edit: (info: Info) => Info; write?: Record<number, string>; remove?: number[] }) {
+  return editQueue(async () => {
+    const scope = account(base, user), key = recordKey(scope, id), record = await readRecord(scope, key);
+    if (!record || !isSaved(record)) return false;
+    const full = record.sidecar ? await sidecarInfo(record.uri) : record.info;
+    if (!full) return false;
+    const info = edit(full);
+    if (record.sidecar) {
+      for (const [index, vtt] of Object.entries(write)) await writeChecked(captionFile(record.uri, index), vtt);
+      await writeChecked(infoFile(record.uri), JSON.stringify(info));
+      for (const index of remove) { try { captionFile(record.uri, index).delete(); } catch { /* Already gone. */ } }
+    } else {
+      const text: Record<string, string> = { ...record.text, ...write };
+      for (const index of remove) delete text[index];
+      await writeRecords([[key, { ...record, info, text }]]);
+    }
+    changed();
+    return true;
+  });
+}
 export async function offlineLibrary(base: string): Promise<(Library & { catalogIds: string[] }) | null> {
   const data = await cachedLibrary(base);
   if (!data) return null;

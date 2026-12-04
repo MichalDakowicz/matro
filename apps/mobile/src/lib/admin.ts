@@ -8,10 +8,10 @@ export { alternateTitles, subtitleName } from './names';
 export type SubtitleKind = 'full' | 'forced' | 'sdh';
 export const SUBTITLE_KINDS: [SubtitleKind, string][] = [['full', 'Full'], ['forced', 'Forced only'], ['sdh', 'SDH / captions']];
 
-export async function uploadSubtitle(base: string, itemId: string, file: { name: string; size?: number | null; arrayBuffer: () => Promise<ArrayBuffer> }, label: { name: string; language: string; kind: SubtitleKind }) {
+export async function uploadSubtitle(base: string, itemId: string, file: { name: string; size?: number | null; arrayBuffer: () => Promise<ArrayBuffer> }, label: { name: string; language: string; kind: SubtitleKind }, { queued = false } = {}) {
   const problem = subtitleFileProblem(file.name, file.size);
   if (problem) throw new ServerError(problem);
-  const query = new URLSearchParams({ name: label.name, lang: label.language, kind: label.kind, filename: file.name });
+  const query = new URLSearchParams({ name: label.name, lang: label.language, kind: label.kind, filename: file.name, ...(queued ? { queued: '1' } : {}) });
   const response = await fetch(`${base}/api/items/${encodeURIComponent(itemId)}/subtitles?${query}`, {
     method: 'POST', headers: { 'x-matro': '1', 'x-matro-client': 'native', ...await mediaHeaders(base) }, body: await file.arrayBuffer(),
   });

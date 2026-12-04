@@ -2289,3 +2289,23 @@ test('a queued smart save skips the planned episodes when the rule is stopped', 
   assert.deepEqual(await ids(records), []);
   await offline.cancelBatch(base, user, 'smart:show');
 });
+
+test('a subtitle added on the phone plays from the saved copy, then is swapped for the server track or removed', async () => {
+  const { offline, records } = setup();
+  await offline.saveOffline(base, user, items('one')[0], 'One');
+  await until(async () => (await records()).some(record => record.complete));
+  const tracks = async () => plain((await offline.savedTitle(base, user, 'one'))!.info.uploaded.map(track => track.id));
+  const caption = async (id: number) => offline.savedCaption((await offline.savedTitle(base, user, 'one'))!, uploadSubtitleIndex(id));
+  const local = { id: -3, language: 'pl', name: 'Mine', kind: 'full' };
+  assert.equal(await offline.changeSavedSubtitles(base, user, 'one', { edit: info => ({ ...info, uploaded: [...info.uploaded, local] }), write: { [uploadSubtitleIndex(-3)]: 'WEBVTT mine' } }), true);
+  assert.deepEqual(await tracks(), [-3]);
+  assert.equal(await caption(-3), 'WEBVTT mine');
+  const server = { id: 9, language: 'pl', name: 'Mine', kind: 'full' };
+  await offline.changeSavedSubtitles(base, user, 'one', { edit: info => ({ ...info, uploaded: [...info.uploaded.filter(track => track.id !== -3), server] }), write: { [uploadSubtitleIndex(9)]: 'WEBVTT mine' }, remove: [uploadSubtitleIndex(-3)] });
+  assert.deepEqual(await tracks(), [9]);
+  assert.equal(await caption(9), 'WEBVTT mine');
+  assert.equal(await caption(-3), '', 'the local caption file is gone');
+  await offline.changeSavedSubtitles(base, user, 'one', { edit: info => ({ ...info, uploaded: info.uploaded.filter(track => track.id !== 9) }), remove: [uploadSubtitleIndex(9)] });
+  assert.deepEqual(await tracks(), []);
+  assert.equal(await offline.changeSavedSubtitles(base, user, 'missing', { edit: info => info }), false);
+});

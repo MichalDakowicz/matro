@@ -69,3 +69,20 @@ test('statuses worth retrying are not permanent', () => {
   for (const status of [400, 404, 413, 422]) assert.equal(permanentFailure({ status }), true);
   assert.equal(permanentFailure(new Error('offline')), false);
 });
+
+test('the saved title hears about a sent or discarded upload with its local id', async () => {
+  const events: string[] = [];
+  const store = new Map<string, string>();
+  const queue = createSubtitleQueue({
+    storage: { getItem: async k => store.get(k) ?? null, setItem: async (k, v) => { store.set(k, v); } }, storageKey: 'q',
+    send: async () => ({ subtitle: { id: 9 } }), forget: () => {},
+    sent: (u, result) => { events.push(`sent ${u.localId} ${(result as { subtitle: { id: number } }).subtitle.id}`); },
+    dropped: u => { events.push(`dropped ${u.localId}`); },
+  });
+  await queue.enqueue({ ...upload('a.srt'), localId: -3 });
+  await queue.enqueue({ ...upload('b.srt'), localId: -4 });
+  const [, second] = await queue.list();
+  await queue.discard(second.key);
+  await queue.flush();
+  assert.deepEqual(events, ['dropped -4', 'sent -3 9']);
+});
