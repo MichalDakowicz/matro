@@ -1258,7 +1258,7 @@ test('standalone can add a title to Watch Later and a manual list and keeps both
     await page.getByRole('button', { name: 'Add to list', exact: true }).press('Enter');
     const dialog = page.getByRole('dialog', { name: 'Add to list' });
     await dialog.getByRole('button', { name: 'Watch Later', exact: true }).press('Enter');
-    await expect(dialog.getByRole('button', { name: 'Watch Later', exact: true })).toHaveAttribute('aria-pressed', 'true');
+    await expect(dialog.getByRole('button', { name: 'Watch Later Added · tap to remove', exact: true })).toHaveAttribute('aria-pressed', 'true');
     await dialog.getByRole('textbox', { name: 'New list' }).fill('Weekend');
     await dialog.getByRole('button', { name: 'Create and add' }).click();
     await expect(dialog.getByRole('button', { name: 'Weekend Added · tap to remove', exact: true })).toHaveAttribute('aria-pressed', 'true');
