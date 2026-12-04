@@ -7,6 +7,7 @@ import type { ArtProps } from '../components/LibraryParts';
 import { subtitleSearchEnabled } from '../lib/admin';
 import type { Item, Library, Preferences } from '../lib/server';
 import { PlaybackSheet } from './PlaybackSheet';
+import { pickSubtitleFile } from './pickSubtitleFile';
 import { PlayerSheet } from './PlayerSheet';
 import { SubtitleSearch } from './SubtitleSearch';
 import { TracksSheet } from './TracksSheet';
@@ -49,13 +50,16 @@ export function PlayerSheets({ base, headers, panel, close, landscape, height, d
   const loadFile = async () => {
     if (picker.current) return;
     picker.current = true;
+    const wasPlaying = p.playing;
     p.setPlaybackPlaying(false);
     close();
     try {
-      const result = await File.pickFileAsync({ mimeTypes: ['*/*'] });
-      if (alive.current && !result.canceled) setPicked({ item, file: result.result });
-    } catch { if (alive.current) p.showNotice('Couldn’t open the file picker.'); }
-    finally { picker.current = false; }
+      await pickSubtitleFile({
+        pick: () => File.pickFileAsync({ mimeTypes: ['*/*'] }),
+        wasPlaying, active: () => alive.current, onPicked: file => setPicked({ item, file }),
+        resume: () => p.setPlaybackPlaying(true), onError: () => p.showNotice('Couldn’t open the file picker.'),
+      });
+    } finally { picker.current = false; }
   };
   const selectUploaded = async (id: number) => {
     if (!alive.current) return;

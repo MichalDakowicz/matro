@@ -20,6 +20,7 @@ const transpile = (name: string) => ts.transpileModule(readFileSync(new URL(`../
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
 }).outputText;
 const code = transpile('usePlayback'), progressHook = transpile('usePlaybackProgress'), scanHook = transpile('useSeasonScan');
+const preferenceHook = transpile('usePlaybackPreferenceWrites');
 const flush = async () => { for (let i = 0; i < 8; i++) await new Promise(resolve => setImmediate(resolve)); };
 
 // Exercise the real hook with asynchronous native replacements and events. The
@@ -27,6 +28,7 @@ const flush = async () => { for (let i = 0; i < 8; i++) await new Promise(resolv
 function harness(t: any, directPlay = false, savedAtOpen = false, markers: { type: string; start: number; end: number; source?: string }[] = [], preferences: Record<string, unknown> = {}, api: number | null = 2, bitrate?: number, stream: { metered?: boolean; quality?: string; mkv?: boolean } = {}, extra: Record<string, unknown> = {}, initialPosition?: number, source: Record<string, unknown> = {}, savedRevision?: string) {
   const effects: (() => (() => void) | void)[] = [], states: any[] = [], listeners = new Map<string, Function>();
   const pending: { source: any; resolve: () => void; reject: (error: Error) => void }[] = [], downloads: { ready: (uri: string) => void; cancelled: boolean }[] = [];
+  const preferencesSent: unknown[] = [];
   const saved: any[] = [], activity: { session: string; playing: boolean }[] = [], boosts: number[] = [], qualitySaves: string[] = [];
   const app = { currentState: 'active', addEventListener: (_: string, callback: Function) => { listeners.set('appState', callback); return { remove() {} }; } };
   const player = {
@@ -50,7 +52,7 @@ function harness(t: any, directPlay = false, savedAtOpen = false, markers: { typ
         await saveGate;
         return { [id]: entry };
       },
-      playbackState: async (_: string, session: string, playing: boolean) => activity.push({ session, playing }), stopPlayback: async () => {}, updateWatchOptions: async () => {} },
+      playbackState: async (_: string, session: string, playing: boolean) => activity.push({ session, playing }), stopPlayback: async () => {}, updateWatchOptions: async (_: string, __: unknown, patch: unknown) => { preferencesSent.push(patch); } },
     '../../../../packages/core/client/library': { trackKey: () => 'movie', subtitleTracks: () => [], savedServes: () => serves, initialTracks: (details: any) => ({ audio: details.audio[0]?.index ?? null, subtitle: null }) },
     '../../../../packages/core/client/subtitle-index.js': subtitleIndex,
     '../../../../packages/core/client/watch-progress.js': watchProgress,
@@ -73,7 +75,7 @@ function harness(t: any, directPlay = false, savedAtOpen = false, markers: { typ
     setTimeout, clearTimeout, setInterval: () => 0, clearInterval: () => {}, AbortController, Date: { now: () => now }, URL,
     fetch: async (url: string) => { fetched.push(url); return { ok: true, text: async () => 'WEBVTT\n\n00:00:05.000 --> 00:00:10.000\nCaption' }; },
   };
-  for (const [name, compiled] of [['./usePlaybackProgress', progressHook], ['./useSeasonScan', scanHook]]) {
+  for (const [name, compiled] of [['./usePlaybackProgress', progressHook], ['./useSeasonScan', scanHook], ['./usePlaybackPreferenceWrites', preferenceHook]]) {
     const exports = {};
     vm.runInNewContext(compiled, { ...context, exports });
     modules[name] = exports;
@@ -83,7 +85,7 @@ function harness(t: any, directPlay = false, savedAtOpen = false, markers: { typ
   const hook = context.exports.usePlayback({ base: 'http://server', data, item: { id: 'movie', kind: 'movie', format: 'MKV', ...source }, initialPosition, saved: savedAtOpen ? localCopy : undefined, onEnd: () => { ended++; } });
   const cleanups = effects.map(fn => fn());
   t.after(() => { for (const cleanup of cleanups.reverse()) cleanup?.(); });
-  return { hook, player, pending, downloads, saved, activity, boosts, app, states, localCopy, data, fetched, qualitySaves, inspections: () => inspections,
+  return { hook, player, pending, downloads, saved, preferencesSent, activity, boosts, app, states, localCopy, data, fetched, qualitySaves, inspections: () => inspections,
     finishOfflineSave: (servesChoice = true) => { available = true; serves = servesChoice; },
     advanceClock: (ms: number) => { now += ms; },
     holdSave: () => { let release = () => {}; saveGate = new Promise<void>(resolve => { release = resolve; }); return () => { saveGate = null; release(); }; },
@@ -554,4 +556,22 @@ test('a saved text subtitle refreshes and switches captions without replacing pl
   assert.equal(h.fetched.at(-1), 'http://server/api/items/movie/subtitles/u10042');
   assert.equal(h.pending.length, 1);
   assert.ok(h.states.includes('Subtitles saved.'));
+});
+
+test('repeated playback preferences send the final volume and subtitle size in one write', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const h = harness(t, true);
+  await flush(); h.pending[0].resolve(); await flush();
+  h.hook.setPreference({ volume: .5, subtitles: { size: 1.1 } });
+  t.mock.timers.tick(420);
+  assert.equal(h.preferencesSent.length, 0, 'the first hold pause does not save an intermediate value');
+  h.hook.setPreference({ volume: .55 });
+  h.hook.setPreference({ subtitles: { size: 1.2 } });
+  t.mock.timers.tick(45);
+  h.hook.setPreference({ volume: .6 });
+  h.hook.setPreference({ subtitles: { size: 1.3 } });
+  t.mock.timers.tick(449);
+  assert.equal(h.preferencesSent.length, 0);
+  t.mock.timers.tick(1);
+  assert.deepEqual(JSON.parse(JSON.stringify(h.preferencesSent)), [{ preferences: { volume: .6, subtitles: { size: 1.3 } } }]);
 });

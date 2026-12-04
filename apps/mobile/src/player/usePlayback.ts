@@ -14,6 +14,7 @@ import { loadStreamSettings, onMeteredNetwork } from '../lib/stream-settings';
 import { playbackQualities } from '../../../../packages/core/client/quality.js';
 import { savedCaption, savedTitle, type SavedMedia } from '../lib/offline';
 import { describePlayback, savedPlayback } from '../../../../packages/core/client/playback-info.js';
+import { usePlaybackPreferenceWrites } from './usePlaybackPreferenceWrites';
 import { usePlaybackProgress } from './usePlaybackProgress';
 import { useSeasonScan } from './useSeasonScan';
 import { PROGRESS_INTERVAL_MS } from './progressCadence';
@@ -359,10 +360,11 @@ export function usePlayback({ base, data, item, initialPosition, saved, offline 
     if (mounted.current) showNotice('Subtitles saved.');
   };
   const setSpeed = (next: number) => { rateRef.current = next; player.playbackRate = next; setRate(next); };
+  const writePreference = usePlaybackPreferenceWrites(base, dataRef, offlineRef);
   const setPreference = (patch: Partial<Preferences>) => {
     settingsRef.current = { ...settingsRef.current, ...patch };
     setSettings(settingsRef.current);
-    if (!offlineRef.current) void updateWatchOptions(base, dataRef.current, { preferences: patch }).catch(() => {});
+    writePreference(patch);
   };
   return { player, session, keepPreload, info, notice, showNotice, reloadSubtitles, scan, online, markWatched, diagnostics, markers, applyMarkers, settings, setPreference, busy, error, playing: replacing.current && !error ? intent.current : playing, position, buffered, caption, audio, subtitle, delay, audioDelay, muted, toggleMute, volume, maxVolume, setVolume, rate, quality, qualities: savedCopy || legacy ? [] : playbackQualities(info?.video), chooseQuality, persist, toggle, setPlaybackPlaying, seek, chooseAudio, chooseSubtitle, setDelay, setAudioDelay: savedCopy || legacy ? undefined : setAudioDelay, setSpeed, allowPiP, autoPiP, pictureInPicture, retry: () => { retries.current = 0; intent.current = true; if (infoRef.current) void load(at.current, true); else { setError(''); setBusy(true); setAttempt(value => value + 1); } } };
 }

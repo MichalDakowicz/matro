@@ -84,7 +84,8 @@ export default function NativePlayer({ base, headers, item, data, initialPositio
   const [captionSize, setCaptionSize] = useState({ width: 0, height: 0 });
   const [floating, setFloating] = useState(false), [headerEnd, setHeaderEnd] = useState(0), [controlsTop, setControlsTop] = useState<number | null>(null);
   const duration = p.info?.duration || 0;
-  const preloaded = useNextPreload({ base, data, next, online: p.online, position: p.position, duration, markers: p.markers, session: p.session });
+  const preloaded = useNextPreload({ base, data, next, enabled: p.settings.autoplay !== false && sleep.mode !== 'episode',
+    online: p.online, position: p.position, duration, markers: p.markers, session: p.session });
   const segment = p.markers.find(m => p.position >= m.start && p.position < m.end);
   const title = item.kind === 'show' ? episodeName(data, item) : nameFor(data, item);
   const leave = async () => { await p.persist().catch(() => {}); p.player.pause(); onBack(); };
