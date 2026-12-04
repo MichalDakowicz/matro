@@ -11,7 +11,7 @@ import { progressRecovery, recoveryScope, rememberProgress } from '../lib/storag
 import { savesNeedingAttention } from '../lib/offline-storage';
 import { continueItems, groupLibrary, metadataFor, nameFor, savedServes, titleKey, trackKey } from '../../../../packages/core/client/library';
 import { markedProgress, normalizeProgress, playedLength, queueChange, seasonOf } from '../../../../packages/core/client/watch-progress.js';
-import { nextInQueue, playQueue, queueItems, queueToast } from '../../../../packages/core/client/queue.js';
+import { newIds, nextInQueue, playQueue, queueItems, queueToast, withoutIds } from '../../../../packages/core/client/queue.js';
 import { applyDismissals } from '../../../../packages/core/client/recovery';
 import { colors, dock, dockBottom, setSceneOverride, themed } from '../theme';
 import { collectionShelves, titleShelves } from '../../../../packages/core/client/title-shelves.js';
@@ -19,6 +19,7 @@ import { Pill, Row, Sheet, styles as t } from '../components/Matro';
 import { AboutSheet, AccountSheet, BottomFade, Corner, Dock, Grain, OfflinePill, Toast, TopFade, useKeyboardOpen, useNotice, type DockTab } from '../components/Shell';
 import { Backdrop, GlassScope } from '../components/Glass';
 import { plural } from '../lib/text';
+import { episodeTitle } from '../lib/episodes';
 import NativePlayer, { type RemotePlayer } from './NativePlayer';
 import TitleScreen from './TitleScreen';
 import DownloadsScreen from './DownloadsScreen';
@@ -269,25 +270,30 @@ export default function ViewerScreen({ base, onSignedOut, onChangeServer, onSwit
     }
   };
   const removeContinue = (item: Item) => void updateProgress(item, true);
-  const updateQueue = (queue: string[], change: ReturnType<typeof queueChange>) => {
-    if (!data) return;
+  // Resolves to whether the change was kept: false when the server refused it.
+  const updateQueue = async (queue: string[], change: ReturnType<typeof queueChange>) => {
+    if (!data) return false;
     setData(latest => latest?.user.id === data.user.id ? { ...latest, queue } : latest);
-    if (offline || !change.add.length && !change.remove.length) return;
+    if (offline || !change.add.length && !change.remove.length) return true;
     // `queue` is for older servers, which ignore `queueChange`; newer ones apply the change and ignore the list.
-    void updateWatchOptions(base, data, { queueChange: change, queue }).catch(e => { if (accountChanged(e)) onSignedOut(); else setError(e.message); });
+    try { await updateWatchOptions(base, data, { queueChange: change, queue }); return true; }
+    catch (e) { if (accountChanged(e)) onSignedOut(); else setError(e instanceof Error ? e.message : String(e)); return false; }
   };
-  const enqueue = (items: Item[]) => {
+  const enqueue = async (items: Item[]) => {
     if (!data) return;
-    const add = items.map(i => i.id), queue = [...new Set([...data.queue, ...add])];
-    updateQueue(queue, { add, remove: [] });
-    const added = queue.length - data.queue.length, fresh = items.find(i => !data.queue.includes(i.id));
-    notify(queueToast(added, fresh ? nameFor(data, fresh) : ''), { label: 'View queue', run: () => push('queue') });
+    const add = newIds(data.queue, items), action = { label: 'View queue', run: () => push('queue') };
+    if (!add.length) { notify(queueToast(0, ''), action); return; }
+    // The toast follows the write: a refused change puts the saved queue back and says nothing was added.
+    if (!await updateQueue([...data.queue, ...add], { add, remove: [] })) { setData(latest => latest?.user.id === data.user.id ? { ...latest, queue: data.queue } : latest); return; }
+    const one = items.find(i => i.id === add[0]);
+    notify(queueToast(add.length, one ? episodeTitle(data, one) : ''), action);
   };
   // Changes made inside the player: the queue (and what is saved as Up next) and account switches such as autoplay.
-  const changeQueue = (queue: Item[]) => {
+  // `removed` is what the action takes out; saved ids that are not on screen (files that are absent) stay.
+  const changeQueue = (queue: Item[], removed: string[]) => {
     if (!data) return;
-    const ids = queue.map(i => i.id); setPlaying(current => current && { ...current, queue });
-    updateQueue(ids, queueChange(data.queue, ids));
+    const ids = withoutIds(data.queue, removed); setPlaying(current => current && { ...current, queue });
+    void updateQueue(ids, queueChange(data.queue, ids));
   };
   const startPlayback = async (item: Item, queue: Item[], start?: number) => {
     if (!data) return;

@@ -1,7 +1,7 @@
 import { Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import type { Item, Library } from '../lib/server';
 import { episodeCode, episodeMeta, formatTime, metadataFor, nameFor, playedLength, titleKey } from '../../../../packages/core/client/library';
-import { autoplayHint, queueCounts, queueItems, queueKicker, queueMeta, splitQueue } from '../../../../packages/core/client/queue.js';
+import { autoplayHint, CLEAR_QUEUE_BODY, CLEAR_QUEUE_TITLE, queueCounts, queueItems, queueKicker, queueMeta, splitQueue } from '../../../../packages/core/client/queue.js';
 import { markLabel } from '../../../../packages/core/client/title-text.js';
 import { runtimeText } from '../../../../packages/core/client/media-text.js';
 import { episodeArt, episodeTitle, hidesSpoilers, progressText } from '../lib/episodes';
@@ -19,7 +19,7 @@ export default function QueueScreen({ data, layout, onPlay, onMark, onQueue, onA
     const progress = data.progress[item.id], m = metadataFor(data, item), minutes = hidesSpoilers(data, item) ? undefined : item.kind === 'show' ? episodeMeta(data, item)?.runtime : m.runtime;
     return playedLength(item, progress) && progress.position > 0 && !progress.completed ? progressText(data, item, formatTime(Math.max(0, playedLength(item, progress) - progress.position)), formatTime(progress.position)) : runtimeText(minutes) || item.format;
   };
-  const clearAll = () => Alert.alert('Clear the queue?', 'Everything waiting in the queue is removed. Your library and watch progress are not touched.', [{ text: 'Cancel', style: 'cancel' }, { text: 'Clear all', style: 'destructive', onPress: () => onQueue([]) }], { cancelable: true });
+  const clearAll = () => Alert.alert(CLEAR_QUEUE_TITLE, CLEAR_QUEUE_BODY, [{ text: 'Cancel', style: 'cancel' }, { text: 'Clear all', style: 'destructive', onPress: () => onQueue([]) }], { cancelable: true });
   const progress = hero && data.progress[hero.id], resume = !!progress && progress.position > 0 && !progress.completed;
   const actions = (item: Item) => <>
     <IconButton name="check" label={`${markLabel(done(item))}: ${episodeTitle(data, item)}`} active={done(item)} onPress={() => onMark(item, !done(item))} />

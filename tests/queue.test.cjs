@@ -111,3 +111,19 @@ test('production facts and starring', () => {
   assert.deepEqual(starring({ cast: ['a', 'b', 'c', 'd'].map(name => ({ name })) }), { value: 'a, b', sub: 'c, d' });
   assert.equal(starring({}), null);
 });
+
+test('additions count unique new ids and removals touch only what is named', () => {
+  const { newIds, withoutIds } = require('../packages/core/client/queue.js');
+  assert.deepEqual(newIds(['a', 'a', 'b'], [movie('b'), movie('c'), movie('c')]), ['c']);
+  assert.deepEqual(newIds(['a'], [movie('a')]), []);
+  assert.deepEqual(withoutIds(['a', 'gone', 'b'], ['b']), ['a', 'gone']);
+});
+
+test('kicker without a show name, clear copy and credits label', () => {
+  const { queueKicker, CLEAR_QUEUE_TITLE, CLEAR_QUEUE_BODY, nextLabel } = require('../packages/core/client/queue.js');
+  assert.equal(queueKicker(ep('a', 'a', 1), { code: 'S1 E2' }), 'S1 E2');
+  assert.equal(queueKicker(ep('a', 'a', 1), { code: 'S1 E2', watched: true }), 'Watched · S1 E2');
+  assert.equal(CLEAR_QUEUE_TITLE, 'Clear the queue?');
+  assert.equal(CLEAR_QUEUE_BODY, 'Everything waiting in the queue is removed. Your library and watch progress are not touched.');
+  assert.equal(nextLabel(ep('a', 'a', 2)), 'Next episode'); assert.equal(nextLabel(movie('m')), 'Next movie');
+});

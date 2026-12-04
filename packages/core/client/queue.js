@@ -77,9 +77,21 @@ export function queueToast(added, name) {
   return !added ? 'Already in your queue.' : added === 1 ? `Added “${name}” to the queue.` : `Added ${added} items to the queue.`;
 }
 
-/** Line above a queue entry: `Show · S1 E2`, `Movie · 2024`; watched entries are prefixed.
+/** Line above a queue entry: `Show · S1 E2` (just `S1 E2` without a `name`, as in the DOM player panel), `Movie · 2024`; watched entries are prefixed.
  * @param {QueueItem} item @param {{ name?: string, code?: string, year?: string | number, watched?: boolean }} info */
 export function queueKicker(item, { name, code, year, watched }) {
-  const line = item.kind === 'show' ? `${name} · ${code}` : year ? `Movie · ${year}` : 'Movie';
+  const line = item.kind === 'show' ? [name, code].filter(Boolean).join(' · ') : year ? `Movie · ${year}` : 'Movie';
   return watched ? `Watched · ${line}` : line;
 }
+
+/** Ids from `items` that the saved queue does not hold yet, each once. @param {string[]} saved @param {{ id: string }[]} items */
+export const newIds = (saved, items) => [...new Set(items.map(item => item.id))].filter(id => !saved.includes(id));
+
+/** The saved queue minus exactly the ids an action removes, so ids whose files are absent are kept. @param {string[]} saved @param {string[]} removed */
+export const withoutIds = (saved, removed) => saved.filter(id => !removed.includes(id));
+
+export const CLEAR_QUEUE_TITLE = 'Clear the queue?';
+export const CLEAR_QUEUE_BODY = 'Everything waiting in the queue is removed. Your library and watch progress are not touched.';
+
+/** Name of the credits action by where it really goes. @param {QueueItem} next */
+export const nextLabel = next => next.kind === 'show' ? 'Next episode' : 'Next movie';

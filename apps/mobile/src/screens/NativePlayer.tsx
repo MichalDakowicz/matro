@@ -26,7 +26,7 @@ import { captionLift, movieFacts, speedLabel, speeds } from '../player/playerVie
 import { useGlide } from '../player/useMotion';
 import { UpNextSheet } from '../player/UpNextSheet';
 import { hidesSpoilers } from '../lib/episodes';
-import { clearQueue, clearWatched, nextInQueue, previousInQueue } from '../../../../packages/core/client/queue.js';
+import { clearQueue, clearWatched, nextInQueue, nextLabel, previousInQueue } from '../../../../packages/core/client/queue.js';
 import { showCreditsNext } from '../player/playerTools';
 import { parseSubtitleStyle, subtitleTextStyle } from '../player/subtitleStyle';
 import { useBackgroundAudio } from '../player/useBackgroundAudio';
@@ -41,7 +41,7 @@ import type { SavedMedia } from '../lib/offline';
 import type { RemoteCommand, RemotePlayback } from '../../../../packages/core/client/remote';
 
 export type RemotePlayer = { playback: () => RemotePlayback | null; receive: (command: RemoteCommand) => void; pause: () => Promise<void> };
-type Props = ArtProps & { item: Item; data: Library; initialPosition?: number; saved?: SavedMedia; offline?: boolean; queue: Item[]; onBack: () => void; onSelect: (item: Item) => void; onNext: () => void; onPreferences: (patch: Partial<Preferences>) => void; onQueue: (queue: Item[]) => void; onComplete: (item: Item) => void;
+type Props = ArtProps & { item: Item; data: Library; initialPosition?: number; saved?: SavedMedia; offline?: boolean; queue: Item[]; onBack: () => void; onSelect: (item: Item) => void; onNext: () => void; onPreferences: (patch: Partial<Preferences>) => void; onQueue: (queue: Item[], removed: string[]) => void; onComplete: (item: Item) => void;
   onDevices?: () => void; registerRemote?: (player: RemotePlayer | null) => void; confirmRemoteStart?: (ok: boolean) => void };
 
 const orientationLocks: Record<OrientationLockTarget, ScreenOrientation.OrientationLock> = {
@@ -174,7 +174,7 @@ export default function NativePlayer({ base, headers, item, data, initialPositio
   const subStyle = parseSubtitleStyle(p.settings.subtitles), styled = p.settings.subtitles ? subtitleTextStyle(subStyle) : null;
   const changeSubtitleStyle = (change: Partial<typeof subStyle>) => setPreference({ subtitles: { ...(typeof p.settings.subtitles === 'object' ? p.settings.subtitles : {}), ...subStyle, ...change } });
   const setPreference = (patch: Partial<Preferences>) => { p.setPreference(patch); onPreferences(patch); };
-  const changeQueue = (next: Item[]) => onQueue(next);
+  const changeQueue = (next: Item[]) => onQueue(next, queue.filter(i => !next.includes(i)).map(i => i.id));
   const videoAspect = p.info?.video?.width && p.info.video.height ? p.info.video.width / p.info.video.height : 16 / 9;
   const pictureHeight = fit === 'cover' ? height : Math.min(height, width / videoAspect);
   // Captions and the Skip pill keep one place. They rise only when the controls (or the pills) would cover them, and glide on the player's curve.
@@ -235,7 +235,7 @@ export default function NativePlayer({ base, headers, item, data, initialPositio
       <Text accessibilityLiveRegion="polite" style={s.indicatorLabel}>{indicator || gestures.label}</Text>
     </View> : null}
     {pills ? <View style={{ position: 'absolute', right: Math.max(18, insets.right), bottom: skipBottom, gap: 8, alignItems: 'flex-end' }}>
-      {creditsNext ? <Pill label="Next episode" primary onPress={() => void select(next!)} /> : null}
+      {creditsNext ? <Pill label={nextLabel(next!)} primary onPress={() => void select(next!)} /> : null}
       {segment ? <Pill label={`Skip ${segment.type}`} onPress={() => { setControls(true); p.seek(segment.end); }} /> : null}
     </View> : null}
     <PlayerSheet open={!!sheet} landscape={landscape} height={height} onClose={() => setSheet(null)}
