@@ -92,7 +92,7 @@ body.no-fullscreen [data-action="fullscreen"]{display:none!important}
   body:not(:has(#detail-overlay)) .dock-back{position:absolute}
   .help-button{right:14px;bottom:calc(80px + env(safe-area-inset-bottom));width:40px;height:40px;font-size:15px}
   /* Focus and in-page scrolling stop above the dock. */
-  html{scroll-padding-bottom:calc(104px + env(safe-area-inset-bottom))}
+  .shell{scroll-padding-bottom:calc(104px + env(safe-area-inset-bottom))}
   .library-footer{padding:20px 18px calc(132px + env(safe-area-inset-bottom));gap:12px}.scanner-status{min-width:0;flex-basis:100%}
   #toast{bottom:calc(90px + env(safe-area-inset-bottom));max-width:calc(100vw - 32px)}
   .grid{grid-template-columns:repeat(auto-fill,minmax(96px,1fr));gap:22px 12px}
