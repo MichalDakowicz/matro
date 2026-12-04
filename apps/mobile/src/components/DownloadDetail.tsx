@@ -78,7 +78,7 @@ export default function DownloadDetail({ base, headers, picked, downloads, initi
     try {
       const result = await downloads.send(body);
       if (!result) return;
-      const value = addMessage(result, 'Matro host', { batch: !!body.seasonDownloadId });
+      const value = addMessage(result, 'the server', { batch: !!body.seasonDownloadId });
       report(value); onSent(value);
     } catch (error) { report(message(error)); }
   };

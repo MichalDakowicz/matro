@@ -36,7 +36,7 @@ export default function DownloadsScreen({ base, headers, initialRequest }: ArtPr
   const showReleases = kind === 'anime' || !!found && (found.mode === 'browse' || found.pending || !!catalog.groups.length || !!found.error || !!found.response?.warnings?.length || !!found.response?.prowlarrEnabled);
   const empty = kind === 'anime' || found?.mode === 'browse' ? null
     : busy && !titles ? [kind === 'movie' ? 'Searching the movie catalog…' : 'Searching series titles…', '']
-    : !titles ? kind === 'movie' ? ['Find your next movie.', 'Search the catalog, choose a release, and send it to Matro host.'] : ['Find your next series.', 'Search a show, then choose its season, episode and resolution.']
+    : !titles ? kind === 'movie' ? ['Find your next movie.', 'Search the catalog, choose a release, and send it to the server.'] : ['Find your next series.', 'Search a show, then choose its season, episode and resolution.']
     : !titles.length ? kind === 'movie' ? ['No movies found.', 'Try another title or spelling.'] : ['No series found.', 'Try another title or spelling, or add a series magnet.'] : null;
   const count = !titles?.length ? '' : kind === 'movie' ? `${plural(catalog.total, 'movie')} · page ${catalog.page} · catalog: YTS` : `${titles.length} series · metadata: TVmaze`;
 
@@ -46,7 +46,7 @@ export default function DownloadsScreen({ base, headers, initialRequest }: ArtPr
     {error || catalog.error ? <Text accessibilityRole="alert" style={[t.muted, { color: colors.warn, marginBottom: 12 }]}>{error || catalog.error}</Text> : null}
     {notice ? <Pressable accessibilityHint="Dismiss" accessibilityLiveRegion="polite" onPress={() => setNotice('')} style={{ minHeight: 44, justifyContent: 'center' }}><Text style={t.muted}>{notice}</Text></Pressable> : null}
     {downloads.config && !downloads.config.server ? <View style={s.connect}><Text accessibilityRole="header" style={t.sectionTitle}>Connect a download client</Text>
-      <Text style={t.muted}>Downloads go through qBittorrent on Matro host. Connect it to add downloads; you can browse and search the catalog first.</Text>
+      <Text style={t.muted}>Downloads go through qBittorrent on the server. Connect it to add downloads; you can browse and search the catalog first.</Text>
       <Pill label="Connect download client" compact primary onPress={() => setSheet('settings')} style={{ alignSelf: 'flex-start' }} /></View> : null}
     <DownloadActivity base={base} headers={headers} downloads={downloads} onRemove={remove} onRetry={id => attempt(() => downloads.retry(id))} />
     <View style={[t.row, { marginTop: 22, marginBottom: 18, flexWrap: 'wrap' }]}>{KINDS.map(([value, label]) => <Pill key={value} compact label={label} selected={kind === value} onPress={() => { setPicked(null); catalog.changeKind(value); }} />)}<Pill compact label="Most seeded" icon="arrows" selected={found?.mode === 'browse'} onPress={catalog.browse} /></View>

@@ -7,7 +7,7 @@ import type { Downloads } from '../lib/useDownloads';
 import { colors, fonts, themed } from '../theme';
 import { Chip, Pill, styles as t } from './Matro';
 
-export const DOWNLOAD_LABEL = 'Download to Matro host';
+export const DOWNLOAD_LABEL = 'Download to the server';
 export type RowType = 'movie' | 'show' | 'group';
 
 function releaseText(item: Release, type: RowType) {
@@ -59,7 +59,7 @@ export function SeasonBlock({ data, notice, downloads, busy, onSend, onOlder }: 
     {notice ? <Text accessibilityLiveRegion="polite" style={t.muted}>{notice}</Text> : null}
     {data && (item
       ? <Row title={`${code} · ${item.quality}`} lines={[data.batch ? `${data.batch.count} episodes from ${data.batch.group} · up to two transfers at a time` : [data.pack?.title, data.pack?.size, seedText(data.pack?.seeds)].filter(Boolean).join(' · ')]}
-          label={pending ? 'Sending…' : added ? data.batch ? 'Queued' : 'Added' : data.from ? 'Download episodes to Matro host' : 'Download season to Matro host'}
+          label={pending ? 'Sending…' : added ? data.batch ? 'Queued' : 'Added' : data.from ? 'Download episodes to the server' : 'Download season to the server'}
           disabled={!downloads.config?.server || busy || pending || added} onPress={() => onSend(data)} />
       : <Text style={t.dim}>{data.expected ? `Found ${data.coverage} of ${data.expected} listed episodes from a matching release group for ${code}.` : `No numbered episodes are listed for ${code}.`}</Text>)}
     {data?.nextPage ? <Pill label="Search older releases for this season" compact disabled={busy} onPress={() => onOlder(data.nextPage!)} style={{ alignSelf: 'flex-start' }} /> : null}

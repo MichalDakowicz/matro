@@ -141,7 +141,7 @@ export function openProfile({ session, getState, forgetTracks, signOut, openSave
       admin ? group('People and host',
         section('Now playing', h('button', { class: 'pill small', type: 'button', onclick: refreshActivity }, 'Refresh activity'), activity),
         section('OpenSubtitles', null, subtitleSettings),
-        section('Downloads', null, h('p', { class: 'muted' }, 'Find films and series, add magnet links, and manage downloads on the Matro host.'), h('button', { class: 'pill primary', type: 'button', onclick: () => { close(); document.querySelector('.dock-item[data-tab="downloads"]')?.click(); } }, 'Open downloads')),
+        section('Downloads', null, h('p', { class: 'muted' }, 'Find films and series, add magnet links, and manage downloads on the server.'), h('button', { class: 'pill primary', type: 'button', onclick: () => { close(); document.querySelector('.dock-item[data-tab="downloads"]')?.click(); } }, 'Open downloads')),
         section('People', null, h('p', { class: 'page-sub', style: { margin: '-6px 0 16px' } }, 'Viewers keep their own progress and choices and can add subtitles. Only you can add or remove films and shows (Folders). To add someone, create a one-time invite code and send it to them: they sign up with it and pick their own password.'), people, h('h3', { class: 'web-sub' }, 'Invites'), invites, addPerson)) : null));
   document.body.append(layer); document.body.classList.add('web-layer-open');
   if (!session.offline) loadAdded().catch(fail);

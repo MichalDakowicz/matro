@@ -33,7 +33,7 @@ export default function DownloadActivity({ base, headers, downloads, onRemove, o
     <View style={s.body}>{body}</View>
   </MediaArt>;
   return <View style={{ marginTop: 22 }}>
-    <View style={[t.sectionHeading, { marginBottom: 10 }]}><Text accessibilityRole="header" style={t.sectionTitle}>On Matro host</Text>
+    <View style={[t.sectionHeading, { marginBottom: 10 }]}><Text accessibilityRole="header" style={t.sectionTitle}>On the server</Text>
       <Pressable accessibilityRole="button" onPress={() => void downloads.refresh(true)} style={s.refresh}><Text style={t.muted}>Refresh downloads</Text></Pressable></View>
     {pending.map(job => {
       const title = job.kind !== 'movie' && job.episode ? `${job.title} · ${episodeLabel(job)}` : job.title;

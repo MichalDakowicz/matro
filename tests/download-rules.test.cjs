@@ -6,8 +6,8 @@ test('send results name what happened', () => {
   assert.equal(addMessage({}, 'Server'), 'Sent to qBittorrent on Server. Preparing media files before starting.');
   assert.equal(addMessage({ duplicate: true }, 'Server'), 'Already in qBittorrent on Server.');
   assert.equal(addMessage({ queued: true, duplicate: true }, 'This PC'), 'Already queued on This PC.');
-  assert.equal(addMessage({ queued: ['a'], duplicates: [] }, 'Matro host', { batch: true }), '1 episode queued on Matro host.');
-  assert.equal(addMessage({ queued: ['a', 'b'], duplicates: ['c'] }, 'Matro host', { batch: true }), '2 episodes queued on Matro host. 1 already in Downloads.');
+  assert.equal(addMessage({ queued: ['a'], duplicates: [] }, 'the server', { batch: true }), '1 episode queued on the server.');
+  assert.equal(addMessage({ queued: ['a', 'b'], duplicates: ['c'] }, 'the server', { batch: true }), '2 episodes queued on the server. 1 already in Downloads.');
 });
 
 test('only connection trouble is temporary, and retries back off to a minute', () => {
