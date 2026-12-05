@@ -1,3 +1,4 @@
+import { useEffect, useRef } from 'react';
 import { Alert, FlatList, Text, View } from 'react-native';
 import { FocusPressable as Pressable, isAndroidTv } from '../components/TvFocus';
 import { episodeCode, episodeHeading, isPrelude, metadataFor, nameFor, titleKey } from '../../../../packages/core/client/library';
@@ -17,6 +18,14 @@ type Props = ArtProps & { data: Library; item: Item; queue: Item[]; autoplay: bo
 /** The queue sheet: play an entry, mark it watched, take it out, clear what is watched, and the autoplay switch. */
 export function UpNextSheet({ base, headers, data, item, queue, autoplay, canEdit, onAutoplay, onPlay, onRemove, onComplete, onClearWatched, onClearAll }: Props) {
   const watched = (entry: Item) => !!data.progress[entry.id]?.completed;
+  // What the confirmation answers to: the sheet as it is by then, or null once it is closed.
+  const latest = useRef<Pick<Props, 'data' | 'onComplete'> | null>(null);
+  useEffect(() => { latest.current = { data, onComplete }; });
+  useEffect(() => () => { latest.current = null; }, []);
+  const toggle = (entry: Item) => {
+    if (!watched(entry)) return onComplete(entry);
+    void confirmUnwatched().then(yes => { if (yes && latest.current?.data.progress[entry.id]?.completed) latest.current.onComplete(entry); });
+  };
   const clearAll = () => Alert.alert(CLEAR_QUEUE_TITLE, CLEAR_QUEUE_BODY, [{ text: 'Cancel', style: 'cancel' }, { text: 'Clear all', style: 'destructive', onPress: onClearAll }], { cancelable: true });
   return <View style={{ flexShrink: 1 }}>
     <Text style={[t.muted, { marginBottom: 8 }]}>{queueMeta(queueCounts(queue, watched, item.id))}</Text>
@@ -40,7 +49,7 @@ export function UpNextSheet({ base, headers, data, item, queue, autoplay, canEdi
             {now && <Icon name="play" size={16} />}
           </Pressable>
           {canEdit && !now ? <>
-            <IconButton name="check" label={`${markLabel(watched(entry))}: ${label}`} active={watched(entry)} onPress={() => { if (!watched(entry)) onComplete(entry); else void confirmUnwatched().then(yes => { if (yes) onComplete(entry); }); }} />
+            <IconButton name="check" label={`${markLabel(watched(entry))}: ${label}`} active={watched(entry)} onPress={() => toggle(entry)} />
             <IconButton name="close" label={`Remove ${label} from the queue`} onPress={() => onRemove(entry)} />
           </> : null}
         </View>

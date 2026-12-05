@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { coverSeed } from '../../../../packages/core/client/cover-seed.js';
-import { coverArt, coverTextScale } from './cover-art.ts';
+import { coverArt, coverText } from './cover-art.ts';
 
 const css = readFileSync(join(import.meta.dirname, '../../../../packages/browser-ui/styles.css'), 'utf8');
 const keys = ['Heat', 'Dune', 'Alien', 'show:Severance', '', 'Żółć', 'a', 'b', 'c', 'd'];
@@ -28,10 +28,13 @@ test('every variant paints the saturation and lightness pairs of its .art rule',
   assert.deepEqual([...seen].sort(), [0, 1, 2, 3]);
 });
 
-test('cover lettering shrinks until the longest word fits and leaves short titles alone', () => {
-  assert.equal(coverTextScale('Atlas', 100, 20, 0, false), 1);
-  const scale = coverTextScale('The Alpine', 66, 22, .4, true);
-  assert.ok(scale < 1);
-  assert.equal(coverTextScale('Alpine', 66, 22, .4, true), scale);
-  assert.ok(coverTextScale('Alpine', 66 * scale, 22, .4, true) < 1);
+test('cover lettering shrinks to fit the longest word, down to a floor, then cuts the word short', () => {
+  assert.deepEqual(coverText('Atlas', 100, 20, 0, false), { scale: 1, text: 'Atlas' });
+  assert.deepEqual(coverText('', 100, 20, 0, false), { scale: 1, text: '' });
+  const fitted = coverText('The Alpine', 66, 22, .4, true);
+  assert.ok(fitted.scale < 1 && fitted.scale > .6);
+  assert.equal(fitted.text, 'The Alpine');
+  const long = coverText('The Donaudampfschifffahrt', 66, 22, .4, true);
+  assert.equal(long.scale, .6);
+  assert.match(long.text, /^The Don[a-z]*…$/);
 });

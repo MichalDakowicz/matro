@@ -33,13 +33,24 @@ export function coverArt(key: string, forced?: 0): { hue: number; variant: numbe
   return { hue: h, variant, layers };
 }
 
+export const minCoverScale = .6;
 // Rough Geist advance widths in em, rounded up so a word does not come out wider than estimated.
 const advance = (char: string) => /[MW]/.test(char) ? .98 : /[mw]/.test(char) ? .9 : /[Iijl.,:;'’!|]/.test(char) ? .34
   : /[frt1()-]/.test(char) ? .46 : char !== char.toLowerCase() || /\d/.test(char) ? .74 : .63;
 
-/** How far to shrink cover lettering so its longest word fits on one line: Android otherwise splits the word. */
-export function coverTextScale(title: string, width: number, size: number, tracking: number, uppercase: boolean) {
-  const words = (uppercase ? title.toUpperCase() : title).split(/\s+|(?<=-)/);
-  const longest = Math.max(...words.map(word => [...word].reduce((sum, char) => sum + advance(char) * size + Math.max(0, tracking), 0)));
-  return longest > width ? width / longest : 1;
+/**
+ * Fits cover lettering to the longest word, because Android otherwise splits it: shrink down to `minCoverScale`,
+ * and a word still too wide there is cut short with an ellipsis.
+ */
+export function coverText(title: string, width: number, size: number, tracking: number, uppercase: boolean) {
+  const measure = (word: string) => [...(uppercase ? word.toUpperCase() : word)].reduce((sum, char) => sum + advance(char) * size + Math.max(0, tracking), 0);
+  const parts = title.split(/(\s+|(?<=-))/);
+  const scale = Math.max(minCoverScale, Math.min(1, width / Math.max(1, ...parts.map(measure))));
+  const clip = (word: string) => {
+    if (measure(word) * scale <= width + .01) return word;
+    const chars = [...word];
+    while (chars.length > 1 && measure(chars.join('') + '…') * scale > width) chars.pop();
+    return chars.join('') + '…';
+  };
+  return { scale, text: parts.map(clip).join('') };
 }

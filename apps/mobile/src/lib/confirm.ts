@@ -1,9 +1,15 @@
 // The taps the phone browser asks about first (apps/web/web/touch.js), with the same wording.
 import { Alert } from 'react-native';
 
-const ask = (title: string, action: string) => new Promise<boolean>(resolve => Alert.alert(title, undefined,
-  [{ text: 'Cancel', style: 'cancel', onPress: () => resolve(false) }, { text: action, style: 'destructive', onPress: () => resolve(true) }],
-  { cancelable: true, onDismiss: () => resolve(false) }));
+// One dialog at a time: a second tap while one is open is answered "no" instead of stacking another.
+let asking = false;
+const ask = (title: string, action: string) => new Promise<boolean>(resolve => {
+  if (asking) return resolve(false);
+  asking = true;
+  const answer = (yes: boolean) => { asking = false; resolve(yes); };
+  Alert.alert(title, undefined, [{ text: 'Cancel', style: 'cancel', onPress: () => answer(false) }, { text: action, style: 'destructive', onPress: () => answer(true) }],
+    { cancelable: true, onDismiss: () => answer(false) });
+});
 
 /** Un-marking discards "watched". */
 export const confirmUnwatched = () => ask('Mark unwatched?', 'Mark unwatched');

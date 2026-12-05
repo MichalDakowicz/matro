@@ -1,7 +1,7 @@
 import { memo, useState } from 'react';
 import { StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import Svg, { Circle, Defs, Ellipse, LinearGradient, RadialGradient, Rect, Stop } from 'react-native-svg';
-import { coverArt, coverTextScale, type Layer } from '../lib/cover-art';
+import { coverArt, coverText, minCoverScale, type Layer } from '../lib/cover-art';
 import { fonts, overArt, themed } from '../theme';
 
 function paint(layer: Layer, i: number, width: number, height: number) {
@@ -23,11 +23,11 @@ export const CoverArt = memo(function CoverArt({ artKey, title, variant: forced 
   const [size, setSize] = useState({ width: 0, height: 0 });
   const { variant, layers } = coverArt(artKey, forced), { fontScale } = useWindowDimensions();
   const type = variant === 0 ? s.plain : variant === 3 ? s.caps : s.spaced, inset = size.width < 60 ? 3 : 12;
-  const fit = title ? coverTextScale(title, (size.width - inset * 2) / fontScale, type.fontSize, type.letterSpacing, variant !== 0) : 1;
+  const fit = coverText(title ?? '', (size.width - inset * 2) / fontScale, type.fontSize, type.letterSpacing, variant !== 0);
   return <View style={StyleSheet.absoluteFill} onLayout={event => { const { width, height } = event.nativeEvent.layout; if (width !== size.width || height !== size.height) setSize({ width, height }); }}>
     {size.width > 0 && <Svg width={size.width} height={size.height}>{layers.map((layer, i) => paint(layer, i, size.width, size.height))}</Svg>}
-    {title && size.width > 0 ? <View pointerEvents="none" style={[s.box, { left: inset, right: inset }, variant === 2 && s.middle]}><Text numberOfLines={4} adjustsFontSizeToFit minimumFontScale={.6} textBreakStrategy="simple" android_hyphenationFrequency="none"
-      style={[s.title, type, (variant === 1 || variant === 2) && s.centred, { fontSize: type.fontSize * fit, lineHeight: type.lineHeight * fit, letterSpacing: type.letterSpacing * fit }]}>{title}</Text></View> : null}
+    {title && size.width > 0 ? <View pointerEvents="none" style={[s.box, { left: inset, right: inset }, variant === 2 && s.middle]}><Text numberOfLines={4} adjustsFontSizeToFit minimumFontScale={Math.min(1, minCoverScale / fit.scale)} textBreakStrategy="simple" android_hyphenationFrequency="none"
+      style={[s.title, type, (variant === 1 || variant === 2) && s.centred, { fontSize: type.fontSize * fit.scale, lineHeight: type.lineHeight * fit.scale, letterSpacing: type.letterSpacing * fit.scale }]}>{fit.text}</Text></View> : null}
   </View>;
 });
 
