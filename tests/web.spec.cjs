@@ -1301,6 +1301,13 @@ test('on a phone the show page keeps every action labelled and reachable, with m
     await expect(page.getByRole('button', { name: 'Queue, 2 items', exact: true }).locator('.dock-badge')).toHaveText('2');
     const hero = page.locator('.queue-hero');
     await expect(hero).toContainText('Arrival');
+    // The server stops answering before the app knows it is offline: the removal is undone and says why.
+    await page.route('**/api/state', route => route.abort('connectionrefused'));
+    await hero.locator('[data-remove-queue]').press('Enter');
+    await expect(page.locator('#toast')).toHaveText('Reconnect to change the queue.');
+    await expect(hero).toContainText('Arrival');
+    await expect(page.getByRole('button', { name: 'Queue, 2 items', exact: true })).toBeVisible();
+    await page.unroute('**/api/state');
     await hero.locator('[data-remove-queue]').press('Enter');
     await expect(hero.locator('.qplay')).toBeFocused();
     await expect(hero).toContainText('The Long Night');

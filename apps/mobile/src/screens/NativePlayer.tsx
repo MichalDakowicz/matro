@@ -36,7 +36,7 @@ import type { SavedMedia } from '../lib/offline';
 import type { RemoteCommand, RemotePlayback } from '../../../../packages/core/client/remote';
 
 export type RemotePlayer = { playback: () => RemotePlayback | null; receive: (command: RemoteCommand) => void; pause: () => Promise<void> };
-type Props = ArtProps & { item: Item; data: Library; initialPosition?: number; saved?: SavedMedia; offline?: boolean; queue: Item[]; onBack: () => void; onSelect: (item: Item) => void; onNext: () => void; onPreferences: (patch: Partial<Preferences>) => void; onQueue: (queue: Item[], removed: string[]) => void; onComplete: (item: Item) => void | Promise<void | boolean>;
+type Props = ArtProps & { item: Item; data: Library; initialPosition?: number; saved?: SavedMedia; offline?: boolean; queue: Item[]; onBack: () => void; onSelect: (item: Item) => void; onNext: () => void; onPreferences: (patch: Partial<Preferences>) => void; onQueue: (queue: Item[], removed: string[]) => Promise<string>; onComplete: (item: Item) => void | Promise<void | boolean>;
   onDevices?: () => void; registerRemote?: (player: RemotePlayer | null) => void; confirmRemoteStart?: (ok: boolean) => void };
 
 export default function NativePlayer({ base, headers, item, data, initialPosition, saved, offline, queue, onBack, onSelect, onNext, onPreferences, onQueue, onComplete, onDevices, registerRemote, confirmRemoteStart }: Props) {

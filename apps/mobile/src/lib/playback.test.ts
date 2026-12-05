@@ -13,6 +13,7 @@ import * as progressCadence from '../player/progressCadence.ts';
 import * as streamSource from '../player/streamSource.ts';
 import * as volume from '../player/volume.ts';
 import * as playerTools from '../player/playerTools.ts';
+import * as networkErrors from './network-errors.ts';
 
 const require = createRequire(import.meta.url);
 const ts = require('typescript');
@@ -66,6 +67,7 @@ function harness(t: any, directPlay = false, savedAtOpen = false, markers: { typ
     './progressCadence': progressCadence,
     './streamSource': streamSource,
     './playerTools': playerTools,
+    '../lib/network-errors': networkErrors,
     './volumeBoost': { maxVolume: 1.5, setBoost: (_: any, percent: number) => boosts.push(percent), releaseBoost: () => boosts.push(0) },
     '../lib/storage': { recoveryScope: () => 'test', progressRecovery: { write: async () => {} }, saveQuality: async (quality: string) => { qualitySaves.push(quality); } },
     '../lib/stream-settings': { loadStreamSettings: async () => ({ metered, quality: stream.quality ?? 'auto', mkv: stream.mkv ?? true }), onMeteredNetwork: async () => metered },

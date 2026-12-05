@@ -7,6 +7,7 @@ import { activeScheme, colors, dock as dockSize, dockBottom, fonts, radius, them
 import { Brand, Icon, styles as t, type Glyph } from './Matro';
 import { useReduceMotion } from './Motion';
 import { Glass } from './Glass';
+import { plainNotice } from '../lib/network-errors';
 
 /** Top of every screen: a fade from the ground colour so headings scrolling up never collide with the corner buttons. */
 export const TopFade = ({ extra = 0 }: { extra?: number }) => {
@@ -75,7 +76,7 @@ export function useNotice() {
   const [notice, setNotice] = useState<Notice | null>(null), timer = useRef<ReturnType<typeof setTimeout>>(undefined), next = useRef(0);
   const dismiss = useCallback(() => { clearTimeout(timer.current); setNotice(null); }, []);
   const show = useCallback((text: string, action?: Notice['action']) => {
-    clearTimeout(timer.current); setNotice({ id: ++next.current, text, action });
+    clearTimeout(timer.current); setNotice({ id: ++next.current, text: plainNotice(text), action });
     timer.current = setTimeout(() => setNotice(null), action ? 7000 : 4000);
   }, []);
   useEffect(() => () => clearTimeout(timer.current), []);

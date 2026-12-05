@@ -20,6 +20,7 @@ import { useSeasonScan } from './useSeasonScan';
 import { PROGRESS_INTERVAL_MS } from './progressCadence';
 import { initialTiming, streamSource } from './streamSource';
 import { clampVolume } from './volume';
+import { plainNotice } from '../lib/network-errors';
 import { seekSettled } from './playerTools';
 import { maxVolume, releaseBoost, setBoost } from './volumeBoost';
 
@@ -69,7 +70,7 @@ export function usePlayback({ base, data, item, initialPosition, saved, offline 
   const noticeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const showNotice = useCallback((message: string, ms = 5000) => {
     if (noticeTimer.current) clearTimeout(noticeTimer.current);
-    setNotice(message);
+    setNotice(plainNotice(message));
     noticeTimer.current = setTimeout(() => { if (mounted.current) setNotice(''); }, ms);
   }, []);
   useEffect(() => () => { if (noticeTimer.current) clearTimeout(noticeTimer.current); }, []);

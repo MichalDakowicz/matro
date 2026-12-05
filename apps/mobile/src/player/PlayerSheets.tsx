@@ -29,7 +29,7 @@ type Props = ArtProps & {
   p: ReturnType<typeof usePlayback>; offline?: boolean; bitmap: boolean; subtitlePosition: SubtitlePosition;
   setSubtitlePosition: (position: SubtitlePosition) => void; subStyle: SubtitleStyle; changeSubtitleStyle: (change: Partial<SubtitleStyle>) => void;
   editing: ReturnType<typeof useSkipEditing>; sleep: ReturnType<typeof useSleepTimer>; background: boolean; setBackground: (value: boolean) => void;
-  setPreference: (patch: Partial<Preferences>) => void; onSelect: (item: Item) => void; onQueue: (queue: Item[], removed: string[]) => void; onComplete: (item: Item) => void | Promise<void | boolean>;
+  setPreference: (patch: Partial<Preferences>) => void; onSelect: (item: Item) => void; onQueue: (queue: Item[], removed: string[]) => Promise<string>; onComplete: (item: Item) => void | Promise<void | boolean>;
 };
 
 export function PlayerSheets({ base, headers, panel, close, landscape, height, data, item, queue, p, offline, bitmap,
@@ -78,7 +78,7 @@ export function PlayerSheets({ base, headers, panel, close, landscape, height, d
   };
   const changeQueue = (remaining: Item[]) => {
     const kept = new Set(remaining.map(entry => entry.id));
-    onQueue(remaining, queue.filter(entry => !kept.has(entry.id)).map(entry => entry.id));
+    void onQueue(remaining, queue.filter(entry => !kept.has(entry.id)).map(entry => entry.id)).then(message => { if (message && alive.current) p.showNotice(message); });
   };
   const subtitles = p.info ? subtitleTracks(p.info) : [];
   const title = finding ? 'Find subtitles' : panel ? panelTitles[panel] : '';

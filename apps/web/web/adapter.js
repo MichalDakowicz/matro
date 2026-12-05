@@ -31,8 +31,12 @@ export function createAdapter(session, remote = null) {
   let updates = Promise.resolve();
   const updateState = body => {
     const write = () => {
-      if (!session.offline) return stateRequest('PUT', '/api/state', body);
-      if (body.queueChange) throw new Error('Reconnect to change the queue.');
+      const reconnect = () => new Error('Reconnect to change the queue.');
+      if (!session.offline) return stateRequest('PUT', '/api/state', body).catch(error => {
+        // The request never got an answer: say what to do instead of the browser's own wording.
+        throw body.queueChange && error instanceof TypeError ? reconnect() : error;
+      });
+      if (body.queueChange) throw reconnect();
     };
     const update = updates.catch(() => {}).then(write);
     updates = update;

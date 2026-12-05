@@ -11,6 +11,7 @@ import type { RateProps } from '../components/TitleLinks';
 import { progressRecovery, recoveryScope, rememberProgress } from '../lib/storage';
 import { savesNeedingAttention } from '../lib/offline-storage';
 import { continueItems, groupLibrary, metadataFor, nameFor, savedServes, titleKey, trackKey } from '../../../../packages/core/client/library';
+import { createQueueWrites, plainNotice, QUEUE_RECONNECT } from '../lib/network-errors';
 import { markedProgress, normalizeProgress, playedLength, queueChange, seasonOf } from '../../../../packages/core/client/watch-progress.js';
 import { newIds, nextInQueue, playQueue, queueItems, queueToast, withoutIds } from '../../../../packages/core/client/queue.js';
 import { applyDismissals } from '../../../../packages/core/client/recovery';
@@ -53,7 +54,7 @@ import { activeDownloads, isSaved, offlineLibrary, removeOffline, resumeInterrup
 
 type Props = { base: string; onSignedOut: () => void; onChangeServer: () => void; onSwitchServer: (base: string) => Promise<void> };
 type Nav = { tab: string; folder: string | null };
-const friendly = (message: string) => /network request failed|failed to fetch|timed out/i.test(message) ? 'Can’t reach your server right now.' : message;
+const friendly = (message: string) => /network request failed|failed to fetch|timed out/i.test(message) ? 'Can’t reach your server right now.' : plainNotice(message);
 type RemoteStart = { run: number; confirm: (ok: boolean) => void };
 export default function ViewerScreen({ base, onSignedOut, onChangeServer, onSwitchServer }: Props) {
   const [data, setData] = useState<(Library & { catalogIds?: string[] }) | null>(null), [headers, setHeaders] = useState<Record<string, string>>({});
@@ -295,30 +296,45 @@ export default function ViewerScreen({ base, onSignedOut, onChangeServer, onSwit
     }
   };
   const removeContinue = (item: Item) => void updateProgress(item, true);
-  // Resolves to whether the change was kept: false when the server refused it.
-  const updateQueue = async (queue: string[], change: ReturnType<typeof queueChange>) => {
-    if (!data) return false;
-    setData(latest => latest?.user.id === data.user.id ? { ...latest, queue } : latest);
-    if (offline || !change.add.length && !change.remove.length) return true;
+  // 'unreachable': not applied (or rolled back) because the server cannot be reached; 'refused': the server answered no.
+  const queueWrite = useRef(createQueueWrites<{ queue: string[]; playing?: Item[] }>()).current;
+  const updateQueue = async (queue: string[], change: ReturnType<typeof queueChange>, playingQueue?: Item[]): Promise<'kept' | 'unreachable' | 'refused'> => {
+    if (!data) return 'refused';
+    const writes = !!(change.add.length || change.remove.length);
+    if (writes && offline) { notify(QUEUE_RECONNECT); return 'unreachable'; }
+    const apply = (ids: string[], playingItems?: Item[]) => {
+      setData(latest => latest?.user.id === data.user.id ? { ...latest, queue: ids } : latest);
+      if (playingItems) setPlaying(current => current && { ...current, queue: playingItems });
+    };
+    apply(queue, playingQueue);
+    if (!writes) return 'kept';
     // `queue` is for older servers, which ignore `queueChange`; newer ones apply the change and ignore the list.
-    try { await updateWatchOptions(base, data, { queueChange: change, queue }); return true; }
-    catch (e) { if (accountChanged(e)) onSignedOut(); else setError(e instanceof Error ? e.message : String(e)); return false; }
+    const result = await queueWrite({ queue: data.queue, playing: playingQueue && playing?.queue },
+      () => updateWatchOptions(base, data, { queueChange: change, queue }), previous => apply(previous.queue, previous.playing));
+    if (result === 'kept') return result;
+    if (result === 'unreachable') { notify(QUEUE_RECONNECT); return result; }
+    const e = result.refused;
+    if (accountChanged(e)) onSignedOut(); else setError(e instanceof Error ? e.message : String(e));
+    return 'refused';
   };
   const enqueue = async (items: Item[]) => {
     if (!data) return;
     const add = newIds(data.queue, items), action = { label: 'View queue', run: () => push('queue') };
     if (!add.length) { notify(queueToast(0, ''), action); return; }
     // The toast follows the write: a refused change puts the saved queue back and says nothing was added.
-    if (!await updateQueue([...data.queue, ...add], { add, remove: [] })) { setData(latest => latest?.user.id === data.user.id ? { ...latest, queue: data.queue } : latest); return; }
+    const result = await updateQueue([...data.queue, ...add], { add, remove: [] });
+    if (result === 'refused') setData(latest => latest?.user.id === data.user.id ? { ...latest, queue: data.queue } : latest);
+    if (result !== 'kept') return;
     const one = items.find(i => i.id === add[0]);
     notify(queueToast(add.length, one ? episodeTitle(data, one) : ''), action);
   };
   // Changes made inside the player: the queue (and what is saved as Up next) and account switches such as autoplay.
   // `removed` is what the action takes out; saved ids that are not on screen (files that are absent) stay.
-  const changeQueue = (queue: Item[], removed: string[]) => {
-    if (!data) return;
-    const ids = withoutIds(data.queue, removed); setPlaying(current => current && { ...current, queue });
-    void updateQueue(ids, queueChange(data.queue, ids));
+  // Resolves to what the player should say: it covers the library's toast.
+  const changeQueue = async (queue: Item[], removed: string[]) => {
+    if (!data) return '';
+    const ids = withoutIds(data.queue, removed);
+    return await updateQueue(ids, queueChange(data.queue, ids), queue) === 'unreachable' ? QUEUE_RECONNECT : '';
   };
   const startPlayback = async (item: Item, queue: Item[], start?: number) => {
     if (!data) return;
