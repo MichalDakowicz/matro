@@ -1,6 +1,6 @@
 # Matro
 
-A local-first media player for Electron desktop, Vite web and Expo native mobile. The interface follows the Matro UI Design canvas: no header row, a floating dock (Movies, Shows, Search, Folders — Music appears when you have audio), and the Matro wordmark with its mark in the top-right corner. With no dock item selected you are on the landing page: Continue Watching first, then an endless poster reel you browse by scrolling sideways, dragging or with ← / →, then your shelves. Titles open a full title page; playback uses flat controls over the video with a thin full-width seeker and 5-second skips.
+A local-first media player for Electron desktop, Vite web and Expo native mobile. The interface follows the Matro UI Design canvas: no header row, a floating dock (Movies, Shows, Search, Queue, Folders, Downloads — Music appears when you have audio), and the Matro wordmark with its mark in the top-right corner. With no dock item selected you are on the landing page: Continue Watching first, then an endless poster reel you browse by scrolling sideways, dragging or with ← / →, then your shelves. Titles open a full title page; playback uses flat controls over the video with a thin full-width seeker and 10-second skips.
 
 ## Workspace and running
 
@@ -57,7 +57,7 @@ TMDB_ACCESS_TOKEN=your-read-access-token   # or TMDB_API_KEY=...; VITE_-prefixed
 
 ## What works
 
-- Save a movie or episode for offline playback in the web app, desktop receiver, or native app. **Profile → Saved for offline** shows progress, lets you resume or remove saves, and opens saved titles. Use HTTPS to reopen the web app while offline. The desktop receiver also supports offline startup for its configured LAN server. Offline saves require a Matro 0.7.9 or later server.
+- Save a movie or episode for offline playback in the web app, desktop receiver, or native app. **Profile → Saved for offline** (**Saved** in the native app's dock) shows progress, lets you resume or remove saves, and opens saved titles. Use HTTPS to reopen the web app while offline. The desktop receiver also supports offline startup for its configured LAN server. Offline saves require a Matro 0.7.9 or later server.
 
 - Recursive folder import and rescan, file import, drag/drop, **Open with Matro** from Windows Explorer (after installing from the installer; the file plays in the running window), search, and shows/movies/audio filters. Title folders with one video become movies; multiple videos become shows. Season folders stay under their parent show. Episode numbers come from `S01E02`, `1x02`, or chapter/episode filenames, with natural filename order as a fallback.
 - Playback through bundled FFmpeg, including MKV, MP4, AVI, MOV, WebM, MPEG/TS and common audio inputs supported by that build.
