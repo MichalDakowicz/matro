@@ -1,5 +1,6 @@
 ﻿import { useCallback, useEffect, useRef, useState } from 'react';
 import { request, type Item, type Segment } from '../lib/server';
+import { failure } from '../lib/network-errors';
 
 export function useSeasonScan(base: string, item: Item, accountId: number, disabled: boolean, applyMarkers: (markers: Segment[]) => void) {
   const [scanning, setScanning] = useState(false), [status, setStatus] = useState('');
@@ -18,7 +19,7 @@ export function useSeasonScan(base: string, item: Item, accountId: number, disab
       apply.current(markers);
       setStatus(markers.some(marker => marker.source === 'automatic') ? 'Markers ready. Background scanning continues through your library.' : 'No reliable repeats found. Background scans will check full episodes for more matches.');
     } catch (error) {
-      if (!signal.aborted) setStatus(`Detection unavailable: ${error instanceof Error ? error.message : String(error)}`);
+      if (!signal.aborted) setStatus(`Detection unavailable: ${failure(error)}`);
     } finally {
       if (!signal.aborted) { scanningRequest.current = false; setScanning(false); }
     }

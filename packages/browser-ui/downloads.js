@@ -3,6 +3,7 @@ import { esc, icons, paint, movieCard, showCard, discoveryCard, transferCard, jo
 import { groupReleases, kinds, previewTitle } from './downloads-discovery.js';
 import { addMessage, MAGNET_ADDED, reconnectDelay, RECONNECTING, SEED_COPY, temporaryError } from '../core/client/download-rules.js';
 import { releaseName } from '../core/client/download-text.js';
+import { failure, plainNotice } from '../core/client/playback-status.js';
 const posterBatch = 24;
 const qualityHeight = value => /4k/i.test(value) ? 2160 : +(String(value).match(/(\d{3,4})p/i)?.[1] || 0);
 const seedLabel = job => job.seed ? 'Seed after completion' : 'Stop after completion';
@@ -61,7 +62,7 @@ export function createDownloadBrowser(api, { play = () => {} } = {}) {
     config.seeding = seeding;
     return typeof seeding === 'boolean' ? {} : askSeed();
   }
-  function announce(value) { message = value; const node = container?.querySelector('#download-message'); if (node) node.textContent = value; }
+  function announce(value) { message = value = plainNotice(value); const node = container?.querySelector('#download-message'); if (node) node.textContent = value; }
   const roots = () => config[target]?.storage;
   const context = () => ({ target, label: labels[target], configured: !!config[target], sending, sent, upgrade: kind === 'movie' ? upgrade : null, qualityHeight, searching: loadingSeries, seasonDownload, seasonNotice, animeSeason, storage: roots() });
   const addedMovie = movie => movie.torrents.some(item => sent.has(`${target}:${item.hash}`));
@@ -223,7 +224,7 @@ export function createDownloadBrowser(api, { play = () => {} } = {}) {
       listRetryable = false; connectionFailures = 0; nextRefreshAt = 0;
     } catch (error) {
       if (id !== listId || destination !== target || mount !== mountId || !current()) return;
-      listError = error.message;
+      listError = failure(error);
       listRetryable = temporaryError(error);
       if (listRetryable) {
         connectionFailures++;
@@ -249,7 +250,7 @@ export function createDownloadBrowser(api, { play = () => {} } = {}) {
       if (standalone) announce(response.results.length ? `${plural(response.results.length, 'release')} found.` : 'No matching releases found.');
     } catch (error) {
       if (mount !== mountId || tab !== kind || id !== state.id || !current()) return;
-      state.error = error.message || 'Could not load releases.';
+      state.error = failure(error, 'Could not load releases.');
       if (standalone) announce('Could not load releases.');
     } finally {
       if (mount === mountId && tab === kind && id === state.id && current()) { state.pending = false; drawDiscovery(); }
@@ -318,7 +319,7 @@ export function createDownloadBrowser(api, { play = () => {} } = {}) {
     try {
       const result = await api.downloadSeriesReleases(options);
       if (active()) { seasonDownload = result; seasonNotice = ''; }
-    } catch (error) { if (active()) seasonNotice = error.message; }
+    } catch (error) { if (active()) seasonNotice = failure(error); }
     finally { if (active()) { loadingSeries = false; drawDetail(); } }
   }
   async function search(page = 1) {
@@ -388,7 +389,7 @@ export function createDownloadBrowser(api, { play = () => {} } = {}) {
         for (const episodeHash of [...result.queued, ...result.duplicates]) sent.add(`${destination}:${episodeHash}`);
       }
       report(addMessage(result, labels[destination], { batch: !!batchId }));
-    } catch (error) { report(error.message); }
+    } catch (error) { report(failure(error)); }
     finally {
       sending.delete(key);
       if (button.isConnected) { button.disabled = sent.has(key); button.textContent = sent.has(key) ? (batchId ? 'Queued' : 'Added') : action; if (!button.disabled && detail?.open) button.focus(); }

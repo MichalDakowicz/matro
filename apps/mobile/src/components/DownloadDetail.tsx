@@ -12,11 +12,11 @@ import { ReleaseRows, SeasonBlock } from './DownloadReleases';
 import { Field, SeedChoice } from './DownloadForms';
 import { Chip, MediaArt, Pill, Sheet, styles as t } from './Matro';
 import type { ArtProps } from './LibraryParts';
+import { failure } from '../lib/network-errors';
 
 export type Picked = { type: 'movie' | 'show'; title: Title } | { type: 'group'; group: ReleaseGroup; kind: DiscoveryKind };
 type SeriesData = { releases: Release[]; page: number; lastPage: number; total: number; nextPage: number | null };
 type Props = ArtProps & { picked: Picked; downloads: Downloads; initialSeason: string; onClose: () => void; onSent: (message: string) => void; onSearchNames: (title: string, aliases: string[]) => void };
-const message = (error: unknown) => error instanceof Error ? error.message : 'Download request failed.';
 export const openSeriesSource = (id: string) => void Linking.openURL(id === 'license' ? 'https://creativecommons.org/licenses/by-sa/4.0/' : `https://www.tvmaze.com/shows/${Number(id)}`);
 
 /** The release sheet for one movie, series or release group. Mounted per opened title, so its state starts clean. */
@@ -40,7 +40,7 @@ export default function DownloadDetail({ base, headers, picked, downloads, initi
     try {
       const result = await downloads.call('series-releases', { id: picked.title.id, page, ...filters });
       if (id === run.current) setSeries(result);
-    } catch (error) { if (id === run.current) { setSeries(null); setFailed(message(error)); } }
+    } catch (error) { if (id === run.current) { setSeries(null); setFailed(failure(error, 'Download request failed.')); } }
     finally { if (id === run.current) setLoading(false); }
   };
   useEffect(() => {
@@ -70,7 +70,7 @@ export default function DownloadDetail({ base, headers, picked, downloads, initi
       if (id !== run.current) return;
       batch.current = result.batch?.id || '';
       setSeasonData(result); setSeasonNotice('');
-    } catch (error) { if (id === run.current) setSeasonNotice(message(error)); }
+    } catch (error) { if (id === run.current) setSeasonNotice(failure(error, 'Download request failed.')); }
     finally { if (id === run.current) setFinding(false); }
   };
   const send = async (body: SendBody, report: (value: string) => void) => {
@@ -80,7 +80,7 @@ export default function DownloadDetail({ base, headers, picked, downloads, initi
       if (!result) return;
       const value = addMessage(result, 'the server', { batch: !!body.seasonDownloadId });
       report(value); onSent(value);
-    } catch (error) { report(message(error)); }
+    } catch (error) { report(failure(error, 'Download request failed.')); }
   };
   const sendRelease = (item: Release) => {
     const id = item.selectionId || item.hash || '';

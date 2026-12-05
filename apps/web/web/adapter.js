@@ -7,6 +7,7 @@ import { newRequestId, resumable, toVtt } from './offline-store.js';
 import { mountMovieRequests } from './movie-requests.js';
 import { alertsOn, notify } from './alerts.js';
 import { SAVED_COPY, SUBTITLE_UPLOAD_COPY } from '../../../packages/core/client/offline-copy.js';
+import { QUEUE_RECONNECT } from '../../../packages/core/client/queue.js';
 import { searchText } from '../../../packages/core/client/library-browse.js';
 import { formatBytes } from '../../../packages/core/client/media-text.js';
 import { dismissedProgress, isCompleted, isContinueDismissed, playedLength } from '../../../packages/core/client/watch-progress.js';
@@ -17,6 +18,7 @@ import { playbackQualities, qualityOptions, qualityPreference, streamQuality } f
 import { matchOfflineTrack } from '../../../packages/core/client/offline-rules.js';
 import { offlineStart, offlineTrackPatch } from '../../../packages/core/client/track-preferences.js';
 import { normalizeSavedWebSubtitles, sidecarSubtitleIndex, subtitleRouteKey, uploadSubtitleIndex } from '../../../packages/core/client/subtitle-index.js';
+import { failure } from '../../../packages/core/client/playback-status.js';
 
 const KIND = { full: '', forced: ' (forced)', sdh: ' (SDH)' };
 
@@ -31,7 +33,7 @@ export function createAdapter(session, remote = null) {
   let updates = Promise.resolve();
   const updateState = body => {
     const write = () => {
-      const reconnect = () => new Error('Reconnect to change the queue.');
+      const reconnect = () => new Error(QUEUE_RECONNECT);
       if (!session.offline) return stateRequest('PUT', '/api/state', body).catch(error => {
         // The request never got an answer: say what to do instead of the browser's own wording.
         throw body.queueChange && error instanceof TypeError ? reconnect() : error;
@@ -218,7 +220,7 @@ export function createAdapter(session, remote = null) {
           return;
         }
         box.close(uploaded.subtitle);
-      } catch (error) { status.textContent = error.message; submit.disabled = false; }
+      } catch (error) { status.textContent = failure(error); submit.disabled = false; }
     } }, h('p', { class: 'muted' }, 'Everyone who watches this title can pick these subtitles. You and the head account can change or remove them later from your profile.'),
     h('div', { class: 'ssh-fields web-fields' }, h('label', { class: 'ssh-wide' }, 'Subtitle file (SRT, VTT, ASS or SSA)', file), h('label', { class: 'ssh-wide' }, 'Name shown to everyone', name), h('label', {}, 'Language', language), h('label', {}, 'Type', kind)),
     status, h('div', { class: 'show-actions' }, submit, h('button', { class: 'pill', type: 'button', onclick: () => box.close(null) }, 'Cancel')));

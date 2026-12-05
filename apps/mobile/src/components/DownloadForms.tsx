@@ -7,8 +7,8 @@ import type { Downloads, SeedAnswer } from '../lib/useDownloads';
 import { colors, fonts, themed } from '../theme';
 import { Chip, Pill, Sheet, styles as t } from './Matro';
 import { FocusInput as TextInput } from './TvFocus';
+import { failure } from '../lib/network-errors';
 
-const message = (error: unknown) => error instanceof Error ? error.message : 'Download request failed.';
 export function Field({ label, style, ...input }: TextInputProps & { label: string; style?: StyleProp<ViewStyle> }) {
   return <View style={[{ gap: 6 }, style]}><Text style={t.dim}>{label}</Text><TextInput accessibilityLabel={label} placeholderTextColor={colors.dim} style={s.field} {...input} /></View>;
 }
@@ -38,7 +38,7 @@ export function SettingsSheet({ downloads, onClose, onSaved }: { downloads: Down
     try {
       await downloads.configure({ username, password, seeding });
       onSaved('Connected to qBittorrent. Downloads use this server.'); onClose();
-    } catch (e) { setError(message(e)); setBusy(false); }
+    } catch (e) { setError(failure(e, 'Download request failed.')); setBusy(false); }
   };
   return <Sheet visible keyboard onClose={onClose} title="Download settings"><View style={{ gap: 14 }}>
     <Text style={t.muted}>Downloads go straight to this server’s movie and series library. Sign in to qBittorrent to connect.</Text>
@@ -63,7 +63,7 @@ export function MagnetSheet({ kind, downloads, onClose, onSaved }: { kind: Disco
     try {
       const result = await downloads.send({ kind: kind === 'anime' ? saveAs : kind, title: title.trim(), year, ...(kind === 'movie' ? {} : { season }), magnet: magnet.trim() });
       if (result) { onSaved(MAGNET_ADDED); onClose(); return; }
-    } catch (e) { setError(message(e)); }
+    } catch (e) { setError(failure(e, 'Download request failed.')); }
     setBusy(false);
   };
   return <Sheet visible keyboard onClose={() => { downloads.asking?.answer(null); onClose(); }} title={MAGNET_TITLES[kind]}>

@@ -3,6 +3,7 @@ import { Alert, AppState, Linking, Platform } from 'react-native';
 import { requireOptionalNativeModule } from 'expo';
 import * as Notifications from 'expo-notifications';
 import { requestAlertKind } from './movie-request-alerts';
+import { plainNotice } from '../../../../packages/core/client/playback-status.js';
 
 const channelId = 'offline-downloads';
 const batteryPromptKey = 'matro:offline:battery-prompt';

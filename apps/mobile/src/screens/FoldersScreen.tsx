@@ -9,12 +9,13 @@ import { Icon, IconButton, Pill, styles as t } from '../components/Matro';
 import { rescanFolders } from '../lib/rescan';
 import { plural } from '../lib/text';
 import { colors, radius, themed, useSceneActive } from '../theme';
+import { failure } from '../lib/network-errors';
 type Folder = { id: number; path: string };
 type Browser = { path: string; parent: string | null; dirs: string[] };
 export default function FoldersScreen({ base, data, onRefresh, onBrowse, header, notify }: { base: string; data: Library; onRefresh: () => Promise<void>; onBrowse: (path: string) => void; header?: ReactNode; notify: (text: string) => void }) {
   const [picker, setPicker] = useState<Browser | null>(null), [error, setError] = useState(''), [busy, setBusy] = useState(false);
   const insets = useSafeAreaInsets(), playerUp = useSceneActive(), reduce = useReduceMotion();
-  const run = async (fn: () => Promise<void>) => { setBusy(true); setError(''); try { await fn(); } catch (e) { setError(e instanceof Error ? e.message : 'Could not update folders.'); } finally { setBusy(false); } };
+  const run = async (fn: () => Promise<void>) => { setBusy(true); setError(''); try { await fn(); } catch (e) { setError(failure(e, 'Could not update folders.')); } finally { setBusy(false); } };
   const browse = async (path?: string) => setPicker(await request(base, '/api/admin/browse' + (path ? '?path=' + encodeURIComponent(path) : '')));
   const remove = (path: string) => Alert.alert('Remove folder from the library?', 'Files on disk will be kept.', [{ text: 'Cancel', style: 'cancel' }, { text: 'Remove', style: 'destructive', onPress: () => void run(async () => { const { folders }: { folders: Folder[] } = await request(base, '/api/admin/folders'); const folder = folders.find(f => f.path === path); if (folder) await request(base, '/api/admin/folders/' + folder.id, { method: 'DELETE' }); await onRefresh(); }) }]);
   return <>

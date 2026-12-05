@@ -6,6 +6,7 @@ import { groupReleases } from './release-groups';
 import { mergeTitlePosters } from './title-posters';
 import { queryFor, type Title } from './download-state';
 import type { MovieRequest } from './server';
+import { failure } from './network-errors';
 
 export type Found = { mode: 'browse' | 'search'; value: string; aliases: string[]; response: Discovery | null; pending: boolean; error: string; limit: number };
 
@@ -36,7 +37,7 @@ export function useCatalog(base: string, call: (route: string, body?: unknown) =
       setFound(previous => previous && { ...previous, response, pending: false });
       void hydrate(response.results, tab, id);
     } catch (e) {
-      if (id === discoverRun.current) setFound(previous => previous && { ...previous, pending: false, error: e instanceof Error ? e.message : 'Could not load releases.' });
+      if (id === discoverRun.current) setFound(previous => previous && { ...previous, pending: false, error: failure(e, 'Could not load releases.') });
     }
   };
   const search = async (at = 1) => {
@@ -61,7 +62,7 @@ export function useCatalog(base: string, call: (route: string, body?: unknown) =
             setTitles(previous => previous && mergeTitlePosters(previous, preview.results || [], current, searchRun.current));
           }).catch(() => {});
       }
-    } catch (e) { if (current === searchRun.current) setError(e instanceof Error ? e.message : 'Download request failed.'); }
+    } catch (e) { if (current === searchRun.current) setError(failure(e, 'Download request failed.')); }
     finally { if (current === searchRun.current) setBusy(false); }
   };
   const reset = () => { submitted.current = ''; searchRun.current++; discoverRun.current++; setTitles(null); setFound(null); setBusy(false); setError(''); };

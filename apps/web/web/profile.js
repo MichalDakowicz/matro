@@ -4,6 +4,7 @@ import { get, post, put, patch, del } from './http.js';
 import { h, say, dialog, ask, languageSelect, languageName } from './dom.js';
 import { inviteDialog } from './invite-dialog.js';
 import { mnemoPanel } from './mnemo-link.js';
+import { failure } from '../../../packages/core/client/playback-status.js';
 
 const hue = name => { let n = 2166136261; for (const c of name) n = Math.imul(n ^ c.codePointAt(0), 16777619); return (n >>> 0) % 360; };
 const avatar = (name, big) => h('span', { class: `web-avatar${big ? ' big' : ''}`, style: { '--h': String(hue(name)) }, 'aria-hidden': 'true' }, name.slice(0, 1).toUpperCase());
@@ -55,7 +56,7 @@ export function openProfile({ session, getState, forgetTracks, signOut, openSave
   };
   async function configureSubtitles(key) {
     try { showSubtitleStatus(await put('/api/admin/subtitle-search', { key }, { accountId: user.id })); subtitleKey.value = ''; }
-    catch (error) { subtitleStatus.textContent = error.message; }
+    catch (error) { subtitleStatus.textContent = failure(error); }
   }
   const subtitleSettings = h('form', { onsubmit: event => { event.preventDefault(); void configureSubtitles(subtitleKey.value); } },
     subtitleStatus, h('label', { class: 'search-field small' }, subtitleKey),
@@ -70,7 +71,7 @@ export function openProfile({ session, getState, forgetTracks, signOut, openSave
           h('span', { class: 'source-path' }, [entry.username, entry.mode, entry.encoder, entry.buffering ? 'Buffering' : null].filter(Boolean).join(' · '))))) : [h('p', { class: 'muted' }, 'No active server streams.')])
     );
   }
-  const refreshActivity = () => loadActivity().catch(error => { activity.textContent = error.message; });
+  const refreshActivity = () => loadActivity().catch(error => { activity.textContent = failure(error); });
   const done = Object.values(state?.progress || {}).filter(p => p.completed).length;
   const going = Object.values(state?.progress || {}).filter(p => !p.completed && p.position > 10 && !p.hidden).length;
   const remembered = Object.keys(state?.preferences?.tracks || {}).length;
@@ -102,7 +103,7 @@ export function openProfile({ session, getState, forgetTracks, signOut, openSave
   const error = h('p', { class: 'web-error', role: 'alert' });
   const password = h('form', { class: 'web-form', onsubmit: async e => {
     e.preventDefault(); error.textContent = '';
-    try { await post('/api/me/password', { current: current.value, password: fresh.value }); current.value = fresh.value = ''; say('Password changed. Other devices were signed out.'); } catch (err) { error.textContent = err.message; }
+    try { await post('/api/me/password', { current: current.value, password: fresh.value }); current.value = fresh.value = ''; say('Password changed. Other devices were signed out.'); } catch (err) { error.textContent = failure(err); }
   } }, h('div', { class: 'ssh-fields web-fields' }, h('label', { class: 'ssh-wide' }, 'Current password', current), h('label', { class: 'ssh-wide' }, 'New password', fresh)), error, h('div', { class: 'show-actions' }, h('button', { class: 'pill', type: 'submit' }, 'Change password')));
 
   const people = h('div', { class: 'sources' });

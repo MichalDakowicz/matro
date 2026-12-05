@@ -15,6 +15,7 @@ import { plural } from '../lib/text';
 import { useCatalog } from '../lib/useCatalog';
 import { useDownloads } from '../lib/useDownloads';
 import { colors, fonts, overArt, radius, themed, useSceneActive } from '../theme';
+import { failure, plainNotice } from '../lib/network-errors';
 
 const KINDS: [DiscoveryKind, string, string][] = [['movie', 'Movies', 'Search a movie title'], ['show', 'Series', 'Search a series title'], ['anime', 'Anime', 'Search an anime title']];
 const SOURCES: Record<DiscoveryKind, string> = { movie: 'Movies from YTS and configured sources.', show: 'Series titles from TVmaze · releases from EZTV and configured sources.', anime: 'Releases from Nyaa and configured sources.' };
@@ -27,7 +28,7 @@ export default function DownloadsScreen({ base, headers, initialRequest }: ArtPr
   const [notice, setNotice] = useState(''), [error, setError] = useState('');
   const anchor = useGridAnchor(titles || [], columns, title => title.id);
   const [, , placeholder] = KINDS.find(([value]) => value === kind)!;
-  const attempt = (work: () => Promise<void>) => { setError(''); void work().catch(e => setError(e instanceof Error ? e.message : 'Download request failed.')); };
+  const attempt = (work: () => Promise<void>) => { setError(''); void work().catch(e => setError(failure(e, 'Download request failed.'))); };
   const remove = (hash: string, title: string) => Alert.alert('Remove download?', `${title}\n\nThe transfer will stop and disappear from Downloads. Downloaded files stay on disk.`, [
     { text: 'Keep download', style: 'cancel' },
     { text: 'Remove download', style: 'destructive', onPress: () => attempt(async () => { await downloads.remove(hash); setNotice('Download removed. Files kept on disk.'); }) }
@@ -60,7 +61,7 @@ export default function DownloadsScreen({ base, headers, initialRequest }: ArtPr
     {titles?.length && kind === 'movie' ? <View style={[t.row, { marginVertical: 18 }]}><Pill label="Previous page" compact disabled={catalog.page <= 1 || busy} onPress={() => void catalog.search(catalog.page - 1)} /><Pill label="Next page" compact disabled={catalog.page * 20 >= catalog.total || busy} onPress={() => void catalog.search(catalog.page + 1)} /></View> : null}
     {kind === 'show' && titles?.length ? <Text accessibilityRole="link" style={[t.dim, { marginBottom: 12 }]} onPress={() => openSeriesSource('license')}>Metadata from TVmaze · summaries shortened · CC BY-SA 4.0</Text> : null}
     {showReleases ? <ReleaseCards base={base} headers={headers} cardWidth={cardWidth} onOpen={group => setPicked({ type: 'group', group, kind: (group.kind || kind) as DiscoveryKind })} onRetry={() => void catalog.discover(found?.value || '', found?.aliases)} onMore={catalog.showMore}
-      view={{ heading, groups: catalog.groups, pending: !!found?.pending, searched: !!found?.response, warnings: found?.response?.warnings || [], error: found?.error || '', limit: found?.limit || 24, posters: catalog.posters }} /> : null}
+      view={{ heading, groups: catalog.groups, pending: !!found?.pending, searched: !!found?.response, warnings: found?.response?.warnings || [], error: plainNotice(found?.error || ''), limit: found?.limit || 24, posters: catalog.posters }} /> : null}
     {kind === 'anime' && found?.mode === 'search' && !catalog.previewsOff ? <Pill label="Try alternate titles" compact disabled={found.pending} onPress={() => void catalog.searchAlternates()} style={{ alignSelf: 'flex-start', marginBottom: 18 }} /> : null}
   </View>;
   const card = ({ item: title }: { item: Title }) => {

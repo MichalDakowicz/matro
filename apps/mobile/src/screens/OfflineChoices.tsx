@@ -9,6 +9,7 @@ import { colors } from '../theme';
 import { languageName, offlineStart, offlineTrackPatch, subtitleTracks, trackKey } from '../../../../packages/core/client/library';
 import { isTextCaption, matchOfflineTrack } from '../../../../packages/core/client/offline-rules.js';
 import { qualityOptions } from '../../../../packages/core/client/quality.js';
+import { failure } from '../lib/network-errors';
 
 const name = (track: { language: string; title?: string }) => [languageName(track.language), track.title].filter(Boolean).join(' · ');
 
@@ -34,7 +35,7 @@ export default function OfflineChoices({ base, items, preferences, legacy = fals
       const initial = legacy ? { ...preferred, burn: null } : preferred;
       setStart(initial); setChoice({ ...initial, quality: 'original' });
       setFirst(info);
-    }).catch(reason => { if (!run.signal.aborted) setError(reason.message); });
+    }).catch(reason => { if (!run.signal.aborted) setError(failure(reason)); });
     return () => run.abort();
   }, [base, firstId, key, legacy]);
   const bitmaps = legacy ? [] : first?.embedded.filter(track => track.bitmap) ?? [];
@@ -58,7 +59,7 @@ export default function OfflineChoices({ base, items, preferences, legacy = fals
       const patch = offlineTrackPatch(first, start, choice);
       if (patch) onTracks(key, patch);
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : 'Could not start the download.');
+      setError(failure(reason, 'Could not start the download.'));
       setSaving(false);
     }
   }

@@ -79,3 +79,13 @@ test('recent searches and letter starts are shared by every client', () => {
   assert.deepEqual(rememberQuery(['North'], 'a'), ['North']);
   assert.deepEqual(letterStarts(['9 Lives', 'Amber', 'The Anchor', 'Łódź']), [{ letter: '#', index: 0 }, { letter: 'A', index: 1 }, { letter: 'L', index: 3 }]);
 });
+
+test('raw transport errors become one plain line and server messages pass through', async () => {
+  const { failure, plainNotice } = require('../packages/core/client/playback-status.js');
+  const plain = 'Matro couldn’t reach the server. Check the connection, then try again.';
+  for (const raw of ['fetch failed', 'fetch failed: java.io.IOException: unexpected end of stream', 'java.net.ConnectException: Failed to connect',
+    'TypeError: Failed to fetch', 'Failed to fetch (nas.local)', 'Network request failed', "Error invoking remote method 'x': TypeError: fetch failed"]) assert.equal(plainNotice(raw), plain, raw);
+  for (const kept of ['TMDB failed to fetch this title.', 'Failed to fetch subtitles from OpenSubtitles.', 'The queue is full.', 'Server answered 502.']) assert.equal(plainNotice(kept), kept);
+  assert.equal(failure(new TypeError('Failed to fetch')), plain);
+  assert.equal(failure(new Error(''), 'Could not save.'), 'Could not save.');
+});

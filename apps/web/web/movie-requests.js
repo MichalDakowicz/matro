@@ -2,6 +2,7 @@ import { del, get, patch, post } from './http.js';
 import { dialog, h } from './dom.js';
 import { alertControl } from './alerts.js';
 import { SAVED_COPY } from '../../../packages/core/client/offline-copy.js';
+import { failure as failureText } from '../../../packages/core/client/playback-status.js';
 
 export function mountMovieRequests(root, { admin, search, prefill }) {
   const endpoint = admin ? '/api/admin/movie-requests' : '/api/movie-requests';
@@ -137,7 +138,7 @@ export function mountMovieRequests(root, { admin, search, prefill }) {
     for (const button of controls) button.disabled = true;
     results.setAttribute('aria-busy', 'true');
     try { await action(); }
-    catch (failure) { error.textContent = failure.message; }
+    catch (failure) { error.textContent = failureText(failure); }
     finally {
       for (const button of controls) button.disabled = false;
       results.setAttribute('aria-busy', 'false');

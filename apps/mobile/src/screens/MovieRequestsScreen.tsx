@@ -8,6 +8,7 @@ import { Icon, IconButton, MediaArt, Pill, styles as t } from '../components/Mat
 import type { ArtProps } from '../components/LibraryParts';
 import { REQUEST_COPY, removeRequestLabel, requestDeclined, requestHandled } from '../../../../packages/core/client/offline-copy.js';
 import type { MovieRequestAlerts } from '../lib/movie-request-alerts';
+import { failure as failureText } from '../lib/network-errors';
 
 // `legacy`: a server up to 0.7.12 takes movie titles only and has no decline.
 type Props = ArtProps & { admin: boolean; legacy?: boolean; alerts: MovieRequestAlerts; onSearch: (request: MovieRequest) => void; draft?: RequestDraft | null };
@@ -26,7 +27,7 @@ export default function MovieRequestsScreen({ admin, legacy = false, alerts, onS
     active.current = true;
     setBusy(true); setError(''); setNotice('');
     try { await action(); }
-    catch (failure) { setError(failure instanceof Error ? failure.message : 'Could not update movie requests.'); }
+    catch (failure) { setError(failureText(failure, 'Could not update movie requests.')); }
     finally { active.current = false; setBusy(false); }
   }
 

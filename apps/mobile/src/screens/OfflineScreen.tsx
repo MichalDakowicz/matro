@@ -18,6 +18,7 @@ import { SmartSaves } from '../components/SmartSaves';
 import { PosterCard, type ArtProps } from '../components/LibraryParts';
 import { useSceneActive } from '../theme';
 import { SwitchRow } from '../player/sheetParts';
+import { failure, plainNotice } from '../lib/network-errors';
 
 const shelvesOf = [{ kind: 'show', title: 'Shows' }, { kind: 'movie', title: 'Movies' }];
 // Saved titles are browsed like the rest of the library (posters grouped into shows and movies); only
@@ -49,7 +50,7 @@ export default function OfflineScreen({ data, offline, smart, onResume, onOpenTi
     if (Platform.OS !== 'android') return;
     let active = true;
     void loadWifiOnly(base, user).then(enabled => { if (active) setWifiPreference(enabled); })
-      .catch(error => { if (active) setError(error.message); });
+      .catch(error => { if (active) setError(failure(error)); });
     return () => { active = false; };
   }, [base, user.accountKey, user.id, user.username]);
   const free = (() => { try { return Paths.availableDiskSpace; } catch { return 0; } })();
@@ -70,7 +71,7 @@ export default function OfflineScreen({ data, offline, smart, onResume, onOpenTi
   const unavailableIds = new Set(unavailable.map(record => record.id));
   const rows = offlineRows(downloads, jobs, job => job.id).filter(row => !unavailableIds.has(row.id));
   const names = useMemo(() => Object.fromEntries(groupLibrary(data.items).filter(group => group[0].kind === 'show').map(group => [titleKey(group[0]), nameFor(data, group[0])])), [data.items, data.metadata]);
-  const fail = (e: unknown) => setError(e instanceof Error ? e.message : 'Could not change this batch.');
+  const fail = (e: unknown) => setError(failure(e, 'Could not change this batch.'));
   const changeWifi = (enabled: boolean) => {
     setWifiPreference(enabled);
     void setWifiOnly(base, user, enabled).catch(async error => {
@@ -82,7 +83,7 @@ export default function OfflineScreen({ data, offline, smart, onResume, onOpenTi
   const cancel = (id: string) => Alert.alert(SAVED_COPY.cancelBatchTitle, SAVED_COPY.cancelBatchBody, [
     { text: SAVED_COPY.keepGoing, style: 'cancel' }, { text: SAVED_COPY.cancelBatch, style: 'destructive', onPress: () => void cancelBatch(base, user, id).then(onRemoved).catch(fail) },
   ]);
-  const remove = (id: string) => void removeOffline(base, user, id).then(onRemoved).catch(e => setError(e.message));
+  const remove = (id: string) => void removeOffline(base, user, id).then(onRemoved).catch(e => setError(failure(e)));
   const cancelDownload = (id: string) => void removeOffline(base, user, id, { cancel: true }).then(onRemoved).catch(fail);
   const confirmRemove = (id: string, name: string) => Alert.alert(SAVED_COPY.removeTitle, removeBody(name), [
     { text: SAVED_COPY.cancel, style: 'cancel' }, { text: SAVED_COPY.remove, style: 'destructive', onPress: () => remove(id) },
@@ -97,7 +98,7 @@ export default function OfflineScreen({ data, offline, smart, onResume, onOpenTi
       {waiting > 0 && <Text accessibilityLiveRegion="polite" style={t.dim}>{subtitleUploadsWaiting(waiting)}</Text>}
       {listed.map(upload => <View key={upload.key} style={{ gap: 8 }}>
         <Text style={t.text} numberOfLines={1}>{upload.fileName || SUBTITLE_UPLOAD_COPY.fallbackName}</Text>
-        {upload.error ? <Text style={t.dim}>{upload.error}</Text> : null}
+        {upload.error ? <Text style={t.dim}>{plainNotice(upload.error)}</Text> : null}
         <View style={[t.row, { gap: 8 }]}>
           <Pill label={SUBTITLE_UPLOAD_COPY.retry} compact disabled={offline} onPress={() => retryUpload(upload.key)} />
           <Pill label={SUBTITLE_UPLOAD_COPY.discard} compact onPress={() => discardUpload(upload.key)} />
@@ -115,7 +116,7 @@ export default function OfflineScreen({ data, offline, smart, onResume, onOpenTi
           return <View key={record.id} style={{ gap: 8, paddingVertical: 10 }}>
             <Text style={t.text}>{record.title || data.items.find(item => item.id === record.id)?.title || record.id}</Text>
             {!record.unreadable && recordSize ? <Text style={t.dim}>{recordSize} on this device</Text> : null}
-            {record.error ? <Text style={t.dim}>{record.error}</Text> : null}
+            {record.error ? <Text style={t.dim}>{plainNotice(record.error)}</Text> : null}
             <View style={t.row}><Pill label="Remove" compact onPress={() => record.unreadable ? confirmRemove(record.id, record.title || record.id) : remove(record.id)} /></View>
           </View>;
         })}
@@ -133,10 +134,10 @@ export default function OfflineScreen({ data, offline, smart, onResume, onOpenTi
         <MediaArt {...art} path={item ? metadataFor(data, item).poster : undefined} artKey={item ? titleKey(item) : name} title={name} style={{ width: 56, height: 84, borderRadius: 6 }} />
         <View style={{ flex: 1, gap: 8 }}><Text style={t.text} numberOfLines={2}>{name}</Text>
         <Text style={t.dim}>{status}{!job && record && recordSize ? ` · ${size(savedBytes(record))} of ${recordSize}` : ''}</Text>
-        {!job && record?.error && !record.capped ? <Text style={t.dim}>{record.error}</Text> : null}
+        {!job && record?.error && !record.capped ? <Text style={t.dim}>{plainNotice(record.error)}</Text> : null}
         {!!job && (!!job.size || job.prepared !== null) && <ProgressBar value={percent} />}
         <View style={[t.row, { gap: 8 }]}>
-          {job || networkPaused ? <Pill label="Pause" compact onPress={() => void pauseOffline(base, user, id).catch(e => setError(e.message))} /> : queued ? <Pill label="Cancel" compact onPress={() => cancelDownload(id)} /> : <>
+          {job || networkPaused ? <Pill label="Pause" compact onPress={() => void pauseOffline(base, user, id).catch(e => setError(failure(e)))} /> : queued ? <Pill label="Cancel" compact onPress={() => cancelDownload(id)} /> : <>
             <Pill label="Resume" compact primary disabled={offline || !canResumeDownload(record)} onPress={() => onResume(id)} />
             {done.has(id) ? <Pill label="Cancel" compact onPress={() => cancelDownload(id)} /> : <IconButton name="trash" label={`Remove ${name}`} onPress={() => confirmRemove(id, name)} />}
           </>}

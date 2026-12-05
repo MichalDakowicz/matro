@@ -4,9 +4,9 @@ import { createInvite, listInvites, listPeople, removePerson, resetPassword, rev
 import { colors, fonts, themed } from '../theme';
 import { Field } from '../ui';
 import { Pill, Row, SectionLabel, Sheet, styles as t } from '../components/Matro';
+import { failure } from '../lib/network-errors';
 
 const day = (ms: number) => new Date(ms).toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
-const failure = (error: unknown, fallback: string) => error instanceof Error ? error.message : fallback;
 
 export function AccountPeople({ base, notify }: { base: string; notify: (text: string) => void }) {
   const [people, setPeople] = useState<Person[]>([]), [invites, setInvites] = useState<Invite[]>([]), [loadError, setLoadError] = useState('');

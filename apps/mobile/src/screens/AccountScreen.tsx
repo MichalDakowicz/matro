@@ -10,9 +10,9 @@ import { Pill, SectionLabel, styles as t } from '../components/Matro';
 import { AccountHost } from './AccountHost';
 import { AccountPeople } from './AccountPeople';
 import { AccountSubtitles } from './AccountSubtitles';
+import { failure } from '../lib/network-errors';
 
 type Props = { base: string; data: Library; layout: { top: number; bottom: number }; admin: boolean; onPasswordChanged: () => Promise<void>; onMnemo?: (status: MnemoStatus) => void; /** False while something (a title page) covers this screen. */ focused?: boolean; notify: (text: string) => void };
-const failure = (error: unknown, fallback: string) => error instanceof Error ? error.message : fallback;
 
 /** Mirrors the web profile: everyone can change their password; the head account also sees the people on the server and their invite codes. */
 export default function AccountScreen({ base, data, layout, admin, onPasswordChanged, onMnemo, focused = true, notify }: Props) {

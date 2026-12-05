@@ -4,9 +4,10 @@ import { pollMnemoLink, ServerError, startMnemoLink, unlinkMnemo, type MnemoStat
 import { POLL_MS, safeWebUrl, stepLink, type LinkState } from '../lib/mnemo';
 import { colors, fonts, themed, useSceneActive } from '../theme';
 import { Pill, styles as t } from './Matro';
+import { failure } from '../lib/network-errors';
 
 const when = (iso: string | null) => iso ? new Date(iso).toLocaleString(undefined, { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }) : null;
-const failure = (error: unknown, fallback: string) => error instanceof ServerError && error.status === 429 ? 'Too many codes just now. Wait a few minutes and try again.' : error instanceof Error ? error.message : fallback;
+const linkFailure = (error: unknown, fallback: string) => error instanceof ServerError && error.status === 429 ? 'Too many codes just now. Wait a few minutes and try again.' : failure(error, fallback);
 
 /** Account → Mnemo. The code is shown here and approved in Mnemo. It polls every two seconds only while this screen is in front, Matro is in the foreground and the code is still valid. Shown only when the server has Mnemo on. */
 export function MnemoLinkPanel({ base, accountId, status, onStatus, notify, focused = true }: { base: string; accountId: number; status: MnemoStatus; onStatus: (status: MnemoStatus) => void; notify: (text: string) => void; /** False while another page (a title) covers this one. */ focused?: boolean }) {
@@ -37,7 +38,7 @@ export function MnemoLinkPanel({ base, accountId, status, onStatus, notify, focu
         if (result.status === 'linked') { const { status: _done, ...next } = result; cb.current(next); }
       } catch (error) {
         if (mine !== polls.current) return;
-        step = stepLink(stateRef.current, { type: 'pollError', status: error instanceof ServerError ? error.status : undefined, code: error instanceof ServerError ? error.code : undefined, message: failure(error, 'Linking stopped.') });
+        step = stepLink(stateRef.current, { type: 'pollError', status: error instanceof ServerError ? error.status : undefined, code: error instanceof ServerError ? error.code : undefined, message: linkFailure(error, 'Linking stopped.') });
       }
       show(step.state);
       if (step.next === 'poll') timer = setTimeout(() => void tick(), POLL_MS);
@@ -53,7 +54,7 @@ export function MnemoLinkPanel({ base, accountId, status, onStatus, notify, focu
     try {
       const link = await startMnemoLink(base, accountId);
       if (mine === starts.current) show(stepLink(stateRef.current, { type: 'started', link, note }).state);
-    } catch (error) { if (mine === starts.current) show({ phase: 'error', message: failure(error, 'Could not start linking.') }); }
+    } catch (error) { if (mine === starts.current) show({ phase: 'error', message: linkFailure(error, 'Could not start linking.') }); }
     finally { if (mine === starts.current) setBusy(false); }
   }
   const cancel = () => { starts.current++; show({ phase: 'idle' }); void unlinkMnemo(base, accountId).catch(() => {}); };
@@ -64,7 +65,7 @@ export function MnemoLinkPanel({ base, accountId, status, onStatus, notify, focu
       unlinkMnemo(base, accountId).then(({ remoteRevoked, ...next }) => {
         onStatus(next); show({ phase: 'idle' });
         if (remoteRevoked === false) notify('Unlinked here. Mnemo could not be reached, so also remove Matro under Linked apps in Mnemo.');
-      }).catch(error => notify(failure(error, 'Could not unlink.'))).finally(() => setBusy(false));
+      }).catch(error => notify(linkFailure(error, 'Could not unlink.'))).finally(() => setBusy(false));
     } },
   ], { cancelable: true });
   const openMnemo = (url: string) => {

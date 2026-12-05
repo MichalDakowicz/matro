@@ -25,6 +25,7 @@ import { TitleLinks, type RateProps } from '../components/TitleLinks';
 import { Backdrop, Glass, GlassScope } from '../components/Glass';
 import { MetadataSheet, SubtitleSheet } from '../components/TitleSheets';
 import { colors, fonts, radius, themed } from '../theme';
+import { failure } from '../lib/network-errors';
 
 type Props = ArtProps & {
   data: Library; items: Item[]; onBack: () => void; onPlay: (item: Item, start?: number) => void; onEnqueue: (items: Item[]) => void;
@@ -54,7 +55,7 @@ export default function TitleScreen({ data, items, onBack, onPlay, onEnqueue, on
     if (editingList || !onEditLists) return;
     setEditingList(true); setListError('');
     try { await onEditLists(change); if (change.action === 'create') setListName(''); }
-    catch (error) { setListError(error instanceof Error ? error.message : 'Could not update the list.'); }
+    catch (error) { setListError(failure(error, 'Could not update the list.')); }
     finally { setEditingList(false); }
   };
   const resume = p?.position > 0 && !p.completed, show = item.kind === 'show';

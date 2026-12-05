@@ -12,6 +12,7 @@ import { isAndroidTv } from '../components/TvFocus';
 import { ACCOUNT_COPY } from '../../../../packages/core/client/offline-copy.js';
 import { ErrorLine, Field, Page, PrimaryPill, SecondaryPill, TextButton } from '../ui';
 import { colors, fonts, overArt, radius, themed } from '../theme';
+import { failure } from '../lib/network-errors';
 
 type Props = { initial?: string; notice?: string; current?: string; onBack?: () => void; onConnected: (base: string, status: Status, invite?: string) => void };
 
@@ -58,7 +59,7 @@ export default function ServerScreen({ initial = '', notice = '', current, onBac
     } catch (e) {
       if (!mounted.current) return;
       if (e instanceof ServerError && (e.status || /^Enter your server/.test(e.message))) {
-        setError(e.message);
+        setError(failure(e));
         if (/^Server answered \d+\.$/.test(e.message)) setHint('This does not look like a Matro server. Check the address.');
       } else {
         setError(ACCOUNT_COPY.noServer);

@@ -1,6 +1,7 @@
 import { api, get, post } from './http.js';
 import { h } from './dom.js';
 import { forgetOfflineSession, lastOfflineUser, networkLost } from './offline.js';
+import { failure } from '../../../packages/core/client/playback-status.js';
 
 const pendingLogout = 'matro.pending-logout';
 
@@ -74,7 +75,7 @@ export async function signIn(root, onOffline) {
         // One line: the hint replaces the server's wording when it says the same thing more usefully.
         else fail(err.status === 429 ? 'Too many attempts. Wait a minute, then try again.'
           : badCode ? 'Check the invite code. Each code works once; ask whoever runs the server for a new one.'
-            : !joining && err.status === 401 ? 'Check your username and password.' : err.message);
+            : !joining && err.status === 401 ? 'Check your username and password.' : failure(err));
         submit.disabled = false; (badCode ? code : password).select();
       }
     } }, codeRow, h('label', { class: 'search-field' }, username), h('label', { class: 'search-field' }, password), error, advice, submit, hint, toggle);

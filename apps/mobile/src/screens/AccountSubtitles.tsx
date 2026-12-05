@@ -7,8 +7,8 @@ import { SubtitleFields } from '../components/SubtitleFields';
 import { Pill, SectionLabel, Sheet, styles as t } from '../components/Matro';
 import { colors, fonts } from '../theme';
 import { hairlineRow } from './accountStyles';
+import { failure } from '../lib/network-errors';
 
-const failure = (error: unknown, fallback: string) => error instanceof Error ? error.message : fallback;
 
 /** The subtitles this account added (all of them for the head account), renamed or removed in place. */
 export function AccountSubtitles({ base, admin, notify, offline }: { base: string; admin: boolean; notify: (text: string) => void; offline?: boolean }) {

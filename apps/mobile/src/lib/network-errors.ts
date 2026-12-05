@@ -1,10 +1,6 @@
-import { playbackError } from '../../../../packages/core/client/playback-status.js';
 import { createQueueUndo } from '../../../../packages/core/client/queue.js';
 
-
-// From the platform's transport error to the end of the text, so a prefix such as "Couldn’t save …" stays.
-const transport = /(\b\w*Error: )?(fetch failed|network request failed|failed to fetch|java\.(io|net)\.)[\s\S]*$/i;
-export const plainNotice = (text: string) => text.replace(transport, () => playbackError('fetch failed').text);
+export { failure, plainNotice } from '../../../../packages/core/client/playback-status.js';
 
 type Change = { before: string[]; after: string[] };
 type Revert = (ids: string[]) => string[];

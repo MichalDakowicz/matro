@@ -1,4 +1,5 @@
 // Tiny DOM helper. Text always goes in as text nodes, never HTML, so names typed by other viewers cannot inject markup.
+import { plainNotice } from '../../../packages/core/client/playback-status.js';
 export function h(tag, props = {}, ...children) {
   const el = document.createElement(tag);
   for (const [key, value] of Object.entries(props || {})) {
@@ -14,7 +15,7 @@ export function h(tag, props = {}, ...children) {
 }
 export const say = message => {
   const toast = document.getElementById('toast');
-  toast.textContent = message; toast.hidden = false; clearTimeout(say.timer);
+  toast.textContent = plainNotice(message); toast.hidden = false; clearTimeout(say.timer);
   say.timer = setTimeout(() => { toast.hidden = true; }, 5000);
 };
 // A dialog in the desktop's own dialog style. Resolves when closed; `close(value)` picks the result.

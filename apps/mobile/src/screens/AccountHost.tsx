@@ -6,8 +6,8 @@ import { Pill, SectionLabel, styles as t } from '../components/Matro';
 import { colors, fonts } from '../theme';
 import { Field } from '../ui';
 import { hairlineRow } from './accountStyles';
+import { failure } from '../lib/network-errors';
 
-const failure = (error: unknown, fallback: string) => error instanceof Error ? error.message : fallback;
 
 /** Head-account sections: what the server is streaming right now, and the OpenSubtitles key. Loads on open and on the button, never polls. */
 export function AccountHost({ base, accountId }: { base: string; accountId: number }) {

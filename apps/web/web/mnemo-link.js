@@ -1,6 +1,7 @@
 // Account settings, Mnemo: link this Matro account to a Mnemo account. The code is shown here and approved in Mnemo.
 import { api } from './http.js';
 import { dialog, h } from './dom.js';
+import { failure as failureText } from '../../../packages/core/client/playback-status.js';
 
 const POLL_MS = 2000;
 // The server decides this address; the page still opens only a real http(s) one.
@@ -17,7 +18,7 @@ export function mnemoPanel(user, state) {
 
   const publish = next => { if (disposed) return; status = next; state.mnemo = next; document.dispatchEvent(new CustomEvent('matro:mnemo', { detail: next })); };
   const stop = () => { run++; clearTimeout(timer); link = null; flow.abort(); flow = new AbortController(); };
-  const failure = error => { if (error?.name !== 'AbortError') note = error.message || 'Something went wrong.'; };
+  const failure = error => { if (error?.name !== 'AbortError') note = failureText(error, 'Something went wrong.'); };
   root.dispose = () => { disposed = true; stop(); life.abort(); };
   const act = async work => { busy = true; draw(); try { await work(); } catch (error) { failure(error); } busy = false; draw(); };
 

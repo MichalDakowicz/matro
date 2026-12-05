@@ -5,6 +5,7 @@ import { notify } from './alerts.js';
 import { CAPPED_ERROR, SAVED_COPY, failedTitle, readyTitle } from '../../../packages/core/client/offline-copy.js';
 import { ApiError, api } from './http.js';
 import { copyRecoveryScope, copyStoredScope, scopeRange } from '../../../packages/browser-ui/recovery.js';
+import { failure } from '../../../packages/core/client/playback-status.js';
 
 const database = () => new Promise((resolve, reject) => {
   const request = indexedDB.open('matro-saved-media', 1);
@@ -154,8 +155,8 @@ export function createOffline(user, { inspect, subtitlePath, sendSubtitle, onSma
     } catch (error) {
       if (!signal.aborted && error.name !== 'AbortError') {
         const retries = error instanceof RetryableDownloadError || networkLost(error);
-        await updateJob(item, record => ({ ...record, state: retries ? record.state : 'failed', error: error.message }));
-        if (!retries) void notify(failedTitle(item.title), error.message);
+        await updateJob(item, record => ({ ...record, state: retries ? record.state : 'failed', error: failure(error) }));
+        if (!retries) void notify(failedTitle(item.title), failure(error));
       }
       throw error;
     }
@@ -330,7 +331,7 @@ export function createOffline(user, { inspect, subtitlePath, sendSubtitle, onSma
     try { await sendSubtitle(upload); }
     catch (error) {
       if (error instanceof ApiError && error.status >= 400 && error.status < 500 && ![401, 408, 429].includes(error.status)) {
-        await backend.set(key, { ...upload, error: error.message });
+        await backend.set(key, { ...upload, error: failure(error) });
       }
       return;
     }

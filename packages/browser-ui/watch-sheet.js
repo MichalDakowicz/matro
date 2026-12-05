@@ -1,5 +1,6 @@
 // "What to watch": three things from your own library, and a couple the library does not have yet. The server picks;
 // this sheet only shows the result and hands a choice back to the page (open, play, search downloads, request).
+import { failure } from '../core/client/playback-status.js';
 const SEEN_LIMIT = 200;
 
 export function createWatchSheet({ api, getLibrary, esc, cover, textCover, displayName, applyStyles, onOpen, onPlay, onSearch, onRequest }) {
@@ -102,8 +103,8 @@ export function createWatchSheet({ api, getLibrary, esc, cover, textCover, displ
       if (id !== run || !sheet().open) return;
       // A newer request, from another tab or device, replaced this one: its answer is the cache now, so say nothing.
       const stopped = error.name === 'AbortError' || error.code === 'suggestions-superseded';
-      if (previous) { show(previous, stopped ? {} : { notice: error.message || 'Could not get suggestions.' }); return; }
-      unavailable(error.code === 'suggestions-superseded' ? 'Suggestions were updated elsewhere.' : stopped ? 'Stopped. Nothing was changed.' : esc(error.message || 'Could not get suggestions.'), stopped);
+      if (previous) { show(previous, stopped ? {} : { notice: failure(error, 'Could not get suggestions.') }); return; }
+      unavailable(error.code === 'suggestions-superseded' ? 'Suggestions were updated elsewhere.' : stopped ? 'Stopped. Nothing was changed.' : esc(failure(error, 'Could not get suggestions.')), stopped);
       sheet().querySelector('[data-watch-action=retry]')?.focus({ focusVisible: false });
     }
   }

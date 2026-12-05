@@ -1,5 +1,6 @@
 // Download settings dialog: connection, folder layout and what happens after a download.
 import { SEED_COPY, SEED_OPTIONS, seedValue } from '../core/client/download-rules.js';
+import { failure } from '../core/client/playback-status.js';
 const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const check = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>';
 const folderIcon = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 7.5a2 2 0 0 1 2-2H10l2 2.5h6.5a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/></svg>';
@@ -128,7 +129,7 @@ export function createSettingsDialog({ hostOnly = false, labels, defaults, getCo
     try {
       const next = await configure(values); values.password = '';
       saved(next, target); status(''); announce(`Connected to ${labels[target]}. Settings saved.`); dialog.close();
-    } catch (error) { status(error.message, true); announce(error.message); }
+    } catch (error) { status(failure(error), true); announce(failure(error)); }
     finally { values.password = ''; saving = false; lock(false); }
   });
   document.body.append(dialog);
@@ -168,7 +169,7 @@ function createHostSettingsDialog({ getConfig, configure, announce, saved }) {
     try {
       const next = await configure(values);
       saved(next, 'server'); announce('Connected to qBittorrent. Downloads use this server.'); dialog.close();
-    } catch (error) { status.textContent = error.message; status.classList.add('bad'); }
+    } catch (error) { status.textContent = failure(error); status.classList.add('bad'); }
     finally { values.password = ''; saving = false; form.querySelectorAll('input,button').forEach(node => { node.disabled = false; }); }
   });
   document.body.append(dialog);

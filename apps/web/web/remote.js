@@ -1,6 +1,7 @@
 import { createRemote } from '../../../packages/core/client/remote.ts';
 import { api } from './http.js';
 import { dialog, h } from './dom.js';
+import { failure } from '../../../packages/core/client/playback-status.js';
 
 export function createRemoteUi(accountId) {
   let bridge, box, refresh, label = window.matroDesktop ? 'Desktop receiver' : 'Web browser';
@@ -73,7 +74,7 @@ export function createRemoteUi(accountId) {
       if (busy) return;
       busy = true; render();
       try { message = ''; await run(); }
-      catch (error) { message = error.message; }
+      catch (error) { message = failure(error); }
       finally { busy = false; render(); }
     }
     function render() {

@@ -22,7 +22,7 @@ import { createAutoSkip } from '../core/client/auto-skip.js';
 import { createMnemoUi } from './mnemo-ui.js';
 import { createWatchSheet } from './watch-sheet.js';
 import { createPlayerStatus } from './player-status.js';
-import { chapterIndex, chapterName } from '../core/client/playback-status.js';
+import { chapterIndex, chapterName, failure, plainNotice } from '../core/client/playback-status.js';
 import { confirmDialog, emptyShelfMarkup, loadingMarkup, showLoadError, welcomeMarkup } from './library-states.js';
 import { createSearch } from './search-page.js';
 import { letterRail, wireLetterRail } from './letter-rail.js';
@@ -68,7 +68,7 @@ $('#ssh-form').addEventListener('submit', async event => {
   try {
     library = await api.connectSSH(Object.fromEntries(new FormData(event.target)));
     $('#ssh-dialog').close(); tab = 'folders'; folderFilter = null; renderLibrary(); toast('SSH media folder added.');
-  } catch (error) { status.textContent = error.message || String(error); }
+  } catch (error) { status.textContent = failure(error); }
   finally { button.disabled = false; }
 });
 const browseOptions = new Map();
@@ -150,7 +150,7 @@ function hoverSeek(event) {
 }
 function toast(message, action) {
   const box = $('#toast');
-  box.textContent = message;
+  box.textContent = plainNotice(message);
   if (action) {
     const button = document.createElement('button');
     button.className = 'text-button'; button.textContent = action.label;
@@ -891,7 +891,7 @@ function openTitleLists() {
       }
       return true;
     } catch (error) {
-      status.textContent = error.message;
+      status.textContent = failure(error);
       return false;
     } finally { busy = false; }
   }
@@ -988,7 +988,7 @@ function openMatch(item) {
         toast(`Metadata language set to ${select.selectedOptions[0].textContent}.`);
         rerender();
       } catch (error) {
-        status.textContent = error.message;
+        status.textContent = failure(error);
         button.disabled = select.disabled = false;
       }
     });
@@ -1000,7 +1000,7 @@ async function runMatchSearch() {
   const run = ++matchRun, list = $('#match-results'); if (!list || !matchItem) return;
   list.innerHTML = '<p class="scan-note">Searching TMDB…</p>';
   let results;
-  try { results = await api.searchMetadata({ kind: matchItem.kind, query: $('#match-query').value }); } catch (error) { if (run === matchRun) list.innerHTML = `<p class="scan-note">${esc(error.message)}</p>`; return; }
+  try { results = await api.searchMetadata({ kind: matchItem.kind, query: $('#match-query').value }); } catch (error) { if (run === matchRun) list.innerHTML = `<p class="scan-note">${esc(failure(error))}</p>`; return; }
   if (run !== matchRun) return;
   const currentId = meta(matchItem)?.tmdbId;
   list.innerHTML = results.length ? results.map(r => `<button class="match-row" data-match-pick="${r.id}">${r.thumb ? `<img src="${esc(r.thumb)}" alt="">` : `<span class="match-thumb art" data-hue="${coverSeed(r.title).hue}"></span>`}<span class="min"><strong>${esc(r.title)}</strong>${r.year ? ` <small>${esc(r.year)}</small>` : ''}<span class="match-overview">${esc(r.overview || 'No description on TMDB.')}</span></span>${r.id === currentId ? '<span class="match-current">Current</span>' : ''}</button>`).join('') : '<p class="scan-note">No results. Try a shorter title or the original-language name.</p>';
@@ -1539,7 +1539,7 @@ async function detectMarkers(id, force = false) {
     acceptMarkers(id, detected);
     await save();
     if (current?.id === id) segmentStatus = detected.length ? 'Markers ready. Background scanning continues through your library.' : 'No reliable repeats found. Background scans will check full episodes for more matches.';
-  } catch (error) { if (current?.id === id && error.name !== 'AbortError') segmentStatus = `Detection unavailable: ${error.message}`; }
+  } catch (error) { if (current?.id === id && error.name !== 'AbortError') segmentStatus = `Detection unavailable: ${failure(error)}`; }
   finally { scanningSegments.delete(id); if (current?.id === id) { renderSegments(); renderTracks(); } }
 }
 function renderSegments() {
@@ -1653,7 +1653,7 @@ async function configureSubtitleSearch() {
     <p role="status"></p><div class="show-actions"><button class="pill primary">Save key</button>${enabled ? '<button class="pill" type="button" data-disable-search>Turn off</button>' : ''}</div></form>`);
   const update = async key => {
     try { const status = await api.configureSubtitleSearch(key); onlineSubtitles = status.enabled; dialog.close(); }
-    catch (error) { dialog.querySelector('[role=status]').textContent = error.message; }
+    catch (error) { dialog.querySelector('[role=status]').textContent = failure(error); }
   };
   dialog.querySelector('form').onsubmit = event => { event.preventDefault(); void update(dialog.querySelector('input').value); };
   dialog.querySelector('[data-disable-search]')?.addEventListener('click', () => void update(''));
@@ -1689,14 +1689,14 @@ async function findOnlineSubtitles() {
             }
             dialog.close(); await useLoadedSubtitle(loaded, 'Subtitles saved.');
           } catch (error) {
-            status.textContent = error.message;
+            status.textContent = failure(error);
             buttons.forEach(b => { b.disabled = false; });
             form.querySelector('button').disabled = false;
           }
         };
         results.append(button);
       }
-    } catch (error) { status.textContent = error.message; }
+    } catch (error) { status.textContent = failure(error); }
     finally { form.querySelector('button').disabled = false; }
   };
 }
@@ -2206,7 +2206,7 @@ api?.onSegments(update => {
   if (update.markers) acceptMarkers(update.id, update.markers);
   if (update.stage === 'resource-mode' && current) { segmentStatus = update.scanner.playback ? 'Scanner keeps working gently while video has priority.' : 'Background scan running at normal speed.'; renderSegments(); renderTracks(); return; }
   if (current?.id !== update.id) return;
-  segmentStatus = update.stage === 'decoding' ? `Scanning ${update.scanTitle} · ${update.percent}%${scannerSummary?.playback ? ' · Video has priority' : ''}` : update.stage === 'done' ? 'Markers saved. Background scanning continues through your library.' : update.stage === 'error' ? `Detection unavailable: ${update.message}` : update.stage === 'fingerprint' ? 'Scanning this episode…' : update.stage === 'unavailable' ? `Episode unavailable: ${update.message}. Continuing with other episodes…` : update.stage === 'started' ? (update.mode === 'quick' ? 'Checking opening and ending first…' : 'Checking full episode for more matches…') : `Compared ${update.completed} of ${update.total} season episodes. ${library.markers?.[update.id]?.length || 0} markers available; scanning continues…`;
+  segmentStatus = update.stage === 'decoding' ? `Scanning ${update.scanTitle} · ${update.percent}%${scannerSummary?.playback ? ' · Video has priority' : ''}` : update.stage === 'done' ? 'Markers saved. Background scanning continues through your library.' : update.stage === 'error' ? `Detection unavailable: ${plainNotice(update.message)}` : update.stage === 'fingerprint' ? 'Scanning this episode…' : update.stage === 'unavailable' ? `Episode unavailable: ${plainNotice(update.message)}. Continuing with other episodes…` : update.stage === 'started' ? (update.mode === 'quick' ? 'Checking opening and ending first…' : 'Checking full episode for more matches…') : `Compared ${update.completed} of ${update.total} season episodes. ${library.markers?.[update.id]?.length || 0} markers available; scanning continues…`;
   renderSegments(); renderTracks();
 });
 // "Open with Matro": a file handed over at launch, or by a second launch while this window is open.

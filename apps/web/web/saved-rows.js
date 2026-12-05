@@ -3,6 +3,7 @@ import { ask, h, say } from './dom.js';
 import { CHUNK, resumable } from './offline-store.js';
 import { formatBytes as size } from '../../../packages/core/client/media-text.js';
 import { SAVED_COPY, preparingText, removeBody, transferText, waitingText } from '../../../packages/core/client/offline-copy.js';
+import { plainNotice } from '../../../packages/core/client/playback-status.js';
 
 export const act = operation => () => { void Promise.resolve().then(operation).catch(error => { if (error.name !== 'AbortError') say(error.message); }); };
 export const button = (text, onclick, disabled = false) => h('button', { class: 'pill small', type: 'button', onclick, disabled }, text);
@@ -35,7 +36,7 @@ export function savedRows({ offline, matro, onOpenTitle }) {
     const status = waitingText({ queued, offline: disconnected(), capped, error: !!record.error, paused: !resumable(record) });
     const part = record.size ? ` · ${size(Math.min(record.have * CHUNK, record.size))} of ${size(record.size)}` : '';
     return row(title, h('p', { class: 'dim' }, status + part),
-      record.error && !capped ? h('p', { class: 'dim' }, record.error) : null,
+      record.error && !capped ? h('p', { class: 'dim' }, plainNotice(record.error)) : null,
       queued ? actions(cancel(id)) : actions(button('Resume', act(() => matro.offlineSave(id)), !matro.offlineSave || capped), remove(id, title)));
   }
 

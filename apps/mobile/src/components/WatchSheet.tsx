@@ -7,6 +7,7 @@ import { metadataFor, titleKey } from '../../../../packages/core/client/library'
 import { colors, fonts, radius, themed } from '../theme';
 import { MediaArt, Pill, Sheet, styles as t } from './Matro';
 import type { ArtProps } from './LibraryParts';
+import { failure as failureText } from '../lib/network-errors';
 
 const SEEN_LIMIT = 200;
 const ago = (iso: string) => {
@@ -47,8 +48,8 @@ export function WatchSheet({ visible, onClose, data, onOpen, onPlay, onSearch, o
       // A newer request from this account replaced ours: not a failure. Keep what is shown; with nothing shown, say so quietly (retrying here would replace the other request in turn).
       if (suggestionsSuperseded(error)) { if (!previous) setFailure({ message: 'Suggestions were updated elsewhere.', stopped: false }); return; }
       // Stopping keeps what was on screen; a real failure says so, over the old picks when there are some.
-      if (previous) { if (!signal.aborted) setNotice(error instanceof Error ? error.message : 'Could not get suggestions.'); }
-      else setFailure({ message: error instanceof Error ? error.message : 'Could not get suggestions.', stopped: signal.aborted });
+      if (previous) { if (!signal.aborted) setNotice(failureText(error, 'Could not get suggestions.')); }
+      else setFailure({ message: failureText(error, 'Could not get suggestions.'), stopped: signal.aborted });
     }
   }
   useEffect(() => {

@@ -11,6 +11,7 @@ import * as library from '../../../../packages/core/client/library.ts';
 import { subtitleTracks } from '../../../../packages/core/client/library.ts';
 import { attachSubtitle, detachSubtitle, reconcileSubtitle } from './offline-subtitles.ts';
 import * as subtitleIndex from '../../../../packages/core/client/subtitle-index.js';
+import * as playbackStatus from '../../../../packages/core/client/playback-status.js';
 const { sidecarSubtitleIndex, uploadSubtitleIndex } = subtitleIndex;
 import * as offlineStorage from './offline-storage.ts';
 import * as offlineRules from '../../../../packages/core/client/offline-rules.js';
@@ -218,6 +219,7 @@ function notificationFixture(storage = new Map<string, string>()) {
       scheduleNotificationAsync: async () => { fixture.results++; },
     },
     './movie-request-alerts': { requestAlertKind: 'movie-request' },
+    '../../../../packages/core/client/playback-status.js': playbackStatus,
   };
   const context = { exports: {}, require: (name: string) => modules[name] };
   vm.runInNewContext(notificationsCode, context);

@@ -6,6 +6,7 @@ import { colors, themed } from '../theme';
 import { isAndroidTv } from './TvFocus';
 import { IconButton, Pill, styles as t } from './Matro';
 import type { RemoteController, RemotePlayback, RemoteState } from '../../../../packages/core/client/remote';
+import { failure, plainNotice } from '../lib/network-errors';
 
 export type RemoteTransfer = Pick<RemotePlayback, 'itemId' | 'position'> & { pause?: () => Promise<void> };
 
@@ -24,7 +25,7 @@ export function RemoteDevices({ visible, onClose, remote, state, outgoing, conti
     if (busy) return;
     setBusy(true); setMessage('');
     try { await action(); }
-    catch (error) { setMessage(error instanceof Error ? error.message : 'Could not reach that device.'); }
+    catch (error) { setMessage(failure(error, 'Could not reach that device.')); }
     finally { setBusy(false); }
   }
 
@@ -85,7 +86,7 @@ export function RemoteDevices({ visible, onClose, remote, state, outgoing, conti
               </View>
             </>}
           </>}
-          <Text accessibilityLiveRegion="polite" style={t.muted}>{busy ? 'Sending to Matro…' : message || state.error}</Text>
+          <Text accessibilityLiveRegion="polite" style={t.muted}>{busy ? 'Sending to Matro…' : message || plainNotice(state.error)}</Text>
         </ScrollView>
       </View>
     </View>

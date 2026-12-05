@@ -11,8 +11,8 @@ import { SubtitleFields } from './SubtitleFields';
 import { Field } from '../ui';
 import { MediaArt, Pill, Row, SectionLabel, Sheet, styles as t } from './Matro';
 import type { ArtProps } from './LibraryParts';
+import { failure } from '../lib/network-errors';
 
-const failure = (error: unknown, fallback: string) => error instanceof Error ? error.message : fallback;
 
 /** Name, language and type for a subtitle file the person just picked. Everyone who watches the title can then choose it in the player. */
 export function SubtitleSheet({ send: add, picked, onClose, onDone }: { send: (item: Item, file: File, label: { name: string; language: string; kind: SubtitleKind }) => Promise<{ result: 'sent' | 'queued'; id?: number }>; picked: { item: Item; file: File } | null; onClose: () => void; onDone: (message: string, id?: number) => void }) {

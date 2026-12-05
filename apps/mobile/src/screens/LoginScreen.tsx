@@ -5,6 +5,7 @@ import { fonts } from '../theme';
 import { styles as t } from '../components/Matro';
 import { login, ServerError, signup, type MatroUser } from '../lib/server';
 import { ErrorLine, Field, Page, PrimaryPill, SecondaryPill, TextButton } from '../ui';
+import { failure } from '../lib/network-errors';
 
 type Props = { base: string; setup: boolean; invite?: string; onSignedIn: (user: MatroUser) => void; onChangeServer: () => void };
 
@@ -46,7 +47,7 @@ export default function LoginScreen({ base, setup, invite = '', onSignedIn, onCh
       onSignedIn(user);
     } catch (e) {
       if (e instanceof ServerError) {
-        setError(e.message);
+        setError(failure(e));
         setHint(e.status === 429 ? 'Too many attempts. Wait a minute, then try again.'
           : joining ? 'Check the invite code. Each code works once; ask whoever runs the server for a new one.'
           : e.status === 401 || e.status === 403 ? 'Check your username and password.' : '');

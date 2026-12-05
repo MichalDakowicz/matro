@@ -1,6 +1,7 @@
 // What the library shows when there is nothing to list yet: loading, a failed load, a first run, an empty or filtered
 // shelf. Also the refresh button and the one confirmation the library pages need.
 import { SAVED_COPY } from '../core/client/offline-copy.js';
+import { failure } from '../core/client/playback-status.js';
 
 const BODY = 'All your films, shows and favourite files in one quiet place.';
 
@@ -8,7 +9,7 @@ export const loadingMarkup = () => '<main class="page"><div class="welcome libra
 
 export function showLoadError(root, error, retry) {
   root.innerHTML = '<main class="page"><section class="welcome load-error"><h1>Your library</h1><p role="alert"></p><div class="show-actions"><button class="pill primary" type="button">Try again</button></div></section></main>';
-  root.querySelector('[role=alert]').textContent = error?.message || 'Could not load your library.';
+  root.querySelector('[role=alert]').textContent = failure(error, 'Could not load your library.');
   const button = root.querySelector('button');
   button.addEventListener('click', retry, { once: true });
   button.focus();

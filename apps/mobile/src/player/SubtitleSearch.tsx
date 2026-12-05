@@ -6,6 +6,7 @@ import { LANGUAGES, languageName } from '../lib/languages';
 import { findSubtitles, saveFoundSubtitle, type FoundSubtitle } from '../lib/admin';
 import { colors } from '../theme';
 import { Chip, ChipRow, Section } from './sheetParts';
+import { failure } from '../lib/network-errors';
 
 export function SubtitleSearch({ base, id, accountId, currentLanguage, onSaved, onBack }: {
   base: string; id: string; accountId: number; currentLanguage?: string; onSaved: (id: number) => Promise<void>; onBack: () => void;
@@ -19,7 +20,7 @@ export function SubtitleSearch({ base, id, accountId, currentLanguage, onSaved, 
     if (pending) return;
     setError(''); setPending(mode);
     try { await action(); }
-    catch (error) { setError(error instanceof Error ? error.message : 'Could not reach OpenSubtitles.'); }
+    catch (error) { setError(failure(error, 'Could not reach OpenSubtitles.')); }
     finally { setPending(null); }
   };
   return <ScrollView showsVerticalScrollIndicator={false}>

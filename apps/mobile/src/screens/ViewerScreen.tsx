@@ -11,7 +11,7 @@ import type { RateProps } from '../components/TitleLinks';
 import { progressRecovery, recoveryScope, rememberProgress } from '../lib/storage';
 import { savesNeedingAttention } from '../lib/offline-storage';
 import { continueItems, groupLibrary, metadataFor, nameFor, savedServes, titleKey, trackKey } from '../../../../packages/core/client/library';
-import { plainNotice } from '../lib/network-errors';
+import { failure, plainNotice } from '../lib/network-errors';
 import { useQueueWrites } from '../lib/useQueueWrites';
 import { markedProgress, normalizeProgress, playedLength, queueChange, seasonOf } from '../../../../packages/core/client/watch-progress.js';
 import { newIds, nextInQueue, playQueue, queueItems, queueToast, withoutIds } from '../../../../packages/core/client/queue.js';
@@ -55,7 +55,7 @@ import { activeDownloads, isSaved, offlineLibrary, removeOffline, resumeInterrup
 
 type Props = { base: string; onSignedOut: () => void; onChangeServer: () => void; onSwitchServer: (base: string) => Promise<void> };
 type Nav = { tab: string; folder: string | null };
-const friendly = (message: string) => /network request failed|failed to fetch|timed out/i.test(message) ? 'Can’t reach your server right now.' : plainNotice(message);
+const friendly = (message: string) => /timed out/i.test(message) ? 'Can’t reach your server right now.' : plainNotice(message);
 type RemoteStart = { run: number; confirm: (ok: boolean) => void };
 export default function ViewerScreen({ base, onSignedOut, onChangeServer, onSwitchServer }: Props) {
   const [data, setData] = useState<(Library & { catalogIds?: string[] }) | null>(null), [headers, setHeaders] = useState<Record<string, string>>({});
@@ -107,7 +107,7 @@ export default function ViewerScreen({ base, onSignedOut, onChangeServer, onSwit
       if (accountChanged(e) || e instanceof ServerError && e.status === 403) { onSignedOut(); return; }
       const cached = await offlineLibrary(base).catch(() => null);
       if (cached && (accountId === undefined || cached.user.id === accountId)) { setData({ ...cached, progress: normalizeProgress(cached.progress) }); setHeaders({}); setOffline(true); }
-      else setError(e instanceof Error ? e.message : 'Could not load the library.');
+      else setError(failure(e, 'Could not load the library.'));
     }
     finally { loading.current = false; setRefreshing(false); }
   }, [base, onSignedOut]);
@@ -293,7 +293,7 @@ export default function ViewerScreen({ base, onSignedOut, onChangeServer, onSwit
       return true;
     } catch (e) {
       if (accountChanged(e)) onSignedOut();
-      else setError(e instanceof Error ? e.message : 'Could not save progress.');
+      else setError(failure(e, 'Could not save progress.'));
       return false;
     }
   };
@@ -425,14 +425,14 @@ export default function ViewerScreen({ base, onSignedOut, onChangeServer, onSwit
       } else await rememberProgress(base, current.user, resolved);
     } catch (e) {
       if (accountChanged(e)) onSignedOut();
-      else setError(e instanceof Error ? e.message : 'Could not save progress.');
+      else setError(failure(e, 'Could not save progress.'));
       return;
     }
     notify(todo.length === 1 ? (done ? 'Marked as watched.' : 'Marked as unwatched.') : `Marked ${plural(todo.length, 'episode')} ${done ? 'watched' : 'unwatched'}.`);
   };
   const removeSaved = (list: Item[]) => Alert.alert('Remove from this device?', 'The saved files are deleted. They stay in your library on the server.', [
     { text: 'Cancel', style: 'cancel' },
-    { text: 'Remove', style: 'destructive', onPress: () => void Promise.all(list.map(item => removeOffline(base, data!.user, item.id))).then(() => { setSelected(null); setSavedOnly(false); }).catch(e => setError(e.message)) },
+    { text: 'Remove', style: 'destructive', onPress: () => void Promise.all(list.map(item => removeOffline(base, data!.user, item.id))).then(() => { setSelected(null); setSavedOnly(false); }).catch(e => setError(failure(e))) },
   ]);
   const resetView = () => { setSavedOnly(false); setSelected(null); setRequestSearch(null); setRequestDraft(null); };
   const jump = (value: string) => { resetView(); setTrail([]); setNav({ tab: value, folder: null }); };

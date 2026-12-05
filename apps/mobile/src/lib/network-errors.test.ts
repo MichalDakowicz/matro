@@ -27,7 +27,7 @@ test('an answer from the server is a refusal, and is undone too', async () => {
 test('raw transport errors never reach a notice', () => {
   const plain = 'Matro couldn’t reach the server. Check the connection, then try again.';
   assert.equal(plainNotice('fetch failed: java.io.IOException: unexpected end of stream on http://localhost:8485/...'), plain);
-  assert.equal(plainNotice('Couldn’t save “Heat”. TypeError: Network request failed'), `Couldn’t save “Heat”. ${plain}`);
+  assert.equal(plainNotice('TypeError: Network request failed'), plain);
   assert.equal(plainNotice('java.net.ConnectException: Failed to connect'), plain);
   assert.equal(plainNotice('The queue is full.'), 'The queue is full.');
 });

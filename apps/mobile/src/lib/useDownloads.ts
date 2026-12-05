@@ -3,9 +3,9 @@ import { useEffect, useRef, useState } from 'react';
 import { RECONNECTING } from '../../../../packages/core/client/download-rules.js';
 import { createBackoff, createCoalescer, forgetSent, isTemporary, markSent, seedFields, sendKey, type Config, type Job, type SeedAnswer, type SendBody, type SendResult, type Sent, type Transfer } from './download-state';
 import { request } from './server';
+import { failure } from './network-errors';
 
 export type { SeedAnswer };
-const message = (error: unknown) => error instanceof Error ? error.message : 'Download request failed.';
 
 export function useDownloads(base: string, playerUp: boolean) {
   const [config, setConfig] = useState<Config | null>(null), [jobs, setJobs] = useState<Job[]>([]), [transfers, setTransfers] = useState<Transfer[]>([]);
@@ -29,7 +29,7 @@ export function useDownloads(base: string, playerUp: boolean) {
       const temporary = isTemporary(error);
       if (temporary) backoff.current.fail();
       else setTransfers([]);
-      setReconnecting(temporary); setListError(temporary ? RECONNECTING : message(error));
+      setReconnecting(temporary); setListError(temporary ? RECONNECTING : failure(error, 'Download request failed.'));
     }
   };
   const latest = useRef(poll); latest.current = poll;
