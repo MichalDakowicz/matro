@@ -171,3 +171,15 @@ test('failed and successful writes in sequence end on what the server holds', ()
   assert.equal(run(xyz, [[add('a'), false], [add('b'), true], [remove('z'), false]]), 'x y z b');
 });
 
+
+test('a later write failing first leaves the earlier one to be undone as it was issued', () => {
+  const track = createQueueUndo(), xyz = ['x', 'y', 'z'];
+  const added = track(xyz, [...xyz, 'a']), removed = track([...xyz, 'a'], xyz);
+  let shown = removed.failed()(xyz);
+  shown = added.failed()(shown);
+  assert.deepEqual(shown, xyz);
+});
+
+test('titles restored with no old neighbour shown go ahead of later additions', () => {
+  assert.deepEqual(undoQueueChange(['w'], ['x', 'y', 'z'], []), ['x', 'y', 'z', 'w']);
+});

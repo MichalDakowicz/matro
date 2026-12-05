@@ -123,14 +123,16 @@ export function undoQueueChange(current, before, after) {
     const index = before.indexOf(id);
     const previous = before.slice(0, index).reverse().find(other => next.includes(other));
     const following = before.slice(index + 1).find(other => next.includes(other));
-    next.splice(previous !== undefined ? next.indexOf(previous) + 1 : following !== undefined ? next.indexOf(following) : next.length, 0, id);
+    // With no old neighbour shown, it goes ahead of what was added since.
+    const added = next.findIndex(other => !was.has(other));
+    next.splice(previous !== undefined ? next.indexOf(previous) + 1 : following !== undefined ? next.indexOf(following) : added < 0 ? next.length : added, 0, id);
   }
   return next;
 }
 
 /**
  * Follows the queue writes that have no answer yet. `failed()` gives the function that undoes that write on whatever
- * is shown now, and takes it out of the writes still pending, which were made on top of it.
+ * is shown now, and takes it out of the pending writes issued after it, which were made on top of it.
  */
 export function createQueueUndo() {
   /** @type {Set<{ before: string[], after: string[] }>} */
@@ -142,12 +144,13 @@ export function createQueueUndo() {
     return {
       kept: () => { pending.delete(write); },
       failed: () => {
+        const issued = [...pending], later = issued.slice(issued.indexOf(write) + 1);
         pending.delete(write);
         const { before, after } = write;
         /** @param {string[]} ids */
         const revert = ids => undoQueueChange(ids, before, after);
-        // shortcut: a pending write that re-sends a failed addition can put it on the server unseen; the next load shows it.
-        for (const other of pending) Object.assign(other, { before: revert(other.before), after: revert(other.after) });
+        // shortcut: a pending write that re-sends a failed addition can put it on the server unseen; the next load shows it. Drop once no write sends the whole queue for servers without `queueChange`.
+        for (const other of later) Object.assign(other, { before: revert(other.before), after: revert(other.after) });
         return revert;
       },
     };

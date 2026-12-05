@@ -1,4 +1,4 @@
-import { autoplayHint, CLEAR_QUEUE_BODY, CLEAR_QUEUE_TITLE, clearQueue, clearWatched, newIds, withoutIds, createQueueUndo, queueCounts, queueItems, queueKicker, queueMeta, queueToast, splitQueue } from '../core/client/queue.js';
+import { autoplayHint, CLEAR_QUEUE_BODY, CLEAR_QUEUE_TITLE, clearQueue, clearWatched, newIds, withoutIds, createQueueUndo, QUEUE_RECONNECT, queueCounts, queueItems, queueKicker, queueMeta, queueToast, splitQueue } from '../core/client/queue.js';
 import { episodeState, markLabel } from '../core/client/title-text.js';
 import { runtimeText, timeLeftText } from '../core/client/media-text.js';
 import { compareEpisodes, playedLength, seasonKey, seasonLabel } from '../core/client/watch-progress.js';
@@ -86,16 +86,18 @@ export function createQueueView({ getLibrary, getCurrent, completed, saveQueue, 
 
   const track = createQueueUndo();
 
-  // Saves the queue already shown; a failed write takes back only its own change.
+  // Saves the queue already shown; a failed write takes back only its own change, says why and resolves to false.
   async function commit(previous, shown = () => {}) {
     const write = track(previous, getLibrary().queue);
-    try { await new Promise(resolve => resolve(saveQueue(previous))); write.kept(); }
+    try { await new Promise(resolve => resolve(saveQueue(previous))); write.kept(); return true; }
     catch (error) {
       const revert = write.failed(), library = getLibrary();
       library.queue = revert(library.queue);
       refresh();
       shown();
-      throw error;
+      // fetch rejects with these when the server gave no answer.
+      toast(error instanceof TypeError || error?.name === 'TimeoutError' ? QUEUE_RECONNECT : error?.message || String(error));
+      return false;
     }
   }
 
@@ -104,7 +106,7 @@ export function createQueueView({ getLibrary, getCurrent, completed, saveQueue, 
     library.queue = next;
     refresh();
     focusQueue(focusIndex);
-    await commit(previous, () => focusQueue(focusIndex));
+    return commit(previous, () => focusQueue(focusIndex));
   }
 
   async function enqueue(id, all = false) {
@@ -112,7 +114,7 @@ export function createQueueView({ getLibrary, getCurrent, completed, saveQueue, 
     if (!item) return;
     const candidates = all ? library.items.filter(entry => entry.kind === 'show' && sameTitle(entry, item)).sort(compareEpisodes) : [item];
     const added = newIds(library.queue, candidates);
-    if (added.length) await update([...library.queue, ...added]);
+    if (added.length && !await update([...library.queue, ...added])) return;
     toast(queueToast(added.length, name(candidates.find(entry => entry.id === added[0]) || item)), { label: 'View queue', run: viewQueue });
   }
 
