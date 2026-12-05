@@ -912,6 +912,67 @@ test('the profile page opens the watch history of the signed-in account', async 
   }
 });
 
+test('offline with nothing saved shows the saved empty state instead of the welcome', async () => {
+  const f = await fixtures(), root = await fs.mkdtemp(path.join(f.dir, 'offline-empty-'));
+  const media = path.join(root, 'media'); await fs.mkdir(media);
+  await fs.copyFile(f.mkv, path.join(media, 'Northbound.mkv'));
+  const { app, server, db, library } = createApp({ dataDir: path.join(root, 'data'), tmdb: { env: {} } });
+  const respond = server.listeners('request')[0];
+  let disconnected = false, browser;
+  server.removeListener('request', respond);
+  server.on('request', (req, res) => {
+    if (disconnected) req.socket.destroy();
+    // The save never finishes, so this device knows the account but holds no playable copy.
+    else if (/\/offline(\/file)?$/.test(new URL(req.url, 'http://localhost').pathname)) res.writeHead(503).end();
+    else void respond(req, res);
+  });
+  try {
+    await app.createUser('head', 'offline-empty-test', 'admin'); await library.addFolder(media);
+    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+    const env = { ...process.env, MATRO_USER_DATA: path.join(root, 'profile'), MATRO_METADATA: 'off',
+      MATRO_SERVER_URL: `http://127.0.0.1:${server.address().port}` }; delete env.ELECTRON_RUN_AS_NODE;
+    const options = { args: [path.resolve(__dirname, '..')], env };
+    browser = await electron.launch(options);
+    let page = await browser.firstWindow();
+    await page.getByRole('textbox', { name: 'Username', exact: true }).fill('head');
+    await page.getByLabel('Password', { exact: true }).fill('offline-empty-test');
+    await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+    await page.getByRole('button', { name: 'Open Northbound', exact: true }).click();
+    await page.getByRole('button', { name: 'Save offline', exact: true }).click();
+    await page.getByRole('dialog', { name: 'Save offline' }).getByRole('button', { name: 'Start download' }).click();
+    // Wait for the device to hold the unfinished record before cutting the connection.
+    await expect.poll(() => page.evaluate(async () => {
+      for (const { name } of await indexedDB.databases()) {
+        const db = await new Promise(resolve => { indexedDB.open(name).onsuccess = event => resolve(event.target.result); });
+        const keys = [];
+        for (const store of db.objectStoreNames) await new Promise(resolve => {
+          const request = db.transaction(store).objectStore(store).getAllKeys();
+          request.onsuccess = () => { keys.push(...request.result.map(String)); resolve(); };
+        });
+        db.close();
+        if (keys.some(key => key.includes(':meta:'))) return true;
+      }
+      return false;
+    })).toBe(true);
+    await expect.poll(() => page.evaluate(() => !!navigator.serviceWorker.controller)).toBe(true);
+    await browser.close(); browser = null;
+
+    disconnected = true;
+    browser = await electron.launch(options);
+    page = await browser.firstWindow();
+    await expect(page.getByRole('button', { name: 'Offline · showing saved titles · Reconnect' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Nothing saved yet.' })).toBeVisible();
+    await expect(page.getByText('Choose Save offline on a movie or episode to watch it without a connection.')).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Add folder' })).toHaveCount(0);
+    await page.locator('.dock [data-tab="movie"]').click();
+    await expect(page.getByRole('heading', { name: 'Nothing saved yet.' })).toBeVisible();
+  } finally {
+    await browser?.close(); app.downloads.close(); app.closePlayback();
+    server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); db.close();
+    await fs.rm(root, { recursive: true, force: true, maxRetries: 8, retryDelay: 100 });
+  }
+});
+
 test('a receiver plays saved media during an outage and syncs offline changes after reconnecting', async () => {
   const f = await fixtures(), root = await fs.mkdtemp(path.join(f.dir, 'offline-ui-'));
   const media = path.join(root, 'media'); await fs.mkdir(media);

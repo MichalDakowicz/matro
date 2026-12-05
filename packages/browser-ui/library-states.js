@@ -1,5 +1,7 @@
 // What the library shows when there is nothing to list yet: loading, a failed load, a first run, an empty or filtered
 // shelf. Also the refresh button and the one confirmation the library pages need.
+import { SAVED_COPY } from '../core/client/offline-copy.js';
+
 const BODY = 'All your films, shows and favourite files in one quiet place.';
 
 export const loadingMarkup = () => '<main class="page"><div class="welcome library-loading" role="status"><span class="spinner" aria-hidden="true"></span><p>Loading your library…</p></div></main>';
@@ -21,8 +23,9 @@ export function welcomeMarkup(user, icon) {
   return `<section class="welcome"><p class="show-kicker">Matro · ${user ? 'your' : 'local'} library</p><h1>Your collection.<br>Your kind of player.</h1><p>${body}</p>${buttons}<div class="formats">${['MKV', 'MP4', 'AVI', 'MOV', 'WEBM', 'FLAC', '+ MORE'].map(f => `<span>${f}</span>`).join('')}</div></section>`;
 }
 
-export function emptyShelfMarkup(filtered, user) {
+export function emptyShelfMarkup(filtered, user, offline) {
   if (filtered) return '<div class="empty-results"><p>No titles match this filter.</p></div>';
+  if (offline) return `<div class="empty-results"><h2>Nothing saved yet.</h2><p>${SAVED_COPY.empty}</p></div>`;
   const body = user?.role === 'viewer' ? 'Titles appear here once the head account adds them.'
     : user ? 'Add a folder on your server to fill this shelf.' : 'Add a folder or open files to fill this shelf.';
   return `<div class="empty-results"><h2>Nothing here yet.</h2><p>${body}</p></div>`;
