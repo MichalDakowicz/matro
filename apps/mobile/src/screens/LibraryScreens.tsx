@@ -10,7 +10,7 @@ import { FeaturedShelf, PosterCard, Shelf, type ArtProps } from '../components/L
 import { FeaturedReel } from '../components/FeaturedReel';
 import { ContinueRow } from '../components/ContinueRow';
 import { content, type Layout } from './layout';
-import { welcomeBody } from '../lib/browse';
+import { emptyState, welcomeBody } from '../lib/browse';
 
 const kindNames = { show: ['Shows', 'show'], movie: ['Movies', 'title'] } as const;
 
@@ -29,7 +29,8 @@ export function HomeView({ data, groups, featured, continues, layout, chips, ref
   const shelves = (['show', 'movie'] as const).map(kind => ({ kind, all: groups.filter(items => items[0].kind === kind) })).filter(shelf => shelf.all.length);
   return <ScrollView contentContainerStyle={content(layout)} showsVerticalScrollIndicator={false} refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.text} progressViewOffset={layout.top + 70} />}>
     <View style={{ marginBottom: 20 }}>{chips}</View>
-    {!data.items.length ? <View style={{ minHeight: 420, justifyContent: 'center', gap: 18 }}><Text style={t.dim}>Matro · your library</Text><Text style={[t.display, { fontSize: 38, lineHeight: 40 }]}>Your collection.{'\n'}Your kind of player.</Text><Text style={t.muted}>{welcomeBody(data.user.role === 'admin')}</Text>{data.user.role === 'admin' && <Pill label="Add folder" icon="folder" onPress={onAddFolder} primary />}</View> : <>
+    {!data.items.length && art.offline ? <View style={{ minHeight: 420, justifyContent: 'center', gap: 6 }}><Text accessibilityRole="header" style={t.subTitle}>{emptyState(0, false, true).heading}</Text><Text style={t.muted}>{emptyState(0, false, true).body}</Text></View>
+    : !data.items.length ? <View style={{ minHeight: 420, justifyContent: 'center', gap: 18 }}><Text style={t.dim}>Matro · your library</Text><Text style={[t.display, { fontSize: 38, lineHeight: 40 }]}>Your collection.{'\n'}Your kind of player.</Text><Text style={t.muted}>{welcomeBody(data.user.role === 'admin')}</Text>{data.user.role === 'admin' && <Pill label="Add folder" icon="folder" onPress={onAddFolder} primary />}</View> : <>
       {isAndroidTv ? <FeaturedShelf {...art} data={data} groups={featured} onDetail={item => onOpen(groups.find(items => titleKey(items[0]) === titleKey(item)) || [item])} /> : <FeaturedReel key={`${art.base}:${featured.length}`} {...art} data={data} groups={featured} onPlay={onPlay} onDetail={item => onOpen(groups.find(items => titleKey(items[0]) === titleKey(item)) || [item])} />}
       <ContinueRow {...art} data={data} items={continues} onPlay={onPlay} onRemove={onRemoveContinue} />
       {onWhatToWatch && <Pill label="What to watch" icon="movies" onPress={onWhatToWatch} style={{ alignSelf: 'flex-start', marginBottom: 22 }} />}

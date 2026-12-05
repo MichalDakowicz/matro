@@ -1,13 +1,15 @@
 // Wording and matching for the browse grids and search; no React, so node:test covers it.
 import { plural } from './text.ts';
+import { SAVED_COPY } from '../../../../packages/core/client/offline-copy.js';
 
 export const sortOptions = [['title', 'A–Z'], ['added', 'Recently added'], ['year', 'Year'], ['rating', 'Rating']] as const;
 export type Sort = typeof sortOptions[number][0];
 
 export const genresOf = (metadata: ({ genres?: string[] } | undefined)[]) => [...new Set(metadata.flatMap(entry => entry?.genres ?? []))].sort((a, b) => a.localeCompare(b));
 
-/** A grid with nothing to show: filtered down to nothing, or nothing there at all. */
-export const emptyState = (total: number, admin: boolean) => total ? { heading: '', body: 'No titles match this filter.' }
+/** A grid with nothing to show: filtered down to nothing, offline with nothing saved, or nothing there at all. */
+export const emptyState = (total: number, admin: boolean, offline = false) => total ? { heading: '', body: 'No titles match this filter.' }
+  : offline ? { heading: 'Nothing saved yet.', body: SAVED_COPY.empty }
   : { heading: 'Nothing here yet.', body: admin ? 'Add a folder on your server to fill this shelf.' : 'Titles appear here once the head account adds them.' };
 
 export const welcomeBody = (admin: boolean) => 'All your films, shows and favourite files in one quiet place. '

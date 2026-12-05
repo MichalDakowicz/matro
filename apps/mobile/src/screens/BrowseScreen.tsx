@@ -32,7 +32,7 @@ export function BrowseView({ data, groups, kind, title, layout, chips, refreshin
   const { width, fontScale } = useWindowDimensions(), columns = gridColumns(width), [height, setHeight] = useState(0), [header, setHeader] = useState(0);
   const matching = useMemo(() => browseTitles(groups.filter(items => filter === 'all' || statusOf(data, items) === filter), { sort, genre, short }, (item: Item) => metadataFor(data, item), (item: Item) => nameFor(data, item), data.progress) as Item[][], [groups, data, filter, sort, genre, short]);
   const shown = useMemo(() => pack ? packCollections(matching, item => metadataFor(data, item)) : matching, [matching, data, pack]);
-  const noun = onAllMovies ? 'film' : kind === 'show' ? 'show' : 'title', empty = emptyState(groups.length, data.user.role === 'admin'), keyOf = (entry: typeof shown[number]) => Array.isArray(entry) ? titleKey(entry[0]) : entry.id, top = layout.top + 76;
+  const noun = onAllMovies ? 'film' : kind === 'show' ? 'show' : 'title', empty = emptyState(groups.length, data.user.role === 'admin', art.offline), keyOf = (entry: typeof shown[number]) => Array.isArray(entry) ? titleKey(entry[0]) : entry.id, top = layout.top + 76;
   // A collection tile sits where its first film sorts, so it files under that film's letter.
   const letters = useMemo(() => sort === 'title' && !isAndroidTv && shown.length >= 30 ? letterStarts(shown.map(entry => nameFor(data, Array.isArray(entry) ? entry[0] : entry.groups[0][0]))) : [], [shown, sort, data]);
   const scrubBottom = dockBottom(layout.bottom) + dock.height + 12, slot = letters.length > 1 ? scrubSlot(height - top - scrubBottom, letters.length) : 0;

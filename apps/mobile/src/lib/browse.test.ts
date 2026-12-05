@@ -18,6 +18,8 @@ test('filtered and truly empty grids say different things', () => {
   assert.deepEqual(emptyState(3, true), { heading: '', body: 'No titles match this filter.' });
   assert.deepEqual(emptyState(0, true), { heading: 'Nothing here yet.', body: 'Add a folder on your server to fill this shelf.' });
   assert.equal(emptyState(0, false).body, 'Titles appear here once the head account adds them.');
+  assert.deepEqual(emptyState(0, true, true), { heading: 'Nothing saved yet.', body: 'Choose Save offline on a movie or episode to watch it without a connection.' });
+  assert.equal(emptyState(3, true, true).body, 'No titles match this filter.');
   assert.match(welcomeBody(true), /Add a folder on your server/);
   assert.match(welcomeBody(false), /once the head account adds a folder/);
 });
