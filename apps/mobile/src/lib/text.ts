@@ -18,6 +18,13 @@ export function cleanEpisodeName(name: string, show: string, episode?: number | 
 export const titleMeta = (kind: string, year: string | number | undefined, seasons: number, format?: string) =>
   kind === 'show' ? [plural(seasons, 'season'), year].filter(Boolean).join(' · ') : String(year || format || '');
 
+/** The title page's meta line, in the browser app's order (`detail-sub` in packages/browser-ui/app.js). */
+export const titleFacts = (item: { kind: string; format?: string }, meta: { year?: string | number; genres?: string[]; runtime?: number }, seasons: number, episodes: number) => [
+  meta.year, meta.genres?.slice(0, 3).join(' · '),
+  item.kind === 'show' ? `${plural(seasons, 'season')} · ${plural(episodes, 'episode')}` : runtimeText(meta.runtime ?? NaN),
+  item.kind === 'show' ? 'Series' : item.kind === 'audio' ? 'Audio' : 'Movie', item.format,
+].filter(Boolean).join(' · ');
+
 /** Search result line: kind, year, then a movie's runtime or a show's size. */
 export const resultMeta = (kind: string, year: string | number | undefined, seasons: number, minutes?: number) =>
   [kind === 'show' ? 'Series' : 'Movie', year, kind === 'show' ? plural(seasons, 'season') : runtimeText(minutes ?? NaN)].filter(Boolean).join(' · ');

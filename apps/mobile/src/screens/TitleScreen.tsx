@@ -10,9 +10,9 @@ import { compareEpisodes, sameRun, seasonKey, seasonKeys, seasonLabel, seasonOf 
 import { episodeCode, episodeHeading, formatTime, metadataFor, nameFor, resumeItem, titleKey } from '../../../../packages/core/client/library';
 import { markLabel, markSeasonLabel, markShowLabel, resumeLabel, saveFromLabel, saveLabel as saveText, savePace, saveSeasonLabel, seasonChip } from '../../../../packages/core/client/title-text.js';
 import { listChoices } from '../../../../packages/core/client/title-shelves.js';
-import { plural } from '../lib/text';
+import { plural, titleFacts } from '../lib/text';
 import { episodeTitle as episodeName } from '../lib/episodes';
-import { formatBytes, runtimeText } from '../../../../packages/core/client/media-text.js';
+import { formatBytes } from '../../../../packages/core/client/media-text.js';
 import { Chip, IconButton, MediaArt, Pill, Row, Sheet, styles as t } from '../components/Matro';
 import { EpisodeRow } from '../components/EpisodeRow';
 import { TitleFooter } from '../components/TitleFooter';
@@ -61,7 +61,7 @@ export default function TitleScreen({ data, items, onBack, onPlay, onEnqueue, on
   const inSeason = items.filter(i => seasonKey(i) === season);
   // From the episode Play would start now to the end of its season.
   const rest = items.filter(i => seasonKey(i) === seasonKey(target) && compareEpisodes(i, target) >= 0);
-  const facts = [m.year, m.genres?.slice(0, 3).join(' · '), show ? `${plural(new Set(items.map(seasonOf)).size, 'season')} · ${plural(items.length, 'episode')}` : runtimeText(m.runtime), item.format].filter(Boolean).join(' · ');
+  const facts = titleFacts(item, m, new Set(items.map(seasonOf)).size, items.length);
   const state = (id: string) => savedIds?.has(id) ? 'saved' : savingIds?.has(id) ? 'saving' : unavailableIds?.has(id) ? 'unavailable' : 'idle';
   const saveLabel = (id: string, episode = false) => saveText(state(id), episode);
   const close = (run: () => void) => { setMenu(null); run(); };

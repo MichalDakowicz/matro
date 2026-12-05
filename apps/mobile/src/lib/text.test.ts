@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { cleanEpisodeName, plural, reelLine, rememberQuery, resultMeta, titleMeta } from './text.ts';
+import { cleanEpisodeName, plural, reelLine, rememberQuery, resultMeta, titleMeta, titleFacts } from './text.ts';
 
 test('counts are pluralised', () => {
   assert.equal(plural(1, 'season'), '1 season');
@@ -45,4 +45,10 @@ test('the server only has movies and shows, so no screen offers an audio kind', 
     assert.doesNotMatch(readFileSync(new URL(`../screens/${file}.tsx`, import.meta.url), 'utf8'), /kind[^\n]{0,12}'audio'|'audio',\s*'Music|\['audio'/, file);
   }
   assert.equal(titleMeta('audio', 2021, 0), '2021');
+});
+
+test('the title page meta line names the kind between the facts and the format', () => {
+  assert.equal(titleFacts({ kind: 'movie', format: 'MKV' }, { year: 2024 }, 1, 1), '2024 · Movie · MKV');
+  assert.equal(titleFacts({ kind: 'show', format: 'MKV' }, {}, 2, 4), '2 seasons · 4 episodes · Series · MKV');
+  assert.equal(titleFacts({ kind: 'audio', format: 'FLAC' }, {}, 1, 1), 'Audio · FLAC');
 });
