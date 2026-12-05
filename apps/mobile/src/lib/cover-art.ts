@@ -32,3 +32,14 @@ export function coverArt(key: string, forced?: 0): { hue: number; variant: numbe
   ];
   return { hue: h, variant, layers };
 }
+
+// Rough Geist advance widths in em, rounded up so a word does not come out wider than estimated.
+const advance = (char: string) => /[MW]/.test(char) ? .98 : /[mw]/.test(char) ? .9 : /[Iijl.,:;'’!|]/.test(char) ? .34
+  : /[frt1()-]/.test(char) ? .46 : char !== char.toLowerCase() || /\d/.test(char) ? .74 : .63;
+
+/** How far to shrink cover lettering so its longest word fits on one line: Android otherwise splits the word. */
+export function coverTextScale(title: string, width: number, size: number, tracking: number, uppercase: boolean) {
+  const words = (uppercase ? title.toUpperCase() : title).split(/\s+|(?<=-)/);
+  const longest = Math.max(...words.map(word => [...word].reduce((sum, char) => sum + advance(char) * size + Math.max(0, tracking), 0)));
+  return longest > width ? width / longest : 1;
+}
