@@ -4,7 +4,8 @@ import { compareEpisodes } from './watch-progress.js';
 
 // One show's episodes in one folder group; a different seasonGroup is a different run.
 /** @param {QueueItem} a @param {QueueItem} b */
-const sameShow = (a, b) => a.kind === 'show' && b.kind === 'show' && (a.groupId || a.group) === (b.groupId || b.group) && (a.seasonGroup || '') === (b.seasonGroup || '');
+const sameShow = (a, b) => a.kind === 'show' && b.kind === 'show' && (a.groupId || a.group) === (b.groupId || b.group);
+const sameRun = (a, b) => sameShow(a, b) && (a.seasonGroup || '') === (b.seasonGroup || '');
 
 /** Saved queue ids as items; ids no longer in the library are left out of the list but not forgotten by callers.
  * @template {QueueItem} T @param {string[]} ids @param {T[]} items @returns {T[]} */
@@ -15,17 +16,17 @@ export function queueItems(ids, items) {
 
 /** What previous/next walk through: a show's queued episodes, or the whole queue for anything else.
  * @template {QueueItem} T @param {T[]} queue @param {QueueItem} current @returns {T[]} */
-export const queueRun = (queue, current) => current.kind === 'show' ? queue.filter(item => sameShow(item, current)) : queue;
+export const queueRun = (queue, current) => current.kind === 'show' ? queue.filter(item => sameRun(item, current)) : queue;
 
 /**
  * The item after `current`: the same show's next queued episode (episode order) if any; otherwise the first entry in
- * queue order that is not `current` and not `done`. No cursor: what is watched is what moves the queue on.
+ * queue order that is unwatched and outside the current show.
  * @template {QueueItem} T @param {T[]} queue @param {QueueItem & { season?: number | null, episode?: number | null }} current @param {(item: T) => boolean} [done] @returns {T | undefined}
  */
 export function nextInQueue(queue, current, done = () => false) {
   if (!queue.some(item => item.id === current.id)) return undefined;
-  const later = current.kind === 'show' ? queue.filter(item => sameShow(item, current) && compareEpisodes(item, current) > 0).sort(compareEpisodes)[0] : undefined;
-  return later || queue.find(item => item.id !== current.id && !done(item));
+  const later = current.kind === 'show' ? queue.filter(item => sameRun(item, current) && compareEpisodes(item, current) > 0).sort(compareEpisodes)[0] : undefined;
+  return later || queue.find(item => item.id !== current.id && !sameShow(item, current) && !done(item));
 }
 
 /** @template {QueueItem} T @param {T[]} queue @param {QueueItem} current @returns {T | undefined} */
@@ -41,7 +42,7 @@ export function previousInQueue(queue, current) {
  */
 export function playQueue(queue, item, group = [item]) {
   if (item.kind === 'show') {
-    const run = group.filter(entry => sameShow(entry, item)), used = new Set(run.map(entry => entry.id));
+    const run = group.filter(entry => sameRun(entry, item)), used = new Set(run.map(entry => entry.id));
     return [...(run.some(entry => entry.id === item.id) ? run : [item]), ...queue.filter(entry => !used.has(entry.id) && entry.id !== item.id)];
   }
   return queue.some(entry => entry.id === item.id) ? queue : [...queue, item];

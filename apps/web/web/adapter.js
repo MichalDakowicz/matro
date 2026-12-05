@@ -30,8 +30,11 @@ export function createAdapter(session, remote = null) {
   const stateRequest = (method, url, body, options) => api(method, url, body, { ...options, accountId });
   let updates = Promise.resolve();
   const updateState = body => {
-    if (session.offline) return Promise.resolve();
-    const update = updates.catch(() => {}).then(() => stateRequest('PUT', '/api/state', body));
+    const write = () => {
+      if (!session.offline) return stateRequest('PUT', '/api/state', body);
+      if (body.queueChange) throw new Error('Reconnect to change the queue.');
+    };
+    const update = updates.catch(() => {}).then(write);
     updates = update;
     return update;
   };
@@ -527,6 +530,11 @@ export function createAdapter(session, remote = null) {
     setOfflineRule: (key, rule) => updateOfflineSmart({ key, rule }),
     setOfflineCap: capBytes => updateOfflineSmart({ capBytes }),
     refreshOfflineSmart,
+    async offlineRemove(ids) {
+      const saved = new Set((await offline.store.list()).filter(record => record.complete).map(record => record.id));
+      for (const id of ids) if (saved.has(id)) await offline.remove(id);
+      await refreshOfflineSmart();
+    },
     async offlineUnsaved(ids) {
       const saved = new Set((await offline.store.list()).filter(record => record.complete).map(record => record.id));
       return ids.filter(id => !saved.has(id));

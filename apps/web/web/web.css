@@ -92,7 +92,7 @@ body.no-fullscreen [data-action="fullscreen"]{display:none!important}
   .section-heading h2{font-size:18px}
   /* Top corner: just the mark and the avatar. */
   .offline-indicator{position:fixed;top:64px;right:14px;max-width:calc(100vw - 28px);height:auto;min-height:36px;white-space:normal;background:rgb(var(--glass) / .85);backdrop-filter:blur(18px)}
-  .window-zone{padding:12px 14px 8px;gap:10px}body:not(.in-player) .window-zone:before{content:'';position:fixed;top:0;left:0;right:0;height:68px;z-index:-1;pointer-events:none;background:linear-gradient(var(--bg) 55%,rgb(var(--bg-rgb) / 0))}.brand{height:44px;padding:0}.brand span{display:none}.brand-mark{width:34px;height:34px}.web-avatar{width:36px;height:36px;font-size:14px}
+  .window-zone{padding:12px 14px 8px;gap:10px}body:not(.in-player):not(:has(#detail-overlay)) .window-zone:before{content:'';position:fixed;top:0;left:0;right:0;height:68px;z-index:-1;pointer-events:none;background:linear-gradient(var(--bg) 55%,rgb(var(--bg-rgb) / 0))}.brand{height:44px;padding:0}.brand span{display:none}.brand-mark{width:34px;height:34px}.web-avatar{width:36px;height:36px;font-size:14px}
   .title-links{display:none!important}
   /* Dock moves to the bottom as an icon-only pill. */
   .dock-wrap{top:auto;left:14px;right:14px;margin:0 auto;bottom:calc(14px + env(safe-area-inset-bottom));max-width:420px}
@@ -122,6 +122,7 @@ body.no-fullscreen [data-action="fullscreen"]{display:none!important}
   .welcome{min-height:calc(100dvh - 240px)}.welcome h1{font-size:38px}
   /* Title page */
   .detail-hero{width:100%;height:420px}.detail-hero .cover-title{display:none}
+  .detail-hero-art.v2{--art-bg:linear-gradient(180deg,hsl(var(--h) 38% 46%),hsl(calc(var(--h) + 50) 32% 30%) 55%,hsl(calc(var(--h) + 100) 36% 16%))}
   .detail-hero-fade,:root[data-theme=light] .detail-hero-fade{background:linear-gradient(180deg,rgb(var(--bg-rgb) / .3),rgb(var(--bg-rgb) / 0) 24%,rgb(var(--bg-rgb) / .55) 64%,var(--bg) 96%)}
   .detail-body{padding:260px 18px calc(40px + env(safe-area-inset-bottom))}.detail-head{margin-left:0;max-width:none;min-height:0}
   .detail-poster{display:none}
@@ -136,7 +137,7 @@ body.no-fullscreen [data-action="fullscreen"]{display:none!important}
   .ratings{margin-top:26px;max-width:none}.ratings div{padding:0 12px}.ratings strong{font-size:22px}
   .detail-panels{gap:16px;margin-top:28px}.panel{flex-basis:100%;padding:18px}.panel.flat{padding:0}
   .panel-head{flex-wrap:wrap}.season-tabs{margin-left:0;flex-basis:100%;order:3;overflow-x:auto;flex-wrap:nowrap;padding-bottom:4px}.season-tabs .chip{flex:none}
-  /* Episodes sit straight on the page; Save offline and Mark complete live in a trailing 44px menu. */
+  /* Episodes sit straight on the page; Save and watched actions live in a trailing 44px menu. */
   .panel.episodes{padding:0;background:none;border:0}.panel.episodes .panel-head{margin-bottom:10px}
   .episode-entry{position:relative}.episode-menu{flex:none;margin-top:2px}.episode-menu .menu-toggle{width:44px;height:44px;color:var(--soft)}.episode-menu .menu-items{left:auto;right:0;top:calc(100% - 2px);min-width:200px}
   .path-box{display:none}.episode-grid{grid-template-columns:minmax(0,1fr)}.episode-still{width:112px}
@@ -204,6 +205,24 @@ body.no-fullscreen [data-action="fullscreen"]{display:none!important}
   .player-layout:has(.tracks-panel) video,.player-layout.with-queue video{object-position:50% 50%}
 }
 @media(hover:none){.seek-preview{display:none!important}.queue-actions{opacity:1}.remove-continue{opacity:1}}
+
+@media(max-width:720px){
+  .title-pills{display:flex;gap:8px;margin-top:12px}
+  .detail-actions .menu.split{flex:1 1 auto;min-width:max-content}
+  .detail-actions .title-mark-menu{flex:1 1 calc(50% - 4px);min-width:0}
+  .detail-actions .split .split-main{white-space:nowrap}
+  .episodes .panel-actions{flex-basis:100%}
+  .episodes .panel-actions .pill{height:44px;padding:0 10px;font-size:12px}
+  .detail-actions .split .split-main{padding:6px 8px}
+  .detail-actions .split .split-main:not(:disabled) svg{display:none}
+  .title-mark-menu.popover .menu-items{left:auto;right:0}
+  .queue-page .queue-header{padding-bottom:14px}
+  .queue-list .queue-row{padding:8px}
+  .queue-list .queue-thumb{width:70px}
+  .queue-list .queue-actions .icon-button{width:34px;height:40px}
+  #toast{bottom:calc(76px + env(safe-area-inset-bottom));width:max-content;max-width:calc(100vw - 28px)}
+}
+
 /* Readable disabled pills, glass chrome on light, and the pill select and switch used by the footer and smart saves. */
 .pill:not(.primary):disabled{opacity:1;color:var(--dim);border-color:var(--line)}
 :root[data-theme=light] .help-button:not([aria-expanded=true]),:root[data-theme=light] .web-back{background:rgb(var(--ink) / .07);border-color:rgb(var(--ink) / .16);backdrop-filter:blur(18px)}
