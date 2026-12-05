@@ -1067,7 +1067,8 @@ async function play(id, keepQueue = false, compareEdition = false, remotePositio
   if (token !== generation) { if (ready) releaseBuffer(ready.element); return; }
   current = item; savedAsset = saved || null; view = 'player'; sidePanel = null; subtitle = null; subtitleText = null; delay = 0; audioDelay = 0; playbackError = ''; markerDraft = null; segmentStatus = '';
   const previousQueue = library.queue;
-  if (compareEdition) library.queue = [id, ...library.queue.filter(queued => queued !== id)];
+  // Server-backed comparison plays use the queue's usual append order.
+  if (compareEdition && !api.changeQueue) library.queue = [id, ...library.queue.filter(queued => queued !== id)];
   else if (favorite) library.queue = [...new Set(library.queue.map(queued => editions.editions.includes(queued) ? id : queued))];
   if (item.kind === 'show') {
     rewatchingShow = completed(id);

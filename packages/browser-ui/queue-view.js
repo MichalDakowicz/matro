@@ -52,7 +52,7 @@ export function createQueueView({ getLibrary, getCurrent, completed, saveQueue, 
 
   function markup(panel = false) {
     const list = items(), current = getCurrent(), { hero, rest } = splitQueue(list, done);
-    const header = `<div class="queue-header"><div><h2${panel ? '' : ' tabindex="-1"'}>Queue</h2><p>${queueMeta(queueCounts(list, done, current?.id))}</p></div><div class="queue-header-actions">
+    const header = `<div class="queue-header"><div><h2 tabindex="-1">Queue</h2><p>${queueMeta(queueCounts(list, done, current?.id))}</p></div><div class="queue-header-actions">
       ${panel ? '' : '<button class="text-button" data-action="history">Watch history</button>'}
       ${list.some(done) ? '<button class="text-button" data-action="clear-watched">Clear watched</button>' : ''}
       ${list.some(item => item.id !== current?.id) ? '<button class="text-button" data-action="clear-queue">Clear all</button>' : ''}
@@ -74,12 +74,14 @@ export function createQueueView({ getLibrary, getCurrent, completed, saveQueue, 
     return `<section class="queue-page">${header}<div class="queue-list">${rows}</div>${toggle}</section>`;
   }
 
+  const queueRegion = () => document.querySelector('.queue-page, #queue:not([hidden])');
+
   function focusQueue(index) {
     if (index === null) return;
-    const page = document.querySelector('.queue-page');
-    if (!page) return;
-    const rows = page.querySelectorAll('.queue-list .qplay');
-    (rows[Math.min(index, rows.length - 1)] || page.querySelector('.queue-header h2'))?.focus();
+    const region = queueRegion();
+    if (!region) return;
+    const rows = region.querySelectorAll('.qplay');
+    (rows[Math.min(index, rows.length - 1)] || region.querySelector('.queue-header h2'))?.focus();
   }
 
   async function update(next, focusIndex = null) {
@@ -112,8 +114,10 @@ export function createQueueView({ getLibrary, getCurrent, completed, saveQueue, 
   }
 
   function remove(id) {
-    const row = document.querySelector(`.queue-list [data-play="${CSS.escape(id)}"]`);
-    const focusIndex = row ? [...row.closest('.queue-list').querySelectorAll('.qplay')].indexOf(row) : null;
+    const region = queueRegion();
+    const rows = [...(region?.querySelectorAll('.qplay') || [])];
+    const index = rows.findIndex(row => row.dataset.play === id);
+    const focusIndex = index < 0 ? null : index;
     return update(withoutIds(getLibrary().queue, [id]), focusIndex);
   }
 

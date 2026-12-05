@@ -534,7 +534,8 @@ test('title playback keeps the mixed queue and autoplay continues from the show 
     await expect(page.locator('#queue .current [data-complete]')).toHaveCount(0);
     await page.getByRole('button', { name: 'Mark watched', exact: true }).click();
     await expect(page.getByRole('button', { name: 'Mark unwatched', exact: true })).toBeVisible();
-    await page.locator(`[data-remove-queue="${items[1].id}"]`).click();
+    await page.locator(`#queue [data-remove-queue="${items[1].id}"]`).press('Enter');
+    await expect(page.locator(`#queue .qplay[data-play="${items[2].id}"]`)).toBeFocused();
     await page.getByRole('button', { name: 'Next in queue', exact: true }).click();
     await expect(page.locator('.player-heading p')).toHaveText('Northbound · S2 E1');
     await expect.poll(() => page.locator('video').evaluate(v => v.currentTime)).toBeGreaterThan(.1);
@@ -550,6 +551,11 @@ test('title playback keeps the mixed queue and autoplay continues from the show 
     await page.locator(`.queue-list [data-play="${items[4].id}"]`).click();
     await expect(page.locator('.player-heading h1')).toHaveText('QueueMovie');
     await expect.poll(queue).toEqual([items[0].id, items[2].id, items[3].id, items[4].id]);
+    await page.locator('[data-action="queue"]').click();
+    await page.locator('#queue').getByRole('button', { name: 'Clear all', exact: true }).press('Enter');
+    await page.getByRole('dialog', { name: 'Clear the queue?' }).getByRole('button', { name: 'Clear all', exact: true }).press('Enter');
+    await expect(page.locator(`#queue .qplay[data-play="${items[4].id}"]`)).toBeFocused();
+    await expect.poll(queue).toEqual([items[4].id]);
   } finally { await app.close(); }
 });
 
