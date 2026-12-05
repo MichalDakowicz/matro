@@ -11,6 +11,7 @@ import { episodeCode, episodeHeading, formatTime, metadataFor, nameFor, resumeIt
 import { markLabel, markSeasonLabel, markShowLabel, resumeLabel, saveFromLabel, saveLabel as saveText, savePace, saveSeasonLabel, seasonChip } from '../../../../packages/core/client/title-text.js';
 import { listChoices } from '../../../../packages/core/client/title-shelves.js';
 import { plural, titleFacts } from '../lib/text';
+import { confirmStartOver } from '../lib/confirm';
 import { episodeTitle as episodeName } from '../lib/episodes';
 import { formatBytes } from '../../../../packages/core/client/media-text.js';
 import { Chip, IconButton, MediaArt, Pill, Row, Sheet, styles as t } from '../components/Matro';
@@ -86,7 +87,7 @@ export default function TitleScreen({ data, items, onBack, onPlay, onEnqueue, on
         <Pill preferredFocus={isAndroidTv} label={resume ? resumeLabel(show ? episodeCode(target) : '', formatTime(p.position)) : 'Play now'} icon="play" primary onPress={() => onPlay(target)} style={{ flex: 1 }} />
       </View>
       <View style={[t.row, { marginTop: 10, flexWrap: 'wrap' }]}>
-        {resume && <Pill label="Play from start" icon="restart" style={s.action} onPress={() => onPlay(target, 0)} />}
+        {resume && <Pill label="Play from start" icon="restart" style={s.action} onPress={() => void confirmStartOver().then(yes => { if (yes) onPlay(target, 0); })} />}
         <Pill label="Add to queue" icon="plus" style={s.action} onPress={() => onEnqueue([target])} />
         {onEditLists && <Pill label="Add to list" icon="plus" style={s.action} onPress={() => { setListError(''); setMenu('lists'); }} />}
         {show ? <Pill label="Mark watched" icon="check" style={s.action} onPress={() => setMenu('watched')} />

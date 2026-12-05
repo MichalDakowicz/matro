@@ -13,6 +13,7 @@ import { PlayerSheet } from './PlayerSheet';
 import { SubtitleSearch } from './SubtitleSearch';
 import { TracksSheet } from './TracksSheet';
 import { UpNextSheet } from './UpNextSheet';
+import { confirmUnwatched } from '../lib/confirm';
 import { Chip, ChipRow } from './sheetParts';
 import { speedLabel, speeds } from './playerView';
 import { clampSubtitleSize, type SubtitleStyle } from './subtitleStyle';
@@ -37,6 +38,12 @@ export function PlayerSheets({ base, headers, panel, close, landscape, height, d
   const [picked, setPicked] = useState<{ item: Item; file: File } | null>(null), [marking, setMarking] = useState(false);
   const picker = useRef(false), alive = useRef(true);
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
+  // Read after the confirmation, so playback that moved on meanwhile is marked from its latest progress.
+  const mark = useRef({ id: item.id, run: () => {} });
+  mark.current = { id: item.id, run: () => {
+    setMarking(true);
+    void p.markWatched(onComplete).catch(() => p.showNotice('Could not save progress.')).finally(() => setMarking(false));
+  } };
   const accountId = data.user.id;
   const online = p.online && !!p.info;
   useEffect(() => {
@@ -90,8 +97,8 @@ export function PlayerSheets({ base, headers, panel, close, landscape, height, d
           bitmap={bitmap} position={subtitlePosition} onPosition={setSubtitlePosition} style={subStyle} onStyle={changeSubtitleStyle} />
         : panel === 'more' ? <PlaybackSheet chapters={p.info?.chapters} markers={p.markers} position={p.position} isShow={item.kind === 'show'} canEdit={p.online} editing={editing}
           scan={p.scan} watched={offline ? undefined : { completed: !!data.progress[item.id]?.completed, busy: marking, toggle: () => {
-            setMarking(true);
-            void p.markWatched(onComplete).catch(() => p.showNotice('Could not save progress.')).finally(() => setMarking(false));
+            if (!data.progress[item.id]?.completed) mark.current.run();
+            else void confirmUnwatched().then(yes => { if (yes && alive.current && mark.current.id === item.id) mark.current.run(); });
           } }}
           autoSkip={p.settings.autoSkip === true} onAutoSkip={value => setPreference({ autoSkip: value })} sleep={sleep.mode} onSleep={sleep.choose}
           background={background} onBackground={setBackground} onSeek={time => { close(); p.seek(time); }} />

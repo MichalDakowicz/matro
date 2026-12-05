@@ -28,6 +28,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { addSubtitle, subtitleQueue } from '../lib/subtitle-uploads';
 import { SAVED_COPY, savingMany, savingOne } from '../../../../packages/core/client/offline-copy.js';
 import { episodeTitle } from '../lib/episodes';
+import { confirmUnwatched } from '../lib/confirm';
 import NativePlayer, { type RemotePlayer } from './NativePlayer';
 import TitleScreen from './TitleScreen';
 import DownloadsScreen from './DownloadsScreen';
@@ -407,6 +408,7 @@ export default function ViewerScreen({ base, onSignedOut, onChangeServer, onSwit
   };
   // Marks a season, a whole show or earlier episodes in one request (or one local change when offline).
   const markMany = async (list: Item[], done: boolean) => {
+    if (!done && list.some(item => dataRef.current?.progress[item.id]?.completed) && !await confirmUnwatched()) return;
     const current = dataRef.current, todo = list.filter(item => !!current?.progress[item.id]?.completed !== done);
     if (!current || !todo.length) return;
     try {

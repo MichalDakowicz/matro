@@ -10,6 +10,7 @@ import type { Item, Library } from '../lib/server';
 import type { ArtProps } from '../components/LibraryParts';
 import { colors, fonts } from '../theme';
 import { Chip, SwitchRow } from './sheetParts';
+import { confirmUnwatched } from '../lib/confirm';
 
 type Props = ArtProps & { data: Library; item: Item; queue: Item[]; autoplay: boolean; canEdit: boolean; onAutoplay: (value: boolean) => void; onPlay: (item: Item) => void; onRemove: (item: Item) => void; onComplete: (item: Item) => void; onClearWatched: () => void; onClearAll: () => void };
 
@@ -39,7 +40,7 @@ export function UpNextSheet({ base, headers, data, item, queue, autoplay, canEdi
             {now && <Icon name="play" size={16} />}
           </Pressable>
           {canEdit && !now ? <>
-            <IconButton name="check" label={`${markLabel(watched(entry))}: ${label}`} active={watched(entry)} onPress={() => onComplete(entry)} />
+            <IconButton name="check" label={`${markLabel(watched(entry))}: ${label}`} active={watched(entry)} onPress={() => { if (!watched(entry)) onComplete(entry); else void confirmUnwatched().then(yes => { if (yes) onComplete(entry); }); }} />
             <IconButton name="close" label={`Remove ${label} from the queue`} onPress={() => onRemove(entry)} />
           </> : null}
         </View>
