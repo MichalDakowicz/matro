@@ -5,20 +5,23 @@ import { createQueueWrites, plainNotice } from './network-errors.ts';
 const dropped = () => Promise.reject(new TypeError('fetch failed: java.io.IOException: unexpected end of stream'));
 const answered = () => Promise.reject(Object.assign(new Error('The queue is full.'), { status: 400 }));
 
-test('an unreachable server rolls the queue back to before the first lost write', async () => {
-  const write = createQueueWrites<string>(), restored: string[] = [];
-  const restore = (value: string) => { restored.push(value); };
-  const results = await Promise.all([write('a b c', dropped, restore), write('b c', dropped, restore)]);
-  assert.deepEqual(results, ['unreachable', 'unreachable']);
-  assert.deepEqual(restored, ['a b c']);
-  assert.equal(await write('a b c', async () => {}, restore), 'kept');
-  assert.equal(restored.length, 1);
+test('a failed write is undone on its own, without bringing back a later successful removal', async () => {
+  const write = createQueueWrites();
+  const [lost, sent] = await Promise.all([
+    write({ before: ['x', 'y', 'z'], after: ['y', 'z'] }, { before: ['x', 'y'], after: ['y'] }, dropped),
+    write({ before: ['y', 'z'], after: ['z'] }, undefined, async () => {}),
+  ]);
+  assert.equal(sent.kind, 'kept');
+  assert.ok(lost.kind === 'unreachable');
+  assert.deepEqual(lost.saved(['z']), ['x', 'z']);
+  assert.deepEqual(lost.playing!([]), ['x']);
 });
 
-test('an answer from the server is not treated as a lost connection', async () => {
-  const restored: string[] = [], result = await createQueueWrites<string>()('a', answered, value => { restored.push(value); });
-  assert.equal((result as { refused: Error }).refused.message, 'The queue is full.');
-  assert.deepEqual(restored, []);
+test('an answer from the server is a refusal, and is undone too', async () => {
+  const result = await createQueueWrites()({ before: ['a'], after: [] }, undefined, answered);
+  assert.ok(result.kind === 'refused');
+  assert.equal((result.error as Error).message, 'The queue is full.');
+  assert.deepEqual(result.saved([]), ['a']);
 });
 
 test('raw transport errors never reach a notice', () => {

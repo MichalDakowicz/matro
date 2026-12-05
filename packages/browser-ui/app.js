@@ -1,7 +1,7 @@
 import { createQueueView } from './queue-view.js';
 import { createTitleActions } from './title-actions.js';
 import { createHistoryView } from './history-view.js';
-import { nextInQueue as nextQueued, nextLabel, playQueue, previousInQueue, queueItems } from '../core/client/queue.js';
+import { nextInQueue as nextQueued, nextLabel, playQueue, previousInQueue, queueItems, QUEUE_RECONNECT } from '../core/client/queue.js';
 import { episodeState, markLabel, markShowLabel, resumeLabel } from '../core/client/title-text.js';
 import { FILE_NOTE, productionFacts, starring } from '../core/client/title-facts.js';
 import { savedPlayback as savedDiagnostics } from '../core/client/playback-info.js';
@@ -1081,7 +1081,10 @@ async function play(id, keepQueue = false, compareEdition = false, remotePositio
     const queued = library.queue.map(id => byId.get(id) || { id });
     library.queue = playQueue(queued, item, orderedEpisodes(item)).map(entry => entry.id);
   }
-  if (api.changeQueue && !api.isOffline) void attempt(() => saveQueue(previousQueue));
+  if (api.changeQueue && api.isOffline) {
+    const change = queueChange(previousQueue, library.queue);
+    if (change.add.length || change.remove.length) { library.queue = previousQueue; toast(QUEUE_RECONNECT); }
+  } else if (api.changeQueue) void attempt(() => queueView.commit(previousQueue));
   info = { duration: 0, audio: [], subtitles: [], chapters: [] }; renderPlayer(ready?.element);
   try {
     if (ready) {

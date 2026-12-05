@@ -1064,6 +1064,7 @@ test('a receiver plays saved media during an outage and syncs offline changes af
     expect(await page.locator('video').evaluate(v => v.src.startsWith('blob:'))).toBe(true);
     await expect(page.locator('#duration')).toHaveText('0:12');
     await page.getByRole('button', { name: 'Back to library (Esc)' }).click();
+    await expect(page.locator('.dock [data-tab="queue"]'), 'playing offline queues nothing').toHaveAttribute('aria-label', 'Queue, 0 items');
     await page.getByRole('button', { name: 'Open Northbound', exact: true }).click();
     await page.getByRole('button', { name: 'Mark watched', exact: true }).click();
     await expect(page.getByRole('button', { name: 'Mark unwatched', exact: true })).toBeVisible();

@@ -1,4 +1,4 @@
-import { autoplayHint, CLEAR_QUEUE_BODY, CLEAR_QUEUE_TITLE, clearQueue, clearWatched, newIds, withoutIds, queueCounts, queueItems, queueKicker, queueMeta, queueToast, splitQueue } from '../core/client/queue.js';
+import { autoplayHint, CLEAR_QUEUE_BODY, CLEAR_QUEUE_TITLE, clearQueue, clearWatched, newIds, withoutIds, createQueueUndo, queueCounts, queueItems, queueKicker, queueMeta, queueToast, splitQueue } from '../core/client/queue.js';
 import { episodeState, markLabel } from '../core/client/title-text.js';
 import { runtimeText, timeLeftText } from '../core/client/media-text.js';
 import { compareEpisodes, playedLength, seasonKey, seasonLabel } from '../core/client/watch-progress.js';
@@ -84,16 +84,27 @@ export function createQueueView({ getLibrary, getCurrent, completed, saveQueue, 
     (rows[Math.min(index, rows.length - 1)] || region.querySelector('.queue-header h2'))?.focus();
   }
 
+  const track = createQueueUndo();
+
+  // Saves the queue already shown; a failed write takes back only its own change.
+  async function commit(previous, shown = () => {}) {
+    const write = track(previous, getLibrary().queue);
+    try { await new Promise(resolve => resolve(saveQueue(previous))); write.kept(); }
+    catch (error) {
+      const revert = write.failed(), library = getLibrary();
+      library.queue = revert(library.queue);
+      refresh();
+      shown();
+      throw error;
+    }
+  }
+
   async function update(next, focusIndex = null) {
     const library = getLibrary(), previous = library.queue;
     library.queue = next;
     refresh();
     focusQueue(focusIndex);
-    try { await saveQueue(previous); }
-    catch (error) {
-      if (library.queue === next) { library.queue = previous; refresh(); focusQueue(focusIndex); }
-      throw error;
-    }
+    await commit(previous, () => focusQueue(focusIndex));
   }
 
   async function enqueue(id, all = false) {
@@ -121,5 +132,5 @@ export function createQueueView({ getLibrary, getCurrent, completed, saveQueue, 
     return update(withoutIds(getLibrary().queue, [id]), focusIndex);
   }
 
-  return { markup, unwatchedCount, enqueue, clear, remove };
+  return { markup, unwatchedCount, enqueue, clear, remove, commit };
 }

@@ -91,6 +91,69 @@ export const newIds = (saved, items) => [...new Set(items.map(item => item.id))]
 /** The saved queue minus exactly the ids an action removes, so ids whose files are absent are kept. @param {string[]} saved @param {string[]} removed */
 export const withoutIds = (saved, removed) => saved.filter(id => !removed.includes(id));
 
+export const QUEUE_RECONNECT = 'Reconnect to change the queue.';
+
+/** Ids both lists hold whose place relative to the rest changed: all but the longest run that kept its order.
+ * @param {string[]} before @param {string[]} after @returns {Set<string>} */
+function movedIds(before, after) {
+  const at = new Map(before.map((id, index) => [id, index])), common = after.filter(id => at.has(id));
+  if (common.every((id, index) => !index || at.get(common[index - 1]) < at.get(id))) return new Set();
+  /** @type {string[][]} */
+  const runs = [];
+  for (const id of common) {
+    let best = [];
+    for (const run of runs) if (run.length > best.length && at.get(run[run.length - 1]) < at.get(id)) best = run;
+    runs.push([...best, id]);
+  }
+  const kept = new Set(runs.reduce((a, b) => b.length > a.length ? b : a));
+  return new Set(common.filter(id => !kept.has(id)));
+}
+
+/**
+ * `current` without one failed change from `before` to `after`: removed ids go back beside their old neighbours,
+ * added ids are dropped and moved ids return to their old order. Everything else stays where it is.
+ * @param {string[]} current @param {string[]} before @param {string[]} after @returns {string[]}
+ */
+export function undoQueueChange(current, before, after) {
+  const was = new Set(before), wanted = new Set(after), shown = new Set(current), moved = movedIds(before, after);
+  const back = before.filter(id => wanted.has(id) ? moved.has(id) && shown.has(id) : !shown.has(id));
+  const returning = new Set(back);
+  const next = current.filter(id => !returning.has(id) && (was.has(id) || !wanted.has(id)));
+  for (const id of back) {
+    const index = before.indexOf(id);
+    const previous = before.slice(0, index).reverse().find(other => next.includes(other));
+    const following = before.slice(index + 1).find(other => next.includes(other));
+    next.splice(previous !== undefined ? next.indexOf(previous) + 1 : following !== undefined ? next.indexOf(following) : next.length, 0, id);
+  }
+  return next;
+}
+
+/**
+ * Follows the queue writes that have no answer yet. `failed()` gives the function that undoes that write on whatever
+ * is shown now, and takes it out of the writes still pending, which were made on top of it.
+ */
+export function createQueueUndo() {
+  /** @type {Set<{ before: string[], after: string[] }>} */
+  const pending = new Set();
+  /** @param {string[]} before @param {string[]} after */
+  return (before, after) => {
+    const write = { before, after };
+    pending.add(write);
+    return {
+      kept: () => { pending.delete(write); },
+      failed: () => {
+        pending.delete(write);
+        const { before, after } = write;
+        /** @param {string[]} ids */
+        const revert = ids => undoQueueChange(ids, before, after);
+        // shortcut: a pending write that re-sends a failed addition can put it on the server unseen; the next load shows it.
+        for (const other of pending) Object.assign(other, { before: revert(other.before), after: revert(other.after) });
+        return revert;
+      },
+    };
+  };
+}
+
 export const CLEAR_QUEUE_TITLE = 'Clear the queue?';
 export const CLEAR_QUEUE_BODY = 'Everything waiting in the queue is removed. Your library and watch progress are not touched.';
 

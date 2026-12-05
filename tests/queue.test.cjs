@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { autoplayHint, clearQueue, clearWatched, nextInQueue, playQueue, previousInQueue, queueCounts, queueKicker, queueMeta, queueRun, queueToast, splitQueue, queueItems } = require('../packages/core/client/queue.js');
+const { autoplayHint, clearQueue, clearWatched, nextInQueue, playQueue, previousInQueue, queueCounts, queueKicker, queueMeta, queueRun, queueToast, splitQueue, queueItems, createQueueUndo, undoQueueChange } = require('../packages/core/client/queue.js');
 const { episodeState, markSeasonLabel, markShowLabel, resumeLabel, saveFromLabel, saveLabel, savePace, saveSeasonLabel, seasonChip, stoppedAt } = require('../packages/core/client/title-text.js');
 const { productionFacts, starring } = require('../packages/core/client/title-facts.js');
 
@@ -135,3 +135,39 @@ test('the last episode moves to a different title even if earlier episodes are u
   assert.equal(nextInQueue([pilot, alternate, finished, finale, other], finale, done), other);
   assert.equal(nextInQueue([pilot, alternate, finished, finale], finale, done), undefined);
 });
+
+test('undoing a failed change touches only what that change did', () => {
+  const q = text => text.split('');
+  const undo = (current, before, after) => undoQueueChange(q(current), q(before), q(after)).join('');
+  assert.equal(undo('z', 'xyz', 'yz'), 'xz', 'a later removal of y stays');
+  assert.equal(undo('ac', 'abc', 'ac'), 'abc');
+  assert.equal(undo('', 'abc', ''), 'abc', 'a failed clear');
+  assert.equal(undo('ad', 'ab', 'a'), 'abd', 'a later addition stays behind');
+  assert.equal(undo('abxd', 'ab', 'abx'), 'abd', 'only the failed addition goes');
+  assert.equal(undo('cab', 'abc', 'cab'), 'abc', 'a failed reorder');
+  assert.equal(undo('cbd', 'abc', 'cab'), 'bcd', 'a title removed since the reorder stays removed');
+  assert.equal(undo('mabn', 'abm', 'mab'), 'abmn');
+});
+
+test('failed and successful writes in sequence end on what the server holds', () => {
+  const run = (start, writes) => {
+    const track = createQueueUndo();
+    let shown = start;
+    const sent = writes.map(([change, ok]) => {
+      const before = shown;
+      shown = change(shown);
+      return { ok, write: track(before, shown) };
+    });
+    for (const { ok, write } of sent) if (ok) write.kept(); else shown = write.failed()(shown);
+    return shown.join(' ');
+  };
+  const remove = id => ids => ids.filter(other => other !== id), add = id => ids => [...ids, id], clear = () => [];
+  const xyz = ['x', 'y', 'z'];
+  assert.equal(run(xyz, [[remove('x'), false], [remove('y'), true]]), 'x z');
+  assert.equal(run(xyz, [[remove('x'), true], [remove('y'), false]]), 'y z');
+  assert.equal(run(xyz, [[remove('x'), false], [remove('y'), false]]), 'x y z');
+  assert.equal(run(xyz, [[remove('x'), false], [clear, true]]), 'x');
+  assert.equal(run(xyz, [[add('a'), false], [remove('a'), false]]), 'x y z', 'a never-saved title does not come back');
+  assert.equal(run(xyz, [[add('a'), false], [add('b'), true], [remove('z'), false]]), 'x y z b');
+});
+
