@@ -253,7 +253,7 @@ test('the Mnemo button shows only when linked, with your rating, and opens the t
     await page.getByRole('button', { name: 'Your rating for The Matrix' }).click();
     await page.getByRole('slider', { name: 'Overall, out of 5' }).fill('4.2');
     await expect(button).toHaveAccessibleName('Open in Mnemo. You rated it 4.2');
-    await expect(button).toContainText('Mnemo4.2');
+    await expect(button).toContainText('Open in Mnemo · 4.2');
     await shot(page, '11-mnemo-button');
     await page.evaluate(() => { window.__opened = []; window.open = url => { window.__opened.push(url); return null; }; });
     await button.click();
