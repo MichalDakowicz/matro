@@ -2,7 +2,7 @@
 
 const UNREACHABLE = 'Matro couldn’t reach the server. Check the connection, then try again.';
 // Anchored at the start, so server text that only mentions "failed to fetch" passes through.
-const transport = /^(?:Error invoking remote method '[^']*': )?(?:\w*Error: )*(?:(?:fetch failed|failed to fetch|network request failed)(?=$|:| \()|java\.(?:io|net)\.)/i;
+const transport = /^(?:Error invoking remote method '[^']*': )?(?:\w*Error: )*(?:(?:fetch failed|failed to fetch|network request failed|load failed)(?=$|:| \()|networkerror when attempting to fetch resource|java\.(?:io|net)\.)/i;
 
 /** What a toast or inline line shows: a raw transport error becomes one plain line, anything else is unchanged. */
 export const plainNotice = text => transport.test(text) ? UNREACHABLE : text;
