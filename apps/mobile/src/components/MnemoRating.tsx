@@ -54,10 +54,10 @@ export function MnemoRating({ k, show, seasons, rated = [], initialSeason, r, no
         <OverallRow label="Overall" k={k} r={r} extra={<AverageButton label="Average of seasons" value={average([...new Set([...list, ...rated])].map(n => r.get(`${k}:s${n}`).overall))} empty="Rate a season first." notify={notify} onPress={v => r.change(k, 'overall', v)} />} />
         <Text style={[t.dim, { marginTop: 14 }]}>Rate by season</Text>
         <View style={s.seasons}>{list.map(n => <Chip key={n} small label={`Season ${n}${r.get(`${k}:s${n}`).overall > 0 ? ` · ${r.get(`${k}:s${n}`).overall.toFixed(1)}` : ''}`} selected={season === n} onPress={() => { setSeason(n); void r.refresh(`${k}:s${n}` as TitleKey); }} />)}</View>
-        <OverallRow label={`Season ${season} overall`} k={seasonKey} r={r} extra={<AverageButton label="Average" value={average(CATEGORIES.map(([field]) => r.get(seasonKey)[field]))} empty="Rate a category first." notify={notify} onPress={v => r.change(seasonKey, 'overall', v)} />} />
+        <OverallRow label={`Season ${season} overall`} k={seasonKey} r={r} extra={<AverageButton label="Average of categories" value={average(CATEGORIES.map(([field]) => r.get(seasonKey)[field]))} empty="Rate a category first." notify={notify} onPress={v => r.change(seasonKey, 'overall', v)} />} />
         <Categories k={seasonKey} r={r} />
       </> : <>
-        <OverallRow label="Overall" k={k} r={r} extra={<AverageButton label="Average" value={average(CATEGORIES.map(([field]) => r.get(k)[field]))} empty="Rate a category first." notify={notify} onPress={v => r.change(k, 'overall', v)} />} />
+        <OverallRow label="Overall" k={k} r={r} extra={<AverageButton label="Average of categories" value={average(CATEGORIES.map(([field]) => r.get(k)[field]))} empty="Rate a category first." notify={notify} onPress={v => r.change(k, 'overall', v)} />} />
         <Categories k={k} r={r} />
       </>}
     </View>}

@@ -2,7 +2,7 @@
 // record per title plus its pieces. A file is pulled in CHUNK-sized byte ranges, so a dropped connection resumes where it
 // stopped instead of starting over, and nothing larger than one piece is ever held in memory while downloading.
 import { CHUNK, PREFETCH_PIECES, chunkCount, chunkRange } from '../../../packages/core/client/offline-rules.js';
-import { NO_SMART, isSmartBatch, planSmart } from '../../../packages/core/client/smart-plan.js';
+import { NO_SMART, isSmartBatch, planSmart, sameSmartRule } from '../../../packages/core/client/smart-plan.js';
 import { compareEpisodes, groupTitles, normalizeProgress } from '../../../packages/core/client/watch-progress.js';
 export { CHUNK, chunkCount, chunkRange };
 export const newRequestId = () => Array.from(crypto.getRandomValues(new Uint32Array(4))).join('-');
@@ -16,13 +16,7 @@ const chunkPrefix = id => `piece:${encodeURIComponent(id)}:`;
 const chunkKey = (record, n) => record.transfer
   ? `${chunkPrefix(record.id)}${encodeURIComponent(record.version ?? '')}:${record.size}:${n}`
   : `chunk:${record.id}:${n}`; // Existing completed saves use these keys.
-// SRT and WebVTT can be shown as they are with a small fix; anything else (ASS/SSA) needs the server to convert it.
-export function toVtt(text, filename = '') {
-  const t = String(text).replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n');
-  if (/^WEBVTT/.test(t)) return t;
-  if (/\.srt$/i.test(filename)) return 'WEBVTT\n\n' + t.replace(/(\d\d:\d\d:\d\d),(\d{3})/g, '$1.$2');
-  return null;
-}
+export { toVtt } from '../../../packages/core/client/subtitle-vtt.js';
 
 export function memoryBackend() {
   const map = new Map();
@@ -48,7 +42,7 @@ export function createStore(backend) {
   async function list(tx = backend) {
     const out = [];
     for (const key of await tx.keys('meta:')) { const record = await tx.get(key); if (record) out.push(record); }
-    return out.sort((a, b) => (b.savedAt ?? b.queuedAt ?? 0) - (a.savedAt ?? a.queuedAt ?? 0));
+    return out.sort((a, b) => !a.complete && !b.complete ? (a.queuedAt ?? 0) - (b.queuedAt ?? 0) || (a.order ?? 0) - (b.order ?? 0) : Number(!!a.complete) - Number(!!b.complete) || (b.savedAt ?? 0) - (a.savedAt ?? 0));
   }
   const update = (id, edit) => backend.transaction('readwrite', async tx => {
     const key = metaKey(id), previous = await tx.get(key), next = edit(previous);
@@ -83,7 +77,9 @@ export function createStore(backend) {
     if (key !== undefined) {
       if (rule) next.rules = { ...next.rules, [key]: rule };
       else delete next.rules[key];
-      next.skipped = Object.fromEntries(Object.entries(current.skipped || {}).filter(([, batch]) => batch !== smartBatch(key)));
+      if (!sameSmartRule(current.rules[key], next.rules[key])) {
+        next.skipped = Object.fromEntries(Object.entries(current.skipped || {}).filter(([, batch]) => batch !== smartBatch(key)));
+      }
     }
     await tx.set(SMART_SETTINGS, next);
   });
@@ -132,7 +128,7 @@ export function createStore(backend) {
   }
   // Pulls every missing piece of `size` bytes through `fetchRange(start, end) -> Blob`. Pieces already stored are kept, so calling it
   // again after a failure resumes. Throws AbortError when `signal` fires, leaving the partial download in place.
-  async function download({ id, size, type, version, info, subtitles = {}, title = '', requestId, fetchRange, onProgress = () => {}, signal }) {
+  async function download({ id, size, type, version, sourceRevision, info, subtitles = {}, title = '', requestId, fetchRange, onProgress = () => {}, signal }) {
     const total = chunkCount(size), key = metaKey(id);
     const checkRequest = record => {
       if (requestId && (record?.requestId !== requestId || !resumable(record))) {
@@ -141,7 +137,12 @@ export function createStore(backend) {
     };
     const record = await backend.transaction('readwrite', async tx => {
       const previous = await tx.get(key);
-      if (previous?.complete && previous.version === version && previous.size === size) return previous;
+      if (previous?.complete && previous.version === version && previous.size === size) {
+        if (!sourceRevision || previous.sourceRevision === sourceRevision) return previous;
+        const updated = { ...previous, sourceRevision };
+        await tx.set(key, updated);
+        return updated;
+      }
       checkRequest(previous);
       if (requestId && isSmartBatch(previous.batch)) {
         const { capBytes } = await smartSettings(tx);
@@ -157,7 +158,7 @@ export function createStore(backend) {
       }
       const same = previous?.transfer && previous.size === size && previous.version === version;
       if (!same && previous) await clearPieces(tx, previous);
-      const next = { ...previous, id, size, type, version, info, subtitles, title, chunks: total,
+      const next = { ...previous, id, size, type, version, sourceRevision, info, subtitles, title, chunks: total,
         transfer: same ? previous.transfer : newRequestId(), have: same ? previous.have : 0,
         complete: false, state: 'downloading', blockedBytes: undefined, savedAt: Date.now() };
       await tx.set(key, next);
@@ -210,10 +211,11 @@ export function createStore(backend) {
     await clearPieces(tx, record);
     await tx.delete(metaKey(record.id));
   }
-  function remove(id, { skip = false } = {}) {
+  // `unfinished` leaves a save that completed in the meantime alone, decided inside the same transaction.
+  function remove(id, { skip = false, unfinished = false } = {}) {
     return backend.transaction('readwrite', async tx => {
       const record = await tx.get(metaKey(id));
-      if (!record) return;
+      if (!record || (unfinished && record.complete)) return;
       if (skip && isSmartBatch(record.batch)) await skipSmart(tx, [record]);
       await deleteRecord(tx, record);
     });

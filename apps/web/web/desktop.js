@@ -5,7 +5,7 @@ export function installDesktopChrome() {
   document.body.classList.add('desktop-receiver');
   const header = document.createElement('header'); header.className = 'titlebar'; document.body.prepend(header);
   const zone = document.querySelector('.window-zone'); if (!zone) return;
-  const source = document.createElement('button'); source.className = 'pill desktop-source-button'; source.textContent = 'Server'; source.setAttribute('aria-label', 'Playback source');
+  const source = document.createElement('button'); source.className = 'pill desktop-source-button'; source.textContent = 'Server'; source.setAttribute('aria-label', 'Change server');
   source.addEventListener('click', () => { void host.chooseSource(); }); zone.querySelector('.brand')?.before(source);
   const controls = document.createElement('div'); controls.className = 'window-actions';
   const group = document.createElement('div'); group.className = 'window-buttons'; group.setAttribute('role', 'group'); group.setAttribute('aria-label', 'Window');

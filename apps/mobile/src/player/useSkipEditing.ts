@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { inspect, request, type Item, type Segment } from '../lib/server';
 import { markerTypes, seasonCopies, type MarkerType } from './playerTools';
+import { failure } from '../lib/network-errors';
 
 type Draft = { type: MarkerType; start: number };
 
@@ -9,7 +10,7 @@ export function useSkipEditing({ base, item, queue, markers, position, duration,
   const [draft, setDraft] = useState<Draft | null>(null), [status, setStatus] = useState(''), [busy, setBusy] = useState(false);
   const guard = async (work: () => Promise<void>) => {
     setBusy(true); setStatus('');
-    try { await work(); } catch (error) { setStatus(error instanceof Error ? error.message : 'Could not save the marks.'); }
+    try { await work(); } catch (error) { setStatus(failure(error, 'Could not save the marks.')); }
     finally { setBusy(false); }
   };
   return {

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { formatBytes, meterFill, totalSavedBytes } from './storage-meter.ts';
+import { meterFill, totalSavedBytes } from './storage-meter.ts';
 
 type Rec = { uri?: string; bytes: number; replacement?: Rec };
 const bytesOf = (record: Rec) => record.bytes;
@@ -18,9 +18,4 @@ test('the meter fills with the share of Matro space taken by saves, within 0 to 
   assert.equal(meterFill(0, 0), 0);
   assert.equal(meterFill(5, 0), 1);
   assert.equal(meterFill(-1, 4), 0);
-});
-
-test('sizes read as MB under a gigabyte and GB above', () => {
-  assert.equal(formatBytes(512 * 1024 ** 2), '512.0 MB');
-  assert.equal(formatBytes(1.5 * 1024 ** 3), '1.5 GB');
 });

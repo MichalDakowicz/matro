@@ -1,14 +1,6 @@
-import { titleLetter } from '../../../../packages/core/client/library-browse.js';
+import { letterStarts } from '../../../../packages/core/client/library-browse.js';
 
-/** The letters present in a list already sorted by `compareTitles`, each with the index of its first title. */
-export function letterStarts(names: string[]) {
-  const starts: { letter: string; index: number }[] = [];
-  names.forEach((name, index) => {
-    const letter = titleLetter(name);
-    if (!starts.some(entry => entry.letter === letter)) starts.push({ letter, index });
-  });
-  return starts;
-}
+export { letterStarts };
 
 /** Which of `count` evenly spaced letters sits under a finger `y` dp down a strip `height` dp tall. */
 export const letterAt = (count: number, y: number, height: number) => Math.min(count - 1, Math.max(0, Math.floor(y / height * count)));

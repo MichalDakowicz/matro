@@ -15,6 +15,116 @@ async function temporaryDirectory(t) {
   return root;
 }
 
+test('scans run one at a time and requests share a queued follow-up', async t => {
+  const root = await temporaryDirectory(t);
+  const db = open(':memory:');
+  t.after(() => db.close());
+  const first = path.join(root, 'first'), second = path.join(root, 'second');
+  await Promise.all([fs.mkdir(first), fs.mkdir(second)]);
+  const library = createLibrary(db, { autoProbe: false });
+  const a = await library.addFolder(first), b = await library.addFolder(second);
+  const started = Promise.withResolvers(), release = Promise.withResolvers();
+  const readdir = fs.readdir, visited = [];
+  t.mock.method(fs, 'readdir', async (folder, options) => {
+    visited.push(folder);
+    const snapshot = await readdir(folder, options);
+    if (folder === first && visited.length === 1) {
+      started.resolve();
+      await release.promise;
+    }
+    return snapshot;
+  });
+
+  const active = library.rescan(a.id);
+  let followUp, other;
+  try {
+    await started.promise;
+    await fs.writeFile(path.join(first, 'New film.mkv'), 'movie');
+    followUp = library.rescan(a.id);
+    other = library.rescan(b.id);
+    assert.notEqual(followUp, active);
+    assert.equal(library.rescan(a.id), followUp);
+    assert.equal(library.rescan(b.id), other);
+    assert.deepEqual(visited, [first]);
+    assert.equal(library.scanStatus(false).scanning, true);
+  } finally { release.resolve(); }
+  assert.equal((await active).items, 0);
+  assert.equal((await followUp).items, 1);
+  assert.equal((await other).ok, true);
+  assert.deepEqual(visited, [first, first, second]);
+  assert.equal(library.scanStatus(false).scanning, false);
+});
+
+for (const method of ['readdir', 'stat']) {
+  test(`a stalled ${method} keeps the catalog and releases the scan queue`, async t => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const root = await temporaryDirectory(t);
+    const db = open(':memory:');
+    t.after(() => db.close());
+    const first = path.join(root, 'first'), second = path.join(root, 'second');
+    const kept = path.join(first, 'Kept.mkv');
+    await Promise.all([fs.mkdir(first), fs.mkdir(second)]);
+    await fs.writeFile(kept, 'existing movie');
+    const library = createLibrary(db, { autoProbe: false, scanTimeoutMs: 40 });
+    const a = await library.addFolder(first), b = await library.addFolder(second);
+    const incoming = path.join(first, 'Incoming.mkv');
+    await Promise.all([fs.writeFile(incoming, 'movie'), fs.writeFile(path.join(second, 'Ready.mkv'), 'movie')]);
+
+    const started = Promise.withResolvers(), release = Promise.withResolvers();
+    const original = fs[method], blocked = method === 'readdir' ? first : incoming;
+    let blockedReads = 0;
+    t.mock.method(fs, method, async (file, options) => {
+      if (file === blocked) {
+        blockedReads++;
+        started.resolve();
+        await release.promise;
+      }
+      return original(file, options);
+    });
+
+    try {
+      const active = library.rescan(a.id);
+      await started.promise;
+      const next = library.rescan(b.id);
+      t.mock.timers.tick(40);
+      assert.match((await active).error, /timed out/);
+      assert.equal((await next).items, 1);
+      assert.ok(library.item(idFor(kept)));
+      assert.equal(library.item(idFor(incoming)), undefined);
+      assert.match((await library.rescan(a.id)).error, /timed out/);
+      assert.equal(blockedReads, 1);
+    } finally { release.resolve(); }
+  });
+}
+
+test('slow metadata does not hold catalog scans or their callers', { timeout: 5000 }, async t => {
+  const root = await temporaryDirectory(t);
+  const db = open(':memory:');
+  t.after(() => db.close());
+  const first = path.join(root, 'first'), second = path.join(root, 'second');
+  await Promise.all([fs.mkdir(first), fs.mkdir(second)]);
+  const started = Promise.withResolvers(), release = Promise.withResolvers();
+  let slowFolder;
+  const library = createLibrary(db, {
+    autoProbe: false,
+    async onScan(folderId) {
+      if (folderId !== slowFolder) return false;
+      started.resolve();
+      await release.promise;
+      return false;
+    }
+  });
+  const a = await library.addFolder(first), b = await library.addFolder(second);
+  slowFolder = a.id;
+  await fs.writeFile(path.join(second, 'Ready.mkv'), 'movie');
+  try {
+    const firstScan = library.rescan(a.id);
+    await started.promise;
+    assert.equal((await library.rescan(b.id)).items, 1);
+    assert.equal((await firstScan).ok, true);
+  } finally { release.resolve(); }
+});
+
 test('an existing catalog keeps uploads through incomplete scans, drops and folder removal', async t => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'matro-library-'));
   let db;
@@ -250,6 +360,41 @@ test('probes back off after errors and recover after repeated failures', async t
   assert.equal((await info()).duration, 20);
   assert.equal(library.item(id).probe_error, null);
   assert.equal(library.item(id).probe_failures, 0);
+});
+
+test('a catalog from before track lengths keeps each probe and length until the file has been read again', async t => {
+  const root = await temporaryDirectory(t);
+  const media = path.join(root, 'Film.mkv'), file = path.join(root, 'matro.db'), id = idFor(media);
+  await fs.writeFile(media, 'film');
+  const old = JSON.stringify({ duration: 11508, video: { codec: 'hevc' }, colorVersion: 2, subtitles: [{ index: 2 }] });
+  let db = open(file);
+  await createLibrary(db, { autoProbe: false }).addFolder(root);
+  db.prepare('UPDATE items SET probe = ?, duration = 11508 WHERE id = ?').run(old, id);
+  db.exec('DROP VIEW active_items; ALTER TABLE items DROP COLUMN probe_stale');
+  db.close();
+  db = open(file);
+  const row = () => db.prepare('SELECT probe, duration, probe_stale FROM items WHERE id = ?').get(id);
+  assert.deepEqual({ ...row() }, { probe: old, duration: 11508, probe_stale: 1 });
+  let fail = true;
+  const library = createLibrary(db, { autoProbe: false, probeFile: async () => {
+    if (fail) throw new Error('Temporary I/O error');
+    return { duration: 7933, video: { codec: 'hevc' }, colorVersion: 2, subtitles: [{ index: 2 }] };
+  } });
+  assert.equal((await library.info(library.item(id))).duration, 11508);
+  assert.deepEqual([row().probe, row().duration, row().probe_stale], [old, 11508, 1]);
+  fail = false;
+  db.prepare('UPDATE items SET retry_probe_after = NULL WHERE id = ?').run(id);
+  assert.equal((await library.info(library.item(id))).duration, 7933);
+  assert.deepEqual([row().duration, row().probe_stale], [7933, 0]);
+  db.close();
+  db = open(file); // the mark is set once, not on every open
+  assert.equal(row().probe_stale, 0);
+  // The background pass picks up a marked file that still has its old probe.
+  db.prepare('UPDATE items SET probe = ?, probe_stale = 1 WHERE id = ?').run(old, id);
+  createLibrary(db, { probeFile: async () => ({ duration: 7933 }) }).probeSoon();
+  while (row().probe_stale) await delay(20);
+  assert.equal(row().duration, 7933);
+  db.close();
 });
 
 test('an older probe is kept while its HDR refresh fails or backs off', async t => {

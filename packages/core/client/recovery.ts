@@ -10,8 +10,8 @@ type Storage = {
 type ProgressMap = Record<string, Progress>;
 export type Dismissal = { id: string; at: number };
 type Pending = { progress: ProgressMap; dismissals: Record<string, Dismissal> };
-const valid = (entry: Progress | null | undefined): entry is Progress => !!entry && Number.isFinite(entry.position) && entry.position >= 0 && Number.isFinite(entry.duration) && entry.duration > 0 && Number.isFinite(entry.updated);
-const same = (a?: Progress, b?: Progress) => !!a && !!b && a.updated === b.updated && a.position === b.position && a.duration === b.duration && a.completed === b.completed && a.hidden === b.hidden;
+const valid = (entry: Progress | null | undefined): entry is Progress => !!entry && Number.isFinite(entry.position) && entry.position >= 0 && Number.isFinite(entry.duration) && (entry.duration > 0 || entry.duration === 0 && entry.manual === true) && Number.isFinite(entry.updated);
+const same = (a?: Progress, b?: Progress) => !!a && !!b && a.updated === b.updated && a.position === b.position && a.duration === b.duration && a.completed === b.completed && a.hidden === b.hidden && a.manual === b.manual;
 function parse<T>(raw: string | null): T | null { try { return raw && JSON.parse(raw); } catch { return null; } }
 
 export function applyDismissals(items: Item[], progress: ProgressMap, dismissals: Record<string, Dismissal>): ProgressMap {

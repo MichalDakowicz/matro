@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const { fixtures, bitmapFixture } = require('./fixtures.cjs');
-const { describe, scan, groupFolders, applyPreludes, sidecars, keepSidecar, SIDECAR, probe, ffmpeg, run } = require('../packages/core/desktop/media.cjs');
+const { describe, scan, groupFolders, applyPreludes, sidecars, keepSidecar, SIDECAR, probe, probeDurations, ffmpeg, run } = require('../packages/core/desktop/media.cjs');
 const { scan: scanServer } = require('../packages/core/server/scan.js');
 const { createStreamServer } = require('../packages/core/desktop/stream.cjs');
 const { createPreviews } = require('../packages/core/desktop/previews.cjs');
@@ -343,4 +343,21 @@ test('PGS and DVD bitmap subtitles render, clear, seek, and respect delay; hover
     assert.equal(replaced, undefined, 'A newer hover replaces the one still waiting');
     assert.match(latest, /^data:image\/jpeg;base64,/);
   } finally { service.close(); previews.close(); }
+});
+
+test('each probed length is read once per file version', async () => {
+  const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'matro-length-'));
+  const item = { path: path.join(temp, 'Film.mkv') }, missing = { path: path.join(temp, 'Gone.mkv') };
+  let probes = 0;
+  const read = () => probeDurations([missing, item], async () => ({ duration: ++probes * 100 }));
+  try {
+    await fs.writeFile(item.path, 'a');
+    assert.deepEqual([await read(), await read(), item.duration, probes, missing.duration], [true, false, 100, 1, undefined]);
+    await fs.writeFile(item.path, 'replaced');
+    assert.deepEqual([await read(), item.duration], [true, 200]);
+    await fs.writeFile(item.path, 'another replacement');
+    const changed = await probeDurations([item], async () => { await fs.writeFile(item.path, 'changed during probe'); return { duration: 999 }; });
+    assert.deepEqual([changed, item.duration], [false, 200]);
+    assert.deepEqual([await read(), item.duration], [true, 300]);
+  } finally { await fs.rm(temp, { recursive: true, force: true }); }
 });

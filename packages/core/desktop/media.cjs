@@ -5,6 +5,7 @@ const { execFile } = require('node:child_process');
 const os = require('node:os');
 const ffprobe = require('ffprobe-static').path.replace('app.asar', 'app.asar.unpacked');
 const { hdrColor, hdrDirectType } = require('../playback/color.cjs');
+const { mediaDuration } = require('../playback/duration.cjs');
 const ffmpeg = require('ffmpeg-static').replace('app.asar', 'app.asar.unpacked');
 
 const AUDIO = new Set('mp3 flac wav aac m4a ogg opus wma aiff alac'.split(' '));
@@ -49,6 +50,34 @@ async function run(binary, args, options = {}) {
     const child = execFile(binary, args, { windowsHide: true, timeout: 30000, maxBuffer: 16 * 1024 * 1024, ...executionOptions }, (error, stdout, stderr) => error ? reject(error.name === 'AbortError' ? error : new Error(stderr?.slice(-1000) || error.message)) : resolve(stdout));
     if (priority !== undefined && child.pid) { try { os.setPriority(child.pid, priority); } catch { /* Thread and read-rate limits still apply if OS priority cannot be set. */ } }
   });
+}
+async function fileDurationKey(file) {
+  const { size, mtimeMs } = await fs.stat(file);
+  return `${size}:${mtimeMs}`;
+}
+
+// A probe may finish after a replacement or a write. Only cache it if the file stayed the same.
+async function probeWithDurationKey(file, probeFile = probe, key) {
+  const before = key ?? await fileDurationKey(file).catch(() => null);
+  const info = await probeFile(file);
+  const after = before && await fileDurationKey(file).catch(() => null);
+  return { info, durationKey: before === after ? after : null };
+}
+
+// Each item's probed length, tied to the file it was read from. True when any item changed.
+async function probeDurations(items, probeFile = probe) {
+  let changed = false;
+  for (const item of items) {
+    try {
+      const key = await fileDurationKey(item.path);
+      if (item.durationKey === key) continue;
+      const { info, durationKey } = await probeWithDurationKey(item.path, probeFile, key);
+      if (!durationKey) continue;
+      Object.assign(item, { duration: info.duration || null, durationKey });
+      changed = true;
+    } catch { /* Offline or unreadable: tried again on the next load. */ }
+  }
+  return changed;
 }
 // A prelude is any file the user picked for a show, whatever its name or location: it plays first, as episode 0 of the
 // first season. Files outside the show's folders are added to the show. `preludes` maps a show's groupId to a file path.
@@ -95,10 +124,10 @@ async function probe(file) {
   const hdr = video && hdrColor(video);
   const dovi = !!video?.side_data_list?.some(d => d.side_data_type === 'DOVI configuration record');
   const picture = video ? { codec: video.codec_name, width: video.width, height: video.height, pixelFormat: video.pix_fmt, ...(hdr ? { hdr } : {}), ...(dovi ? { dovi: true } : {}) } : null;
-  return { colorVersion: 2, duration: Number(data.format?.duration) || 0, videoStreams: videos.length, video: picture, hdrDirectMime: hdrDirectType(file, { video: picture }),
+  return { colorVersion: 2, duration: mediaDuration(data), videoStreams: videos.length, video: picture, hdrDirectMime: hdrDirectType(file, { video: picture }),
     audio: data.streams.filter(s => s.codec_type === 'audio').map(s => ({ index: s.index, language: s.tags?.language || 'und', title: s.tags?.title || '', codec: s.codec_name, channels: s.channels, default: !!s.disposition?.default })),
     subtitles: data.streams.filter(s => s.codec_type === 'subtitle').map(s => ({ index: s.index, language: s.tags?.language || 'und', title: s.tags?.title || '', codec: s.codec_name, forced: !!s.disposition?.forced,
       text: ['subrip', 'ass', 'ssa', 'webvtt', 'mov_text', 'text'].includes(s.codec_name), bitmap: ['hdmv_pgs_subtitle', 'dvd_subtitle', 'dvb_subtitle', 'xsub'].includes(s.codec_name) })),
     chapters: (data.chapters || []).map(c => ({ start: Number(c.start_time), title: c.tags?.title || 'Chapter' })) };
 }
-module.exports = { extensions, describe, scan, groupFolders, existingShowGroups, applyPreludes, sidecars, keepSidecar, SIDECAR, probe, run, ffmpeg, idFor };
+module.exports = { extensions, describe, scan, groupFolders, existingShowGroups, applyPreludes, sidecars, keepSidecar, SIDECAR, probe, probeDurations, probeWithDurationKey, run, ffmpeg, idFor };

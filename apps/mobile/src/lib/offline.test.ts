@@ -5,9 +5,13 @@ import { createRequire } from 'node:module';
 import { setImmediate } from 'node:timers/promises';
 import vm from 'node:vm';
 import * as smartPlan from '../../../../packages/core/client/smart-plan.js';
+import { offlineRows } from '../../../../packages/core/client/offline-rows.js';
 import * as client from '../../../../packages/core/client/server.ts';
+import * as library from '../../../../packages/core/client/library.ts';
 import { subtitleTracks } from '../../../../packages/core/client/library.ts';
+import { attachSubtitle, detachSubtitle, reconcileSubtitle } from './offline-subtitles.ts';
 import * as subtitleIndex from '../../../../packages/core/client/subtitle-index.js';
+import * as playbackStatus from '../../../../packages/core/client/playback-status.js';
 const { sidecarSubtitleIndex, uploadSubtitleIndex } = subtitleIndex;
 import * as offlineStorage from './offline-storage.ts';
 import * as offlineRules from '../../../../packages/core/client/offline-rules.js';
@@ -24,9 +28,10 @@ const offlineCode = transpile('./offline.ts'), bufferCode = transpile('../player
 const notificationsCode = transpile('./offline-notifications.ts');
 const networkCode = transpile('./offline-network.ts');
 const storageCode = transpile('./storage.ts');
+const smartCode = transpile('./smart-offline.ts');
 
 const base = 'http://test.invalid', user = { id: 1, username: 'viewer', role: 'viewer' };
-const prepared = { state: 'ready', version: 'a'.repeat(64), size: 3, type: 'video/mp4' };
+const prepared = { state: 'ready', version: 'a'.repeat(64), size: 3, type: 'video/mp4', sourceRevision: '300:1234:2' };
 const media = () => new Response(new Uint8Array(3), { status: 206, headers: { 'content-range': 'bytes 0-2/3' } });
 const items = (...ids: string[]) => ids.map(id => ({ id, title: id, kind: 'show', groupId: 'show', group: 'Show', season: 1, episode: 1, format: 'MP4' }));
 const nameOf = (item: { title: string }) => item.title;
@@ -166,7 +171,10 @@ function setup(entries = new Map<string, string>(), files = new Map<string, numb
   const offline = load<typeof import('./offline.ts')>(offlineCode);
   const buffer = () => load<typeof import('../player/diskBuffer.ts')>(bufferCode);
   const records = () => offline.savedTitles(base, user);
-  return { fixture, entries, files, texts, offline, storage, buffer, records };
+  modules['./offline'] = offline;
+  modules['../../../../packages/core/client/library'] = library;
+  const smart = load<typeof import('./smart-offline.ts')>(smartCode);
+  return { fixture, entries, files, texts, offline, storage, buffer, records, smart };
 }
 
 async function until(condition: () => boolean | Promise<boolean>) {
@@ -211,6 +219,7 @@ function notificationFixture(storage = new Map<string, string>()) {
       scheduleNotificationAsync: async () => { fixture.results++; },
     },
     './movie-request-alerts': { requestAlertKind: 'movie-request' },
+    '../../../../packages/core/client/playback-status.js': playbackStatus,
   };
   const context = { exports: {}, require: (name: string) => modules[name] };
   vm.runInNewContext(notificationsCode, context);
@@ -479,6 +488,7 @@ test('the chosen offline variant survives a pause and is used for preparation an
   assert.equal(JSON.stringify((await records())[0].choice), JSON.stringify(choice));
   await offline.saveOffline(base, user, item, item.title);
   await until(async () => (await records()).some(record => record.complete));
+  assert.equal((await offline.savedTitle(base, user, item.id))?.sourceRevision, prepared.sourceRevision);
 });
 
 test('a stalled caption and a 502 or stalled range retry before completing', async t => {
@@ -849,6 +859,30 @@ test('Cancel batch clears a dropped row’s keep key, so a later smart save of t
   await offline.cancelBatch(base, user, 'smart:show');
 });
 
+test('a failed metadata removal leaves the video intact for a retry of Remove, Cancel, or Cancel batch', async () => {
+  for (const action of ['remove', 'cancel', 'batch']) {
+    const { offline, fixture, entries, files } = setup();
+    const scope = offlineStorage.offlineAccount(base, user), key = offlineStorage.offlineMediaPrefix(scope) + 'one';
+    const uri = `${savedFolder(scope)}/one-${prepared.version}.mp4`, batch = 'smart:show';
+    entries.set(key, JSON.stringify({ id: 'one', title: 'One', complete: false, paused: true, size: 3, have: 1, uri, batch, fileBatch: batch }));
+    files.set(uri, 1);
+    const { multiRemove } = fixture.storage;
+    fixture.storage.multiRemove = async () => { throw new Error('Storage write failed'); };
+    const remove = () => action === 'batch'
+      ? offline.cancelBatch(base, user, batch)
+      : offline.removeOffline(base, user, 'one', { cancel: action === 'cancel' });
+    await assert.rejects(remove(), /Storage write failed/);
+    assert.ok(files.has(uri), action);
+    assert.ok(entries.has(key), action);
+
+    fixture.storage.multiRemove = multiRemove;
+    await remove();
+    assert.equal(files.has(uri), false, action);
+    assert.equal(entries.has(key), false, action);
+    assert.deepEqual(skippedIds(entries), ['one']);
+  }
+});
+
 test('Remove of a migrated row that later can’t be read deletes its video from the earlier account’s folder', async () => {
   const context = setup(), { offline, fixture, entries, files, texts } = context;
   const legacy = encodeURIComponent(`${base}:account-v2:legacy:${user.id}:${user.username}`), folder = savedFolder(legacy);
@@ -912,6 +946,27 @@ const hangingFetch = async (_: string, init: RequestInit) => new Promise<Respons
 
 const replacementChoice = { audio: null, burn: null, quality: '480p' };
 const replacementOptions = { batch: { id: 'replacement', label: 'Replacement' }, choices: new Map([['movie', replacementChoice]]) };
+
+test('preparing the same direct-play version stamps a legacy Android save without fetching media', async () => {
+  const { offline, entries, files, fixture } = setup();
+  const movie = items('movie')[0], scope = offlineStorage.offlineAccount(base, user);
+  const key = offlineStorage.offlineMediaPrefix(scope) + movie.id;
+  const uri = `${savedFolder(scope)}/movie-${prepared.version}.mp4`;
+  files.set(uri, prepared.size);
+  entries.set(key, JSON.stringify({ id: movie.id, title: movie.title, uri, version: prepared.version,
+    size: prepared.size, have: prepared.size, complete: true, info: fixture.info, text: {} }));
+  let fetches = 0;
+  fixture.fetch = async () => { fetches++; return media(); };
+
+  assert.equal((await offline.savedTitle(base, user, movie.id))?.sourceRevision, undefined);
+  await offline.saveOfflineBatch(base, user, [movie], nameOf, replacementOptions);
+  await until(() => !fixture.holds);
+  assert.equal(fetches, 0);
+  const restarted = setup(entries, files).offline;
+  const copy = await restarted.savedTitle(base, user, movie.id);
+  assert.equal(copy?.uri, uri);
+  assert.equal(copy?.sourceRevision, prepared.sourceRevision);
+});
 
 async function movieForReplacement({ foreign = false, complete = true } = {}) {
   const context = setup(), { fixture, entries, files } = context;
@@ -1399,7 +1454,7 @@ test('a storage error while reconnecting to Wi-Fi is retried instead of leaving 
 });
 
 test('a smart save whose prepared size would pass the storage cap waits as capped without fetching, and saves once there is room', async () => {
-  const { offline, fixture, entries, records } = setup();
+  const { offline, fixture, entries, records, smart } = setup();
   const settings = offlineStorage.smartKey(offlineStorage.offlineAccount(base, user));
   entries.set(settings, JSON.stringify({ rules: {}, capBytes: 5 }));
   await offline.saveOffline(base, user, items('manual')[0], 'Manual');
@@ -1413,8 +1468,13 @@ test('a smart save whose prepared size would pass the storage cap waits as cappe
   assert.deepEqual([capped.paused, capped.complete, capped.size, capped.uri, ranges], [true, false, 3, undefined, 0]);
   assert.match(capped.error!, /storage cap/);
 
-  entries.set(settings, JSON.stringify({ rules: {}, capBytes: 10 }));
-  await offline.saveOfflineBatch(base, user, items('next'), nameOf, { batch });
+  const withRoom = keep(1, 10);
+  await smart.saveSmart(base, user, withRoom);
+  assert.equal(offline.canResumeDownload(capped), false);
+  await offline.resumeBatch(base, user, batch.id);
+  assert.equal(offline.activeDownloads(base, user).length, 0);
+  assert.equal((await records()).find(record => record.id === 'next')!.paused, true);
+  await smart.reconcileSmart(base, libraryOf('next'), withRoom, () => true);
   await until(async () => (await records()).find(record => record.id === 'next')?.complete === true);
   assert.equal((await records()).find(record => record.id === 'next')!.capped, undefined);
 });
@@ -2045,4 +2105,211 @@ test('missing native Wi-Fi resume functions on an older APK do not crash', async
   await offline.resumeWaitingForWifi();
   assert.equal((await records())[0]?.complete, true);
   await offline.forgetOfflineAccount(base);
+});
+
+const episodes = (...ids: string[]) => ids.map((id, index) => ({ ...items(id)[0], episode: index + 1 }));
+const libraryOf = (...ids: string[]) => ({ user, items: episodes(...ids), progress: {}, metadata: {} }) as unknown as client.Library;
+const ROOM = 100 * 1024 ** 3; // Far above the 1 GB guess for an episode of unknown size.
+const keep = (count: number, capBytes: number | null = null) => ({ rules: { show: { keep: count, removeWatched: false } }, capBytes });
+const smartRow = (entries: Map<string, string>) => JSON.parse(entries.get(offlineStorage.smartKey(offlineStorage.offlineAccount(base, user))) ?? 'null');
+const skippedIds = (entries: Map<string, string>) => Object.keys(smartRow(entries)?.skipped ?? {}).sort();
+const hang = (_: string, { signal }: { signal?: AbortSignal } = {}) => new Promise<typeof prepared>((_, reject) => { signal!.addEventListener('abort', () => reject(new Error('Cancelled.'))); });
+const ids = async (records: () => Promise<{ id: string }[]>) => plain((await records()).map(record => record.id).sort()) as string[];
+
+/** A show with a keep rule whose first episodes are queued as smart saves and never finish preparing. */
+async function smartQueue(count = 2) {
+  const context = setup(), { fixture, smart } = context;
+  fixture.request = hang;
+  await smart.saveSmart(base, user, keep(count));
+  const reconcile = (settings = keep(count)) => smart.reconcileSmart(base, libraryOf('e1', 'e2', 'e3'), settings, () => true);
+  await reconcile();
+  return { ...context, reconcile };
+}
+
+test('waiting saves list in queue order, not storage key order', async () => {
+  const { offline, fixture, records } = setup();
+  fixture.request = hang;
+  await offline.saveOfflineBatch(base, user, items('c', 'a', 'd', 'b'), nameOf);
+  const stored = (await records()).sort((a, b) => a.id.localeCompare(b.id));
+  assert.deepEqual(plain(offline.pendingInQueueOrder(stored).map(record => record.id)), ['c', 'a', 'd', 'b']);
+  await offline.cancelBatch(base, user, stored[0].batch!);
+});
+
+test('a replacement takes its own place in the queue order, and a row without an order lists last', () => {
+  const { offline } = setup();
+  const row = (id: string, queueOrder?: number) => ({ id, title: id, size: 0, have: 0, complete: false, queueOrder });
+  const rows = [row('old'), row('second', 2), { ...row('movie'), complete: true, replacement: row('movie', 1) }, { ...row('done'), complete: true }];
+  assert.deepEqual(plain(offline.pendingInQueueOrder(rows).map(record => record.id)), ['movie', 'second', 'old']);
+});
+
+test('mobile download rows overlay jobs in queue order and append jobs awaiting a stored row', () => {
+  const { offline } = setup();
+  const row = (id: string, queueOrder: number) => ({ id, title: id, size: 0, have: 0, complete: false, queueOrder });
+  const downloads = offline.pendingInQueueOrder([row('newer', 2), row('older', 1)]);
+  const job = { id: 'newer', have: 5 }, jobOnly = { id: 'newest', have: 0 };
+  const rows = offlineRows(downloads, [jobOnly, job], job => job.id);
+  assert.deepEqual(plain(rows.map(row => row.id)), ['older', 'newer', 'newest']);
+  assert.equal(rows[1].job, job);
+  assert.equal(rows[2].record, undefined);
+});
+
+test('cancelling a smart batch skips its episodes, so smart saves do not bring them back', async () => {
+  const { offline, entries, records, reconcile } = await smartQueue();
+  assert.deepEqual(await ids(records), ['e1', 'e2']);
+  await offline.cancelBatch(base, user, 'smart:show');
+  assert.deepEqual(smartRow(entries), { ...keep(2), skipped: { e1: 'smart:show', e2: 'smart:show' } });
+  await reconcile();
+  assert.deepEqual(await ids(records), []);
+});
+
+test('a cap change keeps skipped episodes, while changing or stopping the show rule brings them back, as on the web', async () => {
+  const { offline, fixture, smart, entries, records, reconcile } = await smartQueue();
+  await offline.cancelBatch(base, user, 'smart:show');
+  const key = offlineStorage.smartKey(offlineStorage.offlineAccount(base, user));
+  const row = smartRow(entries);
+  entries.set(key, JSON.stringify({ ...row, skipped: { ...row.skipped, other: 'smart:elsewhere' } }));
+
+  await smart.saveSmart(base, user, keep(2, ROOM));
+  assert.deepEqual(skippedIds(entries), ['e1', 'e2', 'other']);
+  await smart.saveSmart(base, user, { rules: { show: { removeWatched: false, keep: 2 } }, capBytes: ROOM });
+  assert.deepEqual(skippedIds(entries), ['e1', 'e2', 'other']);
+  await reconcile(keep(2, ROOM));
+  assert.deepEqual(await ids(records), []);
+
+  await smart.saveSmart(base, user, keep(3, ROOM));
+  assert.deepEqual(skippedIds(entries), ['other']);
+  fixture.request = hang;
+  await reconcile(keep(3, ROOM));
+  assert.deepEqual(await ids(records), ['e1', 'e2', 'e3']);
+  await offline.cancelBatch(base, user, 'smart:show');
+  await smart.saveSmart(base, user, { rules: {}, capBytes: ROOM });
+  assert.deepEqual(skippedIds(entries), ['other']);
+});
+
+test('Cancel and Remove on one smart save skip it; smart cleanup and manual saves write no skip', async () => {
+  const { offline, entries, records, reconcile } = await smartQueue();
+  await offline.removeOffline(base, user, 'e1', { cancel: true });
+  assert.deepEqual(skippedIds(entries), ['e1']);
+  await offline.removeOffline(base, user, 'e2');
+  assert.deepEqual(skippedIds(entries), ['e1', 'e2']);
+  await reconcile();
+  assert.deepEqual(await ids(records), []);
+
+  const other = setup();
+  await other.offline.saveOffline(base, user, items('manual')[0], 'Manual');
+  await other.offline.saveOfflineBatch(base, user, items('cleaned'), nameOf, { batch: { id: 'smart:show', label: 'Show' } });
+  await until(async () => (await other.records()).every(record => record.complete) && !other.fixture.holds);
+  await other.offline.removeOffline(base, user, 'manual', { cancel: true });
+  await other.offline.removeOffline(base, user, 'manual');
+  await other.offline.removeOffline(base, user, 'cleaned', { cancel: true }); // Cancel keeps a finished video.
+  await other.offline.removeOffline(base, user, 'cleaned', { smartOnly: true });
+  assert.deepEqual([await ids(other.records), smartRow(other.entries)], [[], null]);
+});
+
+test('a settings save made while a removal writes its skip loses neither the cap nor the skip', async () => {
+  const { offline, fixture, smart, entries } = await smartQueue();
+  const key = offlineStorage.smartKey(offlineStorage.offlineAccount(base, user)), { getItem } = fixture.storage;
+  let saved: Promise<unknown> | undefined;
+  // The settings are saved after the removal has read the row and before it writes it back.
+  fixture.storage.getItem = async read => {
+    const value = await getItem(read);
+    if (read === key && !saved) {
+      saved = Promise.all([smart.saveSmart(base, user, keep(2, 50)), smart.saveSmart(base, user, keep(2, ROOM))]);
+      await setImmediate();
+    }
+    return value;
+  };
+  await offline.removeOffline(base, user, 'e1');
+  await saved;
+  assert.deepEqual(smartRow(entries), { ...keep(2, ROOM), skipped: { e1: 'smart:show' } });
+  await offline.cancelBatch(base, user, 'smart:show');
+});
+
+test('a damaged smart setting is replaced by the next save or skip instead of blocking it', async () => {
+  const { offline, smart, entries, reconcile } = await smartQueue();
+  const key = offlineStorage.smartKey(offlineStorage.offlineAccount(base, user));
+  entries.set(key, '{broken');
+  await offline.removeOffline(base, user, 'e1');
+  assert.deepEqual(skippedIds(entries), ['e1']);
+  entries.set(key, '{broken');
+  await smart.saveSmart(base, user, keep(1));
+  assert.deepEqual(smartRow(entries), { ...keep(1), skipped: {} });
+  await reconcile(keep(1));
+  await offline.cancelBatch(base, user, 'smart:show');
+});
+
+test('a capped smart save cancelled while smart saves are planning it again stays cancelled', async () => {
+  const { offline, fixture, smart, entries, records } = setup();
+  await smart.saveSmart(base, user, keep(1, 2));
+  const reconcile = (cap: number) => smart.reconcileSmart(base, libraryOf('e1'), keep(1, cap), () => true);
+  await offline.saveOfflineBatch(base, user, items('e1'), nameOf, { batch: { id: 'smart:show', label: 'Show' } });
+  await until(async () => (await records())[0]?.capped === true && !fixture.holds);
+  const key = offlineStorage.smartKey(offlineStorage.offlineAccount(base, user)), { getItem } = fixture.storage;
+  let cancelled: Promise<void> | undefined;
+  fixture.storage.getItem = async read => {
+    const value = await getItem(read);
+    if (read === key && !cancelled) cancelled = offline.cancelBatch(base, user, 'smart:show');
+    return value;
+  };
+  await reconcile(100);
+  await cancelled;
+  assert.deepEqual([await ids(records), skippedIds(entries)], [[], ['e1']]);
+});
+
+test('a queued smart cleanup keeps a watched video when its rule changes', async () => {
+  const { offline, fixture, smart, records } = setup();
+  const settings = { rules: { show: { keep: 1, removeWatched: true } }, capBytes: null };
+  await smart.saveSmart(base, user, settings);
+  await smart.reconcileSmart(base, libraryOf('e1'), settings, () => true);
+  await until(async () => (await records())[0]?.complete && !fixture.holds);
+  const watched = { ...libraryOf('e1'), progress: { e1: { completed: true } } } as client.Library;
+
+  const gate = Promise.withResolvers<void>();
+  const blocked = offline.editQueue(() => gate.promise);
+  const update = smart.saveSmart(base, user, keep(1));
+  let checks = 0;
+  const reconcile = smart.reconcileSmart(base, watched, settings, () => { checks++; return true; });
+  await until(() => checks >= 2); // The stale plan has reached the queue.
+  gate.resolve();
+  await Promise.all([blocked, update, reconcile]);
+  assert.ok(await offline.savedTitle(base, user, 'e1'));
+});
+
+test('a queued smart save skips the planned episodes when the rule is stopped', async () => {
+  const { offline, fixture, smart, records } = setup();
+  fixture.request = hang;
+  const settings = keep(2);
+  await smart.saveSmart(base, user, settings);
+
+  const gate = Promise.withResolvers<void>();
+  const blocked = offline.editQueue(() => gate.promise);
+  const stopped = smart.saveSmart(base, user, { rules: {}, capBytes: null });
+  let checks = 0;
+  const reconcile = smart.reconcileSmart(base, libraryOf('e1', 'e2'), settings, () => { checks++; return true; });
+  await until(() => checks >= 2);
+  gate.resolve();
+  await Promise.all([blocked, stopped, reconcile]);
+  assert.deepEqual(await ids(records), []);
+  await offline.cancelBatch(base, user, 'smart:show');
+});
+
+test('a subtitle added on the phone plays from the saved copy, then is swapped for the server track or removed', async () => {
+  const { offline, records } = setup();
+  await offline.saveOffline(base, user, items('one')[0], 'One');
+  await until(async () => (await records()).some(record => record.complete));
+  const tracks = async () => plain((await offline.savedTitle(base, user, 'one'))!.info.uploaded.map(track => track.id));
+  const caption = async (id: number) => offline.savedCaption((await offline.savedTitle(base, user, 'one'))!, uploadSubtitleIndex(id));
+  const attach = (key: string) => offline.changeSavedSubtitles(base, user, 'one', info => attachSubtitle(info, key, { language: 'pl', name: key, kind: 'full' }, `WEBVTT ${key}`));
+  assert.deepEqual(await Promise.all([attach('a'), attach('b')]), [true, true]);
+  const [first, second] = await tracks();
+  assert.notEqual(first, second, 'ids are allocated one edit at a time');
+  assert.equal(await caption(first), 'WEBVTT a');
+  await offline.changeSavedSubtitles(base, user, 'one', (info, read) => reconcileSubtitle(info, 'a', { id: 9, language: 'pl', name: 'a' }, read));
+  assert.deepEqual(await tracks(), [second, 9]);
+  assert.equal(await caption(9), 'WEBVTT a');
+  assert.equal(await caption(first), '', 'the local caption file is gone');
+  await offline.changeSavedSubtitles(base, user, 'one', info => detachSubtitle(info, 'b'));
+  assert.deepEqual(await tracks(), [9]);
+  assert.equal(await offline.changeSavedSubtitles(base, user, 'one', info => detachSubtitle(info, 'b')), false);
+  assert.equal(await offline.changeSavedSubtitles(base, user, 'missing', info => ({ info })), false);
 });

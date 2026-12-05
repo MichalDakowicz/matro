@@ -70,7 +70,7 @@ export function createMnemoUi({ api, getLibrary, esc, toast }) {
       <button type="button" class="rating-toggle" data-rating-toggle aria-expanded="${open}" aria-controls="rating-drawer" aria-label="Your rating for ${esc(label)}">
         <span class="rating-name">Your rating</span><strong class="rating-summary mono" data-rating-summary></strong><span class="rating-chevron">${chevron}</span></button>
       <div class="rating-drawer" id="rating-drawer"${open ? '' : ' hidden'}>${drawer(key, tv, list)}</div>
-      <button type="button" class="text-button mnemo-open" data-action="open-mnemo" data-mnemo-open hidden>Open in Mnemo</button></section>`;
+      <button type="button" class="text-button mnemo-open" data-action="open-mnemo" data-mnemo-open hidden>Open in Mnemo<span class="mnemo-score"></span></button></section>`;
   }
 
   // ---- painting: values only, so a slider being dragged keeps its focus ----------------------------------------------
@@ -101,12 +101,13 @@ export function createMnemoUi({ api, getLibrary, esc, toast }) {
     if (meta !== undefined) lastLink = { meta, kind };
     const key = lastLink && keyFor(lastLink.meta, lastLink.kind), on = linked() && !!key, overall = key ? get(key, 'overall') : 0;
     const button = document.querySelector('#mnemo-link');
+    const score = on && overall > 0 ? ` · ${shown(overall)}` : '';
     if (button) {
       button.hidden = !on;
-      button.querySelector('.mnemo-score').textContent = on && overall > 0 ? shown(overall) : '';
+      button.querySelector('.mnemo-score').textContent = score;
       button.setAttribute('aria-label', on && overall > 0 ? `Open in Mnemo. You rated it ${shown(overall)}` : 'Open in Mnemo');
     }
-    document.querySelectorAll('[data-mnemo-open]').forEach(link => { link.hidden = !on; });
+    document.querySelectorAll('[data-mnemo-open]').forEach(link => { link.hidden = !on; link.querySelector('.mnemo-score').textContent = score; });
   }
 
   // ---- saving: the whole ratings object of one title or season, one request at a time per key ------------------------

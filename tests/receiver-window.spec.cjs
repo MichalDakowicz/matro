@@ -20,23 +20,23 @@ test('receiver has no native bars, exposes its source switch before sign-in, and
     browser = await electron.launch({ ...launch, env });
     const page = await browser.firstWindow(), errors = []; page.on('pageerror', error => errors.push(error.message));
     const fullscreen = () => browser.evaluate(({ BrowserWindow }, base) => BrowserWindow.getAllWindows().find(win => win.webContents.getURL().startsWith(base)).isFullScreen(), base);
-    await expect(page.getByRole('button', { name: 'Playback source', exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Change server', exact: true })).toBeVisible();
     expect(await browser.evaluate(({ BrowserWindow, Menu }) => {
       const win = BrowserWindow.getAllWindows()[0], outer = win.getBounds(), inner = win.getContentBounds();
       return { menu: win.isMenuBarVisible(), applicationMenu: Menu.getApplicationMenu() === null, frameHeight: outer.height - inner.height };
     })).toEqual({ menu: false, applicationMenu: true, frameHeight: 0 });
     expect(await page.evaluate(() => Object.keys(window.matroDesktop).sort())).toEqual(['chooseSource', 'fullscreen', 'onFullscreen', 'window']);
     expect(await page.evaluate(() => [typeof require, typeof window.matroSource])).toEqual(['undefined', 'undefined']);
-    const opened = browser.waitForEvent('window'); await page.getByRole('button', { name: 'Playback source', exact: true }).click();
+    const opened = browser.waitForEvent('window'); await page.getByRole('button', { name: 'Change server', exact: true }).click();
     const settings = await opened;
     await expect(settings.getByRole('button', { name: 'Use this PC', exact: true })).toBeVisible();
     await browser.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find(win => win.webContents.getURL().endsWith('/source.html')).close());
     await page.getByRole('textbox', { name: 'Username', exact: true }).fill('head');
     await page.getByLabel('Password', { exact: true }).fill('receiver-window-test');
     await page.getByRole('button', { name: 'Sign in', exact: true }).click();
-    await expect(page.getByRole('button', { name: 'Playback source', exact: true })).toHaveCount(1);
+    await expect(page.getByRole('button', { name: 'Change server', exact: true })).toHaveCount(1);
     await page.getByRole('button', { name: 'Open Northbound', exact: true }).click();
-    await page.getByRole('button', { name: /^(Play now|Resume)$/ }).click();
+    await page.locator('.detail-actions').getByRole('button', { name: /^(Play now|Resume .+)$/ }).click();
     await expect.poll(() => page.locator('video').evaluate(v => v.currentTime)).toBeGreaterThan(.2);
     await page.getByRole('button', { name: 'Pause', exact: true }).click();
     await page.getByRole('button', { name: 'Fullscreen (F)', exact: true }).click();

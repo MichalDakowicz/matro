@@ -4,13 +4,17 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { markMovieRequestHandled, movieRequests, removeMovieRequest, searchRequestTitles, sendMovieRequest, type MovieRequest, type MovieRequests, type RequestDraft, type RequestKind, type TitleChoice } from '../lib/server';
 import { colors, themed } from '../theme';
 import { Field, ErrorLine } from '../ui';
-import { Icon, IconButton, Pill, styles as t } from '../components/Matro';
+import { Icon, IconButton, MediaArt, Pill, styles as t } from '../components/Matro';
+import type { ArtProps } from '../components/LibraryParts';
+import { REQUEST_COPY, removeRequestLabel, requestDeclined, requestHandled } from '../../../../packages/core/client/offline-copy.js';
 import type { MovieRequestAlerts } from '../lib/movie-request-alerts';
+import { failure as failureText } from '../lib/network-errors';
 
 // `legacy`: a server up to 0.7.12 takes movie titles only and has no decline.
-type Props = { base: string; admin: boolean; legacy?: boolean; alerts: MovieRequestAlerts; onSearch: (request: MovieRequest) => void; draft?: RequestDraft | null };
+type Props = ArtProps & { admin: boolean; legacy?: boolean; alerts: MovieRequestAlerts; onSearch: (request: MovieRequest) => void; draft?: RequestDraft | null };
 
-export default function MovieRequestsScreen({ base, admin, legacy = false, alerts, onSearch, draft }: Props) {
+export default function MovieRequestsScreen({ admin, legacy = false, alerts, onSearch, draft, ...art }: Props) {
+  const base = art.base;
   const insets = useSafeAreaInsets();
   const [title, setTitle] = useState(draft?.title ?? ''), [year, setYear] = useState(draft?.year ?? ''), [kind, setKind] = useState<RequestKind>(draft?.kind ?? 'movie'), [season, setSeason] = useState(draft?.season ? String(draft.season) : '');
   const [chosen, setChosen] = useState<number | null>(draft?.tmdbId ?? null), [matches, setMatches] = useState<TitleChoice[]>([]);
@@ -23,7 +27,7 @@ export default function MovieRequestsScreen({ base, admin, legacy = false, alert
     active.current = true;
     setBusy(true); setError(''); setNotice('');
     try { await action(); }
-    catch (failure) { setError(failure instanceof Error ? failure.message : 'Could not update movie requests.'); }
+    catch (failure) { setError(failureText(failure, 'Could not update movie requests.')); }
     finally { active.current = false; setBusy(false); }
   }
 
@@ -52,17 +56,18 @@ export default function MovieRequestsScreen({ base, admin, legacy = false, alert
     }
   });
 
+  const requestName = (request: MovieRequest) => request.year ? `${request.title} (${request.year})` : request.title;
   const handle = (id: number, declined = false) => void run(async () => {
     const { request } = await markMovieRequestHandled(base, id, declined);
     setData(current => current && ({
       ...current, pending: current.pending.filter(row => row.id !== id),
       handled: [request, ...current.handled.filter(row => row.id !== id)].sort((a, b) => b.id - a.id).slice(0, 30),
     }));
-    setNotice(declined ? 'Request declined.' : 'Request marked handled.');
+    setNotice((declined ? requestDeclined : requestHandled)(requestName(request)));
   });
 
   const remove = (item: MovieRequest) => {
-    const name = item.year ? `${item.title} (${item.year})` : item.title;
+    const name = requestName(item);
     Alert.alert('Remove movie request?', name, [
       { text: 'Cancel', style: 'cancel' },
       { text: 'Remove request', style: 'destructive', onPress: () => void run(async () => {
@@ -92,8 +97,11 @@ export default function MovieRequestsScreen({ base, admin, legacy = false, alert
       <Field accessibilityLabel={kind === 'movie' ? 'Movie title' : 'Series title'} value={title} onChangeText={value => { setTitle(value); setChosen(null); }} maxLength={200} />
       {matches.map(match => <Pressable key={match.id} accessibilityRole="button" accessibilityLabel={`Use ${match.title}${match.year ? ` (${match.year})` : ''}`}
         style={s.match} onPress={() => { setChosen(match.id); setTitle(match.title); if (kind !== 'season') setYear(match.year || ''); setMatches([]); }}>
-        <Text style={t.sectionTitle}>{match.title}{match.year ? ` (${match.year})` : ''}</Text>
-        {match.overview ? <Text numberOfLines={2} style={t.dim}>{match.overview}</Text> : null}
+        <MediaArt {...art} path={match.thumb || undefined} variant={0} title={match.title} style={s.thumb} />
+        <View style={{ flex: 1, gap: 2 }}>
+          <Text style={t.sectionTitle}>{match.title}{match.year ? ` (${match.year})` : ''}</Text>
+          {match.overview ? <Text numberOfLines={2} style={t.dim}>{match.overview}</Text> : null}
+        </View>
       </Pressable>)}
       {kind === 'season' && <>
         <Text style={t.text}>Season number</Text>
@@ -132,8 +140,8 @@ export default function MovieRequestsScreen({ base, admin, legacy = false, alert
     keyboardShouldPersistTaps="handled"
     stickySectionHeadersEnabled={false}
     sections={data ? [
-      { title: 'Pending', data: data.pending, empty: admin ? 'Nothing waiting' : 'Nothing pending', hint: admin ? 'Requests from the people you share with show up here.' : 'Requests you send stay here until they are handled.' },
-      { title: 'Recently handled', data: data.handled, empty: 'Nothing handled yet', hint: 'Handled requests are kept here for a while.' },
+      { title: 'Pending', data: data.pending, empty: admin ? REQUEST_COPY.noneWaiting : REQUEST_COPY.nonePending, hint: admin ? REQUEST_COPY.noneWaitingHint : REQUEST_COPY.nonePendingHint },
+      { title: 'Recently handled', data: data.handled, empty: REQUEST_COPY.noneHandled, hint: REQUEST_COPY.noneHandledHint },
     ] : []}
     ListHeaderComponent={header}
     ListFooterComponent={alertsRow}
@@ -150,7 +158,7 @@ export default function MovieRequestsScreen({ base, admin, legacy = false, alert
       <Text style={t.sectionTitle}>{item.title}{item.year ? ` (${item.year})` : ''}</Text>
       <Text style={t.muted}>{[admin ? item.requester || 'Removed account' : null, new Date(item.created).toLocaleDateString(), item.kind === 'series' ? 'Series' : item.kind === 'season' ? `Season ${item.season}` : null].filter(Boolean).join(' · ')}</Text>
       {!admin && <Text style={[t.text, { color: item.outcome === 'ready' ? colors.good : item.outcome === 'declined' ? colors.warn : colors.muted }]}>
-        {{ pending: 'Waiting', ready: 'Ready to watch', declined: 'Declined', handled: 'Handled' }[item.outcome ?? item.status] ?? 'Handled'}{item.isNew ? ' · New' : ''}
+        {{ pending: 'Waiting', ready: 'Ready to watch', declined: 'Declined', handled: 'Handled' }[item.outcome ?? item.status] ?? 'Handled'}{item.isNew ? REQUEST_COPY.fresh : ''}
       </Text>}
       {((admin && item.status === 'pending') || data?.canRemove) && <View style={[t.row, s.actions]}>
         {admin && item.status === 'pending' && <>
@@ -158,7 +166,7 @@ export default function MovieRequestsScreen({ base, admin, legacy = false, alert
           <Pill label="Mark handled" compact disabled={busy} onPress={() => handle(item.id)} />
           {!legacy && <Pill label="Decline" compact disabled={busy} onPress={() => handle(item.id, true)} />}
         </>}
-        {data?.canRemove && <View style={{ marginLeft: 'auto' }}><IconButton name="trash" label={`Remove ${item.title}`} disabled={busy} onPress={() => remove(item)} /></View>}
+        {data?.canRemove && <View style={{ marginLeft: 'auto' }}><Pill label={REQUEST_COPY.remove} accessibilityLabel={removeRequestLabel(requestName(item))} compact disabled={busy} onPress={() => remove(item)} /></View>}
       </View>}
     </View>}
   /></KeyboardAvoidingView>;
@@ -172,7 +180,8 @@ const s = themed(() => StyleSheet.create({
   alertsHeader: { minHeight: 44, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   section: { marginTop: 22, marginBottom: 10, flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between' },
   emptyCard: { gap: 4, padding: 14, borderWidth: 1, borderColor: colors.hairline, borderStyle: 'dashed', borderRadius: 12 },
-  match: { padding: 12, gap: 2, minHeight: 44, borderWidth: 1, borderColor: colors.hairline, borderRadius: 12, backgroundColor: colors.panel },
+  thumb: { width: 36, height: 54, borderRadius: 6 },
+  match: { flexDirection: 'row', alignItems: 'center', padding: 12, gap: 12, minHeight: 44, borderWidth: 1, borderColor: colors.hairline, borderRadius: 12, backgroundColor: colors.panel },
   card: { padding: 14, gap: 6, marginBottom: 8, borderWidth: 1, borderColor: colors.hairline, borderRadius: 12, backgroundColor: colors.panel },
   actions: { flexWrap: 'wrap', marginTop: 4 },
 }));

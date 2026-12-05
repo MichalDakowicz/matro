@@ -52,7 +52,7 @@ function createDownloads({ dataDir, library, tmdb, pathMap = JSON.parse(process.
     return mapping ? path.join(mapping[1], path.relative(mapping[0], absolute)) : absolute;
   }
   async function validate(file) {
-    if (typeof file !== 'string' || !path.isAbsolute(file) || /[\0\r\n]/.test(file)) throw new HttpError(400, 'Use an absolute folder on the Matro host.');
+    if (typeof file !== 'string' || !path.isAbsolute(file) || /[\0\r\n]/.test(file)) throw new HttpError(400, 'Use an absolute folder on the server.');
     const actual = await canonical(mappedPath(file));
     for (const folder of library.folders()) if (within(await canonical(folder.path), actual)) return actual;
     throw new HttpError(400, 'Add this destination under Folders first. Downloads must stay inside a shared library folder.');
@@ -98,14 +98,15 @@ function createDownloads({ dataDir, library, tmdb, pathMap = JSON.parse(process.
       return excluded;
     },
     async configure(value) {
-      if (value?.target && value.target !== 'server') throw new HttpError(400, 'Downloads run on the Matro host.');
+      if (value?.target && value.target !== 'server') throw new HttpError(400, 'Downloads run on the server.');
+      if (value?.seeding !== undefined && !['ask', 'yes', 'no'].includes(value.seeding)) throw new HttpError(400, 'Choose Ask each time, Keep seeding or Stop when done.');
       for (const field of ['movieRoot', 'showRoot']) await validate(host[field]);
       const previous = await torrents.config();
       return torrents.configure({ target: 'server', url: host.url, username: value.username, password: value.password,
-        sshHost: '', storage: { ...previous.server?.storage, movieRoot: host.movieRoot, showRoot: host.showRoot } });
+        sshHost: '', seeding: value.seeding, storage: { ...previous.server?.storage, movieRoot: host.movieRoot, showRoot: host.showRoot } });
     },
     async add(value) {
-      if (value?.target !== 'server') throw new HttpError(400, 'Downloads run on the Matro host.');
+      if (value?.target !== 'server') throw new HttpError(400, 'Downloads run on the server.');
       const saved = (await torrents.config()).server;
       if (!saved) throw new HttpError(409, 'Configure the host download client first.');
       for (const field of ['movieRoot', 'showRoot']) await validate(saved.storage[field]);

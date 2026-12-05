@@ -5,6 +5,12 @@ const { fixtures } = require('./fixtures.cjs');
 const { createApp } = require('../packages/core/server');
 const { ffmpeg, run } = require('../packages/core/desktop/media.cjs');
 
+// Signing out asks first.
+async function signOut(page) {
+  await page.getByRole('button', { name: 'Sign out', exact: true }).click();
+  await page.getByRole('dialog', { name: 'Sign out?' }).getByRole('button', { name: 'Sign out', exact: true }).click();
+}
+
 test('web picture-in-picture can return to inline playback and hides without API support', async () => {
   const f = await fixtures(), root = await fs.mkdtemp(path.join(f.dir, 'web-pip-'));
   const media = path.join(root, 'media'); await fs.mkdir(media);
@@ -53,6 +59,37 @@ test('web picture-in-picture can return to inline playback and hides without API
 });
 
 
+test('the invite QR carries the fragment link and both link forms open the join form', async () => {
+  const root = await fs.mkdtemp(path.join(require('node:os').tmpdir(), 'matro-invite-ui-'));
+  const { app, server, db } = createApp({ dataDir: path.join(root, 'data'), tmdb: { env: {} }, movieRequests: { env: {} } });
+  let browser;
+  try {
+    await app.createUser('head', 'invite-ui-password', 'admin');
+    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+    const base = `http://127.0.0.1:${server.address().port}`;
+    const env = { ...process.env, MATRO_USER_DATA: path.join(root, 'profile'), MATRO_WEB_URL: base };
+    delete env.ELECTRON_RUN_AS_NODE;
+    browser = await electron.launch({ args: [path.resolve(__dirname, 'web-host.cjs')], env });
+    const page = await browser.firstWindow();
+    await page.getByRole('textbox', { name: 'Username', exact: true }).fill('head');
+    await page.getByLabel('Password', { exact: true }).fill('invite-ui-password');
+    await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+    await page.getByRole('button', { name: 'Profile: head' }).click();
+    await page.getByRole('button', { name: 'Create invite code' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Invite code' });
+    const code = (await dialog.locator('.web-code').textContent()).trim();
+    await expect(dialog.locator('.qr-block')).toHaveAttribute('data-link', `${base}/#/join/${code}`);
+    await page.evaluate(() => fetch('/api/logout', { method: 'POST', headers: { 'x-matro': '1' } }));
+    for (const url of [`${base}/#/join/${code}`, `${base}/?invite=${code}`]) {
+      await page.goto(url); await page.reload();
+      await expect(page.getByLabel('Invite code')).toHaveValue(code);
+    }
+  } finally {
+    await browser?.close(); server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); db.close();
+    await fs.rm(root, { recursive: true, force: true, maxRetries: 8, retryDelay: 100 });
+  }
+});
+
 test('a failed browser logout survives reload and a replacement account gets a fresh recovery scope', async () => {
   const root = await fs.mkdtemp(path.join(require('node:os').tmpdir(), 'matro-logout-ui-'));
   const { app, server, db } = createApp({ dataDir: path.join(root, 'data'), tmdb: { env: {} }, movieRequests: { env: {} } });
@@ -83,6 +120,13 @@ test('a failed browser logout survives reload and a replacement account gets a f
     await page.route('**/api/logout', route => route.abort());
     await page.getByRole('button', { name: 'Profile: viewer' }).press('Enter');
     await page.getByRole('button', { name: 'Sign out', exact: true }).press('Enter');
+    const leaving = page.getByRole('dialog', { name: 'Sign out?' });
+    await expect(leaving).toContainText('Titles saved on this device stay here.');
+    await expect(leaving.getByRole('button', { name: 'Cancel' })).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(leaving).toHaveCount(0);
+    await page.getByRole('button', { name: 'Sign out', exact: true }).press('Enter');
+    await leaving.getByRole('button', { name: 'Sign out', exact: true }).press('Enter');
     const loginButton = page.getByRole('button', { name: 'Sign in', exact: true });
     await expect(loginButton).toBeVisible();
     expect((await (await page.request.get(base + '/api/status')).json()).user.username).toBe('viewer');
@@ -226,7 +270,7 @@ test('viewers request a movie and the owner searches for a release without start
     await expect(page.getByText(/· Season 2$/)).toBeVisible();
 
     await page.getByRole('button', { name: 'Profile: viewer' }).click();
-    await page.getByRole('button', { name: 'Sign out', exact: true }).click();
+    await signOut(page);
     await expect(page.getByRole('button', { name: 'Sign in', exact: true })).toBeVisible();
     await page.setViewportSize({ width: 1200, height: 850 });
     await page.goto(base + '/?view=movie-requests');
@@ -248,7 +292,8 @@ test('viewers request a movie and the owner searches for a release without start
     await page.getByRole('button', { name: 'Decline Another Show' }).click();
     await expect(page.getByText('Another Show declined.', { exact: true })).toBeVisible();
     await page.getByRole('button', { name: 'Mark The Example (2024) handled' }).click();
-    await expect(page.getByText('No pending movie requests.')).toBeVisible();
+    await expect(page.getByText('Nothing waiting', { exact: true })).toBeVisible();
+    await expect(page.getByText('Requests from the people you share with show up here.')).toBeVisible();
     await expect(page.getByRole('heading', { name: 'The Example (2024)' })).toBeVisible();
     const removeHandled = page.getByRole('button', { name: 'Remove request for The Example (2024)' });
     await removeHandled.click();
@@ -258,7 +303,8 @@ test('viewers request a movie and the owner searches for a release without start
     await confirmation.getByRole('button', { name: 'Remove request', exact: true }).click();
     await page.getByRole('button', { name: 'Remove request for Another Show' }).click();
     await confirmation.getByRole('button', { name: 'Remove request', exact: true }).click();
-    await expect(page.getByText('No handled movie requests yet.')).toBeVisible();
+    await expect(page.getByText('Nothing handled yet', { exact: true })).toBeVisible();
+    await expect(page.getByText('Handled requests are kept here for a while.')).toBeVisible();
     await page.getByRole('button', { name: 'Refresh requests' }).click();
     await expect(page.getByRole('heading', { name: 'The Example (2024)' })).toHaveCount(0);
   } finally {
@@ -296,13 +342,12 @@ test('an open web library picks up a catalog change without a reload', async () 
     await expect(newTitle).toHaveCount(0);
     const timeOrigin = await page.evaluate(() => performance.timeOrigin);
     await fs.copyFile(f.mkv, path.join(media, 'New Arrival.mkv'));
-    await library.rescanAll();
-    await expect(newTitle).toBeVisible({ timeout: 12000 });
+    await expect(newTitle).toBeVisible({ timeout: 25000 });
     await expect(northbound).toBeFocused();
     expect(await page.evaluate(() => performance.timeOrigin)).toBe(timeOrigin);
 
     await page.getByRole('button', { name: 'Folders', exact: true }).press('Enter');
-    const note = page.getByText(/Uploaded subtitles are kept too/);
+    const note = page.getByText(/uploaded subtitles are kept/);
     await page.evaluate(() => window.matroTheme.set('dark'));
     await expect(note).toBeVisible();
     await page.setViewportSize({ width: 390, height: 800 });
@@ -366,7 +411,7 @@ async function playAndPauseAfterAdvance(page) {
     };
     document.addEventListener('timeupdate', pauseAfterAdvance, true);
   });
-  await page.getByRole('button', { name: /^(Play now|Resume)$/ }).click();
+  await page.locator('.detail-actions').getByRole('button', { name: /^(Play now|Resume .+)$/ }).click();
   await expect.poll(() => page.locator('video').evaluate(v => v.paused && v.currentTime > .2 && v.currentTime < 3)).toBe(true);
 }
 
@@ -405,7 +450,7 @@ for (const scenario of ['new movie', 'resumed movie', 'rewatching', 'missing med
     await page.getByLabel('Password', { exact: true }).fill('local-recovery-test');
     await page.getByRole('button', { name: 'Sign in', exact: true }).click();
     await page.getByRole('button', { name: 'Open Northbound', exact: true }).click();
-    await page.getByRole('button', { name: /^(Play now|Resume)$/ }).click();
+    await page.locator('.detail-actions').getByRole('button', { name: /^(Play now|Resume .+)$/ }).click();
     await expect.poll(() => page.locator('video').evaluate(v => v.currentTime)).toBeGreaterThan(.2);
     const itemId = db.prepare('SELECT id FROM items LIMIT 1').get().id;
     const saved = () => JSON.parse(db.prepare('SELECT data FROM user_state WHERE user_id = ?').get(userId)?.data || '{}').progress?.[itemId];
@@ -574,7 +619,7 @@ for (const kind of ['movie', 'episode']) test(`leaving playback keeps the latest
     await expect(page.locator('video')).toHaveCount(0);
     expect(saved()).toBeGreaterThanOrEqual(before);
     await page.getByRole('button', { name: 'Open Northbound', exact: true }).click();
-    await expect(page.getByRole('button', { name: 'Resume', exact: true })).toBeVisible();
+    await expect(page.locator('.detail-actions').getByRole('button', { name: /^Resume / })).toBeVisible();
   } finally {
     releaseStop?.(); await browser?.close(); app.downloads.close(); app.closePlayback();
     server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); db.close();
@@ -678,8 +723,13 @@ test('Vite production UI signs in, plays through the HTTP adapter and saves prog
     await page.getByRole('textbox', { name: 'Username', exact: true }).fill('head');
     await page.getByLabel('Password', { exact: true }).fill('native-and-web-test');
     await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+    await expect(page.getByRole('button', { name: 'Open Northbound', exact: true })).toBeVisible();
+    await page.getByRole('button', { name: 'About Matro and this library' }).click();
+    await expect(page.locator('#library-footer')).toContainText(`Matro ${require('../package.json').version}`);
+    await expect(page.locator('#library-footer')).not.toContainText('No account, no uploads.');
+    await page.keyboard.press('Escape');
     await page.getByRole('button', { name: 'Open Northbound', exact: true }).click();
-    await page.getByRole('button', { name: /^(Play now|Resume)$/ }).click();
+    await page.locator('.detail-actions').getByRole('button', { name: /^(Play now|Resume .+)$/ }).click();
     await expect.poll(() => page.locator('video').evaluate(v => v.currentTime)).toBeGreaterThan(.2);
     await pauseFromControls(page);
     // Pausing the decoder must not stop downloading the rest of the movie.
@@ -746,17 +796,21 @@ test('web marks a season watched with one server request and keeps it after a re
     await page.getByRole('textbox', { name: 'Username', exact: true }).fill('head');
     await page.getByLabel('Password', { exact: true }).fill('native-and-web-test');
     await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+    const seasonMark = page.locator('[data-title-mark-season]');
+    const openMark = () => page.locator('.title-mark-menu [data-menu]').click();
     await page.getByRole('button', { name: 'Open Batchweb', exact: true }).click();
-    await page.locator('[data-mark-season="1"]').click();
+    await openMark();
+    await seasonMark.click();
     await expect(page.getByText('Marked 2 episodes watched.')).toBeVisible();
     expect(batches).toHaveLength(1);
     await page.reload();
     await page.getByRole('button', { name: 'Open Batchweb', exact: true }).click();
-    await expect(page.locator('[data-mark-season="1"]')).toHaveText('Mark season unwatched');
+    await expect(seasonMark).toContainText('Mark season unwatched');
     // A failed request changes nothing on the page.
     await page.route('**/api/progress', route => route.abort());
-    await page.locator('[data-mark-season="1"]').click();
-    await expect(page.locator('[data-mark-season="1"]')).toHaveText('Mark season unwatched');
+    await openMark();
+    await seasonMark.click();
+    await expect(seasonMark).toContainText('Mark season unwatched');
   } finally {
     await browser?.close(); app.downloads.close(); app.closePlayback();
     server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); db.close();
@@ -791,9 +845,15 @@ test('web shows a show folder such as Director\'s Cut as its own season tab with
     await expect(tabs.nth(1)).toHaveAttribute('aria-selected', 'true');
     const panel = page.locator(`[data-season-panel="Director's Cut"]`);
     await expect(panel.locator('.season-heading')).toHaveText("Director's Cut · 1 episode · 0 watched");
-    await panel.getByRole('button', { name: 'Mark season watched', exact: true }).click();
+    const seasonMark = page.locator('[data-title-mark-season]');
+    await expect(seasonMark).toHaveAttribute('data-mark-season', "Director's Cut");
+    await page.locator('.title-mark-menu [data-menu]').click();
+    await seasonMark.click();
     await expect(page.getByText('Marked as watched.')).toBeVisible();
-    await expect(page.locator('[data-mark-season="1"]')).toHaveText('Mark season watched');
+    await expect(seasonMark).toContainText('Mark season unwatched');
+    await tabs.first().click();
+    await expect(seasonMark).toContainText('Mark season watched');
+    await tabs.nth(1).click();
     await panel.locator(`[data-play="${cut.id}"]`).click();
     await expect.poll(async () => page.evaluate(async () => (await (await fetch('/api/library')).json()).queue)).toEqual([cut.id]);
   } finally {
@@ -852,6 +912,67 @@ test('the profile page opens the watch history of the signed-in account', async 
   }
 });
 
+test('offline with nothing saved shows the saved empty state instead of the welcome', async () => {
+  const f = await fixtures(), root = await fs.mkdtemp(path.join(f.dir, 'offline-empty-'));
+  const media = path.join(root, 'media'); await fs.mkdir(media);
+  await fs.copyFile(f.mkv, path.join(media, 'Northbound.mkv'));
+  const { app, server, db, library } = createApp({ dataDir: path.join(root, 'data'), tmdb: { env: {} } });
+  const respond = server.listeners('request')[0];
+  let disconnected = false, browser;
+  server.removeListener('request', respond);
+  server.on('request', (req, res) => {
+    if (disconnected) req.socket.destroy();
+    // The save never finishes, so this device knows the account but holds no playable copy.
+    else if (/\/offline(\/file)?$/.test(new URL(req.url, 'http://localhost').pathname)) res.writeHead(503).end();
+    else void respond(req, res);
+  });
+  try {
+    await app.createUser('head', 'offline-empty-test', 'admin'); await library.addFolder(media);
+    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+    const env = { ...process.env, MATRO_USER_DATA: path.join(root, 'profile'), MATRO_METADATA: 'off',
+      MATRO_SERVER_URL: `http://127.0.0.1:${server.address().port}` }; delete env.ELECTRON_RUN_AS_NODE;
+    const options = { args: [path.resolve(__dirname, '..')], env };
+    browser = await electron.launch(options);
+    let page = await browser.firstWindow();
+    await page.getByRole('textbox', { name: 'Username', exact: true }).fill('head');
+    await page.getByLabel('Password', { exact: true }).fill('offline-empty-test');
+    await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+    await page.getByRole('button', { name: 'Open Northbound', exact: true }).click();
+    await page.getByRole('button', { name: 'Save offline', exact: true }).click();
+    await page.getByRole('dialog', { name: 'Save offline' }).getByRole('button', { name: 'Start download' }).click();
+    // Wait for the device to hold the unfinished record before cutting the connection.
+    await expect.poll(() => page.evaluate(async () => {
+      for (const { name } of await indexedDB.databases()) {
+        const db = await new Promise(resolve => { indexedDB.open(name).onsuccess = event => resolve(event.target.result); });
+        const keys = [];
+        for (const store of db.objectStoreNames) await new Promise(resolve => {
+          const request = db.transaction(store).objectStore(store).getAllKeys();
+          request.onsuccess = () => { keys.push(...request.result.map(String)); resolve(); };
+        });
+        db.close();
+        if (keys.some(key => key.includes(':meta:'))) return true;
+      }
+      return false;
+    })).toBe(true);
+    await expect.poll(() => page.evaluate(() => !!navigator.serviceWorker.controller)).toBe(true);
+    await browser.close(); browser = null;
+
+    disconnected = true;
+    browser = await electron.launch(options);
+    page = await browser.firstWindow();
+    await expect(page.getByRole('button', { name: 'Offline · showing saved titles · Reconnect' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Nothing saved yet.' })).toBeVisible();
+    await expect(page.getByText('Choose Save offline on a movie or episode to watch it without a connection.')).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Add folder' })).toHaveCount(0);
+    await page.locator('.dock [data-tab="movie"]').click();
+    await expect(page.getByRole('heading', { name: 'Nothing saved yet.' })).toBeVisible();
+  } finally {
+    await browser?.close(); app.downloads.close(); app.closePlayback();
+    server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); db.close();
+    await fs.rm(root, { recursive: true, force: true, maxRetries: 8, retryDelay: 100 });
+  }
+});
+
 test('a receiver plays saved media during an outage and syncs offline changes after reconnecting', async () => {
   const f = await fixtures(), root = await fs.mkdtemp(path.join(f.dir, 'offline-ui-'));
   const media = path.join(root, 'media'); await fs.mkdir(media);
@@ -892,37 +1013,73 @@ test('a receiver plays saved media during an outage and syncs offline changes af
     await optionsDialog.getByLabel('Audio track').selectOption({ label: 'Polish · Dub' });
     await optionsDialog.getByLabel('Size preset').selectOption('480p');
     await optionsDialog.getByRole('button', { name: 'Start download' }).click();
-    await expect(page.getByRole('status').filter({ hasText: 'Saved for offline playback.' })).toBeVisible();
-    await page.getByRole('button', { name: 'Save offline', exact: true }).click();
-    await expect(page.getByRole('status').filter({ hasText: 'This title is already saved on this device.' })).toBeVisible();
+    await expect(page.getByRole('status').filter({ hasText: 'Northbound is ready offline' })).toBeVisible();
+    const source = await page.evaluate(async () => {
+      const { items: [item] } = await window.matro.load();
+      return [item.sourceRevision, (await window.matro.savedPlayback(item.id)).sourceRevision];
+    });
+    expect(source[0]).toBeTruthy();
+    expect(source[1]).toBe(source[0]);
+    await expect(page.getByRole('button', { name: 'Saved offline', exact: true })).toBeDisabled();
+    await expect(page.getByRole('button', { name: 'Remove from this device', exact: true })).toBeVisible();
     await expect(optionsDialog).toHaveCount(0);
     await expect.poll(() => page.evaluate(() => !!navigator.serviceWorker.controller)).toBe(true);
     hangPlayback = true;
-    await page.getByRole('button', { name: /^(Play now|Resume)$/ }).click();
+    await page.locator('.detail-actions').getByRole('button', { name: /^(Play now|Resume .+)$/ }).click();
     await expect.poll(() => page.locator('video').evaluate(v => v.currentTime)).toBeGreaterThan(.2);
     expect(await page.locator('video').evaluate(v => v.src.startsWith('blob:'))).toBe(true);
     expect(blocked.some(url => url.endsWith('/info'))).toBe(false);
+    // A copy made from some other file claims a wrong length: the player must measure the copy instead.
+    await page.evaluate(async () => {
+      for (const { name } of await indexedDB.databases()) {
+        const db = await new Promise(resolve => { indexedDB.open(name).onsuccess = event => resolve(event.target.result); });
+        for (const store of db.objectStoreNames) await new Promise(resolve => {
+          const transaction = db.transaction(store, 'readwrite');
+          transaction.objectStore(store).openCursor().onsuccess = event => {
+            const cursor = event.target.result; if (!cursor) return;
+            if (cursor.value?.info?.duration) cursor.update({ ...cursor.value, sourceRevision: 'previous-version', info: { ...cursor.value.info, duration: 5000 } });
+            cursor.continue();
+          };
+          transaction.oncomplete = resolve;
+        });
+        db.close();
+      }
+    });
     await browser.close(); browser = null;
 
     hangPlayback = false; disconnected = true;
     browser = await electron.launch(options);
     page = await browser.firstWindow();
-    await expect(page.getByRole('button', { name: 'Offline · Reconnect' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Offline · showing saved titles · Reconnect' })).toBeVisible();
     await page.getByRole('button', { name: 'Open Northbound', exact: true }).click();
-    await page.getByRole('button', { name: /^(Play now|Resume)$/ }).click();
+    await page.locator('.detail-actions [data-enqueue]').click();
+    await expect(page.locator('#toast')).toHaveText('Reconnect to change the queue.');
+    await expect(page.locator('.dock [data-tab="queue"]')).toHaveAttribute('aria-label', 'Queue, 0 items');
+    await page.locator('.detail-actions').getByRole('button', { name: /^(Play now|Resume .+)$/ }).click();
     await page.getByRole('button', { name: 'Audio and subtitles', exact: true }).click();
     await expect(page.locator('.track-option[data-audio] strong')).toHaveText('Polish');
     await page.getByRole('button', { name: 'Close audio and subtitles' }).click();
     const resumedAt = await page.locator('video').evaluate(v => v.currentTime);
     await expect.poll(() => page.locator('video').evaluate(v => v.currentTime)).toBeGreaterThan(resumedAt + .2);
     expect(await page.locator('video').evaluate(v => v.src.startsWith('blob:'))).toBe(true);
+    await expect(page.locator('#duration')).toHaveText('0:12');
     await page.getByRole('button', { name: 'Back to library (Esc)' }).click();
+    await expect(page.locator('.dock [data-tab="queue"]'), 'playing offline queues nothing').toHaveAttribute('aria-label', 'Queue, 0 items');
     await page.getByRole('button', { name: 'Open Northbound', exact: true }).click();
-    await page.getByRole('button', { name: 'Mark complete', exact: true }).click();
-    await expect(page.getByRole('button', { name: 'Mark incomplete', exact: true })).toBeVisible();
+    await page.getByRole('button', { name: 'Mark watched', exact: true }).click();
+    await expect(page.getByRole('button', { name: 'Mark unwatched', exact: true })).toBeVisible();
     expect(await page.evaluate(async () => Object.values((await window.matro.load()).progress)[0].completed)).toBe(true);
-    await page.getByRole('button', { name: 'Mark incomplete', exact: true }).click();
-    await expect(page.getByRole('button', { name: 'Mark complete', exact: true })).toBeVisible();
+    await page.setViewportSize({ width: 375, height: 800 });
+    const unmark = page.getByRole('button', { name: 'Mark unwatched', exact: true });
+    const unmarkDialog = page.getByRole('dialog', { name: 'Mark unwatched?' });
+    await unmark.click();
+    await unmarkDialog.getByRole('button', { name: 'Cancel' }).click();
+    await expect(unmark).toBeVisible();
+    await unmark.click();
+    await unmarkDialog.getByRole('button', { name: 'Mark unwatched', exact: true }).click();
+    await expect(page.getByRole('button', { name: 'Mark watched', exact: true })).toBeVisible();
+    await page.setViewportSize({ width: 1200, height: 800 });
+    expect(await page.evaluate(async () => Object.values((await window.matro.load()).progress)[0].manual)).toBe(true);
     await page.keyboard.press('Escape');
     const removeContinue = page.getByRole('button', { name: 'Remove Northbound from Continue watching' });
     await removeContinue.click();
@@ -936,27 +1093,40 @@ test('a receiver plays saved media during an outage and syncs offline changes af
       expect((await queued).text).toContain('Offline line');
     }
     await page.getByRole('button', { name: 'Profile: head' }).click();
-    await page.getByRole('button', { name: 'View offline downloads' }).click();
+    await page.getByRole('button', { name: 'Open Saved' }).click();
     const saved = page.getByRole('dialog', { name: 'Saved for offline' });
     await expect(saved.getByText('Northbound', { exact: true })).toBeVisible();
     await expect(saved.getByRole('status')).toContainText('2 subtitle uploads');
+    await saved.getByRole('button', { name: 'Remove', exact: true }).click();
+    const removal = page.getByRole('dialog', { name: 'Remove this download?' });
+    await expect(removal).toContainText('Northbound will be deleted from this device. You can save it again later.');
+    await removal.getByRole('button', { name: 'Cancel' }).click();
+    await expect(saved.getByText('Northbound', { exact: true })).toBeVisible();
     await saved.getByRole('button', { name: 'Close', exact: true }).click();
     disconnected = false;
-    await page.getByRole('button', { name: 'Offline · Reconnect' }).click();
+    await page.getByRole('button', { name: 'Offline · showing saved titles · Reconnect' }).click();
     await expect(page.getByRole('button', { name: 'Open Northbound', exact: true })).toBeVisible();
     await expect.poll(() => db.prepare('SELECT count(*) AS total FROM subtitles').get().total).toBe(1);
     const progress = await page.evaluate(async () => Object.values((await (await fetch('/api/library')).json()).progress)[0]);
-    expect(progress).toMatchObject({ completed: false, hidden: true });
+    expect(progress).toMatchObject({ completed: false, hidden: true, manual: true });
     await page.setViewportSize({ width: 375, height: 800 });
     await page.evaluate(() => window.matroTheme.set('light'));
     await page.getByRole('button', { name: 'Profile: head' }).click();
-    await page.getByRole('button', { name: 'View offline downloads' }).click();
+    await page.getByRole('button', { name: 'Open Saved' }).click();
     await expect(saved.getByText('Subtitle rejected by the server.')).toBeVisible();
     expect(await saved.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
     await saved.getByRole('button', { name: 'Retry upload' }).press('Enter');
     await expect.poll(() => rejectedUploads).toBe(2);
     await saved.getByRole('button', { name: 'Discard upload' }).press('Enter');
     await expect(saved.getByText('rejected.srt')).toHaveCount(0);
+    await saved.getByRole('button', { name: 'Close', exact: true }).click();
+    await page.getByRole('button', { name: 'Open Northbound', exact: true }).click();
+    const remove = page.getByRole('button', { name: 'Remove from this device', exact: true });
+    await remove.click();
+    await expect(removal).toContainText('Northbound will be deleted from this device. You can save it again later.');
+    await removal.getByRole('button', { name: 'Remove', exact: true }).click();
+    await expect(remove).toBeHidden();
+    await expect(page.getByRole('button', { name: 'Save offline', exact: true })).toBeEnabled();
   } finally {
     await browser?.close(); server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); db.close();
     await fs.rm(root, { recursive: true, force: true });
@@ -1100,51 +1270,61 @@ test('on a phone the show page keeps every action labelled and reachable, with m
     const box = async locator => locator.evaluate(el => { const r = el.getBoundingClientRect(); return { width: r.width, height: r.height }; });
     // Episode names drop the show name and the S01E01 code, which the row already shows.
     await expect(page.getByText('1. Arrival', { exact: true })).toBeVisible();
-    // Every action has a visible label; one Save pill holds the season save and, behind its chevron, the other save options.
-    const save = page.getByRole('button', { name: 'More save options', exact: true }), season = page.getByRole('button', { name: /^Save season 1 offline$/i });
-    await expect(page.getByRole('button', { name: 'Add to queue' })).toContainText('Add to queue');
-    await expect(page.getByRole('button', { name: 'Mark complete', exact: true }).first()).toContainText('Mark complete');
-    await expect(season).toBeVisible();
-    await expect(page.getByRole('menuitem', { name: 'Save episode offline' })).toBeHidden();
+    const save = page.getByRole('button', { name: 'More save options', exact: true });
+    const season = page.getByRole('menuitem', { name: /^Save season 1 offline/ });
+    await expect(page.getByRole('button', { name: 'Save episode offline', exact: true })).toBeVisible();
+    await expect(season).toBeHidden();
     expect((await box(save)).height).toBeGreaterThanOrEqual(44);
-    await save.focus(); await page.keyboard.press('Enter');
-    await expect(save).toHaveAttribute('aria-expanded', 'true');
-    await expect(page.getByRole('menuitem', { name: 'Save episode offline' })).toBeVisible();
-    const icons = await page.locator('.split .menu-items [role=menuitem] svg').evaluateAll(nodes => nodes.map(n => {
-      const r = n.getBoundingClientRect();
-      return { width: r.width, height: r.height, left: Math.round(r.left) };
-    }));
-    expect(icons.length).toBe(3);
-    expect(icons.every(i => i.width >= 16 && i.height >= 16 && i.left === icons[0].left)).toBe(true);
+    await save.focus(); await page.keyboard.press('ArrowDown');
+    await expect(season).toBeFocused();
+    await expect(season).toContainText('2 episodes · saved two at a time');
     await page.keyboard.press('Escape');
-    await expect(page.getByRole('menuitem', { name: 'Save episode offline' })).toBeHidden();
+    await expect(season).toBeHidden();
     await expect(save).toBeFocused();
-    await page.keyboard.press('Space');
-    await expect(save).toHaveAttribute('aria-expanded', 'true');
+    const mark = page.getByRole('button', { name: 'Mark watched', exact: true });
+    await mark.click();
+    await expect(page.getByRole('menuitem', { name: /^Mark season watched/ })).toBeVisible();
+    await expect(page.getByRole('menuitem', { name: 'Mark show watched', exact: true })).toBeVisible();
     await page.keyboard.press('Escape');
-    await expect(save).toHaveAttribute('aria-expanded', 'false');
-    await page.keyboard.press('ArrowDown');
-    await expect(save).toHaveAttribute('aria-expanded', 'true');
-    await expect(page.getByRole('menuitem', { name: 'Save episode offline' })).toBeFocused();
-    await page.keyboard.press('Escape');
-    await expect(page.locator('#detail-overlay')).toBeVisible();
-    // Each episode has its own 44px menu for Save offline and Mark complete.
     const more = page.getByRole('button', { name: 'More for Arrival', exact: true });
     const size = await box(more); expect(size.width).toBeGreaterThanOrEqual(44); expect(size.height).toBeGreaterThanOrEqual(44);
     await more.click();
-    await expect(page.getByRole('button', { name: 'Save Arrival offline' })).toBeVisible();
-    await expect(page.getByRole('button', { name: /^Mark complete Lighthouse Keepers S01E01/ })).toBeVisible();
-    await page.mouse.click(5, 400);
-    await expect(page.getByRole('button', { name: 'Save Arrival offline' })).toBeHidden();
-    // Wide screens keep the same split pill; only the episode menus turn into plain buttons.
+    await expect(page.getByRole('menuitem', { name: 'Save episode offline', exact: true })).toBeVisible();
+    await expect(page.getByRole('menuitem', { name: 'Mark watched', exact: true })).toBeVisible();
+    await page.keyboard.press('Escape');
     await page.setViewportSize({ width: 1200, height: 800 });
-    await expect(season).toBeVisible();
-    await expect(page.getByRole('menuitem', { name: 'Save episode offline' })).toBeHidden();
-    await save.click();
-    await expect(page.getByRole('menuitem', { name: 'Save episode offline' })).toBeVisible();
-    await page.mouse.click(5, 400);
-    await expect(page.getByRole('menuitem', { name: 'Save episode offline' })).toBeHidden();
-    await expect(more).toBeHidden();
+    await expect(more).toBeVisible();
+    await page.locator('.detail-actions [data-enqueue]').click();
+    await expect(page.getByRole('status').filter({ hasText: 'Added “Arrival” to the queue.' })).toBeVisible();
+    await page.getByRole('button', { name: 'Queue all', exact: true }).click();
+    await expect(page.getByRole('status').filter({ hasText: 'Added “The Long Night” to the queue.' })).toBeVisible();
+    await page.getByRole('button', { name: 'View queue', exact: true }).click();
+    await expect(page.getByRole('button', { name: 'Queue, 2 items', exact: true }).locator('.dock-badge')).toHaveText('2');
+    const hero = page.locator('.queue-hero');
+    await expect(hero).toContainText('Arrival');
+    // The server stops answering before the app knows it is offline: the removal is undone and says why.
+    await page.route('**/api/state', route => route.abort('connectionrefused'));
+    await hero.locator('[data-remove-queue]').press('Enter');
+    await expect(page.locator('#toast')).toHaveText('Reconnect to change the queue.');
+    await expect(hero).toContainText('Arrival');
+    await expect(page.getByRole('button', { name: 'Queue, 2 items', exact: true })).toBeVisible();
+    await page.unroute('**/api/state');
+    await hero.locator('[data-remove-queue]').press('Enter');
+    await expect(hero.locator('.qplay')).toBeFocused();
+    await expect(hero).toContainText('The Long Night');
+    const dock = page.getByRole('button', { name: 'Queue, 1 item', exact: true });
+    await expect(dock.locator('.dock-badge')).toHaveText('1');
+    const clear = page.getByRole('button', { name: 'Clear all', exact: true });
+    const confirm = page.getByRole('dialog', { name: 'Clear the queue?' });
+    await clear.click();
+    await expect(confirm.getByText('Everything waiting in the queue is removed. Your library and watch progress are not touched.')).toBeVisible();
+    await confirm.getByRole('button', { name: 'Cancel' }).click();
+    await expect(dock).toBeVisible();
+    await clear.click();
+    await confirm.getByRole('button', { name: 'Clear all' }).click();
+    await expect(page.getByText('Nothing up next', { exact: true })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Queue', exact: true })).toBeFocused();
+    await expect(page.getByRole('button', { name: 'Queue, 0 items', exact: true }).locator('.dock-badge')).toHaveCount(0);
   } finally {
     await browser?.close();
     server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); db.close();
@@ -1176,8 +1356,8 @@ test('smart offline settings and batch controls work from the keyboard and survi
     await page.getByRole('button', { name: 'Open Lighthouse Keepers' }).press('Enter');
     await page.evaluate(() => window.matroTheme.set('dark'));
     await page.getByRole('button', { name: 'More save options', exact: true }).press('Enter');
-    await page.getByRole('menuitem', { name: 'Smart saves', exact: true }).press('Enter');
-    const smart = page.getByRole('dialog', { name: 'Smart saves for Lighthouse Keepers' });
+    await page.getByRole('menuitem', { name: 'Keep next episodes saved', exact: true }).press('Enter');
+    const smart = page.getByRole('dialog', { name: 'Keep next episodes saved' });
     await smart.getByLabel('Keep next unwatched episodes').selectOption('3');
     await smart.getByRole('checkbox', { name: 'Remove watched episodes' }).press('Space');
     await smart.getByRole('button', { name: 'Save settings' }).press('Enter');
@@ -1186,7 +1366,7 @@ test('smart offline settings and batch controls work from the keyboard and survi
     const saved = page.getByRole('dialog', { name: 'Saved for offline' });
     const openSaved = async () => {
       await page.getByRole('button', { name: 'Profile: head' }).press('Enter');
-      await page.getByRole('button', { name: 'View offline downloads' }).press('Enter');
+      await page.getByRole('button', { name: 'Open Saved' }).press('Enter');
       await expect(saved.getByText('Keep next 3 unwatched · Removes watched episodes')).toBeVisible();
     };
     await openSaved();
@@ -1204,14 +1384,17 @@ test('smart offline settings and batch controls work from the keyboard and survi
     await expect(saved.getByText('3 paused')).toBeVisible();
     await saved.getByRole('button', { name: /^Resume batch/ }).press('Enter');
     await expect(saved.getByText('3 saving or waiting')).toBeVisible();
-    page.once('dialog', dialog => dialog.accept());
+    await expect(page.locator('.web-badge')).toHaveText('3');
     await saved.getByRole('button', { name: /^Cancel batch/ }).press('Enter');
+    const stopping = page.getByRole('dialog', { name: 'Cancel this batch?' });
+    await expect(stopping.getByRole('button', { name: 'Keep going' })).toBeFocused();
+    await stopping.getByRole('button', { name: 'Cancel batch', exact: true }).press('Enter');
     await expect(saved.getByRole('button', { name: /^Cancel batch/ })).toHaveCount(0);
-    await expect(saved.getByText('0 saved · 0.0 MB on this device')).toBeVisible();
+    await expect(saved.getByText('0 saved · 0 B on this device')).toBeVisible();
     await saved.getByRole('button', { name: 'Close', exact: true }).press('Enter');
     await page.getByRole('button', { name: 'Open Lighthouse Keepers' }).press('Enter');
     await page.getByRole('button', { name: 'More save options', exact: true }).press('Enter');
-    await page.getByRole('menuitem', { name: 'Smart saves', exact: true }).press('Enter');
+    await page.getByRole('menuitem', { name: 'Keep next episodes saved', exact: true }).press('Enter');
     await expect(smart.getByLabel('Keep next unwatched episodes')).toHaveValue('3');
     expect(await smart.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
     await smart.getByLabel('Keep next unwatched episodes').selectOption('0');
@@ -1260,7 +1443,7 @@ test('movie editions share a TMDB match and default to the unlabelled file', asy
     await expect(rows.first()).toHaveAttribute('data-play', theatrical.id);
     await expect(rows.last()).toHaveAttribute('data-play', cut.id);
     await expect(page.getByRole('button', { name: 'Play now', exact: true })).toHaveAttribute('data-play', theatrical.id);
-    await page.getByRole('button', { name: 'Find on TMDB' }).click();
+    await page.getByRole('button', { name: 'Fix metadata' }).click();
     const assigned = page.waitForRequest(request => new URL(request.url()).pathname === '/api/admin/metadata/assign');
     await page.getByRole('button', { name: /Matched Film/ }).click();
     expect((await assigned).postDataJSON()).toEqual({ key: theatrical.edition_group, tmdbId: 123 });
@@ -1385,7 +1568,7 @@ test('the head account turns on OpenSubtitles search and a viewer saves a result
     await page.getByLabel('Password', { exact: true }).fill('native-and-web-test');
     await page.getByRole('button', { name: 'Sign in', exact: true }).click();
     await page.getByRole('button', { name: 'Open Northbound', exact: true }).click();
-    await page.getByRole('button', { name: /^(Play now|Resume)$/ }).click();
+    await page.locator('.detail-actions').getByRole('button', { name: /^(Play now|Resume .+)$/ }).click();
     await page.getByRole('button', { name: 'Audio and subtitles' }).click();
     await expect(page.getByRole('button', { name: 'Load subtitle file…' })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Find subtitles…' })).toHaveCount(0);
@@ -1401,7 +1584,7 @@ test('the head account turns on OpenSubtitles search and a viewer saves a result
     await page.locator('.web-back').click();
 
     await page.getByRole('button', { name: 'Open Northbound', exact: true }).click();
-    await page.getByRole('button', { name: /^(Play now|Resume)$/ }).click();
+    await page.locator('.detail-actions').getByRole('button', { name: /^(Play now|Resume .+)$/ }).click();
     await page.getByRole('button', { name: 'Audio and subtitles' }).click();
     await page.getByRole('button', { name: 'Find subtitles…' }).click();
     await page.getByLabel('Subtitle language').selectOption('pl');
@@ -1485,7 +1668,7 @@ test('the head account sets and removes a show prelude on web while viewers only
 
     // Sign out and sign in as a viewer: sees the prelude, never sees prelude management buttons (with or without a prelude).
     await page.getByRole('button', { name: 'Profile: head' }).click();
-    await page.getByRole('button', { name: 'Sign out', exact: true }).click();
+    await signOut(page);
     await signIn('viewer', 'web-prelude-viewer');
     await page.getByRole('button', { name: 'Open Solo', exact: true }).click();
     await expect(page.locator('[data-action="pick-prelude"], [data-action="clear-prelude"]')).toHaveCount(0);
@@ -1497,7 +1680,7 @@ test('the head account sets and removes a show prelude on web while viewers only
     // Sign back in as head and remove the prelude.
     await page.getByRole('button', { name: 'Close details' }).click();
     await page.getByRole('button', { name: 'Profile: viewer' }).click();
-    await page.getByRole('button', { name: 'Sign out', exact: true }).click();
+    await signOut(page);
     await signIn('head', 'web-prelude-admin');
     await page.getByRole('button', { name: 'Open Northbound', exact: true }).click();
     await page.getByRole('button', { name: 'Remove prelude', exact: true }).click();
@@ -1505,6 +1688,142 @@ test('the head account sets and removes a show prelude on web while viewers only
     await expect(page.getByRole('button', { name: 'Add prelude…', exact: true })).toBeVisible();
   } finally {
     await browser?.close(); app.downloads.close(); app.closePlayback();
+    server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); db.close();
+    await fs.rm(root, { recursive: true, force: true, maxRetries: 8, retryDelay: 100 });
+  }
+});
+
+test('web touch: a double tap on a side of the picture seeks 10 seconds and a single tap still pauses', async () => {
+  const f = await fixtures(), root = await fs.mkdtemp(path.join(f.dir, 'web-tap-'));
+  const media = path.join(root, 'media'); await fs.mkdir(media);
+  await run(ffmpeg, ['-y', '-v', 'error', '-stream_loop', '4', '-i', f.mkv, '-map', '0', '-c', 'copy', path.join(media, 'Northbound.mkv')]);
+  const { app, server, db, library } = createApp({ dataDir: path.join(root, 'data'), tmdb: { env: {} } });
+  let browser;
+  try {
+    await app.createUser('head', 'fixture-web-tap', 'admin');
+    await library.addFolder(media);
+    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+    const env = { ...process.env, MATRO_USER_DATA: path.join(root, 'profile'), MATRO_WEB_URL: `http://127.0.0.1:${server.address().port}`, MATRO_METADATA: 'off' };
+    delete env.ELECTRON_RUN_AS_NODE;
+    browser = await electron.launch({ args: [path.resolve(__dirname, 'web-host.cjs')], env });
+    const page = await browser.firstWindow();
+    await page.setViewportSize({ width: 375, height: 800 });
+    await page.getByLabel('Username', { exact: true }).fill('head');
+    await page.getByLabel('Password', { exact: true }).fill('fixture-web-tap');
+    await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+    await page.getByRole('button', { name: 'Open Northbound', exact: true }).click();
+    await page.getByRole('button', { name: 'Play now', exact: true }).click();
+    const video = page.locator('video'), elapsed = async () => Number((await page.locator('#position').textContent()).split(':').at(-1));
+    await expect.poll(() => video.evaluate(v => v.currentTime)).toBeGreaterThan(.3);
+    const cdp = await page.context().newCDPSession(page);
+    const box = await video.boundingBox();
+    // Sent without waiting for each reply: a hidden window answers too slowly for two taps to count as a pair.
+    const tap = (fraction, times = 1) => {
+      const touchPoints = [{ x: box.x + box.width * fraction, y: box.y + box.height / 2 }];
+      return Promise.all(Array.from({ length: times }, () => [
+        cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints }),
+        cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }),
+      ]).flat());
+    };
+    const before = await elapsed();
+    await tap(.85, 2);
+    await expect.poll(elapsed).toBeGreaterThanOrEqual(before + 10);
+    expect(await video.evaluate(v => v.paused)).toBe(false);
+    await tap(.15, 2);
+    await expect.poll(elapsed).toBeLessThan(before + 10);
+    await page.waitForTimeout(400);
+    await tap(.15);
+    await expect.poll(() => video.evaluate(v => v.paused)).toBe(true);
+    expect(await page.evaluate(() => document.fullscreenElement)).toBeNull();
+  } finally {
+    await browser?.close();
+    server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); db.close();
+    await fs.rm(root, { recursive: true, force: true, maxRetries: 8, retryDelay: 100 });
+  }
+});
+
+test('web at phone size: status taps leave the queue alone, the player Back is reachable and error buttons stay in view', async () => {
+  const f = await fixtures(), root = await fs.mkdtemp(path.join(f.dir, 'web-status-'));
+  const media = path.join(root, 'media'); await fs.mkdir(media);
+  await fs.copyFile(f.mkv, path.join(media, 'Northbound.mkv'));
+  const { app, server, db, library } = createApp({ dataDir: path.join(root, 'data'), tmdb: { env: {} } });
+  let browser;
+  try {
+    await app.createUser('head', 'fixture-web-status', 'admin');
+    await library.addFolder(media);
+    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+    const env = { ...process.env, MATRO_USER_DATA: path.join(root, 'profile'), MATRO_WEB_URL: `http://127.0.0.1:${server.address().port}`, MATRO_METADATA: 'off' };
+    delete env.ELECTRON_RUN_AS_NODE;
+    browser = await electron.launch({ args: [path.resolve(__dirname, 'web-host.cjs')], env });
+    const page = await browser.firstWindow();
+    await page.setViewportSize({ width: 375, height: 800 });
+    await page.getByLabel('Username', { exact: true }).fill('head');
+    await page.getByLabel('Password', { exact: true }).fill('fixture-web-status');
+    await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+    const open = async () => {
+      await page.getByRole('button', { name: 'Open Northbound', exact: true }).click();
+      await page.locator('#detail-overlay .detail-actions .pill.primary').click();
+    };
+    const gone = () => expect(page.locator('.player-layout')).toHaveCount(0);
+
+    // The receiver's drag strip must not lie over the player's Back.
+    await open();
+    const video = page.locator('video');
+    await expect.poll(() => video.evaluate(v => v.currentTime)).toBeGreaterThan(.2);
+    await expect(page.locator('#remaining')).toBeVisible();
+    await expect(page.locator('#remaining')).toHaveText(/^-0:\d\d$/);
+    await expect(page.locator('#duration')).toBeHidden();
+    // A touch that wakes the controls and is cancelled must not swallow the next mouse click.
+    const box = await video.boundingBox(), middle = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+    const cdp = await page.context().newCDPSession(page);
+    await page.locator('.stage').evaluate(stage => stage.classList.add('idle'));
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [middle] });
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchCancel', touchPoints: [] });
+    await page.mouse.click(middle.x, middle.y);
+    await expect.poll(() => video.evaluate(v => v.paused)).toBe(true);
+    await page.getByRole('button', { name: 'Back to library (Esc)' }).click();
+    await gone();
+
+    // With the queue open, a tap on the loading pill is the pill's own.
+    const info = '**/api/items/*/info*', held = [], queued = /with-queue/;
+    let failing = false;
+    await page.route(info, route => failing ? route.abort() : held.push(route));
+    await page.reload();
+    await open();
+    await expect(page.locator('.stage-loading')).toBeVisible();
+    await page.locator('[data-action="queue"]').click();
+    await expect(page.locator('.player-layout')).toHaveClass(queued);
+    // Sideways the sheet docks at the right, leaving part of the pill to tap.
+    await page.setViewportSize({ width: 700, height: 375 });
+    await page.locator('.stage-loading [role=status]').click();
+    await expect(page.locator('.player-layout')).toHaveClass(queued);
+    // A tall phone's sheet would cover the error card, so an error closes it.
+    await page.setViewportSize({ width: 375, height: 800 });
+    failing = true;
+    await Promise.all(held.splice(0).map(route => route.abort()));
+    await expect(page.locator('.stage-card')).toBeVisible();
+    await expect(page.locator('.player-layout')).not.toHaveClass(queued);
+    await page.getByRole('button', { name: 'Try again', exact: true }).click();
+    await page.getByRole('button', { name: 'Back to library', exact: true }).click();
+    await gone();
+    await page.unroute(info);
+
+    // Phone turned sideways, with details far longer than the card.
+    await page.route(info, route => route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: 'TypeError: ' + 'the probe stopped early. '.repeat(80) }) }));
+    await page.reload();
+    await open();
+    await page.setViewportSize({ width: 812, height: 375 });
+    await page.getByRole('button', { name: 'Show details' }).click();
+    const card = await page.locator('.stage-card').boundingBox();
+    for (const name of ['Try again', 'Back to library']) {
+      const button = await page.getByRole('button', { name, exact: true }).boundingBox();
+      expect(button.y).toBeGreaterThanOrEqual(card.y);
+      expect(button.y + button.height).toBeLessThanOrEqual(card.y + card.height);
+    }
+    expect(card.y + card.height).toBeLessThanOrEqual(375);
+    expect(await page.locator('.stage-details').evaluate(el => el.scrollHeight > el.clientHeight)).toBe(true);
+  } finally {
+    await browser?.close();
     server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); db.close();
     await fs.rm(root, { recursive: true, force: true, maxRetries: 8, retryDelay: 100 });
   }

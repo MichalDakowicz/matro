@@ -1,7 +1,8 @@
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { app, BrowserWindow, ipcMain, Menu, session, shell } = require('electron');
-const { loadSource, saveSource, findServer, relaunchArgs } = require('./desktop-source.cjs');
+const { loadSource, saveSource, loadServers, rememberServer, forgetServer, sharesHost, findServer, relaunchArgs } = require('./desktop-source.cjs');
+const { qrCode } = require('../client/qr.js');
 
 function installSourceSwitch(server) {
   const dir = app.getPath('userData'), page = path.resolve(__dirname, '../../../apps/desktop/source.html');
@@ -10,7 +11,7 @@ function installSourceSwitch(server) {
     if (settings && !settings.isDestroyed()) { settings.focus(); return; }
     message = error; requestMode = requests;
     const parent = BrowserWindow.getFocusedWindow() || BrowserWindow.getAllWindows()[0];
-    settings = new BrowserWindow({ width: 540, height: 420, resizable: false, title: requests ? 'Movie requests' : 'Playback source', backgroundColor: '#161618', parent,
+    settings = new BrowserWindow({ width: 540, height: 680, resizable: false, title: requests ? 'Movie requests' : 'Change server', backgroundColor: '#161618', parent,
       webPreferences: { preload: path.resolve(__dirname, '../../../apps/desktop/source-preload.cjs'), sandbox: true, contextIsolation: true, nodeIntegration: false } });
     settings.setMenu(null);
     settings.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
@@ -52,10 +53,21 @@ function installSourceSwitch(server) {
       throw Error('Could not open movie requests. Check the Matro server address and connection.');
     }
   }
+  // Without the marker an unreachable server cannot bring the account back; the saved titles stay on disk.
+  async function clearOfflineAccount(url) {
+    const debug = settings.webContents.debugger, key = { type: 'string', string: 'active-account-scope' };
+    debug.attach('1.3');
+    try {
+      await debug.sendCommand('IndexedDB.deleteObjectStoreEntries', { securityOrigin: url, databaseName: 'matro-saved-media', objectStoreName: 'files',
+        keyRange: { lower: key, upper: key, lowerOpen: false, upperOpen: false } });
+    } catch { /* No database yet: nothing to restore. */ }
+    finally { debug.detach(); }
+  }
   async function change(url, enabled) {
     if (switching) return;
     switching = true;
-    try { await saveSource(dir, { url, enabled }); }
+    // server.json is written last, so nothing is still in flight once the choice is visible on disk.
+    try { if (url) await rememberServer(dir, url); await saveSource(dir, { url, enabled }); }
     catch (error) { switching = false; throw error; }
     delete process.env.MATRO_SERVER_URL;
     app.releaseSingleInstanceLock(); app.relaunch({ args: relaunchArgs(process.argv) }); app.quit();
@@ -71,7 +83,22 @@ function installSourceSwitch(server) {
     try { await openRequests(url, parent); }
     catch (error) { show(error.message, true); }
   });
-  ipcMain.handle('desktop:source-state', event => { trusted(event); return { ...loadSource(dir), ...(server ? { url: server } : {}), active: !!server, message, requests: requestMode }; });
+  ipcMain.handle('desktop:source-state', event => {
+    trusted(event);
+    const active = server ? new URL(server).origin : '';
+    return { ...loadSource(dir), ...(server ? { url: server } : {}), active: !!server, message, requests: requestMode,
+      servers: loadServers(dir).map(url => ({ url, active: url === active })), qr: active ? qrCode(active) : null };
+  });
+  ipcMain.handle('desktop:source-forget', async (event, url) => {
+    trusted(event);
+    if (!loadServers(dir).includes(url) || (server && url === new URL(server).origin)) throw Error('That server cannot be forgotten.');
+    // Cookies only: clearing all of the origin's storage would delete its saved titles too.
+    // shortcut: cookies are per host, so with a sibling port saved the session stays until that one is forgotten too.
+    if (!sharesHost(loadServers(dir), url)) await session.defaultSession.clearStorageData({ origin: url, storages: ['cookies'] });
+    await clearOfflineAccount(url);
+    if (requestsWindow && !requestsWindow.isDestroyed() && new URL(requestsWindow.webContents.getURL()).origin === url) requestsWindow.close();
+    await forgetServer(dir, url);
+  });
   ipcMain.handle('desktop:source-connect', async (event, input) => {
     trusted(event);
     const sourceWindow = settings, requests = requestMode;

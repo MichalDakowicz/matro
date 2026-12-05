@@ -1,13 +1,14 @@
 import { useEffect, useState } from 'react';
 import { Alert, Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Paths } from 'expo-file-system';
-import { logout, request, type Item, type Library } from '../lib/server';
+import { logout, type Item, type Library } from '../lib/server';
 import { groupLibrary } from '../../../../packages/core/client/library';
 import { savedBytes, savedTitles, watchOffline } from '../lib/offline';
 import { loadMkvDirect, loadMobileQuality, loadServerHistory, removeServerFromHistory, saveMkvDirect, saveMobileQuality } from '../lib/storage';
 import { mobileQualityPreference, type MobileQuality } from '../lib/stream-choice';
 import { totalSavedBytes } from '../lib/storage-meter';
 import { savedServers, type SavedServer } from '../lib/server-history';
+import { rescanFolders } from '../lib/rescan';
 import { exclusive } from '../lib/exclusive';
 import { plural } from '../lib/text';
 import { colors, fonts, radius, themed } from '../theme';
@@ -46,7 +47,7 @@ export default function ServerPage({ base, data, offline, layout, requests, onGo
     : (['show', 'movie'] as const).map(kind => ({ key: kind, name: { show: 'Shows', movie: 'Movies' }[kind], path: '', count: count(data.items.filter(item => item.kind === kind)), open: () => onGo(kind), total: data.items.filter(item => item.kind === kind).length })).filter(row => row.total);
   const scan = async () => {
     setScanning(true);
-    try { await request(base, '/api/admin/rescan', { method: 'POST', body: {} }); await onRefresh(); notify('Scan finished.'); }
+    try { await rescanFolders(base, user.id, onRefresh, notify); }
     catch { notify('Couldn’t scan the folders. Check the server and try again.'); }
     finally { setScanning(false); }
   };
@@ -74,26 +75,26 @@ export default function ServerPage({ base, data, offline, layout, requests, onGo
       {storage.free > 0 && <StorageMeter saved={storage.saved} free={storage.free} />}
     </View>
     {offline && <Pill label="Reconnect" icon="refresh" onPress={() => void onRefresh()} style={{ marginTop: 12 }} />}
-    <View style={[t.row, { justifyContent: 'space-between', marginTop: 24 }]}><Text accessibilityRole="header" style={t.sectionTitle}>Libraries</Text>{admin && <Chip small label={scanning ? 'Scanning…' : 'Scan now'} onPress={() => { if (!scanning) void scan(); }} />}</View>
+    <View style={[t.row, { justifyContent: 'space-between', marginTop: 24 }]}><Text accessibilityRole="header" style={t.subTitle}>Libraries</Text>{admin && <Chip small label={scanning ? 'Scanning…' : 'Scan now'} onPress={() => { if (!scanning) void scan(); }} />}</View>
     <View style={{ marginTop: 6 }}>{libraries.length ? libraries.map(row => <Row key={row.key} label={row.name} detail={row.path || undefined} onPress={row.open} chevron />) : <Text style={[t.muted, { marginTop: 8 }]}>Nothing in the library yet.</Text>}</View>
     <SectionLabel>On this server</SectionLabel>
     <Row icon="restart" label="Watch history" detail="What you played, and when" chevron onPress={() => onGo('history')} />
     {admin && <Row icon="folder" label="Folders" detail="Add or remove media folders" chevron onPress={() => onGo('folders')} />}
-    {admin && <Row icon="arrows" label="Host downloads" detail="Find releases and add them to the server" chevron onPress={() => onGo('downloads')} />}
+    {admin && <Row icon="arrows" label="Downloads" detail="Find releases and add them to the server" chevron onPress={() => onGo('downloads')} />}
     {!offline && !!requests && <Row icon="requests" label={requests} chevron last onPress={() => onGo('movie-requests')} />}
-    <Text accessibilityRole="header" style={[t.sectionTitle, { marginTop: 24 }]}>Streaming</Text>
+    <Text accessibilityRole="header" style={[t.subTitle, { marginTop: 24 }]}>Streaming</Text>
     <Text style={[t.muted, { marginTop: 10, marginBottom: 8 }]}>Quality on mobile data</Text>
     <QualityPicker value={quality} onPick={pickQuality} />
     <Text style={[t.dim, { marginTop: 8, lineHeight: 18 }]}>Used when this phone is on mobile data or a metered network. On Wi-Fi, quality stays as you set it in the player.</Text>
     {Platform.OS === 'android' && <View style={{ marginTop: 16 }}><SwitchRow label="Play MKV directly" hint="Plays an MKV as stored when this phone can decode it, with no re-encoding. Otherwise, or if it fails, the server converts it. Mobile-data quality still applies." value={mkv} onChange={pickMkv} /></View>}
-    <Text accessibilityRole="header" style={[t.sectionTitle, { marginTop: 24, marginBottom: 8 }]}>Your servers</Text>
+    <Text accessibilityRole="header" style={[t.subTitle, { marginTop: 24, marginBottom: 8 }]}>Your servers</Text>
     <SavedServers servers={servers} switching={switching} onSwitch={switchTo} onForget={forget} />
     <Pill label="Link a server" icon="plus" disabled={!!switching} onPress={onChangeServer} style={{ marginTop: 10 }} />
     <Text style={[t.dim, { marginTop: 20, lineHeight: 19 }]}>Matro is open source. Run the Matro server next to your media folders, then link this app to it.</Text>
   </ScrollView>;
 }
 const s = themed(() => StyleSheet.create({
-  card: { marginTop: 18, padding: 18, gap: 16, borderRadius: radius.sheet, backgroundColor: colors.panel, borderWidth: 1, borderColor: colors.hairline },
+  card: { marginTop: 18, padding: 18, gap: 16, borderRadius: radius.card, backgroundColor: colors.panel, borderWidth: 1, borderColor: colors.hairline },
   icon: { width: 52, height: 52, borderRadius: 18, backgroundColor: colors.chip, alignItems: 'center', justifyContent: 'center' },
   status: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 10, height: 28, borderRadius: radius.pill, backgroundColor: colors.chip }, dot: { width: 7, height: 7, borderRadius: radius.pill, backgroundColor: colors.good },
 }));

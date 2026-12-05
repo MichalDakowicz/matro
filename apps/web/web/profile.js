@@ -1,8 +1,10 @@
 // The one page the desktop app does not have: who you are, what you have added, your password, and for the head account the people.
 import { scanMessage } from '../../../packages/core/client/scan-status.js';
 import { get, post, put, patch, del } from './http.js';
-import { h, say, dialog, languageSelect, languageName, copyText, selectText } from './dom.js';
+import { h, say, dialog, ask, languageSelect, languageName } from './dom.js';
+import { inviteDialog } from './invite-dialog.js';
 import { mnemoPanel } from './mnemo-link.js';
+import { failure } from '../../../packages/core/client/playback-status.js';
 
 const hue = name => { let n = 2166136261; for (const c of name) n = Math.imul(n ^ c.codePointAt(0), 16777619); return (n >>> 0) % 360; };
 const avatar = (name, big) => h('span', { class: `web-avatar${big ? ' big' : ''}`, style: { '--h': String(hue(name)) }, 'aria-hidden': 'true' }, name.slice(0, 1).toUpperCase());
@@ -11,12 +13,30 @@ const fail = error => say(error.message);
 const group = (title, ...sections) => h('div', { class: 'web-group' }, h('p', { class: 'web-group-title', 'aria-hidden': 'true' }, title), ...sections.filter(Boolean));
 const section = (title, aside, ...body) => h('section', { class: 'section' }, h('div', { class: 'section-heading' }, h('h2', {}, title), aside || null), ...body);
 
-export function profileButton(session, open) {
+export function profileButton(session, open, offline) {
   const button = h('button', { type: 'button', class: 'web-profile', 'aria-label': `Profile: ${session.user.username}`, title: session.user.username, onclick: open }, avatar(session.user.username));
+  watchAttention(button, session.user.username, offline);
   const corner = document.querySelector('.window-zone');
   if (window.matroDesktop) { button.append(h('span', { class: 'receiver-account-name' }, session.user.username)); corner.querySelector('.brand')?.after(button); }
   else corner.append(button);
   return button;
+}
+
+// A count on the avatar for saves that are running, waiting or stopped by an error; paused ones are the viewer's own choice.
+function watchAttention(button, username, offline) {
+  const badge = h('span', { class: 'web-badge', 'aria-hidden': 'true', hidden: true });
+  let run = 0;
+  async function paint() {
+    const current = ++run, records = await offline.store.list();
+    if (current !== run) return;
+    const count = new Set([...offline.jobs.keys(), ...records.filter(record => !record.complete && (record.state !== 'paused' || record.error)).map(record => record.id)]).size;
+    badge.hidden = !count; badge.textContent = String(count);
+    button.setAttribute('aria-label', count ? `Profile: ${username}. ${count} downloading or failed` : `Profile: ${username}`);
+  }
+  const refresh = () => { paint().catch(() => {}); };
+  button.append(badge);
+  offline.onChange(refresh);
+  refresh();
 }
 
 export function openProfile({ session, getState, forgetTracks, signOut, openSaved, openDevices }) {
@@ -36,7 +56,7 @@ export function openProfile({ session, getState, forgetTracks, signOut, openSave
   };
   async function configureSubtitles(key) {
     try { showSubtitleStatus(await put('/api/admin/subtitle-search', { key }, { accountId: user.id })); subtitleKey.value = ''; }
-    catch (error) { subtitleStatus.textContent = error.message; }
+    catch (error) { subtitleStatus.textContent = failure(error); }
   }
   const subtitleSettings = h('form', { onsubmit: event => { event.preventDefault(); void configureSubtitles(subtitleKey.value); } },
     subtitleStatus, h('label', { class: 'search-field small' }, subtitleKey),
@@ -51,7 +71,7 @@ export function openProfile({ session, getState, forgetTracks, signOut, openSave
           h('span', { class: 'source-path' }, [entry.username, entry.mode, entry.encoder, entry.buffering ? 'Buffering' : null].filter(Boolean).join(' · '))))) : [h('p', { class: 'muted' }, 'No active server streams.')])
     );
   }
-  const refreshActivity = () => loadActivity().catch(error => { activity.textContent = error.message; });
+  const refreshActivity = () => loadActivity().catch(error => { activity.textContent = failure(error); });
   const done = Object.values(state?.progress || {}).filter(p => p.completed).length;
   const going = Object.values(state?.progress || {}).filter(p => !p.completed && p.position > 10 && !p.hidden).length;
   const remembered = Object.keys(state?.preferences?.tracks || {}).length;
@@ -79,11 +99,11 @@ export function openProfile({ session, getState, forgetTracks, signOut, openSave
   }
 
   const current = h('input', { type: 'password', autocomplete: 'current-password', placeholder: 'Current password', required: true });
-  const fresh = h('input', { type: 'password', autocomplete: 'new-password', placeholder: 'New password (8 or more characters)', required: true });
+  const fresh = h('input', { type: 'password', autocomplete: 'new-password', placeholder: 'New password (8 or more characters)', required: true, minLength: 8 });
   const error = h('p', { class: 'web-error', role: 'alert' });
   const password = h('form', { class: 'web-form', onsubmit: async e => {
     e.preventDefault(); error.textContent = '';
-    try { await post('/api/me/password', { current: current.value, password: fresh.value }); current.value = fresh.value = ''; say('Password changed. Other devices were signed out.'); } catch (err) { error.textContent = err.message; }
+    try { await post('/api/me/password', { current: current.value, password: fresh.value }); current.value = fresh.value = ''; say('Password changed. Other devices were signed out.'); } catch (err) { error.textContent = failure(err); }
   } }, h('div', { class: 'ssh-fields web-fields' }, h('label', { class: 'ssh-wide' }, 'Current password', current), h('label', { class: 'ssh-wide' }, 'New password', fresh)), error, h('div', { class: 'show-actions' }, h('button', { class: 'pill', type: 'submit' }, 'Change password')));
 
   const people = h('div', { class: 'sources' });
@@ -95,7 +115,7 @@ export function openProfile({ session, getState, forgetTracks, signOut, openSave
         h('button', { class: 'pill small danger', type: 'button', onclick: async () => { if (confirm(`Remove ${u.username}? Their watch history and settings go too. Subtitles they added stay.`)) { try { await del(`/api/admin/users/${u.id}`); loadPeople(); } catch (e) { fail(e); } } } }, 'Remove')))));
   }
   function reset(u) {
-    const input = h('input', { type: 'text', autocomplete: 'off', placeholder: 'New password (8 or more characters)', required: true });
+    const input = h('input', { type: 'text', autocomplete: 'off', placeholder: 'New password (8 or more characters)', required: true, minLength: 8 });
     const box = dialog(`Reset password for ${u.username}`, h('form', { onsubmit: async e => { e.preventDefault(); try { await patch(`/api/admin/users/${u.id}`, { password: input.value }); box.close(true); say(`${u.username} was signed out everywhere. Give them the new password.`); } catch (err) { fail(err); } } },
       h('div', { class: 'ssh-fields web-fields' }, h('label', { class: 'ssh-wide' }, 'New password', input)), h('div', { class: 'show-actions' }, h('button', { class: 'pill primary', type: 'submit' }, 'Set password'))));
   }
@@ -112,36 +132,31 @@ export function openProfile({ session, getState, forgetTracks, signOut, openSave
   async function invite() {
     let made; try { made = await post('/api/admin/invites', { days: 7 }); } catch (err) { fail(err); return; }
     loadInvites();
-    const link = `${location.origin}/#/join/${made.code}`;
-    const copyCode = h('button', { class: 'pill', type: 'button' }, 'Copy code'), copyLink = h('button', { class: 'pill primary', type: 'button' }, 'Copy invite link');
-    const codeText = h('p', { class: 'web-code mono', title: 'Click to select', onclick: e => selectText(e.currentTarget) }, made.code), linkText = h('p', { class: 'dim wrap small web-link', title: 'Click to select', onclick: e => selectText(e.currentTarget) }, link);
-    const feedback = h('p', { class: 'web-status', role: 'status' });
-    // If the browser refuses to copy, the text is selected instead so Ctrl+C finishes the job.
-    const copy = (text, button, label, shown) => async () => { const ok = await copyText(text, box.el); if (ok) { feedback.textContent = `${label} copied.`; button.textContent = 'Copied'; setTimeout(() => { button.textContent = button === copyCode ? 'Copy code' : 'Copy invite link'; }, 2000); } else { selectText(shown); feedback.textContent = 'Copying was blocked here. It is selected: press Ctrl+C (⌘C on a Mac).'; } };
-    copyCode.onclick = copy(made.code, copyCode, 'Code', codeText); copyLink.onclick = copy(link, copyLink, 'Link', linkText);
-    const box = dialog('Invite code', h('div', {}, h('p', { class: 'muted' }, `Send this to the person you are inviting. It works once and stops working on ${new Date(made.expires).toLocaleDateString()}. They choose their own username and password, so you never see their password. This is the only time the code is shown.`),
-      codeText, linkText, h('div', { class: 'show-actions' }, copyLink, copyCode), feedback));
-    copyLink.focus();
+    inviteDialog(made);
   }
   const addPerson = h('div', { class: 'show-actions' }, h('button', { class: 'pill primary', type: 'button', onclick: invite }, 'Create invite code'));
 
   layer.append(h('button', { class: 'web-back', type: 'button', 'aria-label': 'Close profile', title: 'Back (Esc)', onclick: close }, '←'),
     h('main', { class: 'page web-page' },
-      h('header', { class: 'page-head' }, h('div', { class: 'web-who' }, avatar(user.username, true), h('div', {}, h('h1', { class: 'page-title' }, user.username), h('p', { class: 'page-sub' }, admin ? 'Head account · looks after the library and everyone on it' : 'Viewer · watches and adds subtitles'))), h('button', { class: 'pill', type: 'button', onclick: () => { mnemo?.dispose(); return signOut(); } }, 'Sign out')),
+      h('header', { class: 'page-head' }, h('div', { class: 'web-who' }, avatar(user.username, true), h('div', {}, h('h1', { class: 'page-title' }, user.username), h('p', { class: 'page-sub' }, admin ? 'Head account · looks after the library and everyone on it' : 'Viewer · watches and adds subtitles'))), h('button', { class: 'pill', type: 'button', onclick: async () => {
+        if (!await ask('Sign out?', 'You will need your password to sign back in. Titles saved on this device stay here.', 'Sign out')) return;
+        mnemo?.dispose(); await signOut();
+      } }, 'Sign out')),
       section('Activity', null, stats),
       section('Watch history', null, h('p', { class: 'muted' }, 'What you played and when, newest first.'), h('button', { class: 'pill', type: 'button', onclick: () => { close(); document.dispatchEvent(new CustomEvent('matro:history')); } }, 'View watch history')),
+      section('Library', null, h('button', { class: 'pill', type: 'button', onclick: () => { close(); document.dispatchEvent(new CustomEvent('matro:refresh')); } }, session.offline ? 'Reconnect' : 'Refresh library')),
       !session.offline && state?.scanStatus ? section('Library scan', null, h('p', { class: 'muted', role: 'status', 'data-library-scan-status': '' }, scanMessage(state.scanStatus)),
         h('ul', { class: 'scan-errors', 'data-library-scan-errors': '' }, state.scanStatus.errors.map(row => h('li', {}, row.folder + ': ' + row.error)))) : null,
       group('Playback',
         section('Dub and subtitles', forget, h('p', { class: 'muted' }, 'The player remembers which audio and subtitle language you pick for each show or film, so a dub chosen in one episode carries through the series. New titles follow the default audio and subtitle settings in About Matro and this library.')),
         openDevices && section('Remote playback', null, h('button', { class: 'pill remote-device-button', type: 'button', onclick: () => { close(); openDevices(); } }, 'Connected devices')),
-        section('Saved for offline', null, h('button', { class: 'pill', type: 'button', onclick: () => { close(); openSaved(); } }, 'View offline downloads')),
+        section('Saved for offline', null, h('button', { class: 'pill', type: 'button', onclick: () => { close(); openSaved(); } }, 'Open Saved')),
         session.offline ? null : section('Subtitles you added', null, added)),
       session.offline ? null : group('Account', mnemo ? section('Mnemo', null, mnemo) : null, section('Password', null, password)),
       admin ? group('People and host',
         section('Now playing', h('button', { class: 'pill small', type: 'button', onclick: refreshActivity }, 'Refresh activity'), activity),
         section('OpenSubtitles', null, subtitleSettings),
-        section('Downloads', null, h('p', { class: 'muted' }, 'Find films and series, add magnet links, and manage downloads on the Matro host.'), h('button', { class: 'pill primary', type: 'button', onclick: () => { close(); document.querySelector('.dock-item[data-tab="downloads"]')?.click(); } }, 'Open downloads')),
+        section('Downloads', null, h('p', { class: 'muted' }, 'Find films and series, add magnet links, and manage downloads on the server.'), h('button', { class: 'pill primary', type: 'button', onclick: () => { close(); document.querySelector('.dock-item[data-tab="downloads"]')?.click(); } }, 'Open downloads')),
         section('People', null, h('p', { class: 'page-sub', style: { margin: '-6px 0 16px' } }, 'Viewers keep their own progress and choices and can add subtitles. Only you can add or remove films and shows (Folders). To add someone, create a one-time invite code and send it to them: they sign up with it and pick their own password.'), people, h('h3', { class: 'web-sub' }, 'Invites'), invites, addPerson)) : null));
   document.body.append(layer); document.body.classList.add('web-layer-open');
   if (!session.offline) loadAdded().catch(fail);

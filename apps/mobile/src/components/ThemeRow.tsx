@@ -1,27 +1,34 @@
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { FocusPressable as Pressable } from './TvFocus';
+import { StyleSheet, Text, View } from 'react-native';
+import { setMotionChoice, useMotionChoice } from '../lib/motion-choice';
 import { setThemeChoice, useThemeChoice } from '../lib/theme-choice';
-import type { ThemeChoice } from '../palette';
 import { colors, fonts, themed } from '../theme';
 import { styles as t } from './Matro';
 
-const options: { value: ThemeChoice; label: string }[] = [{ value: 'system', label: 'System' }, { value: 'light', label: 'Light' }, { value: 'dark', label: 'Dark' }];
-
-/** Same System / Light / Dark choice as the browser app's footer. */
-export function ThemeRow() {
-  const choice = useThemeChoice();
+/** The artboard's segmented control: a quiet track, the chosen segment filled. 38 dp drawn, 44 dp to touch. */
+function Segmented<T extends string>({ label, value, options, onChange }: { label: string; value: T; options: [T, string][]; onChange: (value: T) => void }) {
   return <View style={{ gap: 10 }}>
-    <Text style={t.dim}>Theme</Text>
-    <View accessibilityRole="radiogroup" accessibilityLabel="Theme" style={s.row}>
-      {options.map(option => <Pressable key={option.value} accessibilityRole="radio" accessibilityState={{ checked: choice === option.value }} onPress={() => setThemeChoice(option.value)}
-        style={({ pressed }) => [s.option, choice === option.value && { backgroundColor: colors.chip }, pressed && { opacity: .68 }]}>
-        <Text style={s.label}>{option.label}</Text>
+    <Text style={t.dim}>{label}</Text>
+    <View accessibilityRole="radiogroup" accessibilityLabel={label} style={s.track}>
+      {options.map(([id, name]) => <Pressable key={id} accessibilityRole="radio" accessibilityState={{ checked: value === id }} onPress={() => onChange(id)} hitSlop={{ top: 3, bottom: 3 }}
+        style={({ pressed }) => [s.segment, value === id && { backgroundColor: colors.primary }, pressed && { opacity: .68 }]}>
+        <Text style={[s.label, value === id && { color: colors.onPrimary }]}>{name}</Text>
       </Pressable>)}
     </View>
   </View>;
 }
 
+/** Same Theme and Motion choices as the browser app's footer. */
+export function ThemeRow() {
+  const theme = useThemeChoice(), motion = useMotionChoice();
+  return <View style={{ gap: 14 }}>
+    <Segmented label="Theme" value={theme} onChange={setThemeChoice} options={[['system', 'System'], ['light', 'Light'], ['dark', 'Dark']]} />
+    <Segmented label="Motion" value={motion} onChange={setMotionChoice} options={[['system', 'System'], ['on', 'On'], ['off', 'Off']]} />
+  </View>;
+}
+
 const s = themed(() => StyleSheet.create({
-  row: { flexDirection: 'row', gap: 8 },
-  option: { flex: 1, height: 44, borderRadius: 999, borderWidth: 1, borderColor: colors.outline, backgroundColor: colors.wash, alignItems: 'center', justifyContent: 'center' },
+  track: { flexDirection: 'row', gap: 2, padding: 3, borderRadius: 999, backgroundColor: colors.segmentTrack },
+  segment: { flex: 1, minHeight: 44, borderRadius: 999, alignItems: 'center', justifyContent: 'center' },
   label: { color: colors.text, fontFamily: fonts.medium, fontSize: 13 },
 }));

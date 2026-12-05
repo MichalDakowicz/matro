@@ -3,10 +3,11 @@ import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
 import { FocusPressable as Pressable } from './TvFocus';
 import { suggestionsSuperseded } from '../lib/mnemo';
 import { request, type DiscoverPick, type Library, type OwnedPick, type WatchSuggestions } from '../lib/server';
-import { metadataFor } from '../../../../packages/core/client/library';
+import { metadataFor, titleKey } from '../../../../packages/core/client/library';
 import { colors, fonts, radius, themed } from '../theme';
 import { MediaArt, Pill, Sheet, styles as t } from './Matro';
 import type { ArtProps } from './LibraryParts';
+import { failure as failureText } from '../lib/network-errors';
 
 const SEEN_LIMIT = 200;
 const ago = (iso: string) => {
@@ -15,8 +16,8 @@ const ago = (iso: string) => {
 };
 
 /** "What to watch": up to three titles from your library and a couple it does not have yet. The server picks; this sheet shows the result and hands a choice back. Prepared picks open at once; "Another" thinks for about seven seconds with the old picks dimmed. */
-export function WatchSheet({ visible, onClose, data, onOpen, onSearch, onRequest, ...art }: ArtProps & {
-  visible: boolean; onClose: () => void; data: Library; onOpen: (itemId: string) => void;
+export function WatchSheet({ visible, onClose, data, onOpen, onPlay, onSearch, onRequest, ...art }: ArtProps & {
+  visible: boolean; onClose: () => void; data: Library; onOpen: (itemId: string) => void; onPlay: (itemId: string) => void;
   /** Offered only where the account can do it (head account with downloads, or a viewer with movie requests). */
   onSearch?: (pick: DiscoverPick) => void; onRequest?: (pick: DiscoverPick) => void;
 }) {
@@ -47,8 +48,8 @@ export function WatchSheet({ visible, onClose, data, onOpen, onSearch, onRequest
       // A newer request from this account replaced ours: not a failure. Keep what is shown; with nothing shown, say so quietly (retrying here would replace the other request in turn).
       if (suggestionsSuperseded(error)) { if (!previous) setFailure({ message: 'Suggestions were updated elsewhere.', stopped: false }); return; }
       // Stopping keeps what was on screen; a real failure says so, over the old picks when there are some.
-      if (previous) { if (!signal.aborted) setNotice(error instanceof Error ? error.message : 'Could not get suggestions.'); }
-      else setFailure({ message: error instanceof Error ? error.message : 'Could not get suggestions.', stopped: signal.aborted });
+      if (previous) { if (!signal.aborted) setNotice(failureText(error, 'Could not get suggestions.')); }
+      else setFailure({ message: failureText(error, 'Could not get suggestions.'), stopped: signal.aborted });
     }
   }
   useEffect(() => {
@@ -74,12 +75,16 @@ export function WatchSheet({ visible, onClose, data, onOpen, onSearch, onRequest
     {failure && <View accessibilityRole={failure.stopped ? 'text' : 'alert'} style={{ gap: 12, paddingVertical: 8 }}><Text style={t.muted}>{failure.stopped ? 'Stopped. Nothing was changed.' : failure.message}</Text><Pill label="Try again" onPress={() => void load(false)} style={{ alignSelf: 'flex-start' }} /></View>}
     {shown && <View style={busy ? s.dimmed : undefined} pointerEvents={busy ? 'none' : 'auto'} importantForAccessibility={busy ? 'no-hide-descendants' : 'auto'}>
       {empty && <Text style={[t.muted, { paddingVertical: 8 }]}>{seen.current.size > 1 ? 'That is everything I would suggest right now.' : 'Nothing to suggest yet. Watch or add a few titles and suggestions will show up here.'}</Text>}
-      {owned.length > 0 && <><Text style={s.heading}>In your library</Text>{owned.map(({ pick, item }) => <Pressable key={pick.itemId} accessibilityRole="button" accessibilityLabel={`Open ${pick.title}${pick.year ? `, ${pick.year}` : ''}. ${pick.reason}`} disabled={busy} focusable={!busy} accessibilityState={{ disabled: busy }} onPress={() => close(() => onOpen(pick.itemId))} style={s.pick}>
-        <MediaArt {...art} sheen path={metadataFor(data, item).poster} title={pick.title} style={s.cover} />
-        <View style={s.text}><Text style={s.name}>{pick.title}{pick.year ? <Text style={t.dim}>  {pick.year}</Text> : null}</Text><Text style={t.muted}>{pick.reason}</Text></View>
-      </Pressable>)}</>}
+      {owned.length > 0 && <><Text style={s.heading}>In your library</Text>{owned.map(({ pick, item }) => { const open = () => close(() => onOpen(pick.itemId)); return <View key={pick.itemId} style={s.pick}>
+        <Pressable accessibilityRole="button" accessibilityLabel={`Open ${pick.title}`} disabled={busy} focusable={false} accessibilityState={{ disabled: busy }} onPress={open}>
+          <MediaArt {...art} sheen path={metadataFor(data, item).poster} artKey={titleKey(item)} title={pick.title} style={s.cover} />
+        </Pressable>
+        <View style={s.text}><Text style={s.name}>{pick.title}{pick.year ? <Text style={t.dim}>  {pick.year}</Text> : null}</Text><Text style={t.muted}>{pick.reason}</Text>
+          <View style={[t.row, s.action]}><Pill compact primary label="Play" accessibilityLabel={`Play ${pick.title}`} disabled={busy} focusable={!busy} onPress={() => close(() => onPlay(pick.itemId))} />
+            <Pill compact label="Open" accessibilityLabel={`Open ${pick.title}`} disabled={busy} focusable={!busy} onPress={open} /></View></View>
+      </View>; })}</>}
       {discover.length > 0 && <><Text style={s.heading}>Not in your library yet</Text>{discover.map(pick => <View key={pick.key} style={s.pick}>
-        <MediaArt {...art} title={pick.title} style={s.cover} />
+        <MediaArt {...art} artKey={pick.key} title={pick.title} style={s.cover} />
         <View style={s.text}><Text style={s.name}>{pick.title}{pick.year ? <Text style={t.dim}>  {pick.year}</Text> : null}</Text><Text style={t.muted}>{pick.reason}</Text>
           {search ? <Pill compact label="Search downloads" accessibilityLabel={`Search downloads for ${pick.title}${pick.year ? ` (${pick.year})` : ''}`} disabled={busy} focusable={!busy} onPress={() => close(() => search(pick))} style={s.action} />
             : ask ? <Pill compact label="Request" accessibilityLabel={`Request ${pick.title}${pick.year ? ` (${pick.year})` : ''}`} disabled={busy} focusable={!busy} onPress={() => close(() => ask(pick))} style={s.action} /> : null}</View>

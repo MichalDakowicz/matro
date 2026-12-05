@@ -70,7 +70,7 @@ export async function retrying(signal, run, retries = 6) {
 }
 
 /** @typedef {{state: 'preparing', progress?: number | null}} Preparing */
-/** @typedef {{state: 'ready', size: number, type: string, version: string}} Ready */
+/** @typedef {{state: 'ready', size: number, type: string, version: string, sourceRevision?: string}} Ready */
 /**
  * @param {AbortSignal} signal
  * @param {() => Promise<Preparing | Ready>} load

@@ -1,6 +1,7 @@
 import type { Info, Item, Library, Metadata, Preferences, Track, TrackPreference } from './server';
 import { sidecarSubtitleIndex, uploadSubtitleIndex } from './subtitle-index.js';
 import { initialTracks, offlineStart as startTracks, offlineTrackPatch as trackPatch, savedServes as servesTracks } from './track-preferences.js';
+export { playedLength } from './watch-progress.js';
 import { compareEditions, compareEpisodes, continueWatching, groupTitles, isCompleted, resumeTarget } from './watch-progress.js';
 export const trackKey = (item: Item) => item.groupId || item.group;
 export const titleKey = (item: Item) => item.kind === 'show' ? item.groupId || item.group : item.editionGroup || item.id;
@@ -21,14 +22,14 @@ export function groupLibrary(items: Item[]) {
     ? group.sort(compareEditions)
     : group.sort(compareEpisodes));
 }
-export const resumeItem = (data: Library, items: Item[]) => resumeTarget(items, data.progress);
+export const resumeItem = (data: Library, items: Item[], fallback?: Item) => resumeTarget(items, data.progress, fallback);
 export const statusOf = (data: Library, items: Item[]) => (items[0].editionGroup ? items.some(i => isCompleted(data.progress[i.id])) : items.every(i => isCompleted(data.progress[i.id]))) ? 'done' : items.some(i => data.progress[i.id]?.position > 0 || isCompleted(data.progress[i.id])) ? 'progress' : 'new';
 export const continueItems = (data: Library, groups: Item[][]) => continueWatching(groups, data.progress);
 export function subtitleTracks(info: Info): Track[] {
   return [
     ...info.embedded,
     ...info.uploaded.map(track => ({ index: uploadSubtitleIndex(track.id), language: track.language, title: track.name, codec: 'vtt', text: true, forced: track.kind === 'forced', sdh: track.kind === 'sdh' })),
-    ...(info.files || []).map(track => ({ ...track, index: sidecarSubtitleIndex(track.id), text: true })),
+    ...(info.files || []).map(track => ({ ...track, index: sidecarSubtitleIndex(track.id), text: true, sidecar: true })),
   ];
 }
 

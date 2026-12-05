@@ -24,6 +24,7 @@ module.exports = {
   mediaDir: path.resolve(process.env.MATRO_MEDIA || path.join(dataDir, 'media')),
   publicDir: path.join(__dirname, '../../../apps/web/dist'),
   libraryFolders: (process.env.MATRO_LIBRARY || '').split(',').map(p => p.trim()).filter(Boolean).map(p => path.resolve(p)),
+  watchLibrary: process.env.MATRO_WATCH_LIBRARY !== '0',
   trustProxy: ['1', 'cloudflare'].includes(process.env.MATRO_TRUST_PROXY),
   cloudflareProxy: process.env.MATRO_TRUST_PROXY === 'cloudflare',
   trustProxyFrom: process.env.MATRO_TRUST_PROXY_FROM,

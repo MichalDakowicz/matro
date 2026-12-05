@@ -1,12 +1,6 @@
-// Per-device streaming choices that depend on the network: which quality a new stream starts with.
+import { playbackQualities } from '../../../../packages/core/client/quality.js';
 
-/** The artboard's four tiers for mobile data. "Auto" lets the server cap a stream the connection cannot carry. */
-export const MOBILE_QUALITIES = [
-  { id: 'original', label: 'Original' },
-  { id: 'auto', label: 'Auto' },
-  { id: '1080p', label: '1080p' },
-  { id: '720p', label: '720p' },
-] as const;
+export const MOBILE_QUALITIES = playbackQualities(true);
 export type MobileQuality = typeof MOBILE_QUALITIES[number]['id'];
 export const mobileQualityPreference = (id: unknown): MobileQuality => MOBILE_QUALITIES.find(q => q.id === id)?.id ?? 'auto';
 

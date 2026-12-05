@@ -72,6 +72,42 @@ export function reachedCompletion(position, duration, markers = []) {
   return reachedPlaybackEnd(position, duration) || reachedOutro(position, duration, markers);
 }
 
+/** @param {number | null | undefined} value */
+const seconds = value => value && value > 0 && Number.isFinite(value) ? value : 0;
+
+/**
+ * Seconds a played title runs: the probed file length when the library has one (a saved one can be stale), else the saved one.
+ * 0 when nothing was played or saved, or neither length is known.
+ * @param {Item | undefined} item @param {Progress | undefined} entry
+ */
+export const playedLength = (item, entry) => entry && (entry.position > 0 || entry.duration > 0) ? seconds(item?.duration) || seconds(entry.duration) : 0;
+
+/**
+ * A checkpoint at the corrected film end can be completed, including legacy entries without a manual flag.
+ * @param {ProgressMap} progress @param {Item[]} items
+ */
+export function reconcileProgress(progress, items) {
+  const lengths = new Map(items.map(item => [item.id, seconds(item.duration)]));
+  return Object.fromEntries(Object.entries(progress).map(([id, entry]) => {
+    const length = lengths.get(id);
+    // A position well past the file's end belongs to some other length, so it proves nothing.
+    const atEnd = length && entry && entry.manual !== true && !isCompleted(entry) && reachedPlaybackEnd(entry.position, length)
+      && entry.position <= length + Math.min(10, length * .05);
+    return [id, atEnd && entry.duration - length > 60 ? { ...entry, completed: true } : entry];
+  }));
+}
+
+/**
+ * Seconds a saved copy runs: the probed length when the copy was made from the file the library still has, else what
+ * the copy itself measures (the length saved with it until that is known).
+ * @param {Item} item @param {{ info: { duration: number }, sourceRevision?: string }} copy @param {number} [measured]
+ */
+export function savedDuration(item, copy, measured) {
+  const length = seconds(item.duration);
+  const sameSource = length && typeof copy.sourceRevision === 'string' && copy.sourceRevision && copy.sourceRevision === item.sourceRevision;
+  return sameSource ? length : seconds(measured) || copy.info.duration;
+}
+
 /** @param {Progress | undefined} entry */
 export function isCompleted(entry) {
   if (!entry) return false;
@@ -135,7 +171,7 @@ export function markedProgress(items, progress, completed, { now = Date.now(), e
     const previous = progress[item.id];
     if (isCompleted(previous) === completed) continue;
     const hidden = item.kind === 'show' && (!!previous?.hidden || isContinueDismissed(episodesOf(item), progress));
-    patch[item.id] = { ...previous, position: completed ? previous?.position ?? 0 : 0, duration: previous?.duration || durationOf(item) || 0, completed, hidden,
+    patch[item.id] = { ...previous, position: completed ? previous?.position ?? 0 : 0, duration: previous?.duration || durationOf(item) || 0, completed, hidden, manual: true,
       updated: Math.max(now, (previous?.updated || 0) + 1) };
   }
   return patch;

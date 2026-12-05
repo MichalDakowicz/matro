@@ -12,6 +12,8 @@ import * as SystemUI from 'expo-system-ui';
 import { colors, fontAssets, setPreferredScheme, useSceneActive } from './theme';
 import { needsRemount, resolveScheme } from './palette';
 import { loadThemeChoice, useThemeChoice } from './lib/theme-choice';
+import { useUpdateCheck } from './lib/useUpdateCheck';
+import { loadMotionChoice } from './lib/motion-choice';
 import * as SecureStore from 'expo-secure-store';
 import { configureTokenStorage } from './lib/server';
 import { forgetOfflineAccount, offlineLibrary } from './lib/offline';
@@ -33,6 +35,7 @@ type Route =
   | { name: 'viewer'; base: string };
 
 export default function App() {
+  useUpdateCheck();
   const [fontsReady] = useFonts(fontAssets);
   const [route, setRoute] = useState<Route>({ name: 'boot' });
   const routeGen = useRef(0);
@@ -43,7 +46,7 @@ export default function App() {
   // Remount to re-theme, but never under a playing video: a System flip waits until the player closes.
   const playerUp = useSceneActive(), mounted = useRef({ scheme, generation: 0 });
   if (needsRemount(mounted.current.scheme, scheme, playerUp)) mounted.current = { scheme, generation: mounted.current.generation + 1 };
-  useEffect(() => { void loadThemeChoice().finally(() => setThemeReady(true)); }, []);
+  useEffect(() => { void Promise.all([loadThemeChoice(), loadMotionChoice()]).finally(() => setThemeReady(true)); }, []);
   useEffect(() => watchTitleLinks(), []); // matro://title/... from Mnemo; held until the library is up
   const linkBase = route.name === 'login' || route.name === 'viewer' ? route.base : route.name === 'server' ? route.returnTo ?? null : null;
   useEffect(() => { bindPendingLinks(linkBase); }, [linkBase]); // a waiting link belongs to the server it arrived on

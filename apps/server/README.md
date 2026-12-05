@@ -36,7 +36,7 @@ From then on it is all in the browser:
 
 - **Folders** (the dock's Folders page) – folders on the server machine, or files sent from your
   browser. Numbered episodes make a show, and `S01`/`Season 1` folders stay seasons. Scans skip samples, trailers, and extras.
-  Rescans run every 30 minutes and on demand. Unreadable or empty sources keep their catalog. A scan that would drop more
+  Folders rescan automatically after 15 seconds without filesystem events, with a five-minute limit on postponing a scan during a burst. They also rescan every 30 minutes and on demand. Unreadable or empty sources keep their catalog. A scan that would drop more
   than 25% of a folder (and more than one title) also keeps its existing titles. If you intentionally removed that much media, remove and re-add
   the folder to refresh it. Media files and uploaded subtitles are kept. Library folders cannot overlap.
 - **People** (your profile page) – new accounts are made by the person joining: press **Create invite code**
@@ -138,6 +138,7 @@ CPU; pre-converting a library to MP4 with AAC audio avoids it.
 | `MATRO_DATA` | `server/data` | Database and caches |
 | `MATRO_MEDIA` | `<data>/media` | Upload target, registered as a library folder |
 | `MATRO_LIBRARY` | none | Comma-separated folders added to the library at start |
+| `MATRO_WATCH_LIBRARY` | `1` | Set to `0` to disable rescans triggered by filesystem changes. Scheduled and manual rescans remain available. |
 | `MATRO_TRUST_PROXY` | off | Leave off for direct access. Use `1` behind one trusted reverse proxy, or `cloudflare` for a protected Cloudflare Tunnel. |
 | `MATRO_TRUST_PROXY_FROM` | unset | Comma-separated proxy addresses or CIDR networks allowed to supply forwarded headers. |
 | `MATRO_MAX_TRANSCODES` | `4` | Concurrent transcodes |
@@ -149,6 +150,17 @@ CPU; pre-converting a library to MP4 with AAC audio avoids it.
 | `MATRO_PUBLIC_URL` | unset | Required to start a Mnemo link. Use Matro's public HTTP(S) origin, such as `https://matro.example.com`. |
 | `MATRO_OLLAMA_URL` | unset (fallback ranking) | Ollama base URL for What to watch. The optional Compose override defaults to `http://ollama:11434`. |
 | `MATRO_OLLAMA_MODEL` | `gemma4:e4b` | Ollama model used to rank suggestions |
+
+Linux file watching uses one inotify watch per directory. If Matro logs `ENOSPC` for a library
+root, check the host's `fs.inotify.max_user_watches` limit. [Linux inotify documentation](https://www.kernel.org/pub/linux/docs/man-pages/book/man-pages-6.7.pdf#page=2563)
+
+Inotify misses writes made by other clients on NFS or SMB shares. Docker Desktop bind mounts on Windows
+or macOS can also miss host file events. These sources rely on the 30-minute rescan or a manual rescan
+from **Folders**. [Linux inotify caveats](https://www.kernel.org/pub/linux/docs/man-pages/book/man-pages-6.7.pdf#page=2564) · [Node.js file watching caveats](https://nodejs.org/api/fs.html#caveats)
+
+Each watched folder uses a thread from libuv's pool; on very large libraries or hung network mounts,
+raise `UV_THREADPOOL_SIZE` or set `MATRO_WATCH_LIBRARY=0` and rescan by hand. If a watch stalls on an
+unreachable mount, Matro releases it after a minute and retries on the next scan.
 
 Viewers and the head account link their own Mnemo accounts separately. Matro sends TMDB
 identifiers for its matched catalog and syncs completed watches and ratings for linked accounts.
@@ -222,7 +234,7 @@ HLS/adaptive bitrate, desktop remote-account linking, HDR-preserving transcoding
 
 ## Host downloads
 
-The head account opens **Profile → Downloads → Open downloads**, or the Downloads dock item. Viewers cannot access download settings or APIs. Movie and series searches, magnet links, preparation, progress, retry and removal use the desktop download browser and qBittorrent 5.1+. Only **Matro host** is offered; the browser device does not receive downloads.
+The head account opens **Profile → Downloads → Open downloads**, or the Downloads dock item. Viewers cannot access download settings or APIs. Movie and series searches, magnet links, preparation, progress, retry and removal use the desktop download browser and qBittorrent 5.1+. Only the server is offered; the browser device does not receive downloads.
 
 Download settings asks only for the qBittorrent username and password. The server operator supplies the address and destinations through MATRO_QBITTORRENT_URL, MATRO_DOWNLOAD_MOVIES and MATRO_DOWNLOAD_SHOWS; defaults are http://127.0.0.1:8080 and Movies/Shows under MATRO_MEDIA. These folders must be within the registered library (using the Docker path mapping when needed). Connect verifies credentials before saving. Browsers cannot override the address or paths. Standard viewers have no Folders, Downloads or edition-comparison controls, and the API rejects access to their management routes. Finished jobs rescan the library automatically. Removing a transfer keeps files. Preparation and automatic transient-error recovery continue while the server runs.
 

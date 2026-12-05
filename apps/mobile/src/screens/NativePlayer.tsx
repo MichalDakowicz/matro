@@ -4,31 +4,28 @@ import { FocusPressable as Pressable, isAndroidTv } from '../components/TvFocus'
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { isPictureInPictureSupported, VideoView } from 'expo-video';
 import { LinearGradient } from 'expo-linear-gradient';
-import { requireOptionalNativeModule } from 'expo';
-import * as ScreenOrientation from 'expo-screen-orientation';
 import { setStatusBarHidden } from 'expo-status-bar';
 import { NavigationBar } from 'expo-navigation-bar';
 import type { Item, Library, Preferences } from '../lib/server';
-import { episodeCode, episodeName, metadataFor, nameFor, subtitleTracks } from '../../../../packages/core/client/library';
+import { episodeCode, episodeName, metadataFor, nameFor } from '../../../../packages/core/client/library';
 import { usePlayback } from '../player/usePlayback';
 import { usePinchToFill } from '../player/usePinchToFill';
 import { useSubtitlePosition } from '../player/SubtitlePositionControls';
 import { subtitleOffset } from '../player/subtitlePosition';
-import { PlaybackSheet } from '../player/PlaybackSheet';
-import { PlayerSheet } from '../player/PlayerSheet';
 import { Transport, UtilityRow } from '../player/PlayerControls';
 import { PlayerStatus } from '../player/PlayerStatus';
 import { SeekBar } from '../player/SeekBar';
-import { TracksSheet } from '../player/TracksSheet';
-import { Chip, ChipRow } from '../player/sheetParts';
 import { chrome, motion } from '../player/playerTheme';
-import { captionLift, movieFacts, speedLabel, speeds } from '../player/playerView';
+import { captionLift, movieFacts, remainingTime } from '../player/playerView';
 import { useGlide } from '../player/useMotion';
-import { UpNextSheet } from '../player/UpNextSheet';
-import { showCreditsNext } from '../player/playerTools';
+import { DOUBLE_TAP_SECONDS, showCreditsNext } from '../player/playerTools';
+import { hidesSpoilers } from '../lib/episodes';
+import { nextInQueue, nextLabel, previousInQueue } from '../../../../packages/core/client/queue.js';
 import { parseSubtitleStyle, subtitleTextStyle } from '../player/subtitleStyle';
 import { useBackgroundAudio } from '../player/useBackgroundAudio';
-import { createPlayerOrientationController, type EntryOrientation, type OrientationLockTarget, type PhysicalOrientation } from '../player/orientation';
+import { orientation } from '../player/nativeOrientation';
+import { useNextPreload } from '../player/useNextPreload';
+import { PlayerSheets, type PlayerPanel } from '../player/PlayerSheets';
 import { usePlayerGestures } from '../player/usePlayerGestures';
 import { useSkipEditing } from '../player/useSkipEditing';
 import { useSleepTimer } from '../player/useSleepTimer';
@@ -39,50 +36,8 @@ import type { SavedMedia } from '../lib/offline';
 import type { RemoteCommand, RemotePlayback } from '../../../../packages/core/client/remote';
 
 export type RemotePlayer = { playback: () => RemotePlayback | null; receive: (command: RemoteCommand) => void; pause: () => Promise<void> };
-type Props = ArtProps & { item: Item; data: Library; initialPosition?: number; saved?: SavedMedia; offline?: boolean; queue: Item[]; onBack: () => void; onSelect: (item: Item) => void; onNext: () => void; onPreferences: (patch: Partial<Preferences>) => void; onQueue: (queue: Item[]) => void; onComplete: (item: Item) => void;
+type Props = ArtProps & { item: Item; data: Library; initialPosition?: number; saved?: SavedMedia; offline?: boolean; queue: Item[]; onBack: () => void; onSelect: (item: Item) => void; onNext: () => void; onPreferences: (patch: Partial<Preferences>) => void; onQueue: (queue: Item[], removed: string[]) => Promise<string>; onComplete: (item: Item) => void | Promise<void | boolean>;
   onDevices?: () => void; registerRemote?: (player: RemotePlayer | null) => void; confirmRemoteStart?: (ok: boolean) => void };
-
-const orientationLocks: Record<OrientationLockTarget, ScreenOrientation.OrientationLock> = {
-  default: ScreenOrientation.OrientationLock.DEFAULT,
-  landscape: ScreenOrientation.OrientationLock.LANDSCAPE,
-  portrait: ScreenOrientation.OrientationLock.PORTRAIT_UP,
-  'landscape-left': ScreenOrientation.OrientationLock.LANDSCAPE_LEFT,
-  'landscape-right': ScreenOrientation.OrientationLock.LANDSCAPE_RIGHT,
-};
-
-const readEntryOrientation = async (): Promise<EntryOrientation> => {
-  const value = await ScreenOrientation.getOrientationAsync();
-  if (value === ScreenOrientation.Orientation.LANDSCAPE_LEFT) return 'landscape-left';
-  if (value === ScreenOrientation.Orientation.LANDSCAPE_RIGHT) return 'landscape-right';
-  return 'portrait';
-};
-
-type PhysicalOrientationModule = {
-  canObservePhysicalOrientation?(): boolean;
-  addListener?(
-    event: 'onPhysicalOrientation',
-    listener: (event: { orientation?: PhysicalOrientation }) => void,
-  ): { remove(): void };
-};
-
-const physicalOrientationModule = Platform.OS === 'android'
-  ? requireOptionalNativeModule<PhysicalOrientationModule>('MatroKeepAlive')
-  : null;
-
-const observePhysicalOrientation = (listener: (orientation: PhysicalOrientation) => void): (() => void) | null => {
-  if (!physicalOrientationModule?.canObservePhysicalOrientation?.() || !physicalOrientationModule.addListener) return null;
-  const subscription = physicalOrientationModule.addListener('onPhysicalOrientation', event => {
-    if (event?.orientation === 'portrait' || event?.orientation === 'landscape') listener(event.orientation);
-  });
-  return () => subscription.remove();
-};
-
-const orientation = createPlayerOrientationController({
-  isTv: isAndroidTv,
-  readOrientation: readEntryOrientation,
-  apply: target => target === 'default' ? ScreenOrientation.unlockAsync() : ScreenOrientation.lockAsync(orientationLocks[target]),
-  observePhysicalOrientation,
-});
 
 export default function NativePlayer({ base, headers, item, data, initialPosition, saved, offline, queue, onBack, onSelect, onNext, onPreferences, onQueue, onComplete, onDevices, registerRemote, confirmRemoteStart }: Props) {
   // The timer ends playback at the end of the episode or after a set time. It reads the player lazily because the player is created after it.
@@ -90,7 +45,14 @@ export default function NativePlayer({ base, headers, item, data, initialPositio
   const [background, setBackground] = useBackgroundAudio();
   const [supportsPiP] = useState(() => Platform.OS === 'android' && isPictureInPictureSupported());
   const videoView = useRef<VideoView>(null);
-  const p = usePlayback({ base, data, item, initialPosition, saved, offline, background, supportsPiP, onEnd: () => { if (!sleep.stopAtEnd()) onNext(); } });
+  const previous = previousInQueue(queue, item);
+  const next = nextInQueue(queue, item, entry => !!data.progress[entry.id]?.completed);
+  const hasPrevious = !!previous, hasNext = !!next;
+  const p = usePlayback({ base, data, item, initialPosition, saved, offline, background, supportsPiP, onEnd: () => {
+    if (sleep.stopAtEnd()) return;
+    p.keepPreload.current = !!next && data.preferences.autoplay !== false && preloaded(next.id);
+    onNext();
+  } });
   const playback = useRef(p);
   playback.current = p;
   useEffect(() => {
@@ -116,7 +78,7 @@ export default function NativePlayer({ base, headers, item, data, initialPositio
     else if (!p.busy && p.player.playing) confirmRemoteStart(true);
   }, [confirmRemoteStart, p.busy, p.error, p.player, p.playing]);
   useEffect(() => () => confirmRemoteStart?.(false), [confirmRemoteStart]);
-  const [controls, setControls] = useState(true), [sheet, setSheet] = useState<'tracks' | 'queue' | 'more' | 'speed' | null>(null), [scrub, setScrub] = useState<number | null>(null);
+  const [controls, setControls] = useState(true), [sheet, setSheet] = useState<PlayerPanel | null>(null), [scrub, setScrub] = useState<number | null>(null);
   const tapRef = useRef(() => {});
   const bitmap = !!p.info?.embedded.some(track => track.index === p.subtitle && track.bitmap);
   const { fit, indicator, stageTouches } = usePinchToFill(!!p.info?.video, bitmap, () => tapRef.current());
@@ -124,8 +86,9 @@ export default function NativePlayer({ base, headers, item, data, initialPositio
   const [subtitlePosition, setSubtitlePosition] = useSubtitlePosition();
   const [captionSize, setCaptionSize] = useState({ width: 0, height: 0 });
   const [floating, setFloating] = useState(false), [headerEnd, setHeaderEnd] = useState(0), [controlsTop, setControlsTop] = useState<number | null>(null);
-  const queueIndex = queue.findIndex(i => i.id === item.id), hasPrevious = queueIndex > 0, hasNext = queueIndex >= 0 && queueIndex < queue.length - 1;
-  const duration = p.info?.duration || 0;
+  const duration = p.info?.duration || 0, spoilerSafe = hidesSpoilers(data, item);
+  const preloaded = useNextPreload({ base, data, next, enabled: p.settings.autoplay !== false && sleep.mode !== 'episode',
+    online: p.online, position: p.position, duration, markers: p.markers, session: p.session });
   const segment = p.markers.find(m => p.position >= m.start && p.position < m.end);
   const title = item.kind === 'show' ? episodeName(data, item) : nameFor(data, item);
   const leave = async () => { await p.persist().catch(() => {}); p.player.pause(); onBack(); };
@@ -152,7 +115,7 @@ export default function NativePlayer({ base, headers, item, data, initialPositio
   }, [landscape, p.persist]);
   useEffect(() => { if (isAndroidTv || !p.playing || p.busy || sheet || scrub !== null || !controls) return; const timer = setTimeout(() => setControls(false), 3200); return () => clearTimeout(timer); }, [p.playing, p.busy, controls, sheet, scrub]);
   useEffect(() => { if (!p.playing || p.busy || p.error) setControls(true); }, [p.playing, p.busy, p.error]);
-  const select = async (next: Item) => { setSheet(null); await p.persist().catch(() => {}); p.player.pause(); onSelect(next); };
+  const select = async (next: Item) => { setSheet(null); await p.persist().catch(() => {}); p.player.pause(); p.keepPreload.current = preloaded(next.id); onSelect(next); };
   const skip = (delta: number) => { setControls(true); p.seek(p.position + delta); };
   const enterPictureInPicture = async () => {
     const view = videoView.current;
@@ -168,11 +131,10 @@ export default function NativePlayer({ base, headers, item, data, initialPositio
   tapRef.current = gestures.tap;
   useEffect(() => { sleep.check(); }, [p.position, sleep.check]);
   const editing = useSkipEditing({ base, item, queue, markers: p.markers, position: p.position, duration: p.info?.duration || 0, applyMarkers: p.applyMarkers });
-  const creditsNext = showCreditsNext(p.markers, p.position, p.info?.duration || 0, hasNext);
+  const creditsNext = showCreditsNext(p.markers, p.position, p.info?.duration || 0, hasNext && item.kind === 'show');
   const subStyle = parseSubtitleStyle(p.settings.subtitles), styled = p.settings.subtitles ? subtitleTextStyle(subStyle) : null;
   const changeSubtitleStyle = (change: Partial<typeof subStyle>) => setPreference({ subtitles: { ...(typeof p.settings.subtitles === 'object' ? p.settings.subtitles : {}), ...subStyle, ...change } });
   const setPreference = (patch: Partial<Preferences>) => { p.setPreference(patch); onPreferences(patch); };
-  const changeQueue = (next: Item[]) => onQueue(next);
   const videoAspect = p.info?.video?.width && p.info.video.height ? p.info.video.width / p.info.video.height : 16 / 9;
   const pictureHeight = fit === 'cover' ? height : Math.min(height, width / videoAspect);
   // Captions and the Skip pill keep one place. They rise only when the controls (or the pills) would cover them, and glide on the player's curve.
@@ -183,11 +145,10 @@ export default function NativePlayer({ base, headers, item, data, initialPositio
   const captionBottom = Math.max(insets.bottom + 16, pictureBottom);
   const captionLeft = insets.left + 12, captionRight = insets.right + 12;
   const captionWidth = Math.max(0, width - captionLeft - captionRight), captionHeight = Math.max(0, height - captionTop - captionBottom);
-  const captionLineHeight = Math.min(27 * p.subtitleSize, Math.max(16, captionHeight / 2));
+  const captionLineHeight = Math.min(27 * subStyle.size, Math.max(16, captionHeight / 2));
   const captionY = subtitleOffset(subtitlePosition.y, captionHeight, captionSize.height);
   const lift = captionLift(captionTop + captionY + captionSize.height, [controls && controlsTop !== null ? controlsTop - 8 : null, pills ? skipTop - 8 : null]);
   const captionShift = useGlide(-lift, motion.base), fade = useGlide(controls ? 1 : 0, motion.quick);
-  const allSubs = p.info ? subtitleTracks(p.info) : [];
   const open = (panel: NonNullable<typeof sheet>) => { setControls(true); setSheet(panel); };
   const meta = metadataFor(data, item);
   const subtitle = item.kind === 'show' ? `${nameFor(data, item)} · ${episodeCode(item)}` : movieFacts({ year: meta.year, runtime: meta.runtime, duration, kind: item.kind });
@@ -215,15 +176,16 @@ export default function NativePlayer({ base, headers, item, data, initialPositio
           : <IconButton name="fullscreen" label={landscape ? 'Exit fullscreen' : 'Fullscreen'} onPress={toggleFullscreen} />}
       </View>
       {!p.busy && !p.error ? <View pointerEvents="box-none" style={s.center}>
-        <Transport playing={p.playing} hasPrevious={hasPrevious} hasNext={hasNext} landscape={landscape} onPrevious={() => void select(queue[queueIndex - 1])} onNext={() => void select(queue[queueIndex + 1])} onSkip={skip} onToggle={() => { setControls(true); p.toggle(); }} />
+        <Transport playing={p.playing} hasPrevious={hasPrevious} hasNext={hasNext} landscape={landscape} onPrevious={() => { if (previous) void select(previous); }} onNext={() => { if (next) void select(next); }} onSkip={skip} onToggle={() => { setControls(true); p.toggle(); }} />
       </View> : null}
       <LinearGradient pointerEvents="none" colors={['transparent', chrome.fadeEnd]} style={[s.bottomFade, { height: (landscape ? 120 : 150) + insets.bottom }]} />
       <View onLayout={({ nativeEvent }) => setControlsTop(nativeEvent.layout.y)} style={[s.controls, { left: Math.max(14, insets.left), right: Math.max(14, insets.right), bottom: landscape ? Math.max(6, insets.bottom) : insets.bottom + 8 }]}>
         {isAndroidTv ? <View style={s.tvSeek}>
-          <Pill label="−30 s" compact disabled={!duration} onPress={() => skip(-30)} />
+          <Pill label={`−${DOUBLE_TAP_SECONDS} s`} compact disabled={!duration} onPress={() => skip(-DOUBLE_TAP_SECONDS)} />
           <View style={{ flex: 1 }}><ProgressBar onArt value={duration ? p.position / duration : 0} /></View>
-          <Pill label="+30 s" compact disabled={!duration} onPress={() => skip(30)} />
-        </View> : <SeekBar duration={duration} position={p.position} buffered={p.buffered} scrub={scrub} chapters={p.info?.chapters} markers={p.markers} frames={!offline && p.info?.video ? { base, headers, id: item.id } : null}
+          {!spoilerSafe && <Text style={{ color: colors.muted, fontFamily: fonts.mono }}>{remainingTime(duration, p.position)}</Text>}
+          <Pill label={`+${DOUBLE_TAP_SECONDS} s`} compact disabled={!duration} onPress={() => skip(DOUBLE_TAP_SECONDS)} />
+        </View> : <SeekBar duration={duration} position={p.position} buffered={p.buffered} scrub={scrub} chapters={p.info?.chapters} markers={p.markers} hideDuration={spoilerSafe} frames={!spoilerSafe && !offline && p.info?.video ? { base, headers, id: item.id } : null}
           onScrubStart={() => setControls(true)} onScrub={setScrub} onSeek={p.seek} />}
         <UtilityRow rate={p.rate} panel={sheet} landscape={landscape} onPanel={open} onPiP={p.allowPiP ? enterPictureInPicture : undefined} pipDisabled={p.busy || !!p.error} />
       </View>
@@ -233,22 +195,13 @@ export default function NativePlayer({ base, headers, item, data, initialPositio
       <Text accessibilityLiveRegion="polite" style={s.indicatorLabel}>{indicator || gestures.label}</Text>
     </View> : null}
     {pills ? <View style={{ position: 'absolute', right: Math.max(18, insets.right), bottom: skipBottom, gap: 8, alignItems: 'flex-end' }}>
-      {creditsNext ? <Pill label="Next episode" primary onPress={() => void select(queue[queueIndex + 1])} /> : null}
+      {creditsNext && next ? <Pill label={nextLabel(next)} primary onPress={() => void select(next)} /> : null}
       {segment ? <Pill label={`Skip ${segment.type}`} onPress={() => { setControls(true); p.seek(segment.end); }} /> : null}
     </View> : null}
-    <PlayerSheet open={!!sheet} landscape={landscape} height={height} onClose={() => setSheet(null)}
-      title={sheet === 'tracks' ? 'Audio and subtitles' : sheet === 'more' ? 'Playback' : sheet === 'speed' ? 'Playback speed' : 'Queue'}
-      closeLabel={sheet === 'tracks' ? 'Close audio and subtitles' : sheet === 'more' ? 'Close playback settings' : sheet === 'speed' ? 'Close playback speed' : 'Close queue'}>
-      {sheet === 'speed' ? <ChipRow>{speeds.map(rate => <Chip key={rate} label={speedLabel(rate)} accessibilityLabel={`Speed ${speedLabel(rate)}`} selected={p.rate === rate} onPress={() => { p.setSpeed(rate); setSheet(null); }} />)}</ChipRow>
-        : sheet === 'tracks' ? <TracksSheet audio={p.info?.audio || []} audioIndex={p.audio} onAudio={p.chooseAudio} subtitles={allSubs} subtitleIndex={p.subtitle} onSubtitle={p.chooseSubtitle}
-          diagnostics={p.diagnostics} qualities={p.qualities} quality={p.quality} onQuality={p.chooseQuality} audioDelay={p.audioDelay} onAudioDelay={p.setAudioDelay}
-          volume={p.volume} maxVolume={p.maxVolume} onVolume={(value, save) => { const volume = p.setVolume(value); if (save) setPreference({ volume }); }}
-          delay={p.delay} onDelay={p.setDelay} size={p.subtitleSize} onSize={p.setSubtitleSize} bitmap={bitmap} position={subtitlePosition} onPosition={setSubtitlePosition} style={subStyle} onStyle={changeSubtitleStyle} />
-        : sheet === 'more' ? <PlaybackSheet chapters={p.info?.chapters} markers={p.markers} position={p.position} isShow={item.kind === 'show'} canEdit={!offline} editing={editing}
-          autoSkip={p.settings.autoSkip === true} onAutoSkip={value => setPreference({ autoSkip: value })} sleep={sleep.mode} onSleep={sleep.choose} background={background} onBackground={setBackground} onSeek={time => { setSheet(null); p.seek(time); }} />
-        : <UpNextSheet base={base} headers={headers} data={data} item={item} queue={queue} autoplay={p.settings.autoplay !== false} canEdit={!offline} onAutoplay={value => setPreference({ autoplay: value })}
-          onPlay={entry => void select(entry)} onComplete={onComplete} onRemove={entry => changeQueue(queue.filter(i => i.id !== entry.id))} onClearWatched={() => changeQueue(queue.filter(i => i.id === item.id || !data.progress[i.id]?.completed))} />}
-    </PlayerSheet>
+    <PlayerSheets base={base} headers={headers} panel={sheet} close={() => setSheet(null)} landscape={landscape} height={height}
+      data={data} item={item} queue={queue} p={p} offline={offline} bitmap={bitmap} subtitlePosition={subtitlePosition} setSubtitlePosition={setSubtitlePosition}
+      subStyle={subStyle} changeSubtitleStyle={changeSubtitleStyle} editing={editing} sleep={sleep} background={background} setBackground={setBackground}
+      setPreference={setPreference} onSelect={entry => void select(entry)} onComplete={onComplete} onQueue={onQueue} />
   </View>;
 }
 const s = StyleSheet.create({

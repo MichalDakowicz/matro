@@ -8,6 +8,7 @@ test('public hostnames try https first', () => {
 });
 test('LAN addresses try http first', () => {
   assert.deepEqual(candidates(' 192.168.100.6:8484 '), ['http://192.168.100.6:8484', 'https://192.168.100.6:8484']);
+  assert.deepEqual(candidates(' [fd00::1234]:8484/ '), ['http://[fd00::1234]:8484', 'https://[fd00::1234]:8484']);
 });
 test('explicit scheme is kept', () => {
   assert.deepEqual(candidates('http://matro.local:8484//'), ['http://matro.local:8484']);

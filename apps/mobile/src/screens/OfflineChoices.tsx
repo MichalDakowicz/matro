@@ -1,3 +1,4 @@
+import { useReduceMotion } from '../components/Motion';
 import { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Modal, ScrollView, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -8,6 +9,7 @@ import { colors } from '../theme';
 import { languageName, offlineStart, offlineTrackPatch, subtitleTracks, trackKey } from '../../../../packages/core/client/library';
 import { isTextCaption, matchOfflineTrack } from '../../../../packages/core/client/offline-rules.js';
 import { qualityOptions } from '../../../../packages/core/client/quality.js';
+import { failure } from '../lib/network-errors';
 
 const name = (track: { language: string; title?: string }) => [languageName(track.language), track.title].filter(Boolean).join(' · ');
 
@@ -16,7 +18,7 @@ export default function OfflineChoices({ base, items, preferences, legacy = fals
   base: string; items: Item[]; preferences: Preferences; legacy?: boolean; close: () => void; save: (choices: Map<string, OfflineChoice>) => Promise<void>;
   onTracks: (key: string, patch: TrackPreference) => void;
 }) {
-  const insets = useSafeAreaInsets();
+  const insets = useSafeAreaInsets(), reduce = useReduceMotion();
   const [first, setFirst] = useState<Info | null>(null), [error, setError] = useState('');
   const [choice, setChoice] = useState<OfflineChoice>({ audio: null, burn: null, quality: 'original' });
   const [saving, setSaving] = useState(false), [start, setStart] = useState<ReturnType<typeof offlineStart>>({ audio: null, burn: null });
@@ -33,7 +35,7 @@ export default function OfflineChoices({ base, items, preferences, legacy = fals
       const initial = legacy ? { ...preferred, burn: null } : preferred;
       setStart(initial); setChoice({ ...initial, quality: 'original' });
       setFirst(info);
-    }).catch(reason => { if (!run.signal.aborted) setError(reason.message); });
+    }).catch(reason => { if (!run.signal.aborted) setError(failure(reason)); });
     return () => run.abort();
   }, [base, firstId, key, legacy]);
   const bitmaps = legacy ? [] : first?.embedded.filter(track => track.bitmap) ?? [];
@@ -57,11 +59,11 @@ export default function OfflineChoices({ base, items, preferences, legacy = fals
       const patch = offlineTrackPatch(first, start, choice);
       if (patch) onTracks(key, patch);
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : 'Could not start the download.');
+      setError(failure(reason, 'Could not start the download.'));
       setSaving(false);
     }
   }
-  return <Modal visible animationType="slide" presentationStyle="pageSheet" onRequestClose={() => { if (!saving) close(); }}>
+  return <Modal visible animationType={reduce ? 'none' : 'slide'} presentationStyle="pageSheet" onRequestClose={() => { if (!saving) close(); }}>
     <ScrollView style={{ flex: 1, backgroundColor: colors.ground }} contentContainerStyle={{ padding: 18, paddingTop: insets.top + 18, paddingBottom: insets.bottom + 24, gap: 12 }}>
       <View style={t.sectionHeading}><Text accessibilityRole="header" style={t.sectionTitle}>Save offline</Text><IconButton name="close" label="Close offline choices" disabled={saving} onPress={close} /></View>
       {first ? <>

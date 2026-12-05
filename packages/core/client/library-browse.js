@@ -10,6 +10,12 @@ export const sortKey = name => String(name ?? '').trim().replace(/^(?:the|an?)\s
 export const keyLetter = key => /^[a-z]/.test(key) ? key[0].toUpperCase() : '#';
 export const titleLetter = name => keyLetter(sortKey(name));
 
+/** Search labels and file paths for all items grouped under a library title. */
+export function searchText(items, metadata) {
+  return [items[0]?.group, metadata?.title, ...(metadata?.people || []),
+    ...items.flatMap(item => [item.title, item.path])].filter(Boolean).join(' ').toLowerCase();
+}
+
 /** Title order shared by every client: the "#" titles first as one block, then A–Z by the folded key. */
 export function compareTitles(a, b) {
   const left = sortKey(a), right = sortKey(b);
@@ -30,4 +36,21 @@ export function browseTitles(groups, { sort, genre, short }, metadata, name, pro
     return [{ items, value, name: name(title) }];
   });
   return rows.sort((a, b) => b.value - a.value || compareTitles(a.name, b.name)).map(row => row.items);
+}
+
+/** Recent searches: newest first, no repeats, nothing shorter than two letters. */
+export function rememberQuery(list, query, limit = 6) {
+  const text = query.trim().replace(/\s+/g, ' ');
+  if (text.length < 2) return list;
+  return [text, ...list.filter(entry => entry.toLowerCase() !== text.toLowerCase())].slice(0, limit);
+}
+
+/** The letters present in a list already sorted by `compareTitles`, each with the index of its first title. */
+export function letterStarts(names) {
+  const starts = [];
+  names.forEach((name, index) => {
+    const letter = titleLetter(name);
+    if (!starts.some(entry => entry.letter === letter)) starts.push({ letter, index });
+  });
+  return starts;
 }

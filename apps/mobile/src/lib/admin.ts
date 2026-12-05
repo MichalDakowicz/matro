@@ -2,24 +2,33 @@
 import { fetch } from 'expo/fetch';
 import { mediaHeaders, request, ServerError, type Metadata } from './server';
 import type { DiscoveryRelease } from './release-groups';
-import { SUBTITLE_TYPES } from './names';
+import { subtitleFileProblem } from './names';
 export { alternateTitles, subtitleName } from './names';
 
 export type SubtitleKind = 'full' | 'forced' | 'sdh';
 export const SUBTITLE_KINDS: [SubtitleKind, string][] = [['full', 'Full'], ['forced', 'Forced only'], ['sdh', 'SDH / captions']];
-export const SUBTITLE_LIMIT = 5 * 1024 * 1024; // server MAX_UPLOAD
 
-export async function uploadSubtitle(base: string, itemId: string, file: { name: string; size?: number | null; arrayBuffer: () => Promise<ArrayBuffer> }, label: { name: string; language: string; kind: SubtitleKind }) {
-  if (!SUBTITLE_TYPES.test(file.name)) throw new ServerError('Choose an SRT, VTT, ASS or SSA file.');
-  if ((file.size ?? 0) > SUBTITLE_LIMIT) throw new ServerError('Subtitle files must be smaller than 5 MB.');
-  const query = new URLSearchParams({ name: label.name, lang: label.language, kind: label.kind, filename: file.name });
-  const response = await fetch(`${base}/api/items/${encodeURIComponent(itemId)}/subtitles?${query}`, {
-    method: 'POST', headers: { 'x-matro': '1', 'x-matro-client': 'native', ...await mediaHeaders(base) }, body: await file.arrayBuffer(),
-  });
+export async function uploadSubtitle(base: string, itemId: string, file: { name: string; size?: number | null; arrayBuffer: () => Promise<ArrayBuffer> }, label: { name: string; language: string; kind: SubtitleKind }, { queued = false, accountId, signal }: { queued?: boolean; accountId?: number; signal?: AbortSignal } = {}) {
+  const problem = subtitleFileProblem(file.name, file.size);
+  if (problem) throw new ServerError(problem);
+  const query = new URLSearchParams({ name: label.name, lang: label.language, kind: label.kind, filename: file.name, ...(queued ? { queued: '1' } : {}) });
+  const headers = { 'x-matro': '1', 'x-matro-client': 'native', ...(accountId === undefined ? {} : { 'x-matro-account': String(accountId) }), ...await mediaHeaders(base) };
+  const body = await file.arrayBuffer();
+  if (signal?.aborted) throw new ServerError('The signed-in account changed.', 409, 'account-changed');
+  const response = await fetch(`${base}/api/items/${encodeURIComponent(itemId)}/subtitles?${query}`, { method: 'POST', headers, body, signal });
   const json = await response.json().catch(() => null);
-  if (!response.ok) throw new ServerError(json?.error ?? `Server answered ${response.status}.`, response.status);
+  if (!response.ok) throw new ServerError(json?.error ?? `Server answered ${response.status}.`, response.status, json?.code);
   return json;
 }
+
+export type FoundSubtitle = { token: string; name: string; language: string; kind: SubtitleKind };
+export const subtitleSearchEnabled = async (base: string, accountId: number, signal: AbortSignal): Promise<boolean> =>
+  (await request(base, '/api/subtitle-search', { accountId, signal })).enabled === true;
+const subtitleSearchPath = (id: string) => `/api/items/${encodeURIComponent(id)}/subtitle-search`;
+export const findSubtitles = async (base: string, id: string, accountId: number, language: string): Promise<FoundSubtitle[]> =>
+  (await request(base, `${subtitleSearchPath(id)}?${new URLSearchParams({ language })}`, { accountId }, 35000)).results;
+export const saveFoundSubtitle = async (base: string, id: string, accountId: number, token: string): Promise<number> =>
+  (await request(base, subtitleSearchPath(id), { method: 'POST', accountId, body: { token } }, 35000)).subtitle.id;
 
 export type TmdbMatch = { id: number; title: string; year: string | null; overview: string; thumb: string | null };
 export const searchTmdb = async (base: string, kind: 'movie' | 'show', query: string): Promise<TmdbMatch[]> =>
@@ -46,6 +55,6 @@ export type Discovery = { results: DiscoveryRelease[]; warnings?: string[]; prow
 const download = async (base: string, route: string, body: unknown, ms = 30000) => (await request(base, `/api/admin/downloads/${route}`, { method: 'POST', body }, ms)).result;
 /** Without a query this is the Most seeded view. */
 export const discover = (base: string, body: { kind: DiscoveryKind; query?: string; aliases?: string[]; additionalOnly?: boolean }): Promise<Discovery> => download(base, 'discover', body);
-export type TitlePreview = { key: string; metadata: (Metadata & { originalTitle?: string; aliases?: string[] }) | null };
-export const previewTitles = (base: string, titles: { key: string; kind: string; title: string; year?: string | number | null; tmdbId?: string | number; imdbId?: string }[], detail = false): Promise<{ enabled?: boolean; results?: TitlePreview[] }> =>
+export type TitlePreview = { key: string; metadata: (Metadata & { originalTitle?: string; aliases?: string[]; seasonCount?: number }) | null };
+export const previewTitles = (base: string, titles: { key: string; kind: string; title: string; year?: string | number | null; tmdbId?: string | number; imdbId?: string; type?: string }[], detail = false): Promise<{ enabled?: boolean; results?: TitlePreview[] }> =>
   download(base, 'preview', { titles, ...(detail ? { detail: true } : {}) });

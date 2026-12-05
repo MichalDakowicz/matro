@@ -1,7 +1,7 @@
 {
   "name": "@matro/mobile",
   "main": "index.ts",
-  "version": "0.9.2",
+  "version": "0.9.3",
   "private": true,
   "scripts": {
     "start": "expo start",

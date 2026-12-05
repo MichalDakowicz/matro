@@ -1,10 +1,9 @@
 import { useEffect, useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
-import { formatTime } from '../../../../packages/core/client/library';
 import { Pill, styles as t } from '../components/Matro';
 import { colors, fonts, themed } from '../theme';
 import { chrome } from './playerTheme';
-import { playbackError, preparingLabel } from './playerView';
+import { playerMessage } from './playerView';
 
 /** Whole seconds since `active` last turned on. The server reports no prepare progress, so elapsed time is what shows the wait is alive. */
 function useElapsed(active: boolean) {
@@ -20,11 +19,11 @@ function useElapsed(active: boolean) {
 
 /** Loading is one glass line with elapsed time and Cancel. An error offers Try again and, quieter, Back. */
 export function PlayerStatus({ busy, error, notice, onRetry, onCancel }: { busy: boolean; error: string; notice?: string; onRetry: () => void; onCancel: () => void }) {
-  const seconds = useElapsed(busy && !error), [details, setDetails] = useState(false), shown = playbackError(error);
+  const seconds = useElapsed(busy && !error), [details, setDetails] = useState(false), shown = playerMessage(busy, error, seconds);
   useEffect(() => setDetails(false), [error]);
-  if (!busy && !error) return notice ? <View pointerEvents="none" style={s.notice}><View accessibilityRole="alert" style={s.line}><Text style={[s.label, { paddingRight: 12 }]}>{notice}</Text></View></View> : null;
+  if (shown.kind === 'idle') return notice ? <View pointerEvents="none" style={s.notice}><View accessibilityRole="alert" style={s.line}><Text style={[s.label, { paddingRight: 12 }]}>{notice}</Text></View></View> : null;
   return <View pointerEvents="box-none" style={s.fill}>
-    {error ? <View accessibilityRole="alert" style={s.card}>
+    {shown.kind === 'error' ? <View accessibilityRole="alert" style={s.card}>
       <Text style={[t.sectionTitle, { textAlign: 'center' }]}>Couldn’t play this file.</Text>
       <Text style={[t.muted, { textAlign: 'center' }]}>{shown.text}</Text>
       {shown.details ? <Pressable accessibilityRole="button" accessibilityLabel={details ? 'Hide details' : 'Show details'} accessibilityState={{ expanded: details }} onPress={() => setDetails(value => !value)} style={s.back}><Text style={s.backLabel}>{details ? 'Hide details' : 'Show details'}</Text></Pressable> : null}
@@ -33,7 +32,7 @@ export function PlayerStatus({ busy, error, notice, onRetry, onCancel }: { busy:
       <Pressable accessibilityRole="button" accessibilityLabel="Back to library" onPress={onCancel} style={s.back}><Text style={s.backLabel}>Back</Text></Pressable>
     </View> : <View style={s.line}>
       <ActivityIndicator color={colors.text} />
-      <Text style={s.label}>{preparingLabel(formatTime(seconds))}</Text>
+      <Text style={s.label}>{shown.text}</Text>
       <Pressable accessibilityRole="button" accessibilityLabel="Cancel and go back" onPress={onCancel} style={s.cancel}><Text style={s.cancelLabel}>Cancel</Text></Pressable>
     </View>}
   </View>;

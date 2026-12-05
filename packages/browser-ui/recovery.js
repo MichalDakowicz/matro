@@ -1,4 +1,4 @@
-const valid = entry => entry && Number.isFinite(entry.position) && entry.position >= 0 && Number.isFinite(entry.duration) && entry.duration > 0 && Number.isFinite(entry.updated);
+const valid = entry => entry && Number.isFinite(entry.position) && entry.position >= 0 && Number.isFinite(entry.duration) && (entry.duration > 0 || entry.duration === 0 && entry.manual === true) && Number.isFinite(entry.updated);
 
 const DATABASE = 'matro-playback-recovery', STORE = 'checkpoints';
 function openRecovery() {

@@ -3,9 +3,14 @@
 import { get, post, put, del, api } from './http.js';
 import { h, say, dialog, languageName, languageSelect } from './dom.js';
 import { accountScope, createOffline, mergeProgress, networkLost } from './offline.js';
-import { newRequestId, toVtt } from './offline-store.js';
+import { newRequestId, resumable, toVtt } from './offline-store.js';
 import { mountMovieRequests } from './movie-requests.js';
-import { dismissedProgress, isCompleted, isContinueDismissed } from '../../../packages/core/client/watch-progress.js';
+import { alertsOn, notify } from './alerts.js';
+import { SAVED_COPY, SUBTITLE_UPLOAD_COPY } from '../../../packages/core/client/offline-copy.js';
+import { QUEUE_RECONNECT } from '../../../packages/core/client/queue.js';
+import { searchText } from '../../../packages/core/client/library-browse.js';
+import { formatBytes } from '../../../packages/core/client/media-text.js';
+import { dismissedProgress, isCompleted, isContinueDismissed, playedLength } from '../../../packages/core/client/watch-progress.js';
 import { KEEP_CHOICES } from '../../../packages/core/client/smart-plan.js';
 import { describePlayback, savedPlayback as savedDiagnostics } from '../../../packages/core/client/playback-info.js';
 
@@ -13,9 +18,9 @@ import { playbackQualities, qualityOptions, qualityPreference, streamQuality } f
 import { matchOfflineTrack } from '../../../packages/core/client/offline-rules.js';
 import { offlineStart, offlineTrackPatch } from '../../../packages/core/client/track-preferences.js';
 import { normalizeSavedWebSubtitles, sidecarSubtitleIndex, subtitleRouteKey, uploadSubtitleIndex } from '../../../packages/core/client/subtitle-index.js';
+import { failure } from '../../../packages/core/client/playback-status.js';
 
 const KIND = { full: '', forced: ' (forced)', sdh: ' (SDH)' };
-const sizeText = bytes => bytes > 1e9 ? `${(bytes / 1e9).toFixed(1)} GB` : `${Math.round(bytes / 1e6)} MB`;
 
 // The matcher stores artwork as `artwork/<name>`; on the server those files live behind the API.
 const artwork = value => typeof value === 'string' ? (value.startsWith('artwork/') ? `/api/${value}` : value) : Array.isArray(value) ? value.map(artwork) : value && typeof value === 'object' ? Object.fromEntries(Object.entries(value).map(([k, v]) => [k, artwork(v)])) : value;
@@ -27,8 +32,15 @@ export function createAdapter(session, remote = null) {
   const stateRequest = (method, url, body, options) => api(method, url, body, { ...options, accountId });
   let updates = Promise.resolve();
   const updateState = body => {
-    if (session.offline) return Promise.resolve();
-    const update = updates.catch(() => {}).then(() => stateRequest('PUT', '/api/state', body));
+    const write = () => {
+      const reconnect = () => new Error(QUEUE_RECONNECT);
+      if (!session.offline) return stateRequest('PUT', '/api/state', body).catch(error => {
+        // The request never got an answer: say what to do instead of the browser's own wording.
+        throw body.queueChange && error instanceof TypeError ? reconnect() : error;
+      });
+      if (body.queueChange) throw reconnect();
+    };
+    const update = updates.catch(() => {}).then(write);
     updates = update;
     return update;
   };
@@ -68,12 +80,13 @@ export function createAdapter(session, remote = null) {
     }
   }
 
-  async function load() {
+  // `strict`: an explicit refresh reports a failed request instead of swapping in the saved library.
+  async function load({ strict = false } = {}) {
     if (session.offline) return latest = await offline.library();
     let data;
     try { data = await stateRequest('GET', '/api/library'); }
     catch (error) {
-      if (!networkLost(error)) throw error;
+      if (strict || !networkLost(error)) throw error;
       latest = await offline.library();
       session.offline = true;
       return latest;
@@ -92,26 +105,31 @@ export function createAdapter(session, remote = null) {
     return data;
   }
   const toldRequests = new Set();
+  const answer = update => `${update.title} ${update.outcome === 'ready' ? 'is ready to watch.' : 'was declined.'}`;
+  // A request the viewer made has been answered: say so once per tab until they open the requests page.
+  function tellRequests(updates) {
+    const fresh = (updates || []).filter(update => !toldRequests.has(update.id));
+    for (const update of fresh) { toldRequests.add(update.id); void notify('Matro', answer(update)); }
+    if (fresh.length) say(fresh.length > 1 ? `${fresh.length} of your requests have an answer.` : answer(fresh[0]));
+  }
   function acceptLibrary(data) {
     session.user = data.user; latest = data;
     // The renderer updates its copy optimistically while playback is running.
     smartProgress = { ...data.progress };
     void refreshOfflineSmart().catch(error => say(error.message));
-    // A request the viewer made has been answered: say so once per tab until they open the requests page.
-    const fresh = (data.requestUpdates || []).filter(update => !toldRequests.has(update.id));
-    for (const update of fresh) toldRequests.add(update.id);
-    if (fresh.length) say(fresh.length > 1 ? `${fresh.length} of your requests have an answer.` : `${fresh[0].title} ${fresh[0].outcome === 'ready' ? 'is ready to watch.' : 'was declined.'}`);
+    tellRequests(data.requestUpdates);
     if (data.metadataEnabled) follow();
   }
   function watchDownloads(callback) {
     let closed = false, checking = false;
     const check = async () => {
       const before = latest;
-      if (session.offline || closed || checking || document.hidden || !before?.catalogRevision) return;
+      if (session.offline || closed || checking || (document.hidden && !alertsOn()) || !before?.catalogRevision) return;
       checking = true;
       try {
-        const { catalogRevision, scanStatus } = await stateRequest('GET', '/api/library/revision');
+        const { catalogRevision, scanStatus, requestUpdates } = await stateRequest('GET', '/api/library/revision');
         if (closed || latest !== before) return;
+        tellRequests(requestUpdates);
         if (JSON.stringify(scanStatus) !== JSON.stringify(before.scanStatus)) {
           latest.scanStatus = scanStatus;
           callback({ scanStatus });
@@ -198,11 +216,11 @@ export function createAdapter(session, remote = null) {
           const track = { index, title: name.value, language: language.value, codec: 'vtt', text: true, sidecar: true };
           q.set('queued', '1');
           await offline.queueSubtitle(id, track, text, local, q.toString());
-          box.close({ queued: { text, track: text ? track : undefined, warning: 'Queued to upload when Matro reconnects.' } });
+          box.close({ queued: { text, track: text ? track : undefined, warning: SUBTITLE_UPLOAD_COPY.queued } });
           return;
         }
         box.close(uploaded.subtitle);
-      } catch (error) { status.textContent = error.message; submit.disabled = false; }
+      } catch (error) { status.textContent = failure(error); submit.disabled = false; }
     } }, h('p', { class: 'muted' }, 'Everyone who watches this title can pick these subtitles. You and the head account can change or remove them later from your profile.'),
     h('div', { class: 'ssh-fields web-fields' }, h('label', { class: 'ssh-wide' }, 'Subtitle file (SRT, VTT, ASS or SSA)', file), h('label', { class: 'ssh-wide' }, 'Name shown to everyone', name), h('label', {}, 'Language', language), h('label', {}, 'Type', kind)),
     status, h('div', { class: 'show-actions' }, submit, h('button', { class: 'pill', type: 'button', onclick: () => box.close(null) }, 'Cancel')));
@@ -315,8 +333,8 @@ export function createAdapter(session, remote = null) {
     const render = () => {
       const query = search.value.trim().toLowerCase();
       const matches = query ? candidates.filter(item => {
-        const metaTitle = latest?.metadata?.[item.kind === 'show' ? item.groupId : item.editionGroup || item.id]?.title || '';
-        return `${item.title} ${item.group} ${metaTitle} ${item.path || ''}`.toLowerCase().includes(query);
+        const metadata = latest?.metadata?.[item.kind === 'show' ? item.groupId : item.editionGroup || item.id];
+        return searchText([item], metadata).includes(query);
       }) : candidates;
       list.replaceChildren(...(matches.length ? matches.map(item => h('button', {
         type: 'button', class: 'match-row history-row', onclick: () => box.close(item.id)
@@ -352,7 +370,7 @@ export function createAdapter(session, remote = null) {
     xhr.open('POST', `/api/admin/upload?path=${encodeURIComponent([folder, file.name].filter(Boolean).join('/'))}`);
     xhr.setRequestHeader('x-matro', '1');
     xhr.timeout = 30 * 60 * 1000;
-    xhr.upload.onprogress = e => { if (e.lengthComputable) say(`Uploading ${file.name} · ${Math.round(e.loaded / e.total * 100)}% of ${sizeText(file.size)}`); };
+    xhr.upload.onprogress = e => { if (e.lengthComputable && e.total > 0) say(`Uploading ${file.name} · ${Math.round(e.loaded / e.total * 100)}% of ${formatBytes(file.size)}`); };
     xhr.onload = () => {
       if (xhr.status >= 200 && xhr.status < 300) { resolve(); return; }
       let message;
@@ -378,7 +396,7 @@ export function createAdapter(session, remote = null) {
   }
 
   async function saveOffline(ids, choices) {
-    if (session.offline) throw new Error('Reconnect to save titles for offline playback.');
+    if (session.offline) throw new Error(SAVED_COPY.reconnect);
     const data = latest, items = new Map(data.items.map(item => [item.id, item]));
     const unique = [...new Set(ids)], first = items.get(unique[0]);
     const batch = unique.length > 1 ? newRequestId() : undefined;
@@ -407,10 +425,12 @@ export function createAdapter(session, remote = null) {
       const count = Number(keep.value);
       box.close({ rule: count ? { keep: count, removeWatched: removeWatched.checked } : null });
     } },
-    h('label', { class: 'player-setting' }, 'Keep next unwatched episodes', keep),
-    h('label', { class: 'player-setting' }, 'Remove watched episodes', removeWatched),
+    h('p', {}, latest.metadata[key]?.title || item.group),
+    h('p', { class: 'muted' }, SAVED_COPY.smartBody),
+    h('label', { class: 'player-setting' }, SAVED_COPY.smartKeep, keep),
+    h('label', { class: 'player-setting' }, SAVED_COPY.smartRemoveWatched, removeWatched),
     h('div', { class: 'show-actions' }, h('button', { class: 'pill primary', type: 'submit' }, 'Save settings')));
-    const box = dialog(`Smart saves for ${latest.metadata[key]?.title || item.group}`, form);
+    const box = dialog(SAVED_COPY.smartTitle, form);
     const picked = await box.done;
     if (picked) await updateOfflineSmart({ key, rule: picked.rule });
   }
@@ -431,8 +451,8 @@ export function createAdapter(session, remote = null) {
     const checkpoint = change.checkpoint || progress[id];
     const updated = Math.max(Date.now(), (checkpoint?.updated || 0) + 1);
     const changes = change.dismiss ? dismissedProgress(siblings, progress, progress) : { [id]: {
-      ...checkpoint, position: checkpoint?.position ?? 0, duration: checkpoint?.duration || (await offline.store.meta(id))?.info?.duration || 0,
-      completed: change.completed, hidden: item?.kind === 'show' && (!!checkpoint?.hidden || isContinueDismissed(siblings, progress)), updated,
+      ...checkpoint, position: checkpoint?.position ?? 0, duration: playedLength(item, checkpoint) || (await offline.store.meta(id))?.info?.duration || 0,
+      completed: change.completed, hidden: item?.kind === 'show' && (!!checkpoint?.hidden || isContinueDismissed(siblings, progress)), manual: true, updated,
     } };
     await offline.queue({ progress: changes });
     return changes;
@@ -492,6 +512,7 @@ export function createAdapter(session, remote = null) {
     chooseSource: window.matroDesktop?.chooseSource,
     remote,
     recoveryScope: scope,
+    get isOffline() { return !!session.offline; },
     load, inspect, inspectOnline, prepare: inspect, savedPlayback, subtitles, loadSubtitle, stream,
     get canEditLists() { return !session.offline && Array.isArray(latest?.lists); },
     async editLists(change) {
@@ -508,10 +529,18 @@ export function createAdapter(session, remote = null) {
       return { text: await subtitles({ id, index: saved.index }), track: saved };
     },
     offlineSaveOptions,
+    offlineState: id => saveStates.get(id) ?? null,
+    onOfflineChange: callback => { stateListeners.add(callback); return () => stateListeners.delete(callback); },
+    version: typeof __MATRO_VERSION__ === 'string' ? __MATRO_VERSION__ : '',
     get offlineSmartOptions() { return session.offline ? null : offlineSmartOptions; },
     setOfflineRule: (key, rule) => updateOfflineSmart({ key, rule }),
     setOfflineCap: capBytes => updateOfflineSmart({ capBytes }),
     refreshOfflineSmart,
+    async offlineRemove(ids) {
+      const saved = new Set((await offline.store.list()).filter(record => record.complete).map(record => record.id));
+      for (const id of ids) if (saved.has(id)) await offline.remove(id);
+      await refreshOfflineSmart();
+    },
     async offlineUnsaved(ids) {
       const saved = new Set((await offline.store.list()).filter(record => record.complete).map(record => record.id));
       return ids.filter(id => !saved.has(id));
@@ -621,12 +650,27 @@ export function createAdapter(session, remote = null) {
     canEditMetadata: session.user.role === 'admin' && !session.offline,
     get canEditPrelude() { return session.user?.role === 'admin' && !session.offline; },
     downloadSeriesSearch: value => download('series-search', value), downloadSeriesReleases: value => download('series-releases', value),
-    downloadSeriesSource: async () => { say('Release information is provided by EZTV.'); },
+    downloadSeriesSource: async id => { window.open(id === 'license' ? 'https://creativecommons.org/licenses/by-sa/4.0/' : `https://www.tvmaze.com/shows/${Number(id)}`, '_blank', 'noopener'); },
     downloadUpgrade: unsupported('Edition upgrades'), downloadFavorite: unsupported('Edition favorites'),
     downloadJobs: () => download('jobs'), downloadRetry: id => download('retry', { id }), downloadRemove: value => download('remove', value),
     downloadConfig: () => download('config'), downloadConfigure: value => download('configure', value),
     downloadDiscover: value => download('discover', value), downloadPreview: value => download('preview', value),
     downloadSearch: value => download('search', value), downloadAdd: value => download('add', value), downloadList: () => download('list')
   };
+  // The title page asks synchronously whether something is saved, so keep that answer ready.
+  let saveStates = new Map(), stateRun = 0;
+  const stateListeners = new Set();
+  async function refreshSaveStates() {
+    const run = ++stateRun, records = await offline.store.list();
+    if (run !== stateRun) return;
+    const next = new Map(records.flatMap(record => record.complete ? [[record.id, 'saved']]
+      : offline.jobs.has(record.id) || resumable(record) ? [[record.id, 'saving']] : []));
+    if (next.size === saveStates.size && [...next].every(([id, value]) => saveStates.get(id) === value)) return;
+    saveStates = next;
+    for (const listener of stateListeners) listener();
+  }
+  const watchSaveStates = () => { refreshSaveStates().catch(() => {}); };
+  offline.onChange(watchSaveStates);
+  watchSaveStates();
   return { matro, offline, state: () => latest };
 }

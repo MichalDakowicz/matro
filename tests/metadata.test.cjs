@@ -357,3 +357,31 @@ test('removing an NFO releases its cached TMDB match immediately', async t => {
   await metadata.sync(items);
   await waitForMatch(88);
 });
+
+test('show metadata language localizes the show, its seasons and artwork', async t => {
+  const { metadata } = await previewFixture(t, url => {
+    const language = url.searchParams.get('language');
+    if (url.pathname === '/3/tv/42') return json({
+      id: 42, original_language: 'pl', original_name: 'Północ', name: language ? 'Na północ' : 'Northbound',
+      poster_path: '/english.jpg', images: { posters: [{ iso_639_1: 'pl', file_path: '/polish.jpg' }] },
+    });
+    if (url.pathname === '/3/tv/42/season/1') return json({ episodes: [
+      { episode_number: 1, name: language ? 'Przyjazd' : 'Arrival', still_path: '/arrival.jpg' },
+    ] });
+    if (url.pathname.startsWith('/t/p/')) return image();
+    return missing();
+  });
+  const items = [{ id: 'one', kind: 'show', group: 'Northbound', groupId: 'northbound', season: 1, episode: 1, path: 'Northbound.S01E01.mkv' }];
+  const assigned = await metadata.assign(items, 42);
+  const [key] = Object.keys(assigned);
+  assert.equal(assigned[key].episodes[1][1].name, 'Arrival');
+  const localized = (await metadata.setLanguage(items, 'pl-PL'))[key];
+  assert.equal(localized.language, 'pl-PL');
+  assert.equal(localized.title, 'Północ');
+  assert.equal(localized.episodes[1][1].name, 'Przyjazd');
+  assert.equal(localized.poster, 'artwork/tv-42-pl-PL-poster.jpg');
+  assert.equal(localized.episodes[1][1].still, 'artwork/tv-42-pl-PL-s1e1.jpg');
+  await fs.access(metadata.artworkFile('tv-42-pl-PL-s1e1.jpg'));
+  assert.equal((await metadata.setLanguage(items, 'original'))[key].poster, 'artwork/tv-42-pl-poster.jpg');
+  assert.equal((await metadata.setLanguage(items, null))[key].episodes[1][1].name, 'Arrival');
+});

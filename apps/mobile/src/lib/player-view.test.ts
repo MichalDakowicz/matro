@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { captionLift, delayLabel, holdDelay, movieFacts, playbackError, preparingLabel, previewFontSize, runtimeLabel, sizeLabel, speeds, trackName } from '../player/playerView.ts';
+import { captionLift, delayLabel, holdDelay, movieFacts, playerMessage, remainingTime, playbackError, preparingLabel, previewFontSize, sizeLabel, speeds, trackName } from '../player/playerView.ts';
 import { DOUBLE_TAP_SECONDS } from '../player/playerTools.ts';
+import { chapterIndex, chapterName } from '../../../../packages/core/client/playback-status.js';
 
 const name = (language: string) => ({ eng: 'English' })[language as 'eng'] || language;
 test('tracks without a language read "Track N" and named ones keep their language', () => {
@@ -17,7 +18,7 @@ test('a movie subtitle is year and runtime, never the container format', () => {
   assert.equal(movieFacts({ runtime: 45, kind: 'movie' }), '45m');
   assert.equal(movieFacts({ kind: 'movie' }), 'Movie');
   assert.equal(movieFacts({ kind: 'audio' }), 'Audio');
-  assert.equal(runtimeLabel(120), '2h 0m');
+  assert.equal(movieFacts({ runtime: 120, kind: 'movie' }), '2h');
 });
 
 test('a held stepper waits, then repeats faster and never faster than the floor', () => {
@@ -40,7 +41,7 @@ test('readouts and the speed choices', () => {
   assert.equal(sizeLabel(1.05), '105%');
   assert.equal(previewFontSize(1.5), 30);
   assert.equal(preparingLabel('1:12'), 'Preparing playback · 1:12');
-  assert.ok(speeds.includes(1) && speeds.every((rate, index) => index === 0 || rate > speeds[index - 1]));
+  assert.deepEqual(speeds, [.5, .75, 1, 1.25, 1.5, 2]);
   assert.equal(DOUBLE_TAP_SECONDS, 10);
 });
 
@@ -50,4 +51,37 @@ test('platform errors become one plain line with the raw text kept as details', 
   assert.equal(playbackError('androidx.media3.exoplayer.ExoPlaybackException: Source error').text, 'Something went wrong while opening this file.');
   assert.deepEqual(playbackError('The media service stopped responding. Check the connection, then try again.').details, '');
   assert.deepEqual(playbackError('This file could not be read. It may be damaged or unsupported.'), { text: 'This file could not be read. It may be damaged or unsupported.', details: '' });
+});
+
+test('remaining time follows the playhead and stays at zero after the end', () => {
+  assert.equal(remainingTime(7200, 1), '-1:59:59');
+  assert.equal(remainingTime(305, 230), '-1:15');
+  assert.equal(remainingTime(305, 306), '-0:00');
+});
+
+test('the playback message prefers a friendly error over buffering', () => {
+  assert.deepEqual(playerMessage(false, '', 0), { kind: 'idle' });
+  assert.deepEqual(playerMessage(true, '', 72), { kind: 'loading', text: 'Preparing playback · 1:12' });
+  assert.deepEqual(playerMessage(true, 'Failed to fetch', 72), {
+    kind: 'error', text: 'Matro couldn’t reach the server. Check the connection, then try again.', details: 'Failed to fetch',
+  });
+});
+
+test('browser and Electron wording reads as plainly as a phone error', () => {
+  const unreachable = 'Matro couldn’t reach the server. Check the connection, then try again.';
+  assert.deepEqual(playbackError('Failed to fetch'), { text: unreachable, details: 'Failed to fetch' });
+  assert.equal(playbackError('Failed to load because no supported source was found.').text, 'Something went wrong while opening this file.');
+  assert.deepEqual(playbackError("Error invoking remote method 'media:inspect': Error: This file is missing."), { text: 'This file is missing.', details: '' });
+  assert.equal(playbackError("Error invoking remote method 'media:stream': TypeError: fetch failed").details, 'TypeError: fetch failed');
+});
+
+test('untitled chapters are numbered and the current one follows the position', () => {
+  assert.equal(chapterName('', 0), 'Chapter 1');
+  assert.equal(chapterName(undefined, 1), 'Chapter 2');
+  assert.equal(chapterName('Chapter', 2), 'Chapter 3');
+  assert.equal(chapterName('The Long Thaw', 2), 'The Long Thaw');
+  const chapters = [{ start: 0 }, { start: 60 }];
+  assert.equal(chapterIndex(chapters, 30), 0);
+  assert.equal(chapterIndex(chapters, 60), 1);
+  assert.equal(chapterIndex([{ start: 5 }], 1), -1);
 });

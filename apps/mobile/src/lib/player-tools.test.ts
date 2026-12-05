@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createAutoSkip } from '../../../../packages/core/client/auto-skip.js';
-import { brightnessBaseline, chapterIndex, createBrightnessOverride, createPlayerGestures, framePath, seasonCopies, seekSettled, showCreditsNext, sleepMinutes, swipeLevel, swipeTarget, tapZone, type SwipeTarget } from '../player/playerTools.ts';
-import { defaultSubtitleStyle, parseSubtitleStyle, subtitleTextStyle } from '../player/subtitleStyle.ts';
+import { brightnessBaseline, chapterIndex, createBrightnessOverride, createPlayerGestures, framePath, sectionAt, seasonCopies, seekSettled, showCreditsNext, sleepMinutes, swipeLevel, swipeTarget, tapZone, type SwipeTarget } from '../player/playerTools.ts';
+import { clampSubtitleSize, defaultSubtitleStyle, parseSubtitleStyle, resetSubtitleSize, subtitleTextStyle } from '../player/subtitleStyle.ts';
 
 const intro = { type: 'intro' as const, start: 10, end: 40, source: 'manual' as const };
 const outro = { type: 'outro' as const, start: 160, end: 200, source: 'automatic' as const };
@@ -147,8 +147,8 @@ test('iOS gestures ignore the left half and keep the 320-point volume scale', ()
   assert.deepEqual(log, ['volume 1.00']);
 });
 
-test('seek frames are snapped to five-second buckets and the id is escaped', () => {
-  assert.equal(framePath('a b', 12.9), '/api/items/a%20b/frame?t=10&w=320');
+test('seek frames are snapped to two-second buckets and the id is escaped', () => {
+  assert.equal(framePath('a b', 12.9), '/api/items/a%20b/frame?t=12&w=320');
   assert.equal(framePath('x', -4, 480), '/api/items/x/frame?t=0&w=480');
 });
 
@@ -208,4 +208,21 @@ test('a pending seek waits for its target, then follows the real clock when the 
   assert.equal(seekSettled(pending, 600.2, true, 1, 500), true);
   assert.equal(seekSettled(pending, 4, false, 1, 10000), false, 'a paused player keeps the target');
   assert.equal(seekSettled(pending, 4, true, 1, 3500), true, 'a file without a seek index keeps playing from where it was');
+});
+
+test('the scrub label prefers a skip segment, then a named or numbered chapter', () => {
+  const chapters = [{ start: 0, title: 'Chapter' }, { start: 80, title: 'The chase' }];
+  assert.equal(sectionAt(10, [intro], chapters), 'Intro');
+  assert.equal(sectionAt(40, [intro], chapters), 'Chapter 1');
+  assert.equal(sectionAt(85, [], chapters), 'The chase');
+  assert.equal(sectionAt(5, [], chapters.slice(0, 1)), '');
+});
+
+test('global subtitle size clamps and resets independently of per-title track choices', () => {
+  assert.equal(parseSubtitleStyle({ size: .3 }).size, .5);
+  assert.equal(parseSubtitleStyle({ size: 2.2 }).size, 2);
+  assert.equal(parseSubtitleStyle({ size: NaN }).size, 1);
+  assert.equal(parseSubtitleStyle({ size: 1.75 }).size, 1.75);
+  assert.equal(clampSubtitleSize(.7 + .1), .8);
+  assert.equal(resetSubtitleSize(), 1);
 });

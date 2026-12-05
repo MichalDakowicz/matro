@@ -8,8 +8,10 @@ test('higher resolution download preserves original, filters files, compares edi
   const original = path.join(folder, 'Film (2020).mkv'), source = path.join(root, 'upgrade-source.mkv');
   await run(ffmpeg, ['-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=320x180:rate=12', '-t', '1', '-c:v', 'libx264', '-preset', 'ultrafast', '-y', original]);
   await run(ffmpeg, ['-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=1280x720:rate=12', '-t', '1', '-c:v', 'libx264', '-preset', 'ultrafast', '-y', source]);
-  const oldBytes = await fs.readFile(original), old = describe(original, movies), hash = 'abcdef12' + '1'.repeat(32);
-  await fs.writeFile(path.join(profile, 'library.json'), JSON.stringify({ libraryVersion: 2, folders: [movies], items: [old], progress: {}, queue: [], preferences: { autoplay: true, volume: .5 } }));
+  const otherFile = path.join(movies, 'Spare (2021).mkv');
+  await fs.copyFile(original, otherFile);
+  const oldBytes = await fs.readFile(original), old = describe(original, movies), other = describe(otherFile, movies), hash = 'abcdef12' + '1'.repeat(32);
+  await fs.writeFile(path.join(profile, 'library.json'), JSON.stringify({ libraryVersion: 2, folders: [movies], items: [old, other], progress: {}, queue: [other.id], preferences: { autoplay: true, volume: .5 } }));
   const files = [{ index: 0, name: 'Release/Film.2020.720p.mkv', size: 1000000, priority: 1 }, { index: 1, name: 'Release/Subs/English.srt', size: 50, priority: 1 }, { index: 2, name: 'Release/README.txt', size: 50, priority: 1 }, { index: 3, name: 'Release/poster.jpg', size: 50, priority: 1 }];
   let torrent = null, addForm; const commands = [];
   const server = http.createServer(async (req, res) => {
@@ -63,19 +65,19 @@ test('higher resolution download preserves original, filters files, compares edi
     await page.locator('.edition-card').last().getByRole('button', { name: 'Make favorite', exact: true }).click();
     await expect(page.locator('.edition-card').last()).toContainText('Saved favorite');
     const saved = await page.evaluate(() => window.matro.load()), favorite = saved.movieEditions[old.id].favorite;
-    expect(favorite).not.toBe(old.id); expect(saved.items).toHaveLength(2);
+    expect(favorite).not.toBe(old.id); expect(saved.items).toHaveLength(3);
     await page.screenshot({ path: 'test-results/movie-upgrades.png' });
     await page.locator('.edition-card').first().getByRole('button', { name: 'Play this edition', exact: true }).click();
     await expect(page.locator('video')).toBeVisible();
-    await expect.poll(() => page.evaluate(async () => (await window.matro.load()).queue[0])).toBe(old.id);
+    await expect.poll(() => page.evaluate(async () => (await window.matro.load()).queue)).toEqual([old.id, other.id]);
     await app.close(); app = null;
     app = await electron.launch({ args: [path.resolve('.')], env }); const restored = await app.firstWindow();
     expect((await restored.evaluate(() => window.matro.load())).movieEditions[old.id].favorite).toBe(favorite);
     await restored.evaluate(() => window.matro.rescan());
-    const rescanned = await restored.evaluate(() => window.matro.load()); expect(rescanned.items.filter(item => item.kind === 'movie')).toHaveLength(2); expect(rescanned.items.filter(item => item.kind === 'show')).toHaveLength(0);
+    const rescanned = await restored.evaluate(() => window.matro.load()); expect(rescanned.items.filter(item => item.kind === 'movie')).toHaveLength(3); expect(rescanned.items.filter(item => item.kind === 'show')).toHaveLength(0);
     await restored.locator(`[data-detail="${old.id}"]`).first().click();
     await restored.locator('#detail-overlay').getByRole('button', { name: /^(Play now|Resume)/ }).click();
-    await expect.poll(() => restored.evaluate(async () => (await window.matro.load()).queue[0])).toBe(favorite);
+    await expect.poll(() => restored.evaluate(async () => (await window.matro.load()).queue)).toEqual([favorite, other.id]);
     expect(errors).toEqual([]);
   } finally { if (app) await app.close(); server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); }
 });
