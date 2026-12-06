@@ -16,5 +16,5 @@ export function boostMillibels(percent: number) {
 export const isBoosted = (volume: number) => volume > 1.005;
 export const volumeLabel = (volume: number) => `${Math.round(volume * 100)}%`;
 
-export const VOLUME_STEP = .05;
+export const VOLUME_STEP = .01;
 export const stepVolume = (volume: number, direction: number, max: number) => clampVolume(volume + direction * VOLUME_STEP, max);

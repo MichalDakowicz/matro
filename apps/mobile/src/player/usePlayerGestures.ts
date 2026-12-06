@@ -8,7 +8,7 @@ import { createBrightnessOverride, createPlayerGestures } from './playerTools';
 type Stage = { onTouchStart: (event: GestureResponderEvent) => void; onTouchMove: (event: GestureResponderEvent) => void; onTouchEnd: (event: GestureResponderEvent) => void; onTouchCancel: (event: GestureResponderEvent) => void; onPress: () => void };
 
 /**
- * Double-tap on the left or right third seeks 10 seconds. On Android phones a vertical drag on the left half sets the brightness,
+ * Double-tap on the left or right third seeks 5 seconds. On Android phones a vertical drag on the left half sets the brightness,
  * on the right half the player volume; iOS keeps the right-third volume drag.
  * It wraps the pinch handlers instead of replacing them: a second finger cancels both gestures, so pinch-to-fill is untouched.
  * Brightness overrides this window only during foreground playback outside PiP and the error screen; otherwise the system level is back.

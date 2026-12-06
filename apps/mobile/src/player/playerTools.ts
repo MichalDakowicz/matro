@@ -1,8 +1,9 @@
-import { chapterIndex, chapterName } from '../../../../packages/core/client/playback-status.js';
+import { chapterIndex } from '../../../../packages/core/client/playback-status.js';
+import { formatTime } from '../../../../packages/core/client/library.ts';
 import { reachedOutro } from '../../../../packages/core/client/watch-progress.js';
 import type { Segment } from '../lib/server';
 
-export const DOUBLE_TAP_SECONDS = 10;
+export const DOUBLE_TAP_SECONDS = 5;
 export const DOUBLE_TAP_MS = 260;
 export type TapZone = 'left' | 'center' | 'right';
 export type Chapter = { start: number; title: string };
@@ -128,12 +129,15 @@ export function framePath(id: string, time: number, width = 320) {
 
 export { chapterIndex };
 
+export function chapterLabel(chapter: Chapter) {
+  return chapter.title ? `${chapter.title} · ${formatTime(chapter.start)}` : formatTime(chapter.start);
+}
+
 export function sectionAt(time: number, markers: Segment[], chapters?: Chapter[]) {
   const marker = markers.find(({ start, end }) => start <= time && time < end);
   if (marker) return { intro: 'Intro', recap: 'Recap', outro: 'Outro' }[marker.type];
   if (!chapters || chapters.length < 2) return '';
-  const index = chapterIndex(chapters, time);
-  return index < 0 ? '' : chapterName(chapters[index].title, index);
+  return [...chapters].reverse().find(chapter => time >= chapter.start)?.title || '';
 }
 
 /** "Next episode" appears from the credits of an episode that has a successor. */
@@ -153,7 +157,7 @@ export function seasonCopies(manual: Segment[], duration: number, episodes: { id
 
 export type SleepMode = 'off' | 'episode' | '15' | '30' | '60';
 export const sleepModes: { mode: SleepMode; label: string }[] = [
-  { mode: 'off', label: 'Off' }, { mode: 'episode', label: 'End of episode' }, { mode: '15', label: '15 min' }, { mode: '30', label: '30 min' }, { mode: '60', label: '60 min' },
+  { mode: 'off', label: 'Off' }, { mode: 'episode', label: 'End of episode' }, { mode: '15', label: '15 minutes' }, { mode: '30', label: '30 minutes' }, { mode: '60', label: '60 minutes' },
 ];
 export const sleepMinutes = (mode: SleepMode) => Number(mode) > 0 ? Number(mode) : 0;
 // Native decoders report time zero while applying a seek, so a sample only counts once it

@@ -11,7 +11,7 @@ export function TrackRow({ track, position, selected, subtitle = false, onPress 
   const name = trackName(track.language, position, languageName);
   const disabled = subtitle && track.text === false && !track.bitmap;
   const type = track.sidecar ? 'File next to video' : track.bitmap ? 'Bitmap' : disabled ? 'Unsupported format' : 'Text';
-  const channels = track.channels ? `${track.channels} ${track.channels === 1 ? 'channel' : 'channels'}` : '';
+  const channels = track.channels ? `${track.channels} ch` : '';
   const detail = [track.codec?.toUpperCase(), subtitle ? type : channels].filter(Boolean).join(' · ');
   return <Pressable disabled={disabled} onPress={onPress} accessibilityRole="radio" accessibilityState={{ checked: selected, disabled }}
     style={{ minHeight: 52, borderRadius: 9, padding: 12, flexDirection: 'row', alignItems: 'center', gap: 12, marginBottom: 4, backgroundColor: selected ? chrome.fill : 'transparent' }}>

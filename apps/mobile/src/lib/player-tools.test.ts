@@ -127,7 +127,7 @@ test('taps still toggle, double taps still seek, and small or edge drags are tap
   context.mock.timers.tick(1000);
   core.start([at(300, 400)]); core.move([at(300, 390)]); core.tap();
   context.mock.timers.tick(1000);
-  assert.deepEqual(log, ['tap', 'seek 10', 'tap', 'tap'], 'an edge drag is left to the system and ends as a tap');
+  assert.deepEqual(log, ['tap', 'seek 5', 'tap', 'tap'], 'an edge drag is left to the system and ends as a tap');
 });
 
 test('brightness swipes stop writing once the player leaves foreground playback', () => {
@@ -210,10 +210,10 @@ test('a pending seek waits for its target, then follows the real clock when the 
   assert.equal(seekSettled(pending, 4, true, 1, 3500), true, 'a file without a seek index keeps playing from where it was');
 });
 
-test('the scrub label prefers a skip segment, then a named or numbered chapter', () => {
+test('the scrub label prefers a skip segment, then the chapter title verbatim', () => {
   const chapters = [{ start: 0, title: 'Chapter' }, { start: 80, title: 'The chase' }];
   assert.equal(sectionAt(10, [intro], chapters), 'Intro');
-  assert.equal(sectionAt(40, [intro], chapters), 'Chapter 1');
+  assert.equal(sectionAt(40, [intro], chapters), 'Chapter');
   assert.equal(sectionAt(85, [], chapters), 'The chase');
   assert.equal(sectionAt(5, [], chapters.slice(0, 1)), '');
 });

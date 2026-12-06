@@ -2,7 +2,7 @@
 import { plural } from './text.ts';
 import { SAVED_COPY } from '../../../../packages/core/client/offline-copy.js';
 
-export const sortOptions = [['title', 'A–Z'], ['added', 'Recently added'], ['year', 'Year'], ['rating', 'Rating']] as const;
+export const sortOptions = [['title', 'Title'], ['added', 'Date added'], ['year', 'Year'], ['rating', 'Rating']] as const;
 export type Sort = typeof sortOptions[number][0];
 
 export const genresOf = (metadata: ({ genres?: string[] } | undefined)[]) => [...new Set(metadata.flatMap(entry => entry?.genres ?? []))].sort((a, b) => a.localeCompare(b));

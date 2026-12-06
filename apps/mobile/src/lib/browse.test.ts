@@ -4,7 +4,7 @@ import { emptyState, fileMatches, genresOf, searchSummary, sortOptions, welcomeB
 import { browseTitles } from '../../../../packages/core/client/library-browse.js';
 
 test('every sort label has a key the shared browse order understands', () => {
-  assert.deepEqual(sortOptions.map(([, label]) => label), ['A–Z', 'Recently added', 'Year', 'Rating']);
+  assert.deepEqual(sortOptions.map(([, label]) => label), ['Title', 'Date added', 'Year', 'Rating']);
   const groups = [[{ id: 'a', title: 'Alpha' }], [{ id: 'b', title: 'Bravo' }]];
   const metadata: Record<string, { year: number; rating: number }> = { a: { year: 2000, rating: 5 }, b: { year: 2020, rating: 9 } };
   const order = (sort: string) => browseTitles(groups, { sort, genre: '', short: false }, (item: { id: string }) => metadata[item.id], (item: { title: string }) => item.title, {}).map((items: { id: string }[]) => items[0].id).join('');

@@ -97,7 +97,7 @@ export function PlayerSheets({ base, headers, panel, close, landscape, height, d
           onFind={online && canSearch ? () => { setReturnToSubs(true); setFinding(true); } : undefined} onLoadFile={online ? () => void loadFile() : undefined}
           delay={p.delay} onDelay={p.setDelay} size={subStyle.size} onSize={size => changeSubtitleStyle({ size: clampSubtitleSize(size) })}
           bitmap={bitmap} position={subtitlePosition} onPosition={setSubtitlePosition} style={subStyle} onStyle={changeSubtitleStyle} />
-        : panel === 'more' ? <PlaybackSheet chapters={p.info?.chapters} markers={p.markers} position={p.position} isShow={item.kind === 'show'} canEdit={p.online} editing={editing}
+        : panel === 'more' ? <PlaybackSheet chapters={p.info?.chapters} markers={p.markers} isShow={item.kind === 'show'} canEdit={p.online} editing={editing}
           scan={p.scan} watched={offline ? undefined : { completed: !!data.progress[item.id]?.completed, busy: marking, toggle: () => {
             if (!data.progress[item.id]?.completed) mark.current.run();
             else void confirmUnwatched().then(yes => { if (yes && alive.current && mark.current.id === item.id && mark.current.completed) mark.current.run(); });

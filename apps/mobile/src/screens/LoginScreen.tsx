@@ -3,9 +3,9 @@ import { Text, type TextInput } from 'react-native';
 import { inviteFor } from '../lib/server-code';
 import { fonts } from '../theme';
 import { styles as t } from '../components/Matro';
-import { login, ServerError, signup, type MatroUser } from '../lib/server';
+import { login, signup, type MatroUser } from '../lib/server';
 import { ErrorLine, Field, Page, PrimaryPill, SecondaryPill, TextButton } from '../ui';
-import { failure } from '../lib/network-errors';
+import { loginError } from '../lib/login-error';
 
 type Props = { base: string; setup: boolean; invite?: string; onSignedIn: (user: MatroUser) => void; onChangeServer: () => void };
 
@@ -46,15 +46,8 @@ export default function LoginScreen({ base, setup, invite = '', onSignedIn, onCh
       const { user } = joining ? await signup(base, read.code, username.trim(), password) : await login(base, username.trim(), password);
       onSignedIn(user);
     } catch (e) {
-      if (e instanceof ServerError) {
-        setError(failure(e));
-        setHint(e.status === 429 ? 'Too many attempts. Wait a minute, then try again.'
-          : joining ? 'Check the invite code. Each code works once; ask whoever runs the server for a new one.'
-          : e.status === 401 || e.status === 403 ? 'Check your username and password.' : '');
-      } else {
-        setError(`Couldn't reach ${host}.`);
-        setHint('Check your connection and that the server is running.');
-      }
+      const next = loginError(e, { host, joining });
+      setError(next.error); setHint(next.hint);
     } finally {
       setBusy(false);
     }

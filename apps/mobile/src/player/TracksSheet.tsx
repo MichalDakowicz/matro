@@ -45,22 +45,24 @@ export function TracksSheet({ initialTab = 'audio', audio, audioIndex, onAudio, 
         {qualities.length > 0 && <Section title="Quality"><ChipRow>{qualities.map(tier => <Chip key={tier.id} label={tier.label} selected={tier.id === quality} onPress={() => onQuality(tier.id)} />)}</ChipRow><Text style={t.dim}>{(qualities.find(tier => tier.id === quality) ?? qualities[0]).detail}</Text></Section>}
         {audio.length ? audio.map((track, index) => <TrackRow key={track.index} track={track} position={index + 1} selected={audioIndex === track.index} onPress={() => onAudio(track.index)} />) : <Text style={t.dim}>No audio tracks available.</Text>}
         <Section title="Volume"><VolumeControl volume={volume} max={maxVolume} onChange={onVolume} muted={muted} onMute={onMute} /></Section>
-        {onAudioDelay && <Section title="Audio timing"><HoldStepper label="Audio delay" value={delayLabel(audioDelay)} minusLabel="Audio earlier" plusLabel="Audio later" onStep={direction => onAudioDelay(audioDelay + direction * .1)} onReset={audioDelay ? () => onAudioDelay(0) : undefined} /></Section>}
+        {onAudioDelay && <Section title="Audio timing"><HoldStepper label="Audio delay" value={delayLabel(audioDelay)} minusLabel="Audio earlier by 0.1 seconds" plusLabel="Audio later by 0.1 seconds" onStep={direction => onAudioDelay(audioDelay + direction * .1)} onReset={audioDelay ? () => onAudioDelay(0) : undefined} /></Section>}
       </> : <>
         <Pressable onPress={() => onSubtitle(null)} accessibilityRole="radio" accessibilityState={{ checked: subtitleIndex === null }} style={[s.track, subtitleIndex === null && s.selected]}><Text style={[t.text, { flex: 1 }]}>Off</Text>{subtitleIndex === null && <Icon name="check" size={18} />}</Pressable>
         {subtitles.map((track, index) => <TrackRow key={track.index} track={track} position={index + 1} subtitle selected={subtitleIndex === track.index} onPress={() => onSubtitle(track.index)} />)}
         {(onFind || onLoadFile) && <ChipRow>{onFind && <Chip label="Find subtitles…" onPress={onFind} />}{onLoadFile && <Chip label="Load subtitle file…" onPress={onLoadFile} />}</ChipRow>}
         <Section title="Timing">
-          <HoldStepper label="Subtitle delay" value={delayLabel(delay)} minusLabel="Subtitles earlier" plusLabel="Subtitles later" onStep={direction => onDelay(delay + direction * .1)} onReset={delay ? () => onDelay(0) : undefined} />
+          <HoldStepper label="Subtitle delay" value={delayLabel(delay)} minusLabel="Subtitles earlier by 0.1 seconds" plusLabel="Subtitles later by 0.1 seconds" onStep={direction => onDelay(delay + direction * .1)} onReset={delay ? () => onDelay(0) : undefined} />
         </Section>
         <Section title="Size">
-          <View style={s.sizeRow}>
-            {isAndroidTv ? <HoldStepper label="Subtitle size" value={sizeLabel(size)} minusLabel="Decrease subtitle size" plusLabel="Increase subtitle size" onStep={direction => onSize(clampSubtitleSize(size + direction * .1))} /> : <><Slider accessibilityLabel="Subtitle size" accessibilityValue={{ text: sizeLabel(shown) }} style={{ flex: 1, height: 44 }} minimumValue={subtitleSizeRange.min} maximumValue={subtitleSizeRange.max} step={subtitleSizeRange.step} value={size} minimumTrackTintColor={colors.primary} maximumTrackTintColor={chrome.track} thumbTintColor={colors.primary}
-              onValueChange={setDraft} onSlidingComplete={value => { setDraft(null); onSize(value); }} />
-            <Text style={s.readout}>{sizeLabel(shown)}</Text></>}
-          </View>
-          <View style={s.preview}><Text style={[s.sample, subtitleTextStyle(style, colors.ground), { fontSize: previewFontSize(shown), lineHeight: Math.round(previewFontSize(shown) * 1.35) }]}>Sample caption</Text></View>
-          {size !== 1 ? <ChipRow><Chip label="Reset" accessibilityLabel="Reset subtitle size" onPress={() => { setDraft(null); onSize(resetSubtitleSize()); }} /></ChipRow> : null}
+          {bitmap ? <Text style={t.dim}>Size is available for text subtitles.</Text> : <>
+            <View style={s.sizeRow}>
+              {isAndroidTv ? <HoldStepper label="Subtitle size" value={sizeLabel(size)} minusLabel="Decrease subtitle size" plusLabel="Increase subtitle size" onStep={direction => onSize(clampSubtitleSize(size + direction * subtitleSizeRange.step))} /> : <><Slider accessibilityLabel="Subtitle size" accessibilityValue={{ text: sizeLabel(shown) }} style={{ flex: 1, height: 44 }} minimumValue={subtitleSizeRange.min} maximumValue={subtitleSizeRange.max} step={subtitleSizeRange.step} value={size} minimumTrackTintColor={colors.primary} maximumTrackTintColor={chrome.track} thumbTintColor={colors.primary}
+                onValueChange={setDraft} onSlidingComplete={value => { setDraft(null); onSize(value); }} />
+              <Text style={s.readout}>{sizeLabel(shown)}</Text></>}
+            </View>
+            <View style={s.preview}><Text style={[s.sample, subtitleTextStyle(style, colors.ground), { fontSize: previewFontSize(shown), lineHeight: Math.round(previewFontSize(shown) * 1.35) }]}>Sample caption</Text></View>
+            {size !== 1 ? <ChipRow><Chip label="Reset" accessibilityLabel="Reset subtitle size" onPress={() => { setDraft(null); onSize(resetSubtitleSize()); }} /></ChipRow> : null}
+          </>}
         </Section>
         <Section title="Position">{bitmap ? <Text style={t.dim}>Position is available for text subtitles.</Text> : <SubtitlePositionControls position={position} onChange={onPosition} />}</Section>
         <Section title="Style"><SubtitleStyleControls style={style} onChange={onStyle} disabled={bitmap} /></Section>

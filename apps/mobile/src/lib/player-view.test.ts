@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { captionLift, delayLabel, holdDelay, movieFacts, playerMessage, remainingTime, playbackError, preparingLabel, previewFontSize, sizeLabel, speeds, trackName } from '../player/playerView.ts';
-import { DOUBLE_TAP_SECONDS } from '../player/playerTools.ts';
+import { captionLift, delayLabel, holdDelay, movieFacts, playerMessage, remainingTime, playbackError, preparingLabel, previewFontSize, sizeLabel, speeds, timePair, trackName } from '../player/playerView.ts';
+import { chapterLabel, DOUBLE_TAP_SECONDS, sleepModes } from '../player/playerTools.ts';
 import { chapterIndex, chapterName } from '../../../../packages/core/client/playback-status.js';
 
 const name = (language: string) => ({ eng: 'English' })[language as 'eng'] || language;
@@ -36,13 +36,14 @@ test('captions rise only as far as the obstacle that covers them', () => {
 });
 
 test('readouts and the speed choices', () => {
-  assert.equal(delayLabel(0), '+0.0 s');
-  assert.equal(delayLabel(-1.25), '−1.3 s');
+  assert.equal(delayLabel(0), '0.0 s');
+  assert.equal(delayLabel(.5), '+0.5 s');
+  assert.equal(delayLabel(-1.25), '-1.3 s');
   assert.equal(sizeLabel(1.05), '105%');
   assert.equal(previewFontSize(1.5), 30);
   assert.equal(preparingLabel('1:12'), 'Preparing playback · 1:12');
   assert.deepEqual(speeds, [.5, .75, 1, 1.25, 1.5, 2]);
-  assert.equal(DOUBLE_TAP_SECONDS, 10);
+  assert.equal(DOUBLE_TAP_SECONDS, 5);
 });
 
 test('platform errors become one plain line with the raw text kept as details', () => {
@@ -53,7 +54,12 @@ test('platform errors become one plain line with the raw text kept as details', 
   assert.deepEqual(playbackError('This file could not be read. It may be damaged or unsupported.'), { text: 'This file could not be read. It may be damaged or unsupported.', details: '' });
 });
 
-test('remaining time follows the playhead and stays at zero after the end', () => {
+test('player time shows elapsed / total and whole-second remaining time', () => {
+  assert.equal(timePair(1, 7200), '0:01 / 2:00:00');
+  assert.equal(timePair(230, 305), '3:50 / 5:05');
+  assert.equal(timePair(230, 305, true), '3:50');
+  assert.equal(timePair(.6, 100.4), '0:00 / 1:40');
+  assert.equal(remainingTime(100.4, .6), '-1:40');
   assert.equal(remainingTime(7200, 1), '-1:59:59');
   assert.equal(remainingTime(305, 230), '-1:15');
   assert.equal(remainingTime(305, 306), '-0:00');
@@ -84,4 +90,11 @@ test('untitled chapters are numbered and the current one follows the position', 
   assert.equal(chapterIndex(chapters, 30), 0);
   assert.equal(chapterIndex(chapters, 60), 1);
   assert.equal(chapterIndex([{ start: 5 }], 1), -1);
+});
+
+test('chapters and sleep modes match desktop wording without renumbering', () => {
+  assert.equal(chapterLabel({ start: 0, title: 'Chapter' }), 'Chapter · 0:00');
+  assert.equal(chapterLabel({ start: 80, title: 'The chase' }), 'The chase · 1:20');
+  assert.equal(chapterLabel({ start: 125, title: '' }), '2:05');
+  assert.deepEqual(sleepModes.map(entry => entry.label), ['Off', 'End of episode', '15 minutes', '30 minutes', '60 minutes']);
 });
