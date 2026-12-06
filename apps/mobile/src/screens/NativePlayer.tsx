@@ -16,7 +16,7 @@ import { Transport, UtilityRow } from '../player/PlayerControls';
 import { PlayerStatus } from '../player/PlayerStatus';
 import { SeekBar } from '../player/SeekBar';
 import { chrome, motion } from '../player/playerTheme';
-import { captionLift, movieFacts, remainingTime } from '../player/playerView';
+import { captionLift, movieFacts, remainingTime, timePair } from '../player/playerView';
 import { useGlide } from '../player/useMotion';
 import { DOUBLE_TAP_SECONDS, showCreditsNext } from '../player/playerTools';
 import { hidesSpoilers } from '../lib/episodes';
@@ -182,7 +182,7 @@ export default function NativePlayer({ base, headers, item, data, initialPositio
       <View onLayout={({ nativeEvent }) => setControlsTop(nativeEvent.layout.y)} style={[s.controls, { left: Math.max(14, insets.left), right: Math.max(14, insets.right), bottom: landscape ? Math.max(6, insets.bottom) : insets.bottom + 8 }]}>
         {isAndroidTv ? <View style={s.tvSeek}>
           <Pill label={`−${DOUBLE_TAP_SECONDS} s`} compact disabled={!duration} onPress={() => skip(-DOUBLE_TAP_SECONDS)} />
-          <View style={{ flex: 1 }}><ProgressBar onArt value={duration ? p.position / duration : 0} /></View>
+          <Text style={{ color: colors.muted, fontFamily: fonts.mono }}>{timePair(p.position, duration, spoilerSafe)}</Text><View style={{ flex: 1 }}><ProgressBar onArt value={duration ? p.position / duration : 0} /></View>
           {!spoilerSafe && <Text style={{ color: colors.muted, fontFamily: fonts.mono }}>{remainingTime(duration, p.position)}</Text>}
           <Pill label={`+${DOUBLE_TAP_SECONDS} s`} compact disabled={!duration} onPress={() => skip(DOUBLE_TAP_SECONDS)} />
         </View> : <SeekBar duration={duration} position={p.position} buffered={p.buffered} scrub={scrub} chapters={p.info?.chapters} markers={p.markers} hideDuration={spoilerSafe} frames={!spoilerSafe && !offline && p.info?.video ? { base, headers, id: item.id } : null}

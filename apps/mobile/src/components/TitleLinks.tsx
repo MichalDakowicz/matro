@@ -23,7 +23,7 @@ export function TitleLinks({ base, meta, show, seasons, initialSeason, rate, not
     if (show && first !== undefined) void refresh(`${key}:s${first}` as TitleKey);
   }, [key, linked, show, first, refresh]);
   if (!key) return null;
-  const overall = ratings.get(key).overall, imdb = imdbUrl(meta.imdbId), tmdb = tmdbUrl(key);
+  const imdb = imdbUrl(meta.imdbId), tmdb = tmdbUrl(key);
   const open = (url: string | null) => { const safe = safeWebUrl(url); if (safe) void Promise.resolve().then(() => Linking.openURL(safe)).catch(() => notify('Couldn’t open that link.')); else notify('Couldn’t open that link.'); };
   const mnemo = () => {
     if (!rate?.status) return;
@@ -36,7 +36,7 @@ export function TitleLinks({ base, meta, show, seasons, initialSeason, rate, not
     <View style={s.links}>
       {imdb ? <Pill compact label="IMDb" accessibilityLabel="Open on IMDb" onPress={() => open(imdb)} /> : null}
       <Pill compact label="TMDB" accessibilityLabel="Open on TMDB" onPress={() => open(tmdb)} />
-      {linked && <Pill compact label={overall > 0 ? `Open in Mnemo · ${overall.toFixed(1)}` : 'Open in Mnemo'} accessibilityLabel={overall > 0 ? `Open in Mnemo. You rated it ${overall.toFixed(1)}` : 'Open in Mnemo'} onPress={mnemo} />}
+      {linked && <Pill compact label="Open in Mnemo" onPress={mnemo} />}
     </View>
     {rate && <MnemoRating k={key} show={show} seasons={all} rated={rated} initialSeason={initialSeason} r={ratings} notify={rate.notify} />}
   </>;

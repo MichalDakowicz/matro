@@ -8,7 +8,7 @@ import { speedLabel } from './playerView';
 
 type Panel = 'tracks' | 'queue' | 'more' | 'speed' | null;
 
-/** Previous, back 10 s, play, forward 10 s, next, centred over the picture on a glass pill so bright video cannot wash them out. Skip matches double-tap. */
+/** Previous, back 5 s, play, forward 5 s, next, centred over the picture on a glass pill so bright video cannot wash them out. Skip matches double-tap. */
 export function Transport({ playing, hasPrevious, hasNext, landscape, onPrevious, onNext, onSkip, onToggle }: { playing: boolean; hasPrevious: boolean; hasNext: boolean; landscape: boolean; onPrevious: () => void; onNext: () => void; onSkip: (seconds: number) => void; onToggle: () => void }) {
   const side = landscape ? 44 : 48;
   return <View pointerEvents="box-none" style={s.transport}>

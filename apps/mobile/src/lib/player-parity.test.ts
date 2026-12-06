@@ -5,12 +5,12 @@ import { nextStreamPath } from '../player/streamSource.ts';
 import { stepVolume, VOLUME_STEP } from '../player/volume.ts';
 import type { Info, Item, Library } from '../../../../packages/core/client/server.ts';
 
-test('volume uses five percentage points and stays within the device range', () => {
-  assert.equal(VOLUME_STEP, .05);
-  assert.equal(stepVolume(.72, 1, 1), .77);
-  assert.equal(stepVolume(.02, -1, 1.5), 0);
-  assert.equal(stepVolume(.99, 1, 1), 1);
-  assert.equal(stepVolume(1.48, 1, 1.5), 1.5);
+test('volume uses one percentage point and stays within the device range', () => {
+  assert.equal(VOLUME_STEP, .01);
+  assert.equal(stepVolume(.72, 1, 1), .73);
+  assert.equal(stepVolume(.005, -1, 1.5), 0);
+  assert.equal(stepVolume(.995, 1, 1), 1);
+  assert.equal(stepVolume(1.495, 1, 1.5), 1.5);
 });
 
 test('playback checkpoints are due once a second', () => {

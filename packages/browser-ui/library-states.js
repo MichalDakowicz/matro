@@ -5,7 +5,9 @@ import { failure } from '../core/client/playback-status.js';
 
 const BODY = 'All your films, shows and favourite files in one quiet place.';
 
-export const loadingMarkup = () => '<main class="page"><div class="welcome library-loading" role="status"><span class="spinner" aria-hidden="true"></span><p>Loading your library…</p></div></main>';
+const SKELETON_CARDS = 12;
+
+export const loadingMarkup = () => `<div class="shell"><main class="page library-loading" role="status" aria-busy="true"><span class="sr-only">Loading your library</span><div class="skeleton-head" aria-hidden="true"><span class="skeleton-bar skeleton-title"></span><span class="skeleton-bar skeleton-sub"></span></div><div class="grid" aria-hidden="true">${'<div class="card skeleton-card"><span class="skeleton-poster"></span><span class="skeleton-bar skeleton-name"></span><span class="skeleton-bar skeleton-meta"></span></div>'.repeat(SKELETON_CARDS)}</div></main></div>`;
 
 export function showLoadError(root, error, retry) {
   root.innerHTML = '<main class="page"><section class="welcome load-error"><h1>Your library</h1><p role="alert"></p><div class="show-actions"><button class="pill primary" type="button">Try again</button></div></section></main>';

@@ -15,7 +15,10 @@ export function movieFacts({ year, runtime, duration, kind }: { year?: string | 
   return [year, runtimeText(minutes)].filter(Boolean).join(' · ') || (kind === 'audio' ? 'Audio' : 'Movie');
 }
 
-export const delayLabel = (delay: number) => `${delay >= 0 ? '+' : '−'}${Math.abs(delay).toFixed(1)} s`;
+export const delayLabel = (delay: number) => {
+  const value = Math.abs(delay) < .05 ? 0 : delay;
+  return `${value > 0 ? '+' : ''}${value.toFixed(1)} s`;
+};
 export const sizeLabel = (size: number) => `${Math.round(size * 100)}%`;
 /** Preview text is drawn at the size the caption will have (the caption base size is 20). */
 export const previewFontSize = (size: number) => Math.round(20 * size);
@@ -37,4 +40,7 @@ export const captionLift = (captionBottom: number, obstacleTops: (number | null)
   return tops.length ? Math.max(0, captionBottom - Math.min(...tops)) : 0;
 };
 
-export const remainingTime = (duration: number, position: number) => `-${formatTime(duration - position)}`;
+const wholeSeconds = (seconds: number) => Math.max(0, Math.floor((Number(seconds) || 0) + .000001));
+export const timePair = (position: number, duration: number, hideDuration = false) =>
+  hideDuration ? formatTime(wholeSeconds(position)) : `${formatTime(wholeSeconds(position))} / ${formatTime(wholeSeconds(duration))}`;
+export const remainingTime = (duration: number, position: number) => `-${formatTime(wholeSeconds(duration) - wholeSeconds(position))}`;

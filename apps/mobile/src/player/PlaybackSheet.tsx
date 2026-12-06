@@ -1,17 +1,16 @@
 import { ScrollView, Text, View } from 'react-native';
 import { FocusPressable as Pressable } from '../components/TvFocus';
-import { chapterName } from '../../../../packages/core/client/playback-status.js';
 import { formatTime } from '../../../../packages/core/client/library';
 import { styles as t } from '../components/Matro';
 import { colors, fonts } from '../theme';
 import type { Segment } from '../lib/server';
 import { Chip, ChipRow, Section, SwitchRow } from './sheetParts';
-import { chapterIndex, sleepModes, type Chapter, type SleepMode } from './playerTools';
+import { chapterLabel, sleepModes, type Chapter, type SleepMode } from './playerTools';
 import type { useSkipEditing } from './useSkipEditing';
 
 type Editing = ReturnType<typeof useSkipEditing>;
 type Props = {
-  chapters?: Chapter[]; markers: Segment[]; position: number; isShow: boolean; canEdit: boolean;
+  chapters?: Chapter[]; markers: Segment[]; isShow: boolean; canEdit: boolean;
   editing: Editing; autoSkip: boolean; onAutoSkip: (value: boolean) => void;
   sleep: SleepMode; onSleep: (mode: SleepMode) => void;
   background: boolean; onBackground: (value: boolean) => void;
@@ -21,14 +20,13 @@ type Props = {
 };
 
 /** Chapters, skip-range editing, auto-skip, sleep timer and background audio: the "more" sheet of the native player. */
-export function PlaybackSheet({ chapters, markers, position, isShow, canEdit, editing, autoSkip, onAutoSkip, sleep, onSleep, background, onBackground, scan, watched, onSeek }: Props) {
-  const current = chapterIndex(chapters, position);
+export function PlaybackSheet({ chapters, markers, isShow, canEdit, editing, autoSkip, onAutoSkip, sleep, onSleep, background, onBackground, scan, watched, onSeek }: Props) {
   return <ScrollView showsVerticalScrollIndicator={false}>
     {watched && <Chip label={watched.completed ? "Mark unwatched" : "Mark watched"} disabled={watched.busy} onPress={watched.toggle} />}
     {chapters?.length ? <Section title="Chapters">
-      {chapters.map((chapter, index) => <Pressable key={index} accessibilityRole="button" accessibilityLabel={`Jump to ${chapterName(chapter.title, index)} at ${formatTime(chapter.start)}`} onPress={() => onSeek(chapter.start)}
-        style={{ minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 8, borderRadius: 10, backgroundColor: index === current ? colors.tint : 'transparent' }}>
-        <Text style={[t.mono, { width: 52 }]}>{formatTime(chapter.start)}</Text><Text style={[t.text, { flex: 1 }]}>{chapterName(chapter.title, index)}</Text>
+      {chapters.map((chapter, index) => <Pressable key={index} accessibilityRole="button" accessibilityLabel={chapterLabel(chapter)} onPress={() => onSeek(chapter.start)}
+        style={{ minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 8, borderRadius: 10 }}>
+        <Text style={[t.mono, { width: 52 }]}>{formatTime(chapter.start)}</Text><Text style={[t.text, { flex: 1 }]}>{chapter.title}</Text>
       </Pressable>)}
     </Section> : null}
 
