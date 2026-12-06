@@ -1,6 +1,6 @@
 import { browseIdentity } from '../lib/browse-identity';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Alert, AppState, BackHandler, Keyboard, Platform, StyleSheet, Text, View } from 'react-native';
+import { Alert, AppState, BackHandler, Keyboard, Platform, StyleSheet, Text, View } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { accountChanged, changeProgress, changeProgressMany, inspect, legacyServer, library, mediaHeaders, request, resolveTitle, ServerError, syncDismissal, updateWatchOptions, type DiscoverPick, type Item, type Library, type ListChange, type MnemoStatus, type TitleList, type MovieRequest, type RequestDraft, type TrackDefaults, type TrackPreference } from '../lib/server';
@@ -46,6 +46,7 @@ import QueueScreen from './QueueScreen';
 import ServerPage from './ServerPage';
 import AccountScreen from './AccountScreen';
 import { HomeView, LibraryChips } from './LibraryScreens';
+import { LibrarySkeleton } from '../components/LibrarySkeleton';
 import { BrowseView } from './BrowseScreen';
 import { SearchView } from './SearchScreen';
 import { useMovieRequestAlerts } from '../lib/movie-request-alerts';
@@ -59,8 +60,7 @@ const friendly = (message: string) => /timed out/i.test(message) ? 'Can’t reac
 type RemoteStart = { run: number; confirm: (ok: boolean) => void };
 export default function ViewerScreen({ base, onSignedOut, onChangeServer, onSwitchServer }: Props) {
   const [data, setData] = useState<(Library & { catalogIds?: string[] }) | null>(null), [headers, setHeaders] = useState<Record<string, string>>({});
-  const dataRef = useRef(data); dataRef.current = data;
-  const [error, setError] = useState('');
+  const dataRef = useRef(data); dataRef.current = data; const [error, setError] = useState('');
   // Dock tabs and chips replace each other; screens opened from them (Saved, Downloads, a folder) push onto `trail` so Back returns.
   const [nav, setNav] = useState<Nav>({ tab: 'home', folder: null }), [trail, setTrail] = useState<Nav[]>([]), { tab, folder } = nav;
   const { notice, show: notify, dismiss } = useNotice(), keyboard = useKeyboardOpen(), [about, setAbout] = useState(false);
@@ -551,7 +551,7 @@ export default function ViewerScreen({ base, onSignedOut, onChangeServer, onSwit
   };
   const top = (node: React.ReactNode) => <View style={{ flex: 1, paddingTop: layout.top + 76 }}>{node}</View>;
   const common = { ...art, layout, refreshing, onRefresh: () => void load(), onOpen: open };
-  const screen = !data ? <View style={[s.center, { padding: 24 }]}>{refreshing ? <ActivityIndicator color={colors.text} /> : <><Text style={t.heading}>Your library</Text><Text style={[t.muted, { marginVertical: 16 }]}>{error || 'Could not load your library.'}</Text><Pill label="Try again" onPress={() => void load()} /></>}</View>
+  const screen = !data ? (refreshing || !error ? <LibrarySkeleton layout={layout} /> : <View style={[s.center, { padding: 24 }]}><Text style={t.heading}>Your library</Text><Text style={[t.muted, { marginVertical: 16 }]}>{error || 'Could not load your library.'}</Text><Pill label="Try again" onPress={() => void load()} /></View>)
     : tab === 'offline' ? <View style={{ flex: 1, paddingTop: offline ? 44 : 0 }}><OfflineScreen {...art} data={data} offline={offline} smart={{ settings: smart, capped, onCap: capBytes => changeSmart({ ...smart, capBytes }), onStop: key => { const rules = { ...smart.rules }; delete rules[key]; changeSmart({ ...smart, rules }); } }}
       onOpenTitle={items => { setSavedOnly(true); setSelected(titleKey(items[0])); }}
       onResume={id => { const item = data.items.find(item => item.id === id); if (item) resumeSave(item); }}
