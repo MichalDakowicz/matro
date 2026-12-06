@@ -7,7 +7,7 @@ const { createApp } = require('../packages/core/server');
 // Thirty-one films, so the A–Z rail has enough to appear.
 const NAMES = ['Amber Road', ...Array.from({ length: 28 }, (_, n) => `Harbor ${String(n + 1).padStart(2, '0')}`), 'Meridian', 'Zephyr Line'];
 
-test('library states: load error, recent searches, letter jump, a list page and removing a folder', async () => {
+test('library states: loading skeleton, load error, letter jump, search and removing a folder', async () => {
   const f = await fixtures(), root = await fs.mkdtemp(path.join(f.dir, 'library-'));
   const media = path.join(root, 'media'); await fs.mkdir(media);
   for (const name of NAMES) await fs.copyFile(f.mkv, path.join(media, `${name}.mkv`));
@@ -26,11 +26,25 @@ test('library states: load error, recent searches, letter jump, a list page and 
     await browser.evaluate(({ BrowserWindow }) => { BrowserWindow.getAllWindows()[0].show(); });
     await page.setViewportSize({ width: 1280, height: 800 });
 
-    const failure = route => route.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"The library is busy."}' });
+    let releaseLoad;
+    const hold = new Promise(resolve => { releaseLoad = resolve; });
+    let firstLoad = true;
+    const failure = async route => {
+      if (firstLoad) { firstLoad = false; await hold; }
+      await route.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"The library is busy."}' });
+    };
     await page.route('**/api/library', failure);
     await page.getByLabel('Username', { exact: true }).fill('head');
     await page.getByLabel('Password', { exact: true }).fill('library-pass');
     await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+    const skeleton = page.locator('.library-loading');
+    await expect(skeleton).toBeVisible();
+    await expect(skeleton).toHaveAttribute('role', 'status');
+    await expect(skeleton).toHaveAttribute('aria-busy', 'true');
+    await expect(skeleton.locator('.sr-only')).toHaveText('Loading your library');
+    await expect(skeleton.locator('.grid .skeleton-card')).toHaveCount(12);
+    await expect(skeleton.locator('.skeleton-poster')).toHaveCount(12);
+    releaseLoad();
     await expect(page.getByRole('alert')).toHaveText('Connect to your Matro server to load the library.');
     await expect(page.locator('.dock')).toHaveCount(0);
     const retry = page.getByRole('button', { name: 'Try again', exact: true });
@@ -38,18 +52,9 @@ test('library states: load error, recent searches, letter jump, a list page and 
     await page.unroute('**/api/library', failure);
     await page.keyboard.press('Enter');
 
-    // The shelf's See all opens the list; Escape and the browser's Back both leave it.
-    const seeAll = page.getByRole('button', { name: 'See all 1 title', exact: true });
-    await seeAll.click();
-    await expect(page.getByRole('heading', { name: 'Watch Later', level: 1 })).toBeFocused();
-    await expect(page.locator('.page-sub')).toHaveText('1 title');
-    await page.keyboard.press('Escape');
-    await expect(seeAll).toBeFocused();
-    await seeAll.click();
-    await expect(page.locator('.list-page')).toBeVisible();
-    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-    await page.goBack();
-    await expect(page.locator('.list-page')).toHaveCount(0);
+    // Watch Later renders inline on the landing page with no separate list page.
+    await expect(page.getByRole('heading', { name: 'Watch Later', exact: true })).toBeVisible();
+    await expect(page.locator('[data-open-list]')).toHaveCount(0);
 
     await page.locator('.dock [data-tab="movie"]').click();
     const rail = page.getByRole('navigation', { name: 'Jump to a letter' });
@@ -80,21 +85,9 @@ test('library states: load error, recent searches, letter jump, a list page and 
     await search.fill('meridian');
     await expect(search).toBeFocused();
     await expect(page.locator('.search-summary')).toHaveText('2 results across 31 files');
-    await search.press('Enter');
+    await expect(page.locator('[data-search-unwatched], [data-search-field-clear], .search-recent')).toHaveCount(0);
     await search.fill('nothing like this');
-    await expect(page.getByText('Nothing in your library matches. Check the spelling, or try part of a title or file name.')).toBeVisible();
-    await page.reload();
-    await page.locator('.dock [data-tab="search"]').click();
-    await page.getByRole('button', { name: 'Search for meridian' }).click();
-    await expect(search).toHaveValue('meridian');
-    await search.fill('');
-    const unwatched = page.getByRole('button', { name: 'Unwatched', exact: true });
-    await unwatched.click();
-    await expect(unwatched).toBeFocused();
-    await expect(page.getByRole('heading', { name: 'Recent' })).toHaveCount(0);
-    await unwatched.click();
-    await page.getByRole('button', { name: 'Clear recent searches' }).click();
-    await expect(page.getByRole('heading', { name: 'Recent' })).toHaveCount(0);
+    await expect(page.getByText('No matches.', { exact: true })).toBeVisible();
 
     await page.locator('.dock [data-tab="folders"]').click();
     const remove = page.getByRole('button', { name: 'Remove media from library' });

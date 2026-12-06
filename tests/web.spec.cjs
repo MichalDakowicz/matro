@@ -796,10 +796,8 @@ test('web marks a season watched with one server request and keeps it after a re
     await page.getByRole('textbox', { name: 'Username', exact: true }).fill('head');
     await page.getByLabel('Password', { exact: true }).fill('native-and-web-test');
     await page.getByRole('button', { name: 'Sign in', exact: true }).click();
-    const seasonMark = page.locator('[data-title-mark-season]');
-    const openMark = () => page.locator('.title-mark-menu [data-menu]').click();
+    const seasonMark = page.locator('[data-mark-season="1"]');
     await page.getByRole('button', { name: 'Open Batchweb', exact: true }).click();
-    await openMark();
     await seasonMark.click();
     await expect(page.getByText('Marked 2 episodes watched.')).toBeVisible();
     expect(batches).toHaveLength(1);
@@ -808,7 +806,6 @@ test('web marks a season watched with one server request and keeps it after a re
     await expect(seasonMark).toContainText('Mark season unwatched');
     // A failed request changes nothing on the page.
     await page.route('**/api/progress', route => route.abort());
-    await openMark();
     await seasonMark.click();
     await expect(seasonMark).toContainText('Mark season unwatched');
   } finally {
@@ -845,14 +842,13 @@ test('web shows a show folder such as Director\'s Cut as its own season tab with
     await expect(tabs.nth(1)).toHaveAttribute('aria-selected', 'true');
     const panel = page.locator(`[data-season-panel="Director's Cut"]`);
     await expect(panel.locator('.season-heading')).toHaveText("Director's Cut · 1 episode · 0 watched");
-    const seasonMark = page.locator('[data-title-mark-season]');
+    const seasonMark = panel.locator('[data-mark-season]');
     await expect(seasonMark).toHaveAttribute('data-mark-season', "Director's Cut");
-    await page.locator('.title-mark-menu [data-menu]').click();
     await seasonMark.click();
     await expect(page.getByText('Marked as watched.')).toBeVisible();
     await expect(seasonMark).toContainText('Mark season unwatched');
     await tabs.first().click();
-    await expect(seasonMark).toContainText('Mark season watched');
+    await expect(page.locator('[data-season-panel="1"] [data-mark-season]')).toContainText('Mark season watched');
     await tabs.nth(1).click();
     await panel.locator(`[data-play="${cut.id}"]`).click();
     await expect.poll(async () => page.evaluate(async () => (await (await fetch('/api/library')).json()).queue)).toEqual([cut.id]);
@@ -1054,7 +1050,7 @@ test('a receiver plays saved media during an outage and syncs offline changes af
     await page.getByRole('button', { name: 'Open Northbound', exact: true }).click();
     await page.locator('.detail-actions [data-enqueue]').click();
     await expect(page.locator('#toast')).toHaveText('Reconnect to change the queue.');
-    await expect(page.locator('.dock [data-tab="queue"]')).toHaveAttribute('aria-label', 'Queue, 0 items');
+    expect(await page.evaluate(async () => (await window.matro.load()).queue)).toEqual([]);
     await page.locator('.detail-actions').getByRole('button', { name: /^(Play now|Resume .+)$/ }).click();
     await page.getByRole('button', { name: 'Audio and subtitles', exact: true }).click();
     await expect(page.locator('.track-option[data-audio] strong')).toHaveText('Polish');
@@ -1064,7 +1060,7 @@ test('a receiver plays saved media during an outage and syncs offline changes af
     expect(await page.locator('video').evaluate(v => v.src.startsWith('blob:'))).toBe(true);
     await expect(page.locator('#duration')).toHaveText('0:12');
     await page.getByRole('button', { name: 'Back to library (Esc)' }).click();
-    await expect(page.locator('.dock [data-tab="queue"]'), 'playing offline queues nothing').toHaveAttribute('aria-label', 'Queue, 0 items');
+    expect(await page.evaluate(async () => (await window.matro.load()).queue), 'playing offline queues nothing').toEqual([]);
     await page.getByRole('button', { name: 'Open Northbound', exact: true }).click();
     await page.getByRole('button', { name: 'Mark watched', exact: true }).click();
     await expect(page.getByRole('button', { name: 'Mark unwatched', exact: true })).toBeVisible();
@@ -1281,50 +1277,43 @@ test('on a phone the show page keeps every action labelled and reachable, with m
     await page.keyboard.press('Escape');
     await expect(season).toBeHidden();
     await expect(save).toBeFocused();
-    const mark = page.getByRole('button', { name: 'Mark watched', exact: true });
-    await mark.click();
-    await expect(page.getByRole('menuitem', { name: /^Mark season watched/ })).toBeVisible();
-    await expect(page.getByRole('menuitem', { name: 'Mark show watched', exact: true })).toBeVisible();
-    await page.keyboard.press('Escape');
+    await expect(page.locator('.title-mark-menu')).toHaveCount(0);
+    await expect(page.locator('.detail-actions').getByRole('button', { name: 'Mark watched', exact: true })).toBeVisible();
+    await expect(page.locator('[data-mark-season="1"]')).toBeVisible();
     const more = page.getByRole('button', { name: 'More for Arrival', exact: true });
     const size = await box(more); expect(size.width).toBeGreaterThanOrEqual(44); expect(size.height).toBeGreaterThanOrEqual(44);
     await more.click();
-    await expect(page.getByRole('menuitem', { name: 'Save episode offline', exact: true })).toBeVisible();
-    await expect(page.getByRole('menuitem', { name: 'Mark watched', exact: true })).toBeVisible();
+    const epMenu = page.locator('.episode-menu.open');
+    await expect(epMenu.getByRole('button', { name: 'Save Arrival offline', exact: true })).toBeVisible();
+    await expect(epMenu.getByRole('button', { name: /^Mark watched / })).toBeVisible();
     await page.keyboard.press('Escape');
     await page.setViewportSize({ width: 1200, height: 800 });
-    await expect(more).toBeVisible();
+    await expect(more).toBeHidden();
+    await expect(page.locator('.dock [data-tab="queue"]')).toHaveCount(0);
     await page.locator('.detail-actions [data-enqueue]').click();
     await expect(page.getByRole('status').filter({ hasText: 'Added “Arrival” to the queue.' })).toBeVisible();
     await page.getByRole('button', { name: 'Queue all', exact: true }).click();
     await expect(page.getByRole('status').filter({ hasText: 'Added “The Long Night” to the queue.' })).toBeVisible();
-    await page.getByRole('button', { name: 'View queue', exact: true }).click();
-    await expect(page.getByRole('button', { name: 'Queue, 2 items', exact: true }).locator('.dock-badge')).toHaveText('2');
-    const hero = page.locator('.queue-hero');
-    await expect(hero).toContainText('Arrival');
+    await page.locator('.detail-actions').getByRole('button', { name: 'Play now', exact: true }).click();
+    await page.getByRole('button', { name: 'Queue', exact: true }).click();
+    const panel = page.locator('#queue');
+    await expect(panel.locator('.queue-row')).toHaveCount(2);
     // The server stops answering before the app knows it is offline: the removal is undone and says why.
     await page.route('**/api/state', route => route.abort('connectionrefused'));
-    await hero.locator('[data-remove-queue]').press('Enter');
+    await panel.locator('[data-remove-queue]').press('Enter');
     await expect(page.locator('#toast')).toHaveText('Reconnect to change the queue.');
-    await expect(hero).toContainText('Arrival');
-    await expect(page.getByRole('button', { name: 'Queue, 2 items', exact: true })).toBeVisible();
+    await expect(panel.locator('.queue-row')).toHaveCount(2);
     await page.unroute('**/api/state');
-    await hero.locator('[data-remove-queue]').press('Enter');
-    await expect(hero.locator('.qplay')).toBeFocused();
-    await expect(hero).toContainText('The Long Night');
-    const dock = page.getByRole('button', { name: 'Queue, 1 item', exact: true });
-    await expect(dock.locator('.dock-badge')).toHaveText('1');
-    const clear = page.getByRole('button', { name: 'Clear all', exact: true });
+    const clear = panel.getByRole('button', { name: 'Clear all', exact: true });
     const confirm = page.getByRole('dialog', { name: 'Clear the queue?' });
     await clear.click();
     await expect(confirm.getByText('Everything waiting in the queue is removed. Your library and watch progress are not touched.')).toBeVisible();
     await confirm.getByRole('button', { name: 'Cancel' }).click();
-    await expect(dock).toBeVisible();
+    await expect(panel.locator('.queue-row')).toHaveCount(2);
     await clear.click();
     await confirm.getByRole('button', { name: 'Clear all' }).click();
-    await expect(page.getByText('Nothing up next', { exact: true })).toBeVisible();
-    await expect(page.getByRole('heading', { name: 'Queue', exact: true })).toBeFocused();
-    await expect(page.getByRole('button', { name: 'Queue, 0 items', exact: true }).locator('.dock-badge')).toHaveCount(0);
+    await expect(panel.locator('.queue-row')).toHaveCount(1);
+    await expect(panel.locator('.qplay').first()).toBeFocused();
   } finally {
     await browser?.close();
     server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); db.close();
@@ -1693,55 +1682,6 @@ test('the head account sets and removes a show prelude on web while viewers only
   }
 });
 
-test('web touch: a double tap on a side of the picture seeks 10 seconds and a single tap still pauses', async () => {
-  const f = await fixtures(), root = await fs.mkdtemp(path.join(f.dir, 'web-tap-'));
-  const media = path.join(root, 'media'); await fs.mkdir(media);
-  await run(ffmpeg, ['-y', '-v', 'error', '-stream_loop', '4', '-i', f.mkv, '-map', '0', '-c', 'copy', path.join(media, 'Northbound.mkv')]);
-  const { app, server, db, library } = createApp({ dataDir: path.join(root, 'data'), tmdb: { env: {} } });
-  let browser;
-  try {
-    await app.createUser('head', 'fixture-web-tap', 'admin');
-    await library.addFolder(media);
-    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
-    const env = { ...process.env, MATRO_USER_DATA: path.join(root, 'profile'), MATRO_WEB_URL: `http://127.0.0.1:${server.address().port}`, MATRO_METADATA: 'off' };
-    delete env.ELECTRON_RUN_AS_NODE;
-    browser = await electron.launch({ args: [path.resolve(__dirname, 'web-host.cjs')], env });
-    const page = await browser.firstWindow();
-    await page.setViewportSize({ width: 375, height: 800 });
-    await page.getByLabel('Username', { exact: true }).fill('head');
-    await page.getByLabel('Password', { exact: true }).fill('fixture-web-tap');
-    await page.getByRole('button', { name: 'Sign in', exact: true }).click();
-    await page.getByRole('button', { name: 'Open Northbound', exact: true }).click();
-    await page.getByRole('button', { name: 'Play now', exact: true }).click();
-    const video = page.locator('video'), elapsed = async () => Number((await page.locator('#position').textContent()).split(':').at(-1));
-    await expect.poll(() => video.evaluate(v => v.currentTime)).toBeGreaterThan(.3);
-    const cdp = await page.context().newCDPSession(page);
-    const box = await video.boundingBox();
-    // Sent without waiting for each reply: a hidden window answers too slowly for two taps to count as a pair.
-    const tap = (fraction, times = 1) => {
-      const touchPoints = [{ x: box.x + box.width * fraction, y: box.y + box.height / 2 }];
-      return Promise.all(Array.from({ length: times }, () => [
-        cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints }),
-        cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }),
-      ]).flat());
-    };
-    const before = await elapsed();
-    await tap(.85, 2);
-    await expect.poll(elapsed).toBeGreaterThanOrEqual(before + 10);
-    expect(await video.evaluate(v => v.paused)).toBe(false);
-    await tap(.15, 2);
-    await expect.poll(elapsed).toBeLessThan(before + 10);
-    await page.waitForTimeout(400);
-    await tap(.15);
-    await expect.poll(() => video.evaluate(v => v.paused)).toBe(true);
-    expect(await page.evaluate(() => document.fullscreenElement)).toBeNull();
-  } finally {
-    await browser?.close();
-    server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); db.close();
-    await fs.rm(root, { recursive: true, force: true, maxRetries: 8, retryDelay: 100 });
-  }
-});
-
 test('web at phone size: status taps leave the queue alone, the player Back is reachable and error buttons stay in view', async () => {
   const f = await fixtures(), root = await fs.mkdtemp(path.join(f.dir, 'web-status-'));
   const media = path.join(root, 'media'); await fs.mkdir(media);
@@ -1770,9 +1710,8 @@ test('web at phone size: status taps leave the queue alone, the player Back is r
     await open();
     const video = page.locator('video');
     await expect.poll(() => video.evaluate(v => v.currentTime)).toBeGreaterThan(.2);
-    await expect(page.locator('#remaining')).toBeVisible();
-    await expect(page.locator('#remaining')).toHaveText(/^-0:\d\d$/);
-    await expect(page.locator('#duration')).toBeHidden();
+    await expect(page.locator('#duration')).toBeVisible();
+    await expect(page.locator('#remaining')).toBeHidden();
     // A touch that wakes the controls and is cancelled must not swallow the next mouse click.
     const box = await video.boundingBox(), middle = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
     const cdp = await page.context().newCDPSession(page);

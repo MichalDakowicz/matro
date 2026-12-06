@@ -237,7 +237,7 @@ test('ratings use Mnemo scales: overall, four categories, per season, cleared, k
   } finally { await h.close(); }
 });
 
-test('the Mnemo button shows only when linked, with your rating, and opens the title on Mnemo', async () => {
+test('the Mnemo button shows only when linked and opens the title on Mnemo', async () => {
   const h = await start();
   try {
     const { page } = h;
@@ -252,14 +252,15 @@ test('the Mnemo button shows only when linked, with your rating, and opens the t
     await expect(button).toHaveAccessibleName('Open in Mnemo');
     await page.getByRole('button', { name: 'Your rating for The Matrix' }).click();
     await page.getByRole('slider', { name: 'Overall, out of 5' }).fill('4.2');
-    await expect(button).toHaveAccessibleName('Open in Mnemo. You rated it 4.2');
-    await expect(button).toContainText('Open in Mnemo · 4.2');
+    await expect(button).toHaveAccessibleName('Open in Mnemo');
+    await expect(button).toHaveText('Open in Mnemo');
     await shot(page, '11-mnemo-button');
     await page.evaluate(() => { window.__opened = []; window.open = url => { window.__opened.push(url); return null; }; });
     await button.click();
     expect(await page.evaluate(() => window.__opened)).toEqual(['https://log-mnemo.web.app/title/movie/603']);
     await page.setViewportSize({ width: 390, height: 800 });
     await expect(page.locator('[data-mnemo-open]')).toBeVisible();
+    await expect(page.locator('[data-mnemo-open]')).toHaveText('Open in Mnemo');
     await page.locator('[data-mnemo-open]').click();
     expect(await page.evaluate(() => window.__opened.length)).toBe(2);
     await shot(page, '12-mnemo-narrow');

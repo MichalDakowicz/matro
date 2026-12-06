@@ -546,12 +546,9 @@ test('title playback keeps the mixed queue and autoplay continues from the show 
     });
     await expect(page.locator('.player-heading p')).toHaveText('Elsewhere · S1 E1');
     await expect.poll(queue).toEqual([items[0].id, items[2].id, items[3].id, items[4].id]);
-    await page.getByRole('button', { name: 'Back to library (Esc)' }).click();
-    await page.getByRole('button', { name: /^Queue, / }).click();
-    await page.locator(`.queue-list [data-play="${items[4].id}"]`).click();
+    await page.locator(`#queue [data-play="${items[4].id}"]`).click();
     await expect(page.locator('.player-heading h1')).toHaveText('QueueMovie');
     await expect.poll(queue).toEqual([items[0].id, items[2].id, items[3].id, items[4].id]);
-    await page.locator('[data-action="queue"]').click();
     await page.locator('#queue').getByRole('button', { name: 'Clear all', exact: true }).press('Enter');
     await page.getByRole('dialog', { name: 'Clear the queue?' }).getByRole('button', { name: 'Clear all', exact: true }).press('Enter');
     await expect(page.locator(`#queue .qplay[data-play="${items[4].id}"]`)).toBeFocused();
@@ -706,7 +703,6 @@ test('show continuation crosses seasons, finds a skipped episode and preserves d
   const title = page.getByRole('button', { name: 'Open Northbound', exact: true });
   const detailPlay = page.locator('.detail-actions .primary');
   const markSkipped = page.locator(`.episode-entry [data-complete="${skipped.id}"]`);
-  const openEpisode = id => page.locator('.episode-entry').filter({ has: page.locator(`[data-play="${id}"]`) }).locator('[data-menu]').click();
   const state = () => page.evaluate(() => window.matro.load());
   try {
     await expect(continuePlay).toHaveAttribute('data-play', seasonStart.id);
@@ -714,7 +710,6 @@ test('show continuation crosses seasons, finds a skipped episode and preserves d
     await title.press('Enter');
     await expect(detailPlay).toHaveAttribute('data-play', seasonStart.id);
     await expect(page.getByRole('tab', { name: /Season 2/ })).toHaveAttribute('aria-selected', 'true');
-    await openEpisode(seasonStart.id);
     await page.locator(`.episode-entry [data-complete="${seasonStart.id}"]`).click();
     await expect(detailPlay).toHaveAttribute('data-play', skipped.id);
     expect((await state()).progress[seasonEnd.id]).toMatchObject({ completed: true, updated: 0 });
@@ -727,11 +722,9 @@ test('show continuation crosses seasons, finds a skipped episode and preserves d
     await expect(title).toBeVisible();
     await expect(continuePlay).toHaveCount(0);
     await title.click();
-    await openEpisode(skipped.id);
     await markSkipped.click();
     await expect(markSkipped).toHaveText('Mark unwatched');
     await expect.poll(async () => (await state()).progress[skipped.id]).toMatchObject({ completed: true, hidden: true });
-    await openEpisode(skipped.id);
     await markSkipped.click();
     await expect(markSkipped).toHaveText('Mark watched');
     await expect.poll(async () => (await state()).progress[skipped.id]).toMatchObject({ completed: false, hidden: true });
@@ -785,7 +778,7 @@ test('show continuation crosses seasons, finds a skipped episode and preserves d
   } finally { await app.close(); }
 });
 
-test('subtitles stay right after seeks and 10-second skips, paused or playing', async () => {
+test('subtitles stay right after seeks and 5-second skips, paused or playing', async () => {
   const f = await fixtures(), items = [describe(f.mkv)], profile = path.join(f.dir, `subtitle-seek-profile-${Date.now()}`); await fs.mkdir(profile);
   await fs.writeFile(path.join(profile, 'library.json'), JSON.stringify({ libraryVersion: 2, items, folders: [], queue: [], progress: {}, preferences: { autoplay: false, volume: .3, motion: 'off' } }));
   const app = await electron.launch(launchOptions(profile)), page = await app.firstWindow();
@@ -817,13 +810,13 @@ test('subtitles stay right after seeks and 10-second skips, paused or playing', 
     expect(reset.y + reset.height).toBeLessThanOrEqual(timeline.y);
     await page.getByRole('button', { name: 'Close audio and subtitles' }).click();
     // Paused: a seek that restarts the stream must show the line for the new moment without pressing play.
-    await page.locator('#seek').evaluate(el => { el.value = '10.2'; el.dispatchEvent(new Event('change', { bubbles: true })); });
+    await page.locator('#seek').evaluate(el => { el.value = '6'; el.dispatchEvent(new Event('change', { bubbles: true })); });
     await expect.poll(active).toBe('Subtitles after a seek.');
-    await page.getByRole('button', { name: 'Back 10 seconds' }).click();
+    await page.getByRole('button', { name: 'Back 5 seconds' }).click();
     await expect.poll(active).toBe('A place for your collection.');
     // Playing: after a forward skip only the current line shows, not the one that ended before the jump.
     await page.getByRole('button', { name: 'Play', exact: true }).click();
-    await page.getByRole('button', { name: 'Forward 10 seconds' }).click();
+    await page.getByRole('button', { name: 'Forward 5 seconds' }).click();
     await expect.poll(active).toBe('Subtitles after a seek.');
   } finally { await app.close(); }
 });
@@ -1204,7 +1197,6 @@ test('a season, the earlier episodes or a whole show are marked watched in one s
     // The first episode has nothing before it, so it offers no "earlier" action.
     await expect(page.locator(`[data-mark-before="${one.id}"]`)).toHaveCount(0);
     await page.getByRole('tab', { name: /Season 2/ }).click();
-    await page.locator('.episode-entry').filter({ has: page.locator(`[data-play="${three.id}"]`) }).locator('[data-menu]').click();
     await page.locator(`[data-mark-before="${three.id}"]`).click();
     await expect.poll(done).toEqual([one.id, two.id].sort());
     await expect(page.locator('[data-mark-before]')).toHaveCount(0);
@@ -1213,8 +1205,7 @@ test('a season, the earlier episodes or a whole show are marked watched in one s
     await page.getByRole('button', { name: 'Mark show unwatched' }).click();
     await expect.poll(done).toEqual([]);
     await page.getByRole('tab', { name: /Season 1/ }).click();
-    await page.locator('.title-mark-menu [data-menu]').click();
-    await page.locator('[data-title-mark-season]').click();
+    await page.locator('[data-season-panel="1"] [data-mark-season="1"]').click();
     await expect.poll(done).toEqual([one.id, two.id].sort());
   } finally { await app.close(); }
 });
@@ -1279,7 +1270,7 @@ test('standalone can add a title to Watch Later and a manual list and keeps both
   } finally { await app.close(); }
 });
 
-test('player keeps the speed over a reload, names chapters, resets subtitle choices and stops at the ends of the queue', async () => {
+test('player keeps the speed over a reload and stops at the ends of the queue', async () => {
   const f = await fixtures(), folder = path.join(f.dir, `player-parity-${Date.now()}`), profile = path.join(folder, 'profile'); await fs.mkdir(profile, { recursive: true });
   const chapters = path.join(folder, 'chapters.txt');
   await fs.writeFile(chapters, ';FFMETADATA1\n[CHAPTER]\nTIMEBASE=1/1000\nSTART=0\nEND=6000\n[CHAPTER]\nTIMEBASE=1/1000\nSTART=6000\nEND=12000\ntitle=The thaw\n');
@@ -1300,30 +1291,12 @@ test('player keeps the speed over a reload, names chapters, resets subtitle choi
 
     await page.getByRole('button', { name: 'Audio and subtitles', exact: true }).click();
     await expect(page.locator('.track-option[data-audio]').first()).toContainText('1 channel');
-    await expect(page.getByRole('heading', { name: 'Chapters' })).toBeVisible();
+    await expect(page.locator('.sub-sample, [data-action="size-reset"], [data-action="delay-reset"]')).toHaveCount(0);
     const chapter = page.locator('.chapter-button');
-    await expect(chapter).toHaveText(['Chapter 1 · 0:00', 'The thaw · 0:06']);
-    await expect(chapter.first()).toHaveAttribute('aria-current', 'true');
+    await expect(chapter).toHaveCount(2);
+    await expect(chapter.nth(1)).toHaveText('The thaw · 0:06');
     await chapter.nth(1).press('Enter');
-    await expect(chapter.nth(1)).toHaveAttribute('aria-current', 'true');
-    await expect(chapter.first()).not.toHaveAttribute('aria-current', 'true');
-
-    const sample = page.getByText('Sample caption', { exact: true }), size = page.getByRole('slider', { name: 'Subtitle size' });
-    const resetSize = page.getByRole('button', { name: 'Reset size' });
-    await expect(sample).toHaveCSS('font-size', '20px');
-    await expect(resetSize).toBeHidden();
-    await size.press('End');
-    await expect(sample).toHaveCSS('font-size', '40px');
-    await resetSize.press('Enter');
-    await expect(size).toHaveValue('1');
-    await expect(sample).toHaveCSS('font-size', '20px');
-
-    const resetDelay = page.getByRole('button', { name: 'Reset subtitle delay' });
-    await expect(resetDelay).toHaveCount(0);
-    await page.getByRole('button', { name: 'Subtitles later by 0.1 seconds' }).click();
-    await resetDelay.press('Enter');
-    await expect(page.locator('.delay-controls output')).toHaveText('0.0 s');
-    await expect(page.getByRole('button', { name: 'Subtitles earlier by 0.1 seconds' })).toBeFocused();
+    await expect(chapter.nth(1)).not.toHaveAttribute('aria-current', 'true');
 
     // A new audio track loads a new stream into the same element.
     const source = await video.getAttribute('src');

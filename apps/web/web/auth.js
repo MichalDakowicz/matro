@@ -53,7 +53,7 @@ export async function signIn(root, onOffline) {
   const search = query.size ? `?${query}` : '';
   return new Promise(resolve => {
     let joining = !!invited;
-    const error = h('p', { class: 'web-error', role: 'alert' }), advice = h('p', { class: 'web-error web-advice', hidden: true });
+    const error = h('p', { class: 'web-error', role: 'alert' }), advice = h('p', { class: 'dim small web-advice', hidden: true });
     const fail = (message, next = '') => { error.textContent = message; advice.textContent = next; advice.hidden = !next; };
     const make = (props, nextField) => { const input = h('input', { ...props, onkeydown: e => { if (e.key === 'Enter' && nextField && !nextField().value) { e.preventDefault(); nextField().focus(); } } }); return input; };
     const code = make({ name: 'code', required: true, maxLength: 20, placeholder: 'Invite code, e.g. ABCD-EFGH-JKMN', 'aria-label': 'Invite code', autocomplete: 'off', autocapitalize: 'characters', spellcheck: false, value: invited || '' }, () => username);
@@ -72,10 +72,9 @@ export async function signIn(root, onOffline) {
       } catch (err) {
         const badCode = joining && /code/i.test(err.message);
         if (err instanceof TypeError) fail(`Couldn't reach ${location.host}.`, 'Check your connection and that the server is running.');
-        // One line: the hint replaces the server's wording when it says the same thing more usefully.
-        else fail(err.status === 429 ? 'Too many attempts. Wait a minute, then try again.'
+        else fail(failure(err), err.status === 429 ? 'Too many attempts. Wait a minute, then try again.'
           : badCode ? 'Check the invite code. Each code works once; ask whoever runs the server for a new one.'
-            : !joining && err.status === 401 ? 'Check your username and password.' : failure(err));
+            : !joining && err.status === 401 ? 'Check your username and password.' : '');
         submit.disabled = false; (badCode ? code : password).select();
       }
     } }, codeRow, h('label', { class: 'search-field' }, username), h('label', { class: 'search-field' }, password), error, advice, submit, hint, toggle);
