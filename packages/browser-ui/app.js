@@ -26,6 +26,7 @@ import { failure, plainNotice } from '../core/client/playback-status.js';
 import { confirmDialog, emptyShelfMarkup, loadingMarkup, showLoadError, welcomeMarkup } from './library-states.js';
 import { createSearch } from './search-page.js';
 import { letterRail, wireLetterRail } from './letter-rail.js';
+import { createHistory } from './history.js';
 const api = window.matro;
 if (api?.chooseSource && !document.querySelector('.desktop-source-button')) {
   const button = document.createElement('button'); button.className = 'pill desktop-source-button'; button.textContent = 'Server'; button.setAttribute('aria-label', 'Change server');
@@ -67,7 +68,8 @@ $('#ssh-form').addEventListener('submit', async event => {
   button.disabled = true; status.textContent = 'Connecting and scanning the media folder…';
   try {
     library = await api.connectSSH(Object.fromEntries(new FormData(event.target)));
-    $('#ssh-dialog').close(); tab = 'folders'; folderFilter = null; renderLibrary(); toast('SSH media folder added.');
+    const prevScroll = $('.shell')?.scrollTop || 0;
+    $('#ssh-dialog').close(); tab = 'folders'; folderFilter = null; renderLibrary(); navHistory.push(prevScroll); toast('SSH media folder added.');
   } catch (error) { status.textContent = failure(error); }
   finally { button.disabled = false; }
 });
@@ -1011,6 +1013,7 @@ function closeDetail() {
   // Shrink back into the card (or the centre reel poster) the title came from, when it is on screen.
   const back = card?.querySelector('.cover') || (reel.list[reelCentre()]?.some(i => i.id === id) ? centre : null);
   const overlay = $('#detail-overlay'); selected = null;
+  navHistory.push();
   if (overlay && canAnimate()) {
     // Drop the id at once so the page underneath (and the dock's Back button) behave as closed while this plays out.
     overlay.removeAttribute('id'); overlay.style.pointerEvents = 'none';
@@ -1035,7 +1038,9 @@ async function play(id, keepQueue = false, compareEdition = false, remotePositio
   const token = ++generation; subtitleGeneration++;
   if (sleepMode === 'episode' && current?.id !== id) setSleepTimer('off');
   // Starting playback from the library always opens with the queue closed; next, previous and autoplay keep it as it was.
-  if (view !== 'player') queueOpen = false;
+  const fromLibrary = view !== 'player';
+  const prevScroll = fromLibrary ? $('.shell')?.scrollTop || 0 : undefined;
+  if (fromLibrary) queueOpen = false;
   hidePreview(); remember();
   // The web checkpoint is already durable locally. Playback can switch while it syncs.
   if (api.savedPlayback) void attempt(save);
@@ -1078,6 +1083,7 @@ async function play(id, keepQueue = false, compareEdition = false, remotePositio
     if (change.add.length || change.remove.length) { library.queue = previousQueue; toast(QUEUE_RECONNECT); }
   } else if (api.changeQueue) void attempt(() => queueView.commit(previousQueue));
   info = { duration: 0, audio: [], subtitles: [], chapters: [] }; renderPlayer(ready?.element);
+  if (fromLibrary) navHistory.push(prevScroll); else navHistory.replace();
   try {
     if (ready) {
       // Preloaded: tracks were chosen and the stream has been buffering; the inspect call only tells the scanner what plays.
@@ -1849,7 +1855,7 @@ async function backToLibrary() {
   if (token !== generation) return;
   remember(); await save(); if (token !== generation) return;
   resetPlayer(); await stopPlayback(token); if (token !== generation) return;
-  if (subtitleUrl) URL.revokeObjectURL(subtitleUrl); current = null; video = null; renderLibrary();
+  if (subtitleUrl) URL.revokeObjectURL(subtitleUrl); current = null; video = null; renderLibrary(); navHistory.push();
 }
 // Page transitions run through the View Transitions API and are skipped when motion is reduced.
 const canAnimate = () => !!document.startViewTransition && !motionReduced();
@@ -1871,6 +1877,7 @@ const artFrom = source => source?.matches?.('.reel-poster') ? source : source?.q
 function openDetail(id, source) {
   const from = artFrom(source)?.getBoundingClientRect();
   detail(id);
+  if (selected) navHistory.push();
   const overlay = $('#detail-overlay'); if (!overlay || !canAnimate()) return;
   const hero = overlay.querySelector('.detail-hero');
   overlay.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 280, easing: 'ease-out' });
@@ -1892,7 +1899,8 @@ function goTab(next) {
 }
 function goTabNow(next) {
   if (api.hiddenTabs?.includes(next)) return;
-  if (selected) { $('#detail-overlay')?.remove(); selected = null; } if (next !== tab) statusFilter = 'all'; tab = next; folderFilter = null; collectionFilter = null; renderLibrary(); $('.shell')?.scrollTo(0, 0); }
+  const prevScroll = $('.shell')?.scrollTop || 0;
+  if (selected) { $('#detail-overlay')?.remove(); selected = null; } if (next !== tab) statusFilter = 'all'; tab = next; folderFilter = null; collectionFilter = null; renderLibrary(); $('.shell')?.scrollTo(0, 0); navHistory.push(prevScroll); }
 // Desktop rescans its folders; a server keeps its own library, so a client only has to read it again.
 async function refreshLibrary() {
   if (api.isOffline) return location.reload();
@@ -1919,8 +1927,8 @@ const actions = {
   files: async () => { const before = new Set(library.items.map(i => i.id)); library = await api.openFiles(); const added = library.items.find(i => !before.has(i.id)); if (added) await play(added.id); else if (view === 'library') renderLibrary(); },
   rescan: async () => { toast('Refreshing your folders…'); library = await api.rescan(); renderLibrary(); toast(library.warnings?.join('\n') || 'Library is up to date.'); },
   refresh: refreshLibrary,
-  'all-folders': () => { folderFilter = null; renderLibrary(); }, 'all-movies': () => { const id = collectionFilter; collectionFilter = null; renderLibrary(); root.querySelector(`[data-collection="${CSS.escape(id)}"]`)?.focus(); }, 'close-detail': closeDetail,
-  about: () => { footerOpen = !footerOpen; $('#library-footer')?.classList.toggle('open', footerOpen); $('.help-button')?.setAttribute('aria-expanded', String(footerOpen)); },
+  'all-folders': () => { const prevScroll = $('.shell')?.scrollTop || 0; folderFilter = null; renderLibrary(); navHistory.push(prevScroll); }, 'all-movies': () => { const prevScroll = $('.shell')?.scrollTop || 0, id = collectionFilter; collectionFilter = null; renderLibrary(); root.querySelector(`[data-collection="${CSS.escape(id)}"]`)?.focus(); navHistory.push(prevScroll); }, 'close-detail': closeDetail,
+  about: () => { footerOpen = !footerOpen; $('#library-footer')?.classList.toggle('open', footerOpen); $('.help-button')?.setAttribute('aria-expanded', String(footerOpen)); navHistory.push(); },
   'fix-match': () => openMatch(selected), 'open-tmdb': () => openTitlePage('tmdb'), 'open-imdb': () => openTitlePage('imdb'), 'open-mnemo': () => mnemoUi.open(selected && meta(selected), selected?.kind), 'what-to-watch': () => watchSheet.open(), 'pick-prelude': () => setPrelude(false), 'clear-prelude': () => setPrelude(true), 'close-match': () => { $('#match-dialog')?.close(); matchItem = null; },
   'spoiler-safe': async () => {
     library.preferences.spoilerSafe = library.preferences.spoilerSafe !== true;
@@ -2009,7 +2017,7 @@ async function openDeepLink() {
 addEventListener('hashchange', () => void attempt(openDeepLink));
 document.addEventListener('matro:saved-title', event => {
   if (!library.items.some(item => item.id === event.detail)) { toast('That title is no longer in this library.'); return; }
-  void attempt(async () => { if (view === 'player') await backToLibrary(); detail(event.detail); });
+  void attempt(async () => { if (view === 'player') await backToLibrary(); openDetail(event.detail); });
 });
 document.addEventListener('click', event => {
   const btn = event.target.closest('button'); if (!btn || btn.disabled) return;
@@ -2093,8 +2101,8 @@ document.addEventListener('click', event => {
       reel.hover = null; updateReel(); return;
     }
     if (btn.dataset.statusFilter) { statusFilter = btn.dataset.statusFilter; renderLibrary(); return; }
-    if (btn.dataset.collection) { collectionFilter = btn.dataset.collection; renderLibrary(); $('.shell')?.scrollTo(0, 0); $('.page-title')?.focus(); return; }
-    if (btn.dataset.folder !== undefined) { folderFilter = library.folders[Number(btn.dataset.folder)]; tab = 'home'; renderLibrary(); $('.shell')?.scrollTo(0, 0); return; }
+    if (btn.dataset.collection) { const prevScroll = $('.shell')?.scrollTop || 0; collectionFilter = btn.dataset.collection; renderLibrary(); $('.shell')?.scrollTo(0, 0); $('.page-title')?.focus(); navHistory.push(prevScroll); return; }
+    if (btn.dataset.folder !== undefined) { const prevScroll = $('.shell')?.scrollTop || 0; folderFilter = library.folders[Number(btn.dataset.folder)]; tab = 'home'; renderLibrary(); $('.shell')?.scrollTo(0, 0); navHistory.push(prevScroll); return; }
     if (btn.dataset.removeFolder !== undefined) {
       const folder = library.folders[Number(btn.dataset.removeFolder)];
       if (!await confirmDialog({ title: 'Remove folder from the library?', body: 'Files on disk will be kept.', action: 'Remove' })) return;
@@ -2180,6 +2188,40 @@ async function playRequested() {
 api?.onOpen?.(() => void attempt(playRequested));
 if (!api) { root.innerHTML = '<main class="page"><h1 class="page-title">Open Matro in its desktop app.</h1><p class="page-sub">Run npm start from the project folder.</p></main>'; }
 else void start();
+async function applyHistory(state) {
+  if (state.player && library.items.some(item => item.id === state.player)) {
+    if (view !== 'player' || current?.id !== state.player) await play(state.player);
+    return;
+  }
+  const fromPlayer = view === 'player';
+  if (fromPlayer) await backToLibrary();
+  const nextTab = api.hiddenTabs?.includes(state.tab) ? 'home' : (state.tab || 'home');
+  const nextCollection = state.collection ?? null;
+  const nextFolder = state.folder ?? null;
+  const nextFooter = !!state.footer;
+  const viewChanged = fromPlayer || nextTab !== tab || nextCollection !== collectionFilter || nextFolder !== folderFilter;
+  if (viewChanged) {
+    if (nextTab !== tab) statusFilter = 'all';
+    tab = nextTab; collectionFilter = nextCollection; folderFilter = nextFolder; footerOpen = nextFooter;
+    if (selected) { $('#detail-overlay')?.remove(); selected = null; }
+    renderLibrary();
+    if ($('.shell')) $('.shell').scrollTop = state.scroll || 0;
+  } else if (footerOpen !== nextFooter) {
+    footerOpen = nextFooter;
+    $('#library-footer')?.classList.toggle('open', footerOpen);
+    $('.help-button')?.setAttribute('aria-expanded', String(footerOpen));
+  }
+  if (state.detail) {
+    if (selected?.id !== state.detail && library.items.some(item => item.id === state.detail)) openDetail(state.detail);
+  } else if (selected) {
+    closeDetail();
+  }
+}
+const navHistory = createHistory({
+  capture: () => ({ tab, collection: collectionFilter, folder: folderFilter, detail: selected?.id || null, player: view === 'player' ? current?.id || null : null, footer: footerOpen }),
+  apply: applyHistory,
+  getScroll: () => $('.shell')?.scrollTop || 0
+});
 // A failed load offers Try again; nothing is drawn or saved until the saved state has been read.
 async function start() {
   root.innerHTML = loadingMarkup();
@@ -2194,7 +2236,7 @@ async function start() {
     library.markers ||= {};
     api.remote?.attach({ playback: remotePlayback, receive: receiveRemote });
     if (api.movieRequests?.openOnLoad) tab = 'movie-requests';
-    applyMotion(); renderLibrary(); if (restored.recovered) void attempt(save);
+    applyMotion(); renderLibrary(); navHistory.init(); if (restored.recovered) void attempt(save);
     openReady = true;
   } catch (error) { showLoadError(root, error, () => void start()); return; }
   await attempt(async () => { await playRequested(); await openDeepLink(); });

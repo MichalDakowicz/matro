@@ -33,6 +33,11 @@ function launchReceiver(address, { show = true, onUnavailable, onChooseSource } 
     handle('receiver:fullscreen', () => win.isFullScreen());
     win.on('enter-full-screen', () => win.webContents.send('receiver:fullscreen-changed', true));
     win.on('leave-full-screen', () => win.webContents.send('receiver:fullscreen-changed', false));
+    win.on('app-command', (_event, command) => {
+      const nav = win.webContents.navigationHistory;
+      if (command === 'browser-backward' && nav.canGoBack()) nav.goBack();
+      else if (command === 'browser-forward' && nav.canGoForward()) nav.goForward();
+    });
     win.on('closed', () => { for (const name of ['receiver:window', 'receiver:source', 'receiver:fullscreen']) ipcMain.removeHandler(name); });
     win.webContents.on('before-input-event', (event, input) => {
       if (input.type === 'keyDown' && input.key === 'Escape' && win.isFullScreen()) { event.preventDefault(); win.setFullScreen(false); }

@@ -1767,3 +1767,75 @@ test('web at phone size: status taps leave the queue alone, the player Back is r
     await fs.rm(root, { recursive: true, force: true, maxRetries: 8, retryDelay: 100 });
   }
 });
+
+test('browser back and forward step through tabs, title details, footer and player', async () => {
+  const f = await fixtures(), root = await fs.mkdtemp(path.join(f.dir, 'web-history-'));
+  const media = path.join(root, 'media'); await fs.mkdir(media);
+  await fs.copyFile(f.mkv, path.join(media, 'Northbound.mkv'));
+  const { app, server, db, library } = createApp({ dataDir: path.join(root, 'data'), tmdb: { env: {} } });
+  let browser;
+  try {
+    await app.createUser('head', 'fixture-web-history', 'admin');
+    await library.addFolder(media);
+    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+    const env = { ...process.env, MATRO_USER_DATA: path.join(root, 'profile'), MATRO_WEB_URL: `http://127.0.0.1:${server.address().port}` };
+    delete env.ELECTRON_RUN_AS_NODE;
+    browser = await electron.launch({ args: [path.resolve(__dirname, 'web-host.cjs')], env });
+    const page = await browser.firstWindow();
+    await page.getByLabel('Username', { exact: true }).fill('head');
+    await page.getByLabel('Password', { exact: true }).fill('fixture-web-history');
+    await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+    await expect(page.getByRole('button', { name: 'Open Northbound', exact: true })).toBeVisible();
+
+    // Open a title detail, press back -> detail closes; forward -> detail reopens.
+    await page.getByRole('button', { name: 'Open Northbound', exact: true }).click();
+    await expect(page.locator('#detail-overlay')).toBeVisible();
+    await page.goBack();
+    await expect(page.locator('#detail-overlay')).toHaveCount(0);
+    await page.goForward();
+    await expect(page.locator('#detail-overlay')).toBeVisible();
+    await page.goBack();
+    await expect(page.locator('#detail-overlay')).toHaveCount(0);
+
+    // Switch tabs (Home -> Movies -> Search), back -> Movies -> Home, forward -> Movies -> Search.
+    await page.locator('.dock-item[data-tab="movie"]').click();
+    await expect(page.locator('.dock-item[data-tab="movie"]')).toHaveAttribute('aria-current', 'page');
+    await page.locator('.dock-item[data-tab="search"]').click();
+    await expect(page.locator('.dock-item[data-tab="search"]')).toHaveAttribute('aria-current', 'page');
+    await page.goBack();
+    await expect(page.locator('.dock-item[data-tab="movie"]')).toHaveAttribute('aria-current', 'page');
+    await page.goBack();
+    await expect(page.locator('.dock-item[aria-current="page"]')).toHaveCount(0);
+    await page.goForward();
+    await expect(page.locator('.dock-item[data-tab="movie"]')).toHaveAttribute('aria-current', 'page');
+    await page.goForward();
+    await expect(page.locator('.dock-item[data-tab="search"]')).toHaveAttribute('aria-current', 'page');
+
+    // Footer/settings panel opens and closes via back/forward.
+    await page.locator('[data-action="about"]').click();
+    await expect(page.locator('#library-footer')).toHaveClass(/\bopen\b/);
+    await page.goBack();
+    await expect(page.locator('#library-footer')).not.toHaveClass(/\bopen\b/);
+    await page.goForward();
+    await expect(page.locator('#library-footer')).toHaveClass(/\bopen\b/);
+    await page.goBack();
+
+    // Player -> back returns to detail; mouse app-command works in the receiver window too.
+    await page.locator('.brand[data-tab="home"]').click();
+    await page.getByRole('button', { name: 'Open Northbound', exact: true }).click();
+    await expect(page.locator('#detail-overlay')).toBeVisible();
+    await page.getByRole('button', { name: 'Play now', exact: true }).click();
+    await expect(page.locator('.player-layout')).toBeVisible();
+    await browser.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].emit('app-command', {}, 'browser-backward'));
+    await expect(page.locator('.player-layout')).toHaveCount(0);
+    await expect(page.locator('#detail-overlay')).toBeVisible();
+    await browser.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].emit('app-command', {}, 'browser-backward'));
+    await expect(page.locator('#detail-overlay')).toHaveCount(0);
+    await browser.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].emit('app-command', {}, 'browser-forward'));
+    await expect(page.locator('#detail-overlay')).toBeVisible();
+  } finally {
+    await browser?.close();
+    server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); db.close();
+    await fs.rm(root, { recursive: true, force: true, maxRetries: 8, retryDelay: 100 });
+  }
+});

@@ -1347,3 +1347,34 @@ test('a file that cannot open offers details, Try again and Back, and a slow one
     await expect(page.locator('.player-layout')).toHaveCount(0);
   } finally { await app.close(); }
 });
+
+test('desktop mouse back and forward step through title details and tabs', async ({}, testInfo) => {
+  const profile = testInfo.outputPath('profile'), file = path.join(profile, 'Northbound.mkv');
+  await fs.mkdir(profile, { recursive: true });
+  await fs.writeFile(file, '');
+  await fs.writeFile(path.join(profile, 'library.json'), JSON.stringify({ libraryVersion: 2, items: [describe(file)], folders: [], progress: {}, preferences: { motion: 'off' } }));
+  const app = await electron.launch(launchOptions(profile));
+  try {
+    const page = await app.firstWindow();
+    const command = name => app.evaluate(({ BrowserWindow }, cmd) => BrowserWindow.getAllWindows()[0].emit('app-command', {}, cmd), name);
+    await expect(page.getByRole('button', { name: 'Open Northbound', exact: true })).toBeVisible();
+
+    await page.getByRole('button', { name: 'Open Northbound', exact: true }).click();
+    await expect(page.locator('#detail-overlay')).toBeVisible();
+    await command('browser-backward');
+    await expect(page.locator('#detail-overlay')).toHaveCount(0);
+    await command('browser-forward');
+    await expect(page.locator('#detail-overlay')).toBeVisible();
+    await command('browser-backward');
+    await expect(page.locator('#detail-overlay')).toHaveCount(0);
+
+    await page.locator('.dock-item[data-tab="movie"]').click();
+    await expect(page.locator('.dock-item[data-tab="movie"]')).toHaveAttribute('aria-current', 'page');
+    await page.locator('.dock-item[data-tab="search"]').click();
+    await expect(page.locator('.dock-item[data-tab="search"]')).toHaveAttribute('aria-current', 'page');
+    await command('browser-backward');
+    await expect(page.locator('.dock-item[data-tab="movie"]')).toHaveAttribute('aria-current', 'page');
+    await command('browser-forward');
+    await expect(page.locator('.dock-item[data-tab="search"]')).toHaveAttribute('aria-current', 'page');
+  } finally { await app.close(); }
+});

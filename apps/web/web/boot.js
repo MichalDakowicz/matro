@@ -37,4 +37,3 @@ if (offline) {
   document.querySelector('.window-zone').append(note);
 }
 await import('../../../packages/browser-ui/app.js');
-await import('./history.js');
