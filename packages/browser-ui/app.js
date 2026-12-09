@@ -496,24 +496,29 @@ function packEntries(items) {
   if (openCollection && !entries.some(entry => entry.id === openCollection)) { openCollection = null; queueMicrotask(() => navHistory.replace()); }
   return entries;
 }
+// The status chips, short-film toggle and kind/genre/sort selects shared by browse and search; `kind` only words the chips.
+function browseToolbar({ kind, genres, options, short, kinds: kindChoices }) {
+  const sorts = [['title', 'Title'], ['added', 'Date added'], ['year', 'Year'], ['rating', 'Rating']];
+  const option = (value, label, current) => `<option value="${esc(value)}"${value === current ? ' selected' : ''}>${esc(label)}</option>`;
+  const select = (key, label, name, choices) => `<label class="select-pill"><span class="select-label">${label}</span><select data-browse-option="${key}" aria-label="${name}">${choices}</select>${icon('chevron')}</label>`;
+  const chips = [['all', 'All'], ['new', kind === 'audio' ? 'Not played' : 'Unwatched'], ['progress', 'In progress'], ['done', kind === 'audio' ? 'Played' : 'Watched']];
+  return `<div class="browse-bar">
+    <div class="segmented" role="group" aria-label="Filter by status">${chips.map(([id, label]) => `<button class="segment" data-status-filter="${id}" aria-pressed="${statusFilter === id}">${label}</button>`).join('')}</div>
+    ${short ? `<label class="toggle-pill"><input type="checkbox" data-browse-option="short"${options.short ? ' checked' : ''}>${icon('check')}Under 40 minutes</label>` : ''}
+    <div class="browse-selects">
+      ${kindChoices ? select('kind', 'Kind', 'Kind', kindChoices.map(([value, label]) => option(value, label, options.kind)).join('')) : ''}
+      ${genres.length ? select('genre', 'Genre', 'Genre', option('', 'All', options.genre) + genres.map(name => option(name, name, options.genre)).join('')) : ''}
+      ${select('sort', 'Sort', 'Sort by', sorts.map(([value, label]) => option(value, label, options.sort)).join(''))}
+    </div>
+  </div>`;
+}
 function browsePage(kind) {
   const [, title, noun] = kinds.find(([k]) => k === kind), all = groups(kind);
   const options = { sort: 'title', genre: '', short: false, ...browseOptions.get(kind) };
   const genres = [...new Set(all.flatMap(([item]) => meta(item)?.genres || []))].sort((a, b) => a.localeCompare(b));
   const items = browseTitles(all.filter(group => statusFilter === 'all' || groupStatus(group) === statusFilter), options, meta, displayName, library.progress);
   const entries = kind === 'movie' ? packEntries(items) : items;
-  const sorts = [['title', 'Title'], ['added', 'Date added'], ['year', 'Year'], ['rating', 'Rating']];
-  const option = (value, label, current) => `<option value="${esc(value)}"${value === current ? ' selected' : ''}>${esc(label)}</option>`;
-  const select = (key, label, name, choices) => `<label class="select-pill"><span class="select-label">${label}</span><select data-browse-option="${key}" aria-label="${name}">${choices}</select>${icon('chevron')}</label>`;
-  const chips = [['all', 'All'], ['new', kind === 'audio' ? 'Not played' : 'Unwatched'], ['progress', 'In progress'], ['done', kind === 'audio' ? 'Played' : 'Watched']];
-  const toolbar = `<div class="browse-bar">
-    <div class="segmented" role="group" aria-label="Filter by status">${chips.map(([id, label]) => `<button class="segment" data-status-filter="${id}" aria-pressed="${statusFilter === id}">${label}</button>`).join('')}</div>
-    ${kind === 'movie' ? `<label class="toggle-pill"><input type="checkbox" data-browse-option="short"${options.short ? ' checked' : ''}>${icon('check')}Under 40 minutes</label>` : ''}
-    <div class="browse-selects">
-      ${genres.length ? select('genre', 'Genre', 'Genre', option('', 'All', options.genre) + genres.map(name => option(name, name, options.genre)).join('')) : ''}
-      ${select('sort', 'Sort', 'Sort by', sorts.map(([value, label]) => option(value, label, options.sort)).join(''))}
-    </div>
-  </div>`;
+  const toolbar = browseToolbar({ kind, genres, options, short: kind === 'movie' });
   const sub = count(all.length, noun);
   // One name per grid cell, so the rail's letters land on the right card while a collection is open.
   const rail = options.sort === 'title' ? letterRail(entries.flatMap(entry => Array.isArray(entry) ? [displayName(entry[0])] : entry.id === openCollection ? [entry.groups[0], ...entry.groups].map(group => displayName(group[0])) : [displayName(entry.groups[0][0])])) : '';
@@ -522,13 +527,20 @@ function browsePage(kind) {
     ${kind === 'show' ? '<section class="shows-scan" id="shows-scan" aria-labelledby="shows-scan-title"><div class="scan-heading"><h2 id="shows-scan-title">Intro &amp; outro scanning</h2><span class="scan-count"></span></div><progress aria-label="Episodes checked for intros and outros" hidden></progress><p class="scan-activity"></p></section>' : ''}
     ${items.length ? `<div class="grid">${entries.map(entry => gridEntry(entry)).join('')}</div>${rail}` : emptyShelfMarkup(all.length > 0, library.user, api.isOffline)}`;
 }
+// Search shows the same filters as browse, in one row under the field, and one grid of titles like a browse page.
 function searchPage() {
-  const words = query.trim().toLowerCase();
-  const sections = kinds.map(([kind, title, noun]) => { const items = groups(kind); return sectionGrid(title, items, items.length, noun); }).join('');
-  const files = words ? library.items.filter(i => i.path.toLowerCase().includes(words)).slice(0, 12) : [];
-  const total = kinds.reduce((sum, [kind]) => sum + groups(kind).length, 0) + files.length;
+  const words = query.trim().toLowerCase(), options = { sort: 'title', genre: '', short: false, kind: 'all', ...browseOptions.get('search') };
+  const present = kinds.filter(([kind]) => library.items.some(i => i.kind === kind)), kind = options.kind;
+  const all = present.filter(([k]) => kind === 'all' || k === kind).flatMap(([k]) => groups(k));
+  const genres = [...new Set(all.flatMap(([item]) => meta(item)?.genres || []))].sort((a, b) => a.localeCompare(b));
+  if (!genres.includes(options.genre)) options.genre = ''; // a kind that has no such genre drops it
+  const passes = group => statusFilter === 'all' || groupStatus(group) === statusFilter;
+  const items = browseTitles(all.filter(passes), { ...options, short: options.short && kind === 'movie' }, meta, displayName, library.progress);
+  const files = words ? library.items.filter(i => i.path.toLowerCase().includes(words) && (kind === 'all' || i.kind === kind) && passes([i])).slice(0, 12) : [];
+  const toolbar = browseToolbar({ kind: kind === 'audio' ? 'audio' : 'movie', genres, options, short: kind === 'movie', kinds: [['all', 'All'], ...present.map(([k, title]) => [k, title])] });
+  const results = items.length ? `<section class="section"><div class="grid">${items.map(group => poster(group)).join('')}</div></section>` : '';
   const fileSection = files.length ? `<section class="section"><div class="section-heading"><h2>Files</h2><span>${files.length}</span></div>${files.map(i => `<button class="file-row" data-play="${i.id}">${icon('file')}<span class="mono">${esc(sourcePath(i.path))}</span><small>${esc(i.format)}</small></button>`).join('')}</section>` : '';
-  return search.markup({ query, sections, files: fileSection, total, fileCount: library.items.length });
+  return search.markup({ query, toolbar, results, files: fileSection, total: items.length + files.length, fileCount: library.items.length, filtered: !!words || statusFilter !== 'all' || kind !== 'all' || !!options.genre || options.short });
 }
 const scanErrorsMarkup = status => status.errors.map(row => `<li>${esc(row.folder)}: ${esc(row.error)}</li>`).join('');
 function renderLibraryScanStatus(status) {
@@ -568,14 +580,17 @@ function renderLibrary() {
     downloads.openMovieSearch(request.title, request.year);
     openHostDownloads();
   });
-  root.querySelectorAll('[data-browse-option]').forEach(control => control.addEventListener('change', () => {
-    const key = control.dataset.browseOption;
-    browseOptions.set(tab, { ...browseOptions.get(tab), [key]: key === 'short' ? control.checked : control.value });
-    renderLibrary();
-    root.querySelector('[data-browse-option="' + key + '"]')?.focus();
-  }));
   setupReel(); renderScannerStatus(); void loadFrames();
 }
+// Delegated: search redraws its toolbar on every keystroke, so a listener per control would be lost.
+root.addEventListener('change', event => {
+  const control = event.target.closest?.('[data-browse-option]');
+  if (!control) return;
+  const key = control.dataset.browseOption;
+  browseOptions.set(tab, { ...browseOptions.get(tab), [key]: key === 'short' ? control.checked : control.value });
+  renderLibrary();
+  root.querySelector('[data-browse-option="' + key + '"]')?.focus();
+});
 // Typing re-draws everything under the field and leaves the field itself alone, so focus and caret stay.
 function updateSearch(value) {
   query = value;
@@ -1967,8 +1982,10 @@ function goTab(next) {
 }
 function goTabNow(next) {
   if (api.hiddenTabs?.includes(next)) return;
-  const prevScroll = $('.shell')?.scrollTop || 0;
-  if (selected) { $('#detail-overlay')?.remove(); selected = null; } if (next !== tab) statusFilter = 'all'; tab = next; folderFilter = null; openCollection = null; renderLibrary(); $('.shell')?.scrollTo(0, 0); navHistory.push(prevScroll); }
+  const prevTab = tab, prevScroll = $('.shell')?.scrollTop || 0;
+  if (selected) { $('#detail-overlay')?.remove(); selected = null; } if (next !== tab) statusFilter = 'all'; tab = next; folderFilter = null; openCollection = null; renderLibrary(); $('.shell')?.scrollTo(0, 0); if (tab === 'search' && prevTab !== 'search') focusSearch(); navHistory.push(prevScroll); }
+// Entering Search puts the caret in its field, from the tab, Ctrl/Cmd+K or a history step.
+const focusSearch = () => $('#search')?.focus({ preventScroll: true });
 // Desktop rescans its folders; a server keeps its own library, so a client only has to read it again.
 async function refreshLibrary() {
   if (api.isOffline) return location.reload();
@@ -2271,7 +2288,7 @@ async function applyHistory(state, withoutPush) {
     folderFilter = prevFolder;
     const nextQuery = nextTab === 'search' && typeof state.query === 'string' ? state.query : query;
     const nextSettings = !!state.settings;
-    const prevCollection = openCollection;
+    const prevCollection = openCollection, prevTab = tab;
     const viewChanged = fromPlayer || nextTab !== tab || nextCollection !== openCollection || nextFolder !== folderFilter || (nextTab === 'search' && nextQuery !== query);
     if (viewChanged) {
       if (nextTab !== tab) statusFilter = 'all';
@@ -2279,6 +2296,7 @@ async function applyHistory(state, withoutPush) {
       if (nextTab === 'search') query = nextQuery;
       if (selected) { $('#detail-overlay')?.remove(); selected = null; }
       renderLibrary();
+      if (nextTab === 'search' && prevTab !== 'search') focusSearch();
       if ($('.shell')) $('.shell').scrollTop = state.scroll || 0;
       if (prevCollection && !nextCollection && (nextTab === 'movie' || nextTab === 'home')) root.querySelector(`[data-collection="${CSS.escape(prevCollection)}"]`)?.focus({ preventScroll: true });
     } else {

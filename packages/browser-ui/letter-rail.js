@@ -1,8 +1,10 @@
 // A–Z jump beside a long grid sorted by title: click or drag the rail, arrow through it, or just type a letter.
+// The rail fades in once the page scrolls and out again 1.5 s after it stops, unless it is hovered, focused or dragged.
 import { letterStarts } from '../core/client/library-browse.js';
 
 const MINIMUM = 30;
-let starts = [];
+const IDLE = 1500;
+let starts = [], idle = 0;
 const cards = () => document.querySelectorAll('.page > .grid > *');
 
 /** `names` are the grid entries' titles in grid order. */
@@ -23,7 +25,17 @@ function jump(letter, focus) {
 export function wireLetterRail(page) {
   const rail = page.querySelector('.letter-rail');
   if (!rail) return;
-  const buttons = [...rail.children];
+  const buttons = [...rail.children], shell = page.closest('.shell') || page.parentElement;
+  let ready = false, dragging = false;
+  const hide = () => { clearTimeout(idle); idle = setTimeout(() => { if (dragging || rail.matches(':hover, :focus-within')) return hide(); rail.classList.remove('shown'); }, IDLE); };
+  const show = () => { rail.classList.add('shown'); hide(); };
+  // A render restores the scroll position, and that scroll event arrives before the next frame's callbacks: skip it so the rail does not flash on every refresh.
+  clearTimeout(idle); requestAnimationFrame(() => { ready = true; });
+  shell.addEventListener('scroll', () => { if (ready) show(); }, { passive: true });
+  rail.addEventListener('pointerleave', () => { if (rail.classList.contains('shown')) hide(); });
+  rail.addEventListener('focusout', () => { if (rail.classList.contains('shown')) hide(); });
+  rail.addEventListener('pointerdown', () => { dragging = true; });
+  addEventListener('pointerup', () => { dragging = false; });
   const rove = button => buttons.forEach(other => { other.tabIndex = other === button ? 0 : -1; });
   // A click from the keyboard (detail 0) moves focus to the title as well; a pointer click leaves it.
   rail.addEventListener('click', event => { const button = event.target.closest('button'); if (button) { rove(button); jump(button.dataset.letter, !event.detail); } });

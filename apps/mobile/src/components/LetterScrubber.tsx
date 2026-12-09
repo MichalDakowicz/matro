@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
-import { PanResponder, StyleSheet, Text, View } from 'react-native';
+import { AccessibilityInfo, Animated, PanResponder, StyleSheet, Text, View } from 'react-native';
 import { letterAt } from '../lib/letters';
 import { colors, fonts, radius, themed } from '../theme';
 import { Glass } from './Glass';
+import { curve, useReduceMotion } from './Motion';
 
 // shortcut: React Native does not expose Android's system gesture insets, so the strip keeps clear of the default
 // 24 dp back-gesture edge; read WindowInsets.systemGestures from a native module if users with wide edges miss drags.
@@ -15,9 +16,12 @@ export const scrubSlot = (space: number, count: number) => { const slot = Math.m
 /**
  * A–Z jump strip in the right gutter of a title-sorted grid: tap or drag picks a letter, a glass bubble names it while
  * the finger is down. Screen readers get one adjustable control (swipe up/down steps a letter). Phones only.
+ * The strip fades in while the grid `scrolling` (the parent lets that lapse ~1.5 s after the last scroll) and stays while it is dragged.
  */
-export function LetterScrubber({ letters, top, bottom, slot, onPick }: { letters: string[]; top: number; bottom: number; slot: number; onPick: (letter: string) => void }) {
-  const [picked, setPicked] = useState(letters[0]), [dragging, setDragging] = useState(false);
+export function LetterScrubber({ letters, top, bottom, slot, scrolling, onPick }: { letters: string[]; top: number; bottom: number; slot: number; scrolling: boolean; onPick: (letter: string) => void }) {
+  const [picked, setPicked] = useState(letters[0]), [dragging, setDragging] = useState(false), reader = useScreenReader(), reduce = useReduceMotion();
+  const shown = scrolling || dragging || reader, fade = useRef(new Animated.Value(0)).current;
+  useEffect(() => { Animated.timing(fade, { toValue: shown ? 1 : 0, duration: reduce ? 0 : 350, easing: curve, useNativeDriver: true }).start(); }, [shown, reduce, fade]);
   // The selection follows a letter, not a position, and falls back to the first letter once a filter drops it.
   const current = letters.includes(picked) ? picked : letters[0];
   useEffect(() => { if (current !== picked) setPicked(current); }, [current, picked]);
@@ -36,15 +40,22 @@ export function LetterScrubber({ letters, top, bottom, slot, onPick }: { letters
   })).current;
   const step = (by: number) => go(Math.max(0, Math.min(letters.length - 1, letters.indexOf(current) + by)));
   return <View pointerEvents="box-none" style={[s.scrubArea, { top, bottom }]}>
-    <View ref={strip} {...responder.panHandlers} style={[s.scrubber, { height: slot * letters.length }]}
+    <Animated.View pointerEvents={shown ? 'auto' : 'none'} style={{ opacity: fade }}><View ref={strip} {...responder.panHandlers} style={[s.scrubber, { height: slot * letters.length }]}
       onLayout={() => strip.current?.measure((_x, _y, _width, height, _pageX, pageY) => { frame.current = { y: pageY, height }; })}
       accessible accessibilityRole="adjustable" accessibilityLabel="Jump to letter" accessibilityValue={{ text: current }}
       accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }]}
       onAccessibilityAction={({ nativeEvent }) => step(nativeEvent.actionName === 'increment' ? 1 : -1)}>
       {letters.map(letter => <Text key={letter} style={[s.scrubLetter, dragging && letter === current && s.scrubCurrent]}>{letter}</Text>)}
-    </View>
+    </View></Animated.View>
     {dragging && <Glass pointerEvents="none" importantForAccessibility="no-hide-descendants" style={s.bubble}><Text style={s.bubbleLetter}>{current}</Text></Glass>}
   </View>;
+}
+
+/** Hidden strips are unreachable by touch, so a screen reader keeps the strip shown. */
+function useScreenReader() {
+  const [on, setOn] = useState(false);
+  useEffect(() => { void AccessibilityInfo.isScreenReaderEnabled().then(setOn); const sub = AccessibilityInfo.addEventListener('screenReaderChanged', setOn); return () => sub.remove(); }, []);
+  return on;
 }
 
 const s = themed(() => StyleSheet.create({

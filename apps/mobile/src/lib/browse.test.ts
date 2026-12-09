@@ -25,11 +25,14 @@ test('filtered and truly empty grids say different things', () => {
 });
 test('file matches need text, follow the chips and stop at twelve', () => {
   const items = Array.from({ length: 30 }, (_, i) => ({ id: String(i), kind: i % 2 ? 'show' : 'movie', path: `/media/Harbour ${i}.mkv` }));
-  assert.deepEqual(fileMatches(items, '  ', 'all', false, {}), []);
-  assert.equal(fileMatches(items, 'harbour', 'all', false, {}).length, 12);
-  assert.ok(fileMatches(items, 'harbour', 'show', false, {}).every(item => item.kind === 'show'));
-  assert.deepEqual(fileMatches(items, 'harbour 1.', 'all', true, { 1: { position: 3 } }), []);
-  assert.deepEqual(fileMatches([{ id: 'x', kind: 'movie' }], 'x', 'all', false, {}), []);
+  assert.deepEqual(fileMatches(items, '  ', 'all', 'all', {}), []);
+  assert.equal(fileMatches(items, 'harbour', 'all', 'all', {}).length, 12);
+  assert.ok(fileMatches(items, 'harbour', 'show', 'all', {}).every(item => item.kind === 'show'));
+  assert.deepEqual(fileMatches(items, 'harbour 1.', 'all', 'new', { 1: { position: 3 } }), []);
+  const seen = { 1: { position: 3 }, 3: { completed: true } };
+  assert.deepEqual(fileMatches(items, 'harbour 1.', 'all', 'progress', seen).map(item => item.id), ['1']);
+  assert.deepEqual(fileMatches(items, 'harbour 3.', 'all', 'done', seen).map(item => item.id), ['3']);
+  assert.deepEqual(fileMatches([{ id: 'x', kind: 'movie' }], 'x', 'all', 'all', {}), []);
 });
 test('the search summary counts one and many', () => {
   assert.equal(searchSummary(1, 1), '1 result across 1 file');
