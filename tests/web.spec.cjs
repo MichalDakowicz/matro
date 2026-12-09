@@ -296,7 +296,7 @@ test('viewers request a movie and the owner searches for a release without start
     await page.getByRole('button', { name: 'Search releases for The Example (2024)' }).click();
     await expect(page.getByRole('searchbox', { name: 'Search movie torrents' })).toHaveValue('The Example');
     await expect(page.getByRole('button', { name: /The Example/ }).first()).toBeVisible();
-    expect(queries).toContain('The Example');
+    await expect.poll(() => queries).toContain('The Example');
     expect((await app.downloads.jobs('server')).length).toBe(0);
 
     await page.getByRole('button', { name: 'Movie requests', exact: true }).click();
@@ -384,6 +384,8 @@ test('an open web library picks up a catalog change without a reload', async () 
     await page.evaluate(() => window.matroTheme.set('light'));
     await page.emulateMedia({ reducedMotion: 'reduce' });
     const featured = page.locator('.show-title');
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('Escape');
     await page.getByRole('button', { name: 'Matro, back to landing', exact: true }).click();
     await expect(featured).toHaveText(/^(Northbound|New Arrival)$/);
     const start = await featured.textContent(), other = start === 'Northbound' ? 'New Arrival' : 'Northbound';

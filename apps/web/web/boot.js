@@ -31,8 +31,6 @@ const leave = async () => {
 };
 adapter.matro.settings = accountSettings({ session, getState: adapter.state, signOut: leave });
 adapter.matro.savedDownloads = { mount: node => mountSavedDownloads(node, { ...adapter, onOpenTitle: id => document.dispatchEvent(new CustomEvent('matro:saved-title', { detail: id })) }) };
-// The avatar opens the settings page with the account first; app.js, loaded below, provides window.matroSettings.
-profileButton(session, () => window.matroSettings.open('you'), adapter.offline);
 if (offline) {
   const note = document.createElement('button');
   note.className = 'pill small offline-indicator'; note.textContent = 'Offline · showing saved titles · Reconnect';
@@ -40,3 +38,5 @@ if (offline) {
   document.querySelector('.window-zone').append(note);
 }
 await import('../../../packages/browser-ui/app.js');
+// The avatar opens the settings page with the account first. It waits for app.js, which provides window.matroSettings.
+profileButton(session, () => window.matroSettings.open('you'), adapter.offline);
