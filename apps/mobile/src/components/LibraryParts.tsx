@@ -65,28 +65,41 @@ export const gridRowHeight = (cardWidth: number, fontScale: number) => cardWidth
 export const PosterCard = memo(function PosterCard({ data, items, width, onPress, ...art }: ArtProps & { data: Library; items: Item[]; width: number; onPress: () => void }) {
   const item = items[0], m = metadataFor(data, item), status = statusOf(data, items), target = resumeItem(data, items), progress = data.progress[target.id];
   const meta = titleMeta(item.kind, m.year, new Set(items.map(i => i.season)).size, item.format), text = cardText(useWindowDimensions().fontScale);
-  return <Lift accessibilityRole="button" accessibilityLabel={`Open ${nameFor(data, item)}${status === 'done' ? ', watched' : ''}`} onPress={onPress} style={{ width, marginBottom: 22 }} caption={<>
+  return <Lift accessibilityRole="button" accessibilityLabel={`Open ${nameFor(data, item)}`} onPress={onPress} style={{ width, marginBottom: 22 }} caption={<>
     <Text numberOfLines={2} style={[s.cardName, text.name]}>{nameFor(data, item)}</Text>
     <Text numberOfLines={1} style={[s.cardMeta, text.meta]}>{meta}</Text>
   </>}>
     <MediaArt {...art} sheen path={m.poster} artKey={titleKey(item)} title={nameFor(data, item)} style={[{ width, height: width * 1.5, borderRadius: radius.poster }, t.posterShadow]}>
-      {status === 'done' && <View style={s.watched}><Icon name="check" size={12} stroke={2.6} color={overArt.text} /></View>}
       {status === 'progress' && playedLength(target, progress) > 0 && <View style={s.posterProgress}><ProgressBar onArt value={progress.position / playedLength(target, progress)} /></View>}
     </MediaArt>
   </Lift>;
 });
 
-/** A TMDB collection packed into one Movies tile: its first poster with two sheets peeking out behind. */
-export function CollectionCard({ data, name, groups, width, onPress, ...art }: ArtProps & { data: Library; name: string; groups: Item[][]; width: number; onPress: () => void }) {
-  const height = width * 1.5, text = cardText(useWindowDimensions().fontScale), sheet =(shift: number, scale: number, opacity: number) => <View style={[s.sheet, { width, height, opacity, transform: [{ translateX: shift }, { translateY: -shift }, { scale }] }]} />;
-  return <Lift accessibilityRole="button" accessibilityLabel={`Open ${name}, ${groups.length} films`} onPress={onPress} style={{ width, marginBottom: 22 }} caption={<>
+/** A TMDB collection packed into one Movies tile: its first poster, with the next films' own posters peeking out behind it (a deeper stack for more films). */
+export function CollectionCard({ data, name, groups, width, onToggle, ...art }: ArtProps & { data: Library; name: string; groups: Item[][]; width: number; onToggle: () => void }) {
+  const height = width * 1.5, text = cardText(useWindowDimensions().fontScale);
+  return <Lift accessibilityRole="button" accessibilityState={{ expanded: false }} accessibilityLabel={`Open ${name}, ${groups.length} films`} onPress={onToggle} style={{ width, marginBottom: 22 }} caption={<>
     <Text numberOfLines={2} style={[s.cardName, text.name]}>{name}</Text>
     <Text numberOfLines={1} style={[s.cardMeta, text.meta]}>{groups.length} films</Text>
   </>}>
     <View>
-      {sheet(10, .9, .5)}{sheet(5, .95, 1)}
+      {groups.slice(1, 4).map((items, at) => ({ items, ...stackEdge[at] })).reverse().map(({ items, shift, scale, dim }) => <View key={titleKey(items[0])} pointerEvents="none" style={{ position: 'absolute', top: 0, left: 0, width, height, transform: [{ translateX: shift }, { translateY: -shift }, { scale }] }}>
+        <MediaArt {...art} path={metadataFor(data, items[0]).poster} artKey={titleKey(items[0])} title={nameFor(data, items[0])} style={{ width, height, borderRadius: radius.poster }} /><View style={[StyleSheet.absoluteFill, { borderRadius: radius.poster, backgroundColor: colors.ground, opacity: dim }]} /></View>)}
       <MediaArt {...art} sheen path={metadataFor(data, groups[0][0]).poster} artKey={titleKey(groups[0][0])} title={name} style={[{ width, height, borderRadius: radius.poster }, t.posterShadow]} />
     </View>
+  </Lift>;
+}
+/** Offsets, scales and dimming of the posters behind a stack; the same as the web stack. */
+const stackEdge = [{ shift: 7, scale: .95, dim: .45 }, { shift: 14, scale: .9, dim: .65 }, { shift: 21, scale: .85, dim: .8 }];
+
+/** The dashed card after an open collection's films: it folds them back into the stack. */
+export function FoldCard({ name, count, width, onPress }: { name: string; count: number; width: number; onPress: () => void }) {
+  const text = cardText(useWindowDimensions().fontScale);
+  return <Lift accessibilityRole="button" accessibilityState={{ expanded: true }} accessibilityLabel={`Fold back ${name}`} onPress={onPress} style={{ width, marginBottom: 22 }} caption={<>
+    <Text numberOfLines={2} style={[s.cardName, text.name]}>{name}</Text>
+    <Text numberOfLines={1} style={[s.cardMeta, text.meta]}>{count} films</Text>
+  </>}>
+    <View style={[s.fold, { width, height: width * 1.5 }]}><Icon name="back" size={22} color={colors.muted} /><Text style={s.foldLabel}>Fold back</Text></View>
   </Lift>;
 }
 
@@ -110,8 +123,8 @@ export function Shelf({ title, count, noun, onSeeAll, children }: { title: strin
 }
 
 const s = themed(() => StyleSheet.create({
-  watched: { position: 'absolute', top: 8, right: 8, width: 22, height: 22, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.veil, borderRadius: radius.pill }, posterProgress: { position: 'absolute', left: 0, right: 0, bottom: 0 },
-  sheet: { position: 'absolute', top: 0, left: 0, borderRadius: radius.poster, backgroundColor: colors.hairlineStrong },
+  posterProgress: { position: 'absolute', left: 0, right: 0, bottom: 0 },
+  fold: { alignItems: 'center', justifyContent: 'center', gap: 10, borderRadius: radius.poster, borderWidth: 1.5, borderStyle: 'dashed', borderColor: colors.hairlineStrong }, foldLabel: { color: colors.muted, fontFamily: fonts.regular, fontSize: 13 },
   shelf: { marginHorizontal: -18, marginVertical: -10 },
   cardName: { color: colors.text, fontFamily: fonts.regular, fontSize: 13.5, marginTop: 8, lineHeight: 17 }, cardMeta: { color: colors.dim, fontFamily: fonts.regular, fontSize: 12, marginTop: 3, lineHeight: 16 },
   seeAll: { minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 2, justifyContent: 'flex-end', marginVertical: -12 },

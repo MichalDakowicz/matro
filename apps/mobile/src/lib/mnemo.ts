@@ -41,6 +41,13 @@ export function titleKeyFor(meta: Pick<Metadata, 'tmdbId' | 'type'> | undefined,
   return `${type}:${id}`;
 }
 
+/** The scores on the featured reel: TMDB's, then your own Mnemo overall when you have rated the title. One that is missing is left out. */
+export function reelScores(tmdb: number | undefined, ratings: Record<string, unknown> | undefined, meta: Pick<Metadata, 'tmdbId' | 'type'> | undefined, show: boolean) {
+  const key = titleKeyFor(meta, show), mine = key ? scoresOf(ratings?.[key] as Parameters<typeof scoresOf>[0]).overall : 0, theirs = tmdb && tmdb > 0 ? tmdb : 0;
+  const parts = [theirs ? `TMDB ${theirs.toFixed(1)}` : '', mine ? `Mnemo ${mine.toFixed(1)}` : ''].filter(Boolean);
+  return parts.length ? { text: parts.join(' · '), label: [theirs ? `TMDB rating ${theirs.toFixed(1)}` : '', mine ? `Your Mnemo rating ${mine.toFixed(1)} out of 5` : ''].filter(Boolean).join(', ') } : null;
+}
+
 export type TitleLink = { type: 'movie' | 'tv'; tmdbId: number; season?: number; key: `movie:${number}` | `tv:${number}` };
 /** `matro://title/movie/603`, `matro://title/tv/1399`, `matro://title/tv/1399/s2` (what Mnemo's "Watch in Matro" opens). Anything else is null. */
 export function parseTitleLink(url: string | null | undefined): TitleLink | null {

@@ -16,7 +16,6 @@ import { markedProgress, normalizeProgress, playedLength, seasonOf } from '../..
 import { nextEpisode } from '../../../../packages/core/client/up-next.js';
 import { applyDismissals } from '../../../../packages/core/client/recovery';
 import { colors, dock, dockBottom, setSceneOverride, themed } from '../theme';
-import { collectionShelves } from '../../../../packages/core/client/title-shelves.js';
 import { Pill, Row, Sheet, styles as t } from '../components/Matro';
 import { AboutSheet, AccountSheet } from '../components/AccountSheet';
 import { mergePreferences } from '../../../../packages/core/client/track-preferences.js';
@@ -437,7 +436,6 @@ export default function ViewerScreen({ base, onSignedOut, onChangeServer, onSwit
       else { setPlaying(null); void load(); }
     }} /></View> : null;
   const admin = !offline && data?.user.role === 'admin', layout = { top: insets.top + (offline ? 44 : 0), bottom: insets.bottom };
-  const collection = data && tab.startsWith('list:tmdb-') ? collectionShelves(allGroups, item => metadataFor(data, item)).find(shelf => 'list:' + shelf.id === tab) : null;
   const libraryTab = ['home', 'movie', 'show', 'folders'].includes(tab);
   const requestsLabel = !offline && data?.movieRequestsEnabled ? (data.user.role === 'admin' ? 'Movie requests' : 'Request a movie') : undefined;
   const dockTab: DockTab = tab === 'search' ? 'search' : tab === 'offline' ? 'offline' : ['server', 'downloads', 'movie-requests', 'history', 'account'].includes(tab) ? 'server' : 'home';
@@ -512,9 +510,8 @@ export default function ViewerScreen({ base, onSignedOut, onChangeServer, onSwit
     : tab === 'folders' && !offline ? top(<FoldersScreen base={base} data={data} header={chips} notify={notify} onRefresh={load} onBrowse={path => push('home', path)} />)
     : tab === 'search' ? <SearchView {...common} data={data} groups={allGroups} onPlay={play} />
     : tab === 'server' ? <ServerPage base={base} data={data} offline={offline} layout={layout} requests={requestsLabel} onGo={go} onBrowseFolder={path => push('home', path)} onRefresh={load} onChangeServer={onChangeServer} onSwitchServer={onSwitchServer} notify={notify} />
-    : tab.startsWith('list:tmdb-') ? <BrowseView key={browseIdentity(tab, folder || '')} {...common} data={data} kind="movie" groups={collection?.groups || []} title={collection?.name || 'Collection'} chips={null} onAllMovies={() => jump('movie')} />
     : folder ? <BrowseView key={browseIdentity(tab, folder || '')} {...common} data={data} groups={folderGroups} title={folder.split(/[\\/]/).filter(Boolean).pop()} chips={null} folder={{ path: folder, continues: continueItems(data, folderGroups), onPlay: play, onRemove: removeContinue, onAll: admin ? () => jump('folders') : undefined }} />
-    : ['movie', 'show'].includes(tab) ? <BrowseView key={browseIdentity(tab, folder || '')} {...common} data={data} kind={tab} title={tab === 'movie' ? 'Movies' : 'Shows'} groups={allGroups.filter(items => items[0].kind === tab)} chips={chips} onCollection={tab === 'movie' ? id => push('list:' + id) : undefined} />
+    : ['movie', 'show'].includes(tab) ? <BrowseView key={browseIdentity(tab, folder || '')} {...common} data={data} kind={tab} title={tab === 'movie' ? 'Movies' : 'Shows'} groups={allGroups.filter(items => items[0].kind === tab)} chips={chips} collections={tab === 'movie'} />
     : <HomeView {...common} data={data} groups={allGroups} featured={featured} continues={continues} chips={chips} onPlay={play} onRemoveContinue={removeContinue} onSeeAll={jump} onAddFolder={() => jump('folders')} onWhatToWatch={!offline && data.whatToWatchEnabled ? () => setWatchOpen(true) : undefined} />;
   const overlay = !!(detail && data), toastBottom = overlay || keyboard ? insets.bottom + 24 : dockBottom(insets.bottom) + dock.height + 18;
   const shell = <View style={s.fill}>
