@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { FlatList, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { FadeRow } from '../components/EdgeFade';
+import { FlatList, StyleSheet, Text, View } from 'react-native';
 import { isAndroidTv } from '../components/TvFocus';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -87,7 +88,7 @@ export default function TitleScreen({ data, items, onBack, onPlay, onMark, onDev
       </View>
       <TitleLinks base={art.base} meta={m} show={show} seasons={[...new Set(items.map(seasonOf))].sort((a, b) => a - b)} initialSeason={initialSeason} rate={rate} notify={rate?.notify ?? online?.notify ?? (() => {})} />
       {m.rating ? <View style={s.ratings}><Text style={[t.mono, { marginBottom: 6 }]}>TMDB</Text><View style={[t.row, { alignItems: 'baseline', gap: 5 }]}><Text style={s.score}>{m.rating.toFixed(1)}</Text><Text style={t.dim}>/10{m.votes ? ` · ${m.votes.toLocaleString()} votes` : ''}</Text></View></View> : null}
-      {show && <View style={{ marginTop: 28 }}><View style={t.sectionHeading}><Text accessibilityRole="header" style={[t.sectionTitle, { flex: 1 }]}>Episodes</Text><Text style={t.dim}>{items.filter(i => data.progress[i.id]?.completed).length} / {items.length} watched</Text></View><ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginHorizontal: -18 }} contentContainerStyle={{ gap: 8, paddingHorizontal: 18, paddingBottom: 14 }}>{seasons.map(value => { const list = items.filter(i => seasonKey(i) === value); return <Chip key={value} small label={seasonChip(seasonLabel(value), list.filter(i => data.progress[i.id]?.completed).length, list.length)} selected={season === value} onPress={() => setSeason(value)} />; })}</ScrollView></View>}
+      {show && <View style={{ marginTop: 28 }}><View style={t.sectionHeading}><Text accessibilityRole="header" style={[t.sectionTitle, { flex: 1 }]}>Episodes</Text><Text style={t.dim}>{items.filter(i => data.progress[i.id]?.completed).length} / {items.length} watched</Text></View><FadeRow style={{ marginHorizontal: -18 }} contentContainerStyle={{ gap: 8, paddingHorizontal: 18, paddingBottom: 14 }}>{seasons.map(value => { const list = items.filter(i => seasonKey(i) === value); return <Chip key={value} small label={seasonChip(seasonLabel(value), list.filter(i => data.progress[i.id]?.completed).length, list.length)} selected={season === value} onPress={() => setSeason(value)} />; })}</FadeRow></View>}
     </View>
     {onDevices && <View style={{ alignSelf: 'flex-start', marginTop: 12 }}><Pill label="Play on device" icon="network" onPress={() => onDevices(target)} /></View>}
     {editions && <View style={{ marginTop: 24, gap: 8 }}>

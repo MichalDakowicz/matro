@@ -124,6 +124,14 @@ test('search takes the browse filters and focus, and the letter rail shows only 
     const page = await browser.firstWindow();
     await browser.evaluate(({ BrowserWindow }) => { BrowserWindow.getAllWindows()[0].show(); });
     await page.setViewportSize({ width: 1280, height: 800 });
+    // Genres and one long film, as TMDB metadata and a probe would give them.
+    await page.route('**/api/library', async route => {
+      const response = await route.fetch(), body = await response.json(), id = name => body.items.find(item => item.path.includes(name)).id;
+      for (const name of ['Harbor 03', 'Harbor 04', 'Harbor 05']) body.metadata[id(name)] = { title: name, genres: ['Drama'] };
+      body.metadata[id('Meridian')] = { title: 'Meridian', genres: ['Comedy'] };
+      body.items.find(item => item.path.includes('Harbor 05')).duration = 7200;
+      await route.fulfill({ response, json: body });
+    });
     await page.getByLabel('Username', { exact: true }).fill('head');
     await page.getByLabel('Password', { exact: true }).fill('search-pass');
     await page.getByRole('button', { name: 'Sign in', exact: true }).click();
@@ -146,7 +154,8 @@ test('search takes the browse filters and focus, and the letter rail shows only 
     await expect(rail).toHaveCSS('backdrop-filter', 'none');
     const first = await rail.getByRole('button').first().boundingBox(), last = await rail.getByRole('button').last().boundingBox();
     expect(first.y).toBeLessThan(110);
-    expect(last.y + last.height).toBeGreaterThan(740);
+    expect(last.y + last.height).toBeGreaterThan(680);
+    expect(last.y + last.height).toBeLessThan(730); // clears the settings button
     await page.locator('.shell').evaluate(shell => shell.scrollBy(0, 300));
     await expect(rail).toHaveClass(/shown/);
     await expect(rail).toHaveCSS('opacity', '1');
@@ -160,15 +169,19 @@ test('search takes the browse filters and focus, and the letter rail shows only 
     await page.keyboard.press('Tab'); // keyboard access: focusing a letter shows the rail again
     await rail.getByRole('button', { name: 'Jump to A' }).focus();
     await expect(rail).toHaveCSS('opacity', '1');
+    await rail.getByRole('button', { name: 'Jump to M' }).click(); // focus keeps it clickable while it is not shown
+    await expect(page.getByRole('button', { name: 'Open Meridian', exact: true })).toBeInViewport();
 
     // Entering Search puts the caret in the field: tab click, Ctrl+K and history.
     await page.locator('.dock [data-tab="search"]').click();
     const field = page.getByRole('searchbox', { name: 'Search library' });
     await expect(field).toBeFocused();
     await page.locator('.dock [data-tab="movie"]').click();
+    await expect(page.locator('.dock [data-tab="movie"]')).toHaveAttribute('aria-current', 'page'); // the tab slides in first
     await page.keyboard.press('Control+k');
     await expect(field).toBeFocused();
     await page.locator('.dock [data-tab="show"]').click();
+    await expect(page.locator('.dock [data-tab="show"]')).toHaveAttribute('aria-current', 'page');
     await page.goBack();
     await expect(field).toBeFocused();
     await page.goForward();
@@ -203,6 +216,34 @@ test('search takes the browse filters and focus, and the letter rail shows only 
     await expect(cards.first()).toContainText('Lantern');
     await page.locator('select[data-browse-option="sort"]').selectOption('added');
     await expect(page.locator('select[data-browse-option="sort"]')).toHaveValue('added');
+
+    // The chosen genre survives typing, Under 40 minutes applies, files follow both, and Back restores the filtered view.
+    const genre = page.locator('select[data-browse-option="genre"]'), rows = page.locator('.file-row');
+    await page.locator('select[data-browse-option="kind"]').selectOption('movie');
+    await expect(cards).toHaveCount(31);
+    await genre.selectOption('Drama');
+    await expect(cards).toHaveCount(3);
+    await field.fill('harbor');
+    await expect(genre).toHaveValue('Drama');
+    await expect(cards).toHaveCount(3);
+    await expect(rows).toHaveCount(3);
+    await page.getByLabel('Under 40 minutes').check();
+    await expect(cards).toHaveCount(2);
+    await expect(rows).toHaveCount(2);
+    await page.locator('.dock [data-tab="movie"]').click();
+    await expect(page.locator('.dock [data-tab="movie"]')).toHaveAttribute('aria-current', 'page');
+    await page.goBack();
+    await expect(genre).toHaveValue('Drama');
+    await expect(page.getByLabel('Under 40 minutes')).toBeChecked();
+    await expect(cards).toHaveCount(2);
+    await status.getByRole('button', { name: 'Watched', exact: true }).click();
+    await expect(status.getByRole('button', { name: 'Watched', exact: true })).toBeFocused(); // a chip keeps focus after the redraw
+
+    // Ctrl+K leaves an open dialog alone.
+    await page.evaluate(() => { const dialog = document.createElement('dialog'); dialog.innerHTML = '<input id="probe" aria-label="Probe">'; document.body.append(dialog); dialog.showModal(); });
+    await expect(page.locator('#probe')).toBeFocused();
+    await page.keyboard.press('Control+k');
+    await expect(page.locator('#probe')).toBeFocused();
   } finally {
     await browser?.close();
     server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); db.close();

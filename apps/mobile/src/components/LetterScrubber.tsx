@@ -19,9 +19,9 @@ export const scrubSlot = (space: number, count: number) => { const slot = Math.m
  * The strip fades in while the grid `scrolling` (the parent lets that lapse ~1.5 s after the last scroll) and stays while it is dragged.
  */
 export function LetterScrubber({ letters, top, bottom, slot, scrolling, onPick }: { letters: string[]; top: number; bottom: number; slot: number; scrolling: boolean; onPick: (letter: string) => void }) {
-  const [picked, setPicked] = useState(letters[0]), [dragging, setDragging] = useState(false), reader = useScreenReader(), reduce = useReduceMotion();
-  const shown = scrolling || dragging || reader, fade = useRef(new Animated.Value(0)).current;
-  useEffect(() => { Animated.timing(fade, { toValue: shown ? 1 : 0, duration: reduce ? 0 : 350, easing: curve, useNativeDriver: true }).start(); }, [shown, reduce, fade]);
+  const [picked, setPicked] = useState(letters[0]), [dragging, setDragging] = useState(false), [held, setHeld] = useState(false), grace = useRef<ReturnType<typeof setTimeout>>(undefined), reader = useScreenReader(), reduce = useReduceMotion();
+  const shown = scrolling || dragging || held || reader, fade = useRef(new Animated.Value(0)).current;
+  useEffect(() => { Animated.timing(fade, { toValue: shown ? 1 : 0, duration: reduce ? 0 : 350, easing: curve, useNativeDriver: true }).start(); return () => fade.stopAnimation(); }, [shown, reduce, fade]);
   // The selection follows a letter, not a position, and falls back to the first letter once a filter drops it.
   const current = letters.includes(picked) ? picked : letters[0];
   useEffect(() => { if (current !== picked) setPicked(current); }, [current, picked]);
@@ -32,11 +32,15 @@ export function LetterScrubber({ letters, top, bottom, slot, scrolling, onPick }
     if (letter === undefined || letter === latest.current.current) return;
     latest.current.current = letter; setPicked(letter); latest.current.onPick(letter);
   };
+  useEffect(() => () => clearTimeout(grace.current), []);
+  // The strip lingers 1.5 s after a drag ends, even when the grid's own scroll timer lapsed meanwhile.
+  const release = () => { setDragging(false); setHeld(true); clearTimeout(grace.current); grace.current = setTimeout(() => setHeld(false), 1500); };
+  const releaseRef = useRef(release); releaseRef.current = release;
   const responder = useRef(PanResponder.create({
     onStartShouldSetPanResponder: () => true, onMoveShouldSetPanResponder: () => true, onPanResponderTerminationRequest: () => false,
-    onPanResponderGrant: event => { setDragging(true); latest.current.current = null; go(letterAt(latest.current.letters.length, event.nativeEvent.pageY - frame.current.y, frame.current.height)); },
+    onPanResponderGrant: event => { clearTimeout(grace.current); setHeld(false); setDragging(true); latest.current.current = null; go(letterAt(latest.current.letters.length, event.nativeEvent.pageY - frame.current.y, frame.current.height)); },
     onPanResponderMove: event => go(letterAt(latest.current.letters.length, event.nativeEvent.pageY - frame.current.y, frame.current.height)),
-    onPanResponderRelease: () => setDragging(false), onPanResponderTerminate: () => setDragging(false),
+    onPanResponderRelease: () => releaseRef.current(), onPanResponderTerminate: () => releaseRef.current(),
   })).current;
   const step = (by: number) => go(Math.max(0, Math.min(letters.length - 1, letters.indexOf(current) + by)));
   return <View pointerEvents="box-none" style={[s.scrubArea, { top, bottom }]}>
@@ -54,7 +58,7 @@ export function LetterScrubber({ letters, top, bottom, slot, scrolling, onPick }
 /** Hidden strips are unreachable by touch, so a screen reader keeps the strip shown. */
 function useScreenReader() {
   const [on, setOn] = useState(false);
-  useEffect(() => { void AccessibilityInfo.isScreenReaderEnabled().then(setOn); const sub = AccessibilityInfo.addEventListener('screenReaderChanged', setOn); return () => sub.remove(); }, []);
+  useEffect(() => { let live = true; AccessibilityInfo.isScreenReaderEnabled().then(value => { if (live) setOn(value); }).catch(() => {}); const sub = AccessibilityInfo.addEventListener('screenReaderChanged', setOn); return () => { live = false; sub.remove(); }; }, []);
   return on;
 }
 

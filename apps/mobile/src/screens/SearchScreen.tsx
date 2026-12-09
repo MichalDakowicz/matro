@@ -20,24 +20,30 @@ export const focusSearch = () => refocus.forEach(run => run());
 const searchKinds = [['all', 'All'], ['movie', 'Movies'], ['show', 'Shows']] as const;
 /** Search: idle shows Recent and a hint; results (artboard rows) appear only once there is a query or a filter. The filters are the browse grids': status, kind, sort, genre and, for movies, under 40 minutes. */
 export function SearchView({ data, groups, layout, onOpen, onPlay, ...art }: ArtProps & { data: Library; groups: Item[][]; layout: Layout; onOpen: (items: Item[]) => void; onPlay: (item: Item) => void }) {
-  const [query, setQuery] = useState(''), [kind, setKind] = useState<string>('all'), [status, setStatus] = useState<string>('all'), [sort, setSort] = useState<Sort>('title'), [picked, setGenre] = useState(''), [under, setShort] = useState(false), [recents, setRecents] = useState<string[]>([]);
+  const [query, setQuery] = useState(''), [kindPick, setKind] = useState<string>('all'), [status, setStatus] = useState<string>('all'), [sort, setSort] = useState<Sort>('title'), [picked, setGenre] = useState(''), [under, setShort] = useState(false), [recents, setRecents] = useState<string[]>([]);
   useEffect(() => { void loadRecents().then(setRecents); }, []);
-  const field = useRef<NativeInput>(null);
-  useEffect(() => { const run = () => field.current?.focus(); refocus.add(run); return () => { refocus.delete(run); }; }, []);
+  const field = useRef<NativeInput>(null), list = useRef<FlatList<Item[]>>(null);
+  useEffect(() => { const run = () => { list.current?.scrollToOffset({ offset: 0, animated: false }); field.current?.focus(); }; refocus.add(run); return () => { refocus.delete(run); }; }, []);
   const remember = (text: string) => setRecents(list => { const next = rememberQuery(list, text); if (next !== list) void saveRecents(next); return next; });
-  const kinds = searchKinds.filter(([id]) => id === 'all' || groups.some(items => items[0].kind === id));
+  const kinds = searchKinds.filter(([id]) => id === 'all' || groups.some(items => items[0].kind === id)), kind = kinds.some(([id]) => id === kindPick) ? kindPick : 'all';
   const pool = useMemo(() => groups.filter(items => kind === 'all' || items[0].kind === kind), [groups, kind]);
   const genres = useMemo(() => genresOf(pool.map(items => metadataFor(data, items[0]))), [pool, data]);
   const genre = genres.includes(picked) ? picked : '', short = under && kind === 'movie';
-  const text = query.toLowerCase().trim(), searching = !!text || kind !== 'all' || status !== 'all' || !!genre || short;
+  const text = query.toLowerCase().trim(), searching = !!text || kind !== 'all' || status !== 'all' || sort !== 'title' || !!genre || short;
   const results = useMemo(() => !searching ? [] : browseTitles(pool.filter(items => (status === 'all' || statusOf(data, items) === status)
     && (!text || searchText(items, metadataFor(data, items[0])).includes(text))), { sort, genre, short }, (item: Item) => metadataFor(data, item), (item: Item) => nameFor(data, item), data.progress) as Item[][], [pool, data, status, text, searching, sort, genre, short]);
   const open = (items: Item[]) => { remember(query); onOpen(items); };
-  const files = useMemo(() => fileMatches(data.items, query, kind, status, data.progress), [data, query, kind, status]);
+  // A file follows its own title's genre and length, as on the web.
+  const files = useMemo(() => {
+    const found = fileMatches(data.items, query, kind, status, data.progress, Infinity);
+    if (!genre && !short) return found.slice(0, 12);
+    const fits = new Set((browseTitles(found.map(item => [item]), { sort: 'title', genre, short }, (item: Item) => metadataFor(data, item), (item: Item) => nameFor(data, item), data.progress) as Item[][]).map(([item]) => item.id));
+    return found.filter(item => fits.has(item.id)).slice(0, 12);
+  }, [data, query, kind, status, genre, short]);
   const play = (item: Item) => { remember(query); onPlay(item); };
   const meta = (items: Item[]) => { const item = items[0], m = metadataFor(data, item); return resultMeta(item.kind, m.year, new Set(items.map(i => i.season)).size, m.runtime); };
   const tags = (items: Item[]) => [...new Set(items.map(i => i.format))].slice(0, 3).concat(statusOf(data, items) === 'new' ? ['Unwatched'] : statusOf(data, items) === 'done' ? ['Watched'] : ['In progress']);
-  return <FlatList removeClippedSubviews={isAndroidTv ? false : undefined} data={results} keyExtractor={items => titleKey(items[0])} contentContainerStyle={content(layout)} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag"
+  return <FlatList ref={list} removeClippedSubviews={isAndroidTv ? false : undefined} data={results} keyExtractor={items => titleKey(items[0])} contentContainerStyle={content(layout)} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag"
     ListHeaderComponent={<View style={{ gap: 16, marginBottom: 14 }}>
       <Text accessibilityRole="header" style={t.heading}>Search</Text>
       <View style={s.search}><Icon name="search" color={colors.muted} />

@@ -50,16 +50,20 @@ export function BrowseView({ data, groups, kind, title, layout, chips, refreshin
   // Rows are one fixed height (see gridRowHeight), so offsets are exact below the top padding and the measured header.
   // The letter strip shows while the grid moves and lapses 1.5 s after the last scroll (a jump scrolls too, so it holds through a tap).
   const [scrolling, setScrolling] = useState(false), lapse = useRef<ReturnType<typeof setTimeout>>(undefined);
-  const onScroll = () => { if (!slot) return; setScrolling(true); clearTimeout(lapse.current); lapse.current = setTimeout(() => setScrolling(false), 1500); };
+  // Only the user's own scrolling (or a jump) shows the strip; the scroll a remount restores does not.
+  const touched = useRef(false);
+  useEffect(() => { touched.current = false; }, [columns, filter, sort, genre, short]);
+  useEffect(() => { if (!slot) { clearTimeout(lapse.current); setScrolling(false); } }, [slot]);
+  const onScroll = () => { if (!slot || !touched.current) return; setScrolling(true); clearTimeout(lapse.current); lapse.current = setTimeout(() => setScrolling(false), 1500); };
   useEffect(() => () => clearTimeout(lapse.current), []);
   const { jumpTo, ...anchor } = useGridAnchor(cells, columns, keyOf, { start: top + header, height: rowHeight }, `${filter}:${sort}:${genre}:${short}`);
   // Reads the current letters and titles, so a jump never aims at a title a filter or refresh removed. It anchors the
   // letter's first title, not its row's first tile, which can belong to the previous letter.
   const jump = (letter: string) => {
     const index = jumpIndex(letters, letter, cells.length);
-    if (index !== null) jumpTo(index, top);
+    if (index !== null) { touched.current = true; jumpTo(index, top); }
   };
-  return <View style={{ flex: 1 }} onLayout={event => setHeight(event.nativeEvent.layout.height)}><FlatList {...anchor} onScroll={onScroll} scrollEventThrottle={64} removeClippedSubviews={isAndroidTv ? false : undefined} key={browseIdentity(String(columns), filter, sort, genre, short)} data={cells} numColumns={columns} keyExtractor={keyOf} contentContainerStyle={content(layout)} columnWrapperStyle={{ gap: 12, paddingRight: gutter }} showsVerticalScrollIndicator={false}
+  return <View style={{ flex: 1 }} onLayout={event => setHeight(event.nativeEvent.layout.height)}><FlatList {...anchor} onScrollBeginDrag={() => { touched.current = true; anchor.onScrollBeginDrag(); }} onScroll={onScroll} scrollEventThrottle={64} removeClippedSubviews={isAndroidTv ? false : undefined} key={browseIdentity(String(columns), filter, sort, genre, short)} data={cells} numColumns={columns} keyExtractor={keyOf} contentContainerStyle={content(layout)} columnWrapperStyle={{ gap: 12, paddingRight: gutter }} showsVerticalScrollIndicator={false}
     refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.text} progressViewOffset={layout.top + 70} />}
     ListHeaderComponent={<View style={{ marginBottom: 18 }} onLayout={event => setHeader(event.nativeEvent.layout.height + 18)}>
       {chips}

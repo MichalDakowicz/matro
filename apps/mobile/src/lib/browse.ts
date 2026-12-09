@@ -1,5 +1,7 @@
 // Wording and matching for the browse grids and search; no React, so node:test covers it.
 import { plural } from './text.ts';
+import { isCompleted } from '../../../../packages/core/client/watch-progress.js';
+import type { Progress } from './server.ts';
 import { SAVED_COPY } from '../../../../packages/core/client/offline-copy.js';
 
 export const sortOptions = [['title', 'Title'], ['added', 'Date added'], ['year', 'Year'], ['rating', 'Rating']] as const;
@@ -19,9 +21,9 @@ export const welcomeBody = (admin: boolean) => 'All your films, shows and favour
   + (admin ? 'Add a folder on your server to build your library.' : 'They show up here once the head account adds a folder on the server.');
 
 type FileItem = { id: string; kind: string; path?: string };
-type Watched = Record<string, { position?: number; completed?: boolean } | undefined>;
+type Watched = Record<string, { position?: number; duration?: number; completed?: boolean } | undefined>;
 /** Up to `limit` files whose path holds the typed text; the kind and status chips narrow them too. */
-const fileStatus = (watched: Watched[string]) => watched?.completed ? 'done' : (watched?.position ?? 0) > 0 ? 'progress' : 'new';
+const fileStatus = (watched: Watched[string]) => isCompleted(watched as Progress) ? 'done' : (watched?.position ?? 0) > 0 ? 'progress' : 'new';
 export function fileMatches<T extends FileItem>(items: T[], query: string, kind: string, status: string, progress: Watched, limit = 12): T[] {
   const text = query.trim().toLowerCase();
   if (!text) return [];

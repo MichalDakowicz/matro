@@ -1,5 +1,5 @@
 // In-app browser history: mirrors tab, collection, folder, search query, title detail, season, player and settings state
-// into real history entries so browser Back/Forward and mouse side buttons step cleanly through the app.
+// (and the browse and search filters) into real history entries so browser Back/Forward and mouse side buttons step cleanly through the app.
 const KEY = 'matroNav';
 const SCROLL_DEBOUNCE_MS = 120;
 
@@ -11,11 +11,12 @@ const same = (a, b) => !!a && !!b
   && a.player === b.player
   && a.settings === b.settings
   && a.query === b.query
-  && a.season === b.season;
+  && a.season === b.season
+  && JSON.stringify(a.filters ?? null) === JSON.stringify(b.filters ?? null);
 
 const baseState = () => ({
   [KEY]: 1, idx: 0, tab: 'home', collection: null, folder: null,
-  detail: null, player: null, settings: false, query: '', season: null, scroll: 0
+  detail: null, player: null, settings: false, query: '', season: null, filters: null, scroll: 0
 });
 
 export function createHistory({ capture, apply, getScroll }) {

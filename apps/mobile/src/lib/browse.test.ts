@@ -32,6 +32,8 @@ test('file matches need text, follow the chips and stop at twelve', () => {
   const seen = { 1: { position: 3 }, 3: { completed: true } };
   assert.deepEqual(fileMatches(items, 'harbour 1.', 'all', 'progress', seen).map(item => item.id), ['1']);
   assert.deepEqual(fileMatches(items, 'harbour 3.', 'all', 'done', seen).map(item => item.id), ['3']);
+  // Finishing counts from position and duration, with no stored flag.
+  assert.deepEqual(fileMatches(items, 'harbour 5.', 'all', 'done', { 5: { position: 59, duration: 60 } }).map(item => item.id), ['5']);
   assert.deepEqual(fileMatches([{ id: 'x', kind: 'movie' }], 'x', 'all', 'all', {}), []);
 });
 test('the search summary counts one and many', () => {
