@@ -87,6 +87,45 @@ test('the first playback probe publishes and saves the file length before any ch
   } finally { await app.close(); }
 });
 
+test('window chrome: drag band, hidden controls strip and a dock that survives background updates', async ({}, testInfo) => {
+  const profile = testInfo.outputPath('profile');
+  await fs.mkdir(profile, { recursive: true });
+  const file = path.join(profile, 'North.mkv'); await fs.writeFile(file, '');
+  await fs.writeFile(path.join(profile, 'library.json'), JSON.stringify({ libraryVersion: 2, items: [await describe(file)], folders: [] }));
+  const app = await electron.launch(launchOptions(profile));
+  try {
+    const page = await app.firstWindow();
+    await expect(page.locator('.dock-wrap')).toBeVisible();
+    const region = selector => page.locator(selector).first().evaluate(el => getComputedStyle(el).getPropertyValue('-webkit-app-region'));
+    expect(await region('.titlebar')).toBe('drag');
+    expect(await region('.window-zone')).not.toBe('no-drag');
+    for (const selector of ['.dock-item', '.brand', '.corner-hot', '.win-strip']) expect(await region(selector)).toBe('no-drag');
+    const band = await page.evaluate(() => { const dock = document.querySelector('.dock').getBoundingClientRect(), bar = document.querySelector('.titlebar').getBoundingClientRect(); return { dockBottom: Math.ceil(dock.bottom), bar: bar.height }; });
+    expect(band.bar).toBeGreaterThanOrEqual(band.dockBottom);
+    // The strip waits hidden, comes out of the top-right corner, and goes again once the pointer leaves.
+    const strip = page.locator('.win-strip');
+    await expect(strip).toHaveCSS('opacity', '0');
+    const width = await page.evaluate(() => innerWidth);
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    await page.mouse.move(width - 40, 300); await page.mouse.move(width - 40, 1); await page.mouse.move(width - 41, 0);
+    await expect(strip).toHaveCSS('opacity', '1', { timeout: 3000 });
+    await page.mouse.move(width / 2, 400); await expect(strip).toHaveCSS('opacity', '0', { timeout: 3000 });
+    // Keyboard: focus inside the strip reveals it.
+    await strip.getByRole('button', { name: 'Minimize' }).focus();
+    await expect(strip).toHaveCSS('opacity', '1');
+    await page.keyboard.press('Escape'); await expect(strip).toHaveCSS('opacity', '0');
+    // Reduced motion: no meter, the corner shows the strip directly.
+    await page.evaluate(() => document.body.classList.add('reduce-motion'));
+    await page.mouse.move(width - 40, 300); await page.mouse.move(width - 40, 0);
+    await expect(strip).toHaveCSS('opacity', '1');
+    // A background metadata update re-renders the page but keeps the same dock node.
+    await page.evaluate(() => { window.__dock = document.querySelector('.dock-wrap'); });
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.send('library:metadata', {}));
+    await page.waitForTimeout(300);
+    expect(await page.evaluate(() => window.__dock === document.querySelector('.dock-wrap') && document.querySelector('.dock-wrap').isConnected)).toBe(true);
+  } finally { await app.close(); }
+});
+
 test('the featured reel starts on a different title when reopened', async ({}, testInfo) => {
   const profile = testInfo.outputPath('profile');
   await fs.mkdir(profile, { recursive: true });
