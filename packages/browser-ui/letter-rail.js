@@ -3,7 +3,7 @@
 import { letterStarts } from '../core/client/library-browse.js';
 
 const MINIMUM = 30;
-const IDLE = 1500;
+const IDLE = 1500, MAX = 1.9, REACH = 3; // the letter under the pointer grows to MAX and the pull fades out over REACH letters
 let starts = [], idle = 0, wired = null; // `wired` aborts the previous render's listeners
 const cards = () => document.querySelectorAll('.page > .grid > *');
 
@@ -40,14 +40,33 @@ export function wireLetterRail(page) {
   rail.addEventListener('pointerdown', () => { dragging = true; }, { signal });
   addEventListener('pointerup', end, { signal });
   addEventListener('pointercancel', end, { signal });
+  // The letter nearest the pointer swells most and its neighbours follow by distance, as if the edge were pulled out like a line.
+  let aim = null, frame = 0;
+  const paint = () => {
+    frame = 0;
+    const calm = document.body.classList.contains('reduce-motion'), near = aim === null ? -1 : Math.round(aim);
+    buttons.forEach((button, at) => {
+      const d = aim === null ? REACH : Math.abs(at - aim), scale = d >= REACH || calm ? 1 : 1 + (MAX - 1) * (1 + Math.cos(Math.PI * d / REACH)) / 2;
+      button.style.setProperty('--s', scale.toFixed(3)); button.classList.toggle('near', at === near);
+    });
+  };
+  const pull = at => { aim = at; frame ||= requestAnimationFrame(paint); };
+  // Layout offsets, not the scaled boxes, so the swelling never moves what the pointer is aiming at.
+  const slotAt = y => { const step = buttons[0].offsetHeight || 1; return Math.max(0, Math.min(buttons.length - 1, (y - rail.getBoundingClientRect().top - buttons[0].offsetTop - step / 2) / step)); };
+  signal.addEventListener('abort', () => cancelAnimationFrame(frame));
   const rove = button => buttons.forEach(other => { other.tabIndex = other === button ? 0 : -1; });
   // A click from the keyboard (detail 0) moves focus to the title as well; a pointer click leaves it.
   rail.addEventListener('click', event => { const button = event.target.closest('button'); if (button) { rove(button); jump(button.dataset.letter, !event.detail); } }, { signal });
   rail.addEventListener('pointermove', event => {
+    const at = slotAt(event.clientY);
+    pull(at);
     if (!(event.buttons & 1)) return; // dragging only; capture would retarget the click away from the letter
-    const button = document.elementFromPoint(event.clientX, event.clientY)?.closest('.letter-rail button');
-    if (button) { rove(button); jump(button.dataset.letter); }
+    const button = buttons[Math.round(at)];
+    rove(button); jump(button.dataset.letter);
   });
+  rail.addEventListener('pointerleave', () => pull(rail.contains(document.activeElement) && document.activeElement.matches('button') ? buttons.indexOf(document.activeElement) : null));
+  rail.addEventListener('focusin', event => { const at = buttons.indexOf(event.target); if (at >= 0) pull(at); });
+  rail.addEventListener('focusout', () => { if (!rail.matches(':hover')) pull(null); });
   rail.addEventListener('keydown', event => {
     const at = buttons.indexOf(event.target), to = { ArrowUp: at - 1, ArrowDown: at + 1, Home: 0, End: buttons.length - 1 }[event.key];
     if (to === undefined) return;

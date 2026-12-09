@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { compareTitles, sortKey, titleLetter } from '../../../../packages/core/client/library-browse.js';
-import { jumpIndex, letterAt, letterStarts } from './letters.ts';
+import { jumpIndex, letterAt, letterPos, letterStarts } from './letters.ts';
 
 test('title order ignores a leading article, case and accents, with "#" titles first as one block', () => {
   const names = ['The Matrix', 'alien', '12 Angry Men', 'An Education', 'Élite', 'A Quiet Place', 'Batman', 'Theodore', '千と千尋', '', '9 Songs'];
@@ -48,4 +48,12 @@ test('a finger position maps to a letter and clamps past either end', () => {
   assert.equal(letterAt(4, 399, 400), 3);
   assert.equal(letterAt(4, -20, 400), 0);
   assert.equal(letterAt(4, 900, 400), 3);
+});
+
+test('the bulge follows the finger between letter centres and stays on the strip', () => {
+  assert.equal(letterPos(4, 0, 100), 0);
+  assert.equal(letterPos(4, 12.5, 100), 0);
+  assert.equal(letterPos(4, 25, 100), .5);
+  assert.equal(letterPos(4, 100, 100), 3);
+  assert.equal(letterPos(4, -30, 100), 0);
 });

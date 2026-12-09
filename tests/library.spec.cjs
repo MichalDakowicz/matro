@@ -153,12 +153,19 @@ test('search takes the browse filters and focus, and the letter rail shows only 
     await expect(rail).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
     await expect(rail).toHaveCSS('backdrop-filter', 'none');
     const first = await rail.getByRole('button').first().boundingBox(), last = await rail.getByRole('button').last().boundingBox();
-    expect(first.y).toBeLessThan(110);
-    expect(last.y + last.height).toBeGreaterThan(680);
-    expect(last.y + last.height).toBeLessThan(730); // clears the settings button
+    expect(last.y + last.height - first.y).toBeLessThan(100); // packed tight
+    expect((first.y + last.y + last.height) / 2).toBeGreaterThan(380); // and centred in the 800 px window
+    expect((first.y + last.y + last.height) / 2).toBeLessThan(420);
     await page.locator('.shell').evaluate(shell => shell.scrollBy(0, 300));
     await expect(rail).toHaveClass(/shown/);
     await expect(rail).toHaveCSS('opacity', '1');
+    // Pulled like a line: the letter under the pointer swells most, its neighbour less.
+    const scaleOf = name => rail.getByRole('button', { name }).evaluate(el => new DOMMatrix(getComputedStyle(el).transform).a);
+    await rail.getByRole('button', { name: 'Jump to H' }).hover();
+    await expect.poll(() => scaleOf('Jump to H')).toBeGreaterThan(1.7);
+    expect(await scaleOf('Jump to M')).toBeLessThan(await scaleOf('Jump to H'));
+    await page.mouse.move(400, 400);
+    await expect.poll(() => scaleOf('Jump to H')).toBeLessThan(1.05);
     await rail.hover();
     await page.waitForTimeout(2200);
     await expect(rail).toHaveClass(/shown/); // hovered, so it stays
