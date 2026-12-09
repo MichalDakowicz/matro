@@ -1372,7 +1372,8 @@ test('smart offline settings and batch controls work from the keyboard and survi
     await page.setViewportSize({ width: 390, height: 844 });
     await page.getByRole('button', { name: 'Profile: head' }).waitFor();
     await page.evaluate(() => window.matroTheme.set('light'));
-    await openSaved();
+    // A reload keeps the open tab, so the Downloads page is already showing.
+    await expect(saved.getByText('Keep next 3 unwatched · Removes watched episodes')).toBeVisible();
     await expect(saved.getByLabel('Storage cap')).toHaveValue('1');
     expect(await saved.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
     await expect(saved.getByText('3 paused')).toBeVisible();
