@@ -762,7 +762,6 @@ test('show continuation crosses seasons, finds a skipped episode and preserves d
   const continuePlay = page.locator('.continue-card [data-play]');
   const title = page.getByRole('button', { name: 'Open Northbound', exact: true });
   const detailPlay = page.locator('.detail-actions .primary');
-  const markSkipped = page.locator(`.episode-entry [data-complete="${skipped.id}"]`);
   const state = () => page.evaluate(() => window.matro.load());
   try {
     await expect(continuePlay).toHaveAttribute('data-play', seasonStart.id);
@@ -770,7 +769,7 @@ test('show continuation crosses seasons, finds a skipped episode and preserves d
     await title.press('Enter');
     await expect(detailPlay).toHaveAttribute('data-play', seasonStart.id);
     await expect(page.getByRole('tab', { name: /Season 2/ })).toHaveAttribute('aria-selected', 'true');
-    await page.locator(`.episode-entry [data-complete="${seasonStart.id}"]`).click();
+    await page.locator('[data-season-panel="2"] [data-mark-season]').click();
     await expect(detailPlay).toHaveAttribute('data-play', skipped.id);
     expect((await state()).progress[seasonEnd.id]).toMatchObject({ completed: true, updated: 0 });
     await page.keyboard.press('Escape');
@@ -782,15 +781,12 @@ test('show continuation crosses seasons, finds a skipped episode and preserves d
     await expect(title).toBeVisible();
     await expect(continuePlay).toHaveCount(0);
     await title.click();
-    await markSkipped.click();
-    await expect(markSkipped).toHaveText('Mark unwatched');
-    await expect.poll(async () => (await state()).progress[skipped.id]).toMatchObject({ completed: true, hidden: true });
-    await markSkipped.click();
-    await expect(markSkipped).toHaveText('Mark watched');
-    await expect.poll(async () => (await state()).progress[skipped.id]).toMatchObject({ completed: false, hidden: true });
-    await expect(continuePlay).toHaveCount(0);
-
+    // Episodes have no watched toggle; the player's Mark watched marks the one playing.
     await detailPlay.click();
+    await page.getByRole('button', { name: 'Mark watched', exact: true }).click();
+    await expect.poll(async () => (await state()).progress[skipped.id]).toMatchObject({ completed: true, hidden: true });
+    await page.getByRole('button', { name: 'Mark unwatched', exact: true }).click();
+    await expect.poll(async () => (await state()).progress[skipped.id]).toMatchObject({ completed: false, hidden: true });
     await expect.poll(() => page.locator('video').evaluate(video => video.currentTime)).toBeGreaterThan(.5);
     await page.getByRole('button', { name: 'Back to library (Esc)' }).click();
     await expect(continuePlay).toHaveAttribute('data-play', skipped.id);
@@ -1243,7 +1239,7 @@ test('the sleep timer stops autoplay and Media Session controls the full timelin
   } finally { await app.close(); }
 });
 
-test('a season, the earlier episodes or a whole show are marked watched in one step', async () => {
+test('a season or a whole show is marked watched in one step', async () => {
   const f = await fixtures();
   const names = ['Batchwatch.S01E01.One.mkv', 'Batchwatch.S01E02.Two.mkv', 'Batchwatch.S02E01.Three.mkv'].map(name => path.join(f.dir, name));
   await Promise.all(names.map(file => fs.copyFile(f.mkv, file)));
@@ -1254,11 +1250,7 @@ test('a season, the earlier episodes or a whole show are marked watched in one s
   const done = async () => Object.entries((await page.evaluate(() => window.matro.load())).progress).filter(([, p]) => p.completed).map(([id]) => id).sort();
   try {
     await page.getByRole('button', { name: 'Open Batchwatch', exact: true }).press('Enter');
-    // The first episode has nothing before it, so it offers no "earlier" action.
-    await expect(page.locator(`[data-mark-before="${one.id}"]`)).toHaveCount(0);
-    await page.getByRole('tab', { name: /Season 2/ }).click();
-    await page.locator(`[data-mark-before="${three.id}"]`).click();
-    await expect.poll(done).toEqual([one.id, two.id].sort());
+    // "Mark earlier watched" is gone from the rows; the show and season buttons remain.
     await expect(page.locator('[data-mark-before]')).toHaveCount(0);
     await page.getByRole('button', { name: 'Mark show watched' }).click();
     await expect.poll(done).toEqual([one.id, two.id, three.id].sort());

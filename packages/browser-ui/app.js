@@ -16,7 +16,7 @@ import { createDownloadBrowser } from './downloads.js';
 import { bufferPlayback, releaseBuffer } from './playback-buffer.js';
 import { createRecovery } from './recovery.js';
 import { randomReelStart } from '../core/client/reel-start.js';
-import { compareEditions, compareEpisodes, continueWatching, dismissedProgress, groupTitles, isCompleted, isContinueDismissed, markedProgress, normalizeProgress, playedLength, reconcileProgress, savedDuration, reachedCompletion, reachedOutro, reachedPlaybackEnd, resumeTarget, sameRun, seasonKey, seasonKeys, seasonLabel } from '../core/client/watch-progress.js';
+import { compareEditions, compareEpisodes, continueWatching, dismissedProgress, groupTitles, isCompleted, isContinueDismissed, markedProgress, normalizeProgress, playedLength, reconcileProgress, savedDuration, reachedCompletion, reachedOutro, reachedPlaybackEnd, resumeTarget, seasonKey, seasonKeys, seasonLabel } from '../core/client/watch-progress.js';
 import { initialTracks, LANGUAGES, savedServes, SUBTITLE_MODES, trackDefaults } from '../core/client/track-preferences.js';
 import { createAutoSkip } from '../core/client/auto-skip.js';
 import { createMnemoUi } from './mnemo-ui.js';
@@ -235,7 +235,7 @@ async function markComplete(id) {
     await save();
   }
   if (view === 'player') { renderQueue(); renderSegments(); }
-  else { const selectedId = selected?.id; renderLibrary(); if (selectedId) detail(selectedId); }
+  else { const selectedId = selected?.id; detailKeep = readDetail(); renderLibrary(); if (selectedId) detail(selectedId); }
 }
 // Marks several episodes watched or unwatched. A server takes one batch request; standalone builds the same change and saves it once.
 async function markMany(list, done) {
@@ -250,15 +250,14 @@ async function markMany(list, done) {
     await save();
   }
   toast(todo.length === 1 ? (done ? 'Marked as watched.' : 'Marked as unwatched.') : `Marked ${todo.length} episodes ${done ? 'watched' : 'unwatched'}.`);
-  const selectedId = selected?.id; renderLibrary(); if (selectedId) detail(selectedId);
+  const selectedId = selected?.id; detailKeep = readDetail(); renderLibrary(); if (selectedId) detail(selectedId);
 }
 // The buttons beside a season, the whole show, or an episode: what they mark follows what the page shows.
 function markTargets(button) {
   const items = selected ? orderedEpisodes(selected) : [];
   if (button.dataset.markSeason) return items.filter(i => String(seasonKey(i)) === button.dataset.markSeason);
   if (button.dataset.markShow !== undefined) return items;
-  const at = items.findIndex(i => i.id === button.dataset.markBefore);
-  return items.slice(0, Math.max(0, at)).filter(i => sameRun(i, items[at]));
+  return [];
 }
 function applyProgress(patch, local = false) {
   Object.assign(library.progress, patch);
@@ -890,8 +889,30 @@ const openTitlePage = site => { const m = selected && meta(selected); if (m) voi
 // Opening and closing a title hands focus to the Back button or the card so the keyboard keeps its place, without the
 // focus ring: nobody pointed at it, so it only looks like a stray selection. Tab still shows the ring as usual.
 function restoreFocus(element) { element?.focus({ preventScroll: true, focusVisible: false }); }
+// One compact line: TMDB's score and yours (when Mnemo is linked), which opens in place to the full controls.
+const ratingsLine = (m, kind, name, seasons) => {
+  const tmdb = m?.rating ? `<span class="rating-tmdb" ${m.votes ? ` title="${m.votes.toLocaleString()} votes"` : ''}><span class="rating-name">TMDB</span><strong class="mono">${m.rating.toFixed(1)}</strong><small class="mono">/ 10</small></span>` : '';
+  return mnemoUi.panel(m, kind, name, seasons, tmdb) || (tmdb ? `<div class="ratings">${tmdb}</div>` : '');
+};
+// The description shows as many lines as keep the heading section compact; "More" grows it to the full text. Measured, so no toggle when it fits.
+const OVERVIEW_LINES = 4;
+let overviewOpen = false, detailId = null, detailContext = null, detailKeep = null;
+// The open page's scroll and focused toggle; read before renderLibrary() wipes the page when it is about to be redrawn.
+const readDetail = () => { const open = $('#detail-overlay'); return open && { top: open.scrollTop, focus: document.activeElement?.dataset?.complete }; };
+function fitOverview(scope) {
+  const text = scope.querySelector('.detail-overview'), toggle = scope.querySelector('[data-more-toggle]'); if (!text || !toggle) return;
+  const open = toggle.getAttribute('aria-expanded') === 'true', line = parseFloat(getComputedStyle(text).lineHeight) || 24, collapsed = line * OVERVIEW_LINES;
+  const long = text.scrollHeight > collapsed + line / 2;
+  toggle.hidden = !long; text.classList.toggle('clamped', long && !open);
+  text.style.maxHeight = long ? `${open ? text.scrollHeight : collapsed}px` : '';
+}
+addEventListener('resize', () => { const scope = $('#detail-overlay'); if (scope) fitOverview(scope); });
 function detail(id, focus = true) {
   selected = library.items.find(i => i.id === id); if (!selected) return;
+  // Redrawing the page that is already open (a watched toggle, an offline change) keeps its scroll, its expanded description and the focused control.
+  const keep = detailId === id && (detailKeep || readDetail()); detailKeep = null;
+  if (!keep) overviewOpen = false;
+  detailId = id;
   const items = selected.kind === 'show' ? orderedEpisodes(selected)
     : selected.editionGroup ? library.items.filter(item => item.editionGroup === selected.editionGroup).sort(compareEditions) : [selected];
   const m = meta(selected), name = displayName(selected), seasons = new Set(items.map(i => i.season)).size;
@@ -899,29 +920,28 @@ function detail(id, focus = true) {
   const resume = p?.position > 0 && !completed(target.id) ? target : null;
   const facts = [[m?.year, m?.genres?.slice(0, 3).join(' · ')], [selected.kind === 'show' ? `${seasons} ${seasons === 1 ? 'season' : 'seasons'} · ${items.length} ${items.length === 1 ? 'episode' : 'episodes'}` : runtimeText(m?.runtime)]].flat().filter(Boolean);
   const openSeason = selected.kind === 'show' ? shownSeason(items, target) : null;
+  detailContext = { items, target };
   const overlay = document.createElement('div'); overlay.className = 'detail'; overlay.id = 'detail-overlay'; overlay.setAttribute('role', 'dialog'); overlay.setAttribute('aria-labelledby', 'detail-title');
   overlay.innerHTML = `<div class="detail-hero"><span class="detail-hero-art ${artFor(selected)}">${m?.backdrop ? `<img src="${esc(m.backdrop)}" alt="" draggable="false">` : `<span class="cover-title">${esc(name)}</span>`}</span><span class="detail-hero-fade"></span></div>
     <div class="detail-body"><div class="detail-head">${m?.poster && !m.backdrop ? `<span class="detail-poster"><img src="${esc(m.poster)}" alt=""></span>` : ''}<div class="detail-title-row"><h2 id="detail-title">${esc(name)}</h2>${metadataEnabled && api.canEditMetadata !== false && selected.kind !== 'audio' ? `<button class="fix-match" data-action="fix-match">Fix metadata${icon('wrench')}</button>` : ''}</div>
       ${m?.tagline ? `<p class="detail-tagline">${esc(m.tagline)}</p>` : ''}
       ${m?.people?.length ? `<p class="detail-sub">${esc(m.peopleLabel)} <strong>${esc(m.people.slice(0, 3).join(', '))}</strong></p>` : ''}
       <p class="detail-sub">${[...facts, selected.kind === 'show' ? 'Series' : selected.kind === 'audio' ? 'Audio' : 'Movie', selected.format].map(esc).join(' <span aria-hidden="true">·</span> ')}</p>
-      ${m?.overview ? `<p class="detail-overview">${esc(m.overview)}</p>` : ''}
+      ${m?.overview ? `<div class="detail-about"><p class="detail-overview" id="detail-overview">${esc(m.overview)}</p><button class="text-button more-toggle" data-more-toggle aria-expanded="${overviewOpen}" aria-controls="detail-overview" hidden>${overviewOpen ? 'Less' : 'More'}</button></div>` : ''}
       <div class="detail-actions"><button class="pill primary" data-play="${target.id}">${icon('play')}${resume ? `${resumeLabel(target.kind === 'show' ? code(target) : '', fmt(p.position))}${playedLength(target, p) ? `<span class="resume-bar" aria-hidden="true"><span data-progress="${Math.min(100, p.position / playedLength(target, p) * 100)}"></span></span>` : ''}` : 'Play now'}</button>
-      ${api.remote ? `<button class="pill remote-device-button" data-remote-title="${target.id}">Play on device</button>` : ''}${resume ? `<button class="pill" data-restart="${resume.id}">${icon('restart')}Play from start</button>` : ''}${titleActions.save(items, target)}${titleActions.mark(target)}${selected.kind === 'movie' ? titleActions.subtitleButton(target) : ''}${api.offlineRemove ? `<button class="pill" data-offline-remove="${esc(items.map(item => item.id).join(','))}" hidden>Remove from this device</button>` : ''}</div>
-      ${mnemoUi.panel(m, selected.kind, name, showSeasons(items, m))}
-      ${m?.rating ? `<div class="ratings"><div><p class="rating-label">TMDB</p><strong>${m.rating.toFixed(1)}</strong><small>/10 · ${m.votes.toLocaleString()} votes</small></div></div>` : ''}</div>
-    <div class="detail-panels">${selected.kind === 'show' ? episodesPanel(selected, items, resume, openSeason) : ''}
+      ${resume ? `<button class="pill" data-restart="${resume.id}">${icon('restart')}Play from start</button>` : ''}${selected.kind === 'show' ? '' : titleActions.save(items, target)}${selected.kind === 'movie' ? titleActions.subtitleButton(target) : ''}${selected.kind === 'movie' ? titleActions.mark(target) : ''}${api.offlineRemove ? `<button class="pill" data-offline-remove="${esc(items.map(item => item.id).join(','))}" hidden>Remove from this device</button>` : ''}</div>
+      ${ratingsLine(m, selected.kind, name, showSeasons(items, m))}</div>
+    <div class="detail-panels">${selected.kind === 'show' ? episodesPanel(selected, items, resume, openSeason, target) : ''}
       ${selected.editionGroup && items.length > 1 ? editionsPanel(items) : ''}
       ${castPanel(m)}${productionPanel(m)}${filePanel(selected, m)}</div></div>`;
   $('#title-links').hidden = !m?.tmdbId; $('#imdb-link').hidden = !m?.imdbId;
   document.querySelectorAll('.detail').forEach(old => old.remove()); root.append(overlay); applyStyles(overlay); titleActions.paint(overlay);
-  mnemoUi.paint(overlay); mnemoUi.syncLink(m, selected.kind); void mnemoUi.refresh(m, selected.kind, showSeasons(items, m));
-  if (focus) restoreFocus($('.dock-back'));
+  fitOverview(overlay); mnemoUi.paint(overlay); mnemoUi.syncLink(m, selected.kind); void mnemoUi.refresh(m, selected.kind, showSeasons(items, m));
+  if (keep) { overlay.scrollTop = keep.top; restoreFocus(keep.focus && overlay.querySelector(`[data-complete="${CSS.escape(keep.focus)}"]`)); }
+  else if (focus) restoreFocus($('.dock-back'));
 }
-// A phone action menu: the toggle shows on phones only, and on wider screens the buttons inside sit in the row as plain buttons (the CSS decides).
-const menu = (toggle, items, cls = '') => `<span class="menu ${cls}">${toggle}<span class="menu-items">${items}</span></span>`;
 const menuToggle = (cls, label, content) => `<button class="${cls} menu-toggle" data-menu aria-haspopup="true" aria-expanded="false" aria-label="${esc(label)}">${content}</button>`;
-const titleActions = createTitleActions({ api, $, esc, icon, code, episodeName, completed, menu, menuToggle, toast });
+const titleActions = createTitleActions({ api, $, esc, icon, code, completed, menuToggle, toast });
 api.onOfflineChange?.(() => titleActions.paint());
 // Cast and production come from TMDB; a missing portrait gets the generated cover, like missing posters do.
 const castPanel = m => m?.cast?.length ? `<section class="panel flat cast-panel" aria-labelledby="cast-h"><div class="panel-head"><h3 id="cast-h">Cast</h3></div><div class="cast-grid">${m.cast.map(c => `<div class="cast-member"><span class="cast-photo art" data-hue="${coverSeed(c.name).hue}">${c.photo ? `<img src="${esc(c.photo)}" alt="" loading="lazy" draggable="false">` : icon('person')}</span><strong>${esc(c.name)}</strong>${c.role ? `<small>${esc(c.role)}</small>` : ''}</div>`).join('')}</div></section>` : '';
@@ -948,19 +968,21 @@ function editionsPanel(items) {
 // Episodes: one season at a time behind season tabs, each episode a card with its TMDB still, summary and progress.
 let detailSeason = null;
 const episodeInfo = item => hideEpisodeSpoilers(item) ? null : listedEpisode(item);
-function episodeCard(i, resume, firstUnwatched) {
+function episodeCard(i, resume) {
   const e = episodeInfo(i), p = library.progress[i.id], done = completed(i.id), now = resume?.id === i.id, pct = playedLength(i, p) ? Math.min(100, p.position / playedLength(i, p) * 100) : 0;
   const facts = [runtimeText(e?.runtime), i.format, episodeState(p, fmt)].filter(Boolean);
-  return `<div class="episode-entry ${now ? 'current' : ''}"><button class="episode-row" data-play="${i.id}"><span class="episode-still ${artFor(i)}">${e?.still ? `<img src="${esc(e.still)}" alt="" loading="lazy" draggable="false">` : ''}<span class="episode-code">${code(i)}</span>${done ? `<span class="status-badge" aria-label="Watched">${icon('check')}</span>` : ''}${pct && !done ? `<span class="progress-track"><span class="progress-fill" data-progress="${pct}"></span></span>` : ''}<span class="episode-play">${icon('play')}</span></span><span class="episode-text min"><strong>${i.prelude ? '' : `${i.episode}. `}${esc(episodeName(i))}</strong><small>${facts.map(esc).join(' · ')}</small>${e?.overview ? `<span class="episode-overview">${esc(e.overview)}</span>` : ''}</span></button>${titleActions.episodeMenu(i)}${firstUnwatched && compareEpisodes(firstUnwatched, i) < 0 ? `<button class="mark-before" data-mark-before="${i.id}" aria-label="Mark episodes before ${esc(code(i))} watched">Mark earlier watched</button>` : ''}</div>`;
+  return `<div class="episode-entry ${now ? 'current' : ''}"><button class="episode-row" data-play="${i.id}"><span class="episode-still ${artFor(i)}">${e?.still ? `<img src="${esc(e.still)}" alt="" loading="lazy" draggable="false">` : ''}<span class="episode-code">${code(i)}</span>${pct && !done ? `<span class="progress-track"><span class="progress-fill" data-progress="${pct}"></span></span>` : ''}<span class="episode-play">${icon('play')}</span></span><span class="episode-text min"><strong>${esc(episodeName(i))}</strong><small>${facts.map(esc).join(' · ')}</small>${e?.overview ? `<span class="episode-overview">${esc(e.overview)}</span>` : ''}</span></button></div>`;
 }
 function shownSeason(items, target) {
   return seasonKeys(items).find(s => detailSeason?.key === titleKey(target) && String(s) === detailSeason.season) ?? seasonKey(target);
 }
-function episodesPanel(selected, items, resume, open) {
+// What the Save control saves follows the season on show: the episode Play would start in it, or its first episode.
+const saveTarget = (items, target, season) => String(seasonKey(target)) === String(season) ? target : items.find(i => String(seasonKey(i)) === String(season)) || target;
+// Three flat areas, no panel behind them: season pills (left), show actions (right), then the episodes, each its own bordered row.
+function episodesPanel(selected, items, resume, open, target) {
   const seasons = seasonKeys(items);
-  const firstUnwatched = s => items.find(i => !completed(i.id) && sameRun(i, { seasonGroup: typeof s === 'string' ? s : '' }));
   const stats = s => { const eps = items.filter(i => seasonKey(i) === s); return { eps, watched: eps.filter(i => completed(i.id)).length }; };
-  return `<section class="panel wide episodes" aria-labelledby="episodes-h"><div class="panel-head"><h3 id="episodes-h">Episodes</h3>${seasons.length > 1 ? `<div class="chip-row season-tabs" role="tablist" aria-label="Seasons">${seasons.map(s => { const { eps, watched } = stats(s); return `<button class="chip" role="tab" data-season-tab="${esc(s)}" aria-selected="${s === open}" aria-pressed="${s === open}">${esc(seasonLabel(s))}<span class="season-count">${watched}/${eps.length}</span></button>`; }).join('')}</div>` : ''}<span class="panel-actions">${preludeActions(items)}<button class="text-button" data-mark-show>${markShowLabel(items.every(i => completed(i.id)))}</button></span></div>${seasons.map(s => { const { eps, watched } = stats(s); return `<section class="season" data-season-panel="${esc(s)}" ${s === open ? '' : 'hidden'}><div class="season-bar"><h3 class="season-heading">${esc(seasonLabel(s))} · ${eps.length} ${eps.length === 1 ? 'episode' : 'episodes'} · ${watched} watched</h3><button class="text-button" data-mark-season="${esc(s)}">${markSeasonLabel(watched === eps.length)}</button></div><div class="episode-grid">${eps.map(i => episodeCard(i, resume, firstUnwatched(s))).join('')}</div></section>`; }).join('')}</section>`;
+  return `<section class="episodes" aria-labelledby="episodes-h"><h3 id="episodes-h" class="sr-only">Episodes</h3><div class="episodes-bar">${seasons.length > 1 ? `<div class="chip-row season-tabs" role="tablist" aria-label="Seasons">${seasons.map(s => { const { eps, watched } = stats(s); return `<button class="chip" role="tab" data-season-tab="${esc(s)}" aria-selected="${s === open}" aria-pressed="${s === open}">${esc(seasonLabel(s))}<span class="season-count">${watched}/${eps.length}</span></button>`; }).join('')}</div>` : ''}<div class="episodes-actions"><span class="save-slot">${titleActions.save(items, saveTarget(items, target, open))}</span><button class="text-button" data-mark-show>${markShowLabel(items.every(i => completed(i.id)))}</button>${preludeActions(items)}</div></div>${seasons.map(s => { const { eps, watched } = stats(s); return `<section class="season" data-season-panel="${esc(s)}" ${s === open ? '' : 'hidden'}><div class="season-bar"><h3 class="season-heading">${esc(seasonLabel(s))} · ${eps.length} ${eps.length === 1 ? 'episode' : 'episodes'} · ${watched} watched</h3><button class="text-button" data-mark-season="${esc(s)}">${markSeasonLabel(watched === eps.length)}</button></div><div class="episode-grid">${eps.map(i => episodeCard(i, resume)).join('')}</div></section>`; }).join('')}</section>`;
 }
 // Any file can be the prelude, whatever it is called: the picker opens in the show's folder.
 const preludeActions = items => api.canEditPrelude === false ? '' : items.some(i => i.prelude) ? `<button class="text-button" data-action="pick-prelude">Change prelude…</button><button class="text-button" data-action="clear-prelude">Remove prelude</button>` : '<button class="text-button" data-action="pick-prelude">Add prelude…</button>';
@@ -971,11 +993,19 @@ async function setPrelude(clear) {
   const reopen = library.items.find(i => i.groupId === key && i.kind === 'show' && !i.prelude) || library.items.find(i => i.groupId === key);
   selected = reopen || null; rerender();
 }
+function toggleOverview(button) {
+  const open = button.getAttribute('aria-expanded') !== 'true', text = $('#detail-overview'); if (!text) return;
+  overviewOpen = open; button.setAttribute('aria-expanded', String(open)); button.textContent = open ? 'Less' : 'More';
+  text.classList.toggle('clamped', !open);
+  text.style.maxHeight = `${open ? text.scrollHeight : (parseFloat(getComputedStyle(text).lineHeight) || 24) * OVERVIEW_LINES}px`;
+}
 function showSeason(season) {
   if (!selected) return;
   detailSeason = { key: titleKey(selected), season };
   document.querySelectorAll('[data-season-panel]').forEach(panel => { panel.hidden = panel.dataset.seasonPanel !== season; });
   document.querySelectorAll('[data-season-tab]').forEach(tab => { const on = tab.dataset.seasonTab === season; tab.setAttribute('aria-selected', String(on)); tab.setAttribute('aria-pressed', String(on)); });
+  const slot = document.querySelector('.save-slot');
+  if (slot && detailContext) { slot.innerHTML = titleActions.save(detailContext.items, saveTarget(detailContext.items, detailContext.target, season)); titleActions.paint($('#detail-overlay')); }
   navHistory.replace();
 }
 const historyView = createHistoryView({ $, getLibrary: () => library, esc, displayName, episodeName, code, fmt });
@@ -2088,9 +2118,9 @@ document.addEventListener('matro:saved-title', event => {
 });
 document.addEventListener('click', event => {
   const btn = event.target.closest('button'); if (!btn || btn.disabled) return;
-  if (btn.dataset.markSeason || btn.dataset.markShow !== undefined || btn.dataset.markBefore) {
+  if (btn.dataset.markSeason || btn.dataset.markShow !== undefined) {
     const targets = markTargets(btn);
-    return void attempt(() => markMany(targets, btn.dataset.markBefore ? true : !targets.every(i => completed(i.id))));
+    return void attempt(() => markMany(targets, !targets.every(i => completed(i.id))));
   }
   void attempt(async () => {
     if (btn.dataset.offlineRemove) return titleActions.remove(btn.dataset.offlineRemove, displayName(selected));
@@ -2132,9 +2162,9 @@ document.addEventListener('click', event => {
     if (btn.dataset.window) { btn.blur(); return api.window(btn.dataset.window); }
     if (btn.dataset.slot !== undefined) return reelPick(Number(btn.dataset.slot));
     if (btn.dataset.seasonTab) return showSeason(btn.dataset.seasonTab);
+    if (btn.dataset.moreToggle !== undefined) return toggleOverview(btn);
     if (btn.dataset.matchPick) return assignMatch(Number(btn.dataset.matchPick));
     if (btn.dataset.matchNone !== undefined) return assignMatch(null);
-    if (btn.dataset.remoteTitle) return openDevices(btn.dataset.remoteTitle);
     if (btn.dataset.restart) { const id = btn.dataset.restart, old = library.progress[id]; if (old) applyProgress({ [id]: { ...old, position: 0, updated: Date.now() } }, true); return play(id); }
     if (btn.dataset.upgrade && api.canCompareEditions !== false) { await downloads.openUpgrade(btn.dataset.upgrade); goTab('downloads'); return; }
     if (btn.dataset.play) return play(btn.dataset.play);
@@ -2184,7 +2214,7 @@ document.addEventListener('click', event => {
 });
 document.addEventListener('matro:refresh', () => void attempt(refreshLibrary));
 document.addEventListener('matro:devices', () => { openDevices(); });
-// Menus (the Save split pill, per-episode ⋯ on phones): a tap on the toggle opens or closes it; a tap anywhere else, choosing an item or Escape closes it.
+// Menus (the Save split pill): a tap on the toggle opens or closes it; a tap anywhere else, choosing an item or Escape closes it.
 const closeMenus = keep => document.querySelectorAll('.menu.open').forEach(open => { if (open !== keep) { open.classList.remove('open'); open.querySelector('[data-menu]').setAttribute('aria-expanded', 'false'); } });
 const setMenu = (owner, open) => { closeMenus(open ? owner : null); owner.querySelector('[data-menu]').setAttribute('aria-expanded', String(open)); owner.classList.toggle('open', open); };
 document.addEventListener('click', event => {
@@ -2208,7 +2238,7 @@ document.addEventListener('keydown', event => {
   const typing = /INPUT|TEXTAREA|SELECT/.test(event.target.tagName) && (event.target.type !== 'range' || event.target.dataset.subPositionAxis);
   if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'o') { event.preventDefault(); void attempt(actions.files); return; }
   if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k' && view === 'library' && stateLoaded) { event.preventDefault(); closeSettingsQuietly(); if (tab !== 'search') goTab('search'); $('#search')?.focus(); return; }
-  if (event.key === 'Escape') { if ($('dialog[open]')) return; if (fullscreenActive) { void api.window('fullscreen'); return; } if (selected) closeDetail(); else if (openCollection && view === 'library') setCollection(null, true); else if (sidePanel) { sidePanel = null; renderTracks(); } else if (view === 'player') void attempt(backToLibrary); return; }
+  if (event.key === 'Escape') { if ($('dialog[open]')) return; if (fullscreenActive) { void api.window('fullscreen'); return; } if (selected) { if (!document.querySelector('.web-layer') && mnemoUi.fold()) return; closeDetail(); } else if (openCollection && view === 'library') setCollection(null, true); else if (sidePanel) { sidePanel = null; renderTracks(); } else if (view === 'player') void attempt(backToLibrary); return; }
   if (typing || $('dialog[open]') || view !== 'player') return;
   // Enter takes a visible skip (intro, recap, outro) unless a control has focus and Enter belongs to it.
   if (event.key === 'Enter' && !$('#skip-segment')?.hidden && !event.target.closest('button, a, input, select, textarea')) { event.preventDefault(); void attempt(actions['skip-segment']); return; }

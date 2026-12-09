@@ -1,7 +1,8 @@
 import { useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { LayoutAnimation, Pressable, StyleSheet, Text, View } from 'react-native';
 import Slider from '@react-native-community/slider';
 import { Chip, Icon, Pill, styles as t } from './Matro';
+import { useReduceMotion } from './Motion';
 import { colors, fonts, radius, themed } from '../theme';
 import { average, CATEGORIES, roundOverall, toggleTick, type Field } from '../lib/mnemo';
 import type { TitleKey } from '../lib/server';
@@ -39,16 +40,25 @@ const Categories = ({ k, r }: { k: TitleKey; r: Ratings }) => <>{CATEGORIES.map(
 const AverageButton = ({ label, value, onPress, notify, empty }: { label: string; value: number | null; onPress: (v: number) => void; notify: (text: string) => void; empty: string }) =>
   <Pill compact label={label} onPress={() => value === null ? notify(empty) : onPress(value)} />;
 
-/** "Your rating" on the title page: one line (your overall, tap to open) and the drawer with every scale. A film rates the title; a show rates the title overall and each season overall plus the four categories. */
-export function MnemoRating({ k, show, seasons, rated = [], initialSeason, r, notify }: { k: TitleKey; show: boolean; seasons: number[]; rated?: number[]; initialSeason?: number; r: Ratings; notify: (text: string) => void }) {
+/** TMDB's score, as the first part of the ratings line. */
+export const TmdbScore = ({ score, votes }: { score: number; votes?: number }) =>
+  <View style={s.tmdb} accessible accessibilityLabel={`TMDB ${score.toFixed(1)} out of 10${votes ? `, ${votes.toLocaleString()} votes` : ''}`}><Text style={t.mono}>TMDB</Text><Text style={s.summary}>{score.toFixed(1)}</Text><Text style={t.dim}>/ 10</Text></View>;
+
+/** One ratings line, TMDB's score then yours (tap to open in place), and below it the drawer with every scale. A film rates the title; a show rates the title overall and each season overall plus the four categories. */
+export function MnemoRating({ k, show, seasons, rated = [], initialSeason, r, notify, tmdb }: { k: TitleKey; show: boolean; seasons: number[]; rated?: number[]; initialSeason?: number; r: Ratings; notify: (text: string) => void; tmdb?: { score: number; votes?: number } }) {
+  const reduce = useReduceMotion();
   const [open, setOpen] = useState(false), list = show ? (seasons.length ? seasons : [1]) : [];
   const [season, setSeason] = useState(initialSeason !== undefined && list.includes(initialSeason) ? initialSeason : list[0]);
   const overall = r.get(k).overall, seasonKey = `${k}:s${season}` as TitleKey;
-  if (isAndroidTv) return overall > 0 ? <View style={s.panel}><Text style={t.mono}>Your rating</Text><Text style={s.summary}>{shown(overall)}</Text></View> : null; // D-pad: sliders and half-point taps do not suit a remote, so TV shows the score only
+  if (isAndroidTv) return !tmdb && overall <= 0 ? null : <View style={[s.panel, s.line]}>{tmdb && <TmdbScore {...tmdb} />}{overall > 0 && <View style={s.tmdb}><Text style={t.mono}>Mnemo</Text><Text style={s.summary}>{shown(overall)}</Text></View>}</View>; // D-pad: sliders and half-point taps do not suit a remote, so TV shows the scores only
+  const toggle = () => { if (!reduce) LayoutAnimation.configureNext(LayoutAnimation.create(400, LayoutAnimation.Types.easeInEaseOut, LayoutAnimation.Properties.opacity)); setOpen(!open); };
   return <View style={s.panel}>
-    <Pressable accessibilityRole="button" accessibilityLabel="Your rating" accessibilityState={{ expanded: open }} onPress={() => setOpen(!open)} style={s.toggle}>
-      <Text style={[t.text, { flex: 1 }]}>Your rating</Text><Text style={s.summary}>{shown(overall)}</Text><Icon name="chevron" size={16} color={colors.dim} />
-    </Pressable>
+    <View style={s.line}>
+      {tmdb && <TmdbScore {...tmdb} />}
+      <Pressable accessibilityRole="button" accessibilityLabel={`Your rating, ${shown(overall)}`} accessibilityState={{ expanded: open }} onPress={toggle} style={s.toggle}>
+        <Text style={t.mono}>Mnemo</Text><Text style={s.summary}>{shown(overall)}</Text><Icon name="chevron" size={16} color={colors.dim} />
+      </Pressable>
+    </View>
     {open && <View style={{ marginTop: 6 }}>
       {show ? <>
         <OverallRow label="Overall" k={k} r={r} extra={<AverageButton label="Average of seasons" value={average([...new Set([...list, ...rated])].map(n => r.get(`${k}:s${n}`).overall))} empty="Rate a season first." notify={notify} onPress={v => r.change(k, 'overall', v)} />} />
@@ -65,7 +75,7 @@ export function MnemoRating({ k, show, seasons, rated = [], initialSeason, r, no
 }
 
 const s = themed(() => StyleSheet.create({
-  panel: { marginTop: 22, paddingLeft: 12, borderLeftWidth: 1, borderColor: colors.hairlineStrong }, toggle: { minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 10 },
+  panel: { marginTop: 22 }, line: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', columnGap: 26 }, tmdb: { minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 8 }, toggle: { minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 10 },
   summary: { color: colors.text, fontFamily: fonts.mono, fontSize: 13 }, row: { marginTop: 14 }, head: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' },
   label: { color: colors.muted, fontFamily: fonts.medium, fontSize: 13 }, tools: { flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap' }, out: { color: colors.dim, fontFamily: fonts.mono, fontSize: 12 },
   slider: { height: 44, marginHorizontal: -8 }, stepper: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 4 },

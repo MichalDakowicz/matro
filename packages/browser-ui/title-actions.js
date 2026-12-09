@@ -3,11 +3,9 @@ import { removeBody, SAVED_COPY } from '../core/client/offline-copy.js';
 import { compareEpisodes, seasonKey } from '../core/client/watch-progress.js';
 import { markLabel, saveFromLabel, saveLabel, savePace, saveSeasonLabel } from '../core/client/title-text.js';
 
-export function createTitleActions({ api, $, esc, icon, code, episodeName, completed, menu, menuToggle, toast }) {
+export function createTitleActions({ api, $, esc, icon, code, completed, menuToggle, toast }) {
   const menuItem = (attribute, label, glyph, detail = '') => `<button class="pill" role="menuitem" ${attribute}>${glyph ? icon(glyph) : ''}${detail ? `<span class="save-text">${esc(label)}<small class="save-detail">${esc(detail)}</small></span>` : esc(label)}</button>`;
-  const saveButton = (item, cls) => cls === 'text-button'
-    ? `<button class="text-button" data-offline-save="${esc(item.id)}" data-episode="${item.kind === 'show'}" aria-label="Save ${esc(episodeName(item))} offline"${api.offlineSave ? '' : ' disabled hidden'}>${saveLabel('idle', item.kind === 'show')}</button>`
-    : `<button class="${cls}" data-offline-save="${esc(item.id)}" data-episode="${item.kind === 'show'}"${api.offlineSave ? '' : ' disabled hidden'}>${icon('download')}<span>${saveLabel('idle', item.kind === 'show')}</span></button>`;
+  const saveButton = (item, cls) => `<button class="${cls}" data-offline-save="${esc(item.id)}" data-episode="${item.kind === 'show'}"${api.offlineSave ? '' : ' disabled hidden'}>${icon('download')}<span>${saveLabel('idle', item.kind === 'show')}</span></button>`;
   const subtitleButton = item => !api.loadSubtitle || item.kind === 'audio' ? ''
     : `<button class="pill" data-title-subtitle="${esc(item.id)}">Add subtitles</button>`;
 
@@ -27,13 +25,8 @@ export function createTitleActions({ api, $, esc, icon, code, episodeName, compl
     return `<span class="menu split" role="group" aria-label="Save offline">${main}${menuToggle('pill', 'More save options', icon('chevron'))}<span class="menu-items" role="menu">${actions.join('')}</span></span>`;
   }
 
-  const mark = target => `<button class="pill" data-complete="${esc(target.id)}">${icon('check')}${markLabel(completed(target.id))}</button>`;
-
-  function episodeMenu(item) {
-    const id = esc(item.id), done = completed(item.id), label = markLabel(done);
-    return menu(menuToggle('icon-button', `More for ${episodeName(item)}`, icon('more')),
-      `${api.offlineSave || api.offlineState ? saveButton(item, 'text-button') : ''}<button class="text-button" data-complete="${id}" aria-label="${label} ${esc(item.title)}">${label}</button>`, 'episode-menu');
-  }
+  // A quiet text action beside the pills: marking a film watched is rare next to playing it.
+  const mark = target => `<button class="text-button mark-watched" data-complete="${esc(target.id)}">${markLabel(completed(target.id))}</button>`;
 
   function paint(scope = $('#detail-overlay')) {
     if (!scope?.isConnected || !api.offlineState) return;
@@ -42,8 +35,7 @@ export function createTitleActions({ api, $, esc, icon, code, episodeName, compl
       const label = saveLabel(state, button.dataset.episode === 'true');
       button.disabled = state !== 'idle' || !api.offlineSave;
       button.hidden = state === 'idle' && !api.offlineSave;
-      if (button.classList.contains('pill')) button.innerHTML = icon(state === 'saved' ? 'check' : 'download') + `<span>${label}</span>`;
-      else button.textContent = label;
+      button.innerHTML = icon(state === 'saved' ? 'check' : 'download') + `<span>${label}</span>`;
     }
     const remove = scope.querySelector('[data-offline-remove]');
     if (remove) remove.hidden = !remove.dataset.offlineRemove.split(',').some(id => api.offlineState(id) === 'saved');
@@ -60,5 +52,5 @@ export function createTitleActions({ api, $, esc, icon, code, episodeName, compl
     if (result) toast(result.warning || `Added “${result.track?.title || 'subtitles'}”. Pick it in the player’s subtitle list.`);
   }
 
-  return { save, mark, episodeMenu, subtitleButton, paint, remove, addSubtitle };
+  return { save, mark, subtitleButton, paint, remove, addSubtitle };
 }

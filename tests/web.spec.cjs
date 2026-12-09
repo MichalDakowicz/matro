@@ -1086,6 +1086,7 @@ test('a receiver plays saved media during an outage and syncs offline changes af
     await expect(page.locator('#duration')).toHaveText('0:12');
     await page.getByRole('button', { name: 'Back to library (Esc)' }).click();
     await page.getByRole('button', { name: 'Open Northbound', exact: true }).click();
+    // A film's quiet Mark watched marks it (manual); un-marking asks first on a phone.
     await page.getByRole('button', { name: 'Mark watched', exact: true }).click();
     await expect(page.getByRole('button', { name: 'Mark unwatched', exact: true })).toBeVisible();
     expect(await page.evaluate(async () => Object.values((await window.matro.load()).progress)[0].completed)).toBe(true);
@@ -1287,10 +1288,10 @@ test('on a phone the show page keeps every action labelled and reachable, with m
     await page.getByRole('button', { name: 'Open Lighthouse Keepers', exact: true }).click();
     const box = async locator => locator.evaluate(el => { const r = el.getBoundingClientRect(); return { width: r.width, height: r.height }; });
     // Episode names drop the show name and the S01E01 code, which the row already shows.
-    await expect(page.getByText('1. Arrival', { exact: true })).toBeVisible();
+    await expect(page.locator('.episode-text strong', { hasText: /^Arrival$/ })).toBeVisible();
     const save = page.getByRole('button', { name: 'More save options', exact: true });
     const season = page.getByRole('menuitem', { name: /^Save season 1 offline/ });
-    await expect(page.getByRole('button', { name: 'Save episode offline', exact: true })).toBeVisible();
+    await expect(page.locator('.episodes-actions').getByRole('button', { name: 'Save episode offline', exact: true })).toBeVisible();
     await expect(season).toBeHidden();
     expect((await box(save)).height).toBeGreaterThanOrEqual(44);
     await save.focus(); await page.keyboard.press('ArrowDown');
@@ -1300,17 +1301,18 @@ test('on a phone the show page keeps every action labelled and reachable, with m
     await expect(season).toBeHidden();
     await expect(save).toBeFocused();
     await expect(page.locator('.title-mark-menu')).toHaveCount(0);
-    await expect(page.locator('.detail-actions').getByRole('button', { name: 'Mark watched', exact: true })).toBeVisible();
+    await expect(page.locator('.detail-actions').getByRole('button', { name: /Mark (un)?watched|Mark complete/ })).toHaveCount(0);
     await expect(page.locator('[data-mark-season="1"]')).toBeVisible();
-    const more = page.getByRole('button', { name: 'More for Arrival', exact: true });
-    const size = await box(more); expect(size.width).toBeGreaterThanOrEqual(44); expect(size.height).toBeGreaterThanOrEqual(44);
-    await more.click();
-    const epMenu = page.locator('.episode-menu.open');
-    await expect(epMenu.getByRole('button', { name: 'Save Arrival offline', exact: true })).toBeVisible();
-    await expect(epMenu.getByRole('button', { name: /^Mark watched / })).toBeVisible();
-    await page.keyboard.press('Escape');
+    // No per-episode menu, "mark earlier" or watched toggle, and no Play on device on a show.
+    await expect(page.locator('.episode-menu, [data-mark-before], .episode-entry [data-complete], [data-remote-title]')).toHaveCount(0);
     await page.setViewportSize({ width: 1200, height: 800 });
-    await expect(more).toBeHidden();
+    // Episodes sit flat on the page: actions above the list, no panel behind them, one hairline border per episode.
+    const style = (selector, props) => page.locator(selector).first().evaluate((el, props) => { const c = getComputedStyle(el); return props.map(p => c[p]); }, props);
+    expect(await style('.episodes', ['backgroundColor', 'borderTopWidth'])).toEqual(['rgba(0, 0, 0, 0)', '0px']);
+    expect(await style('.episode-entry', ['backgroundColor', 'borderTopWidth'])).toEqual(['rgba(0, 0, 0, 0)', '1px']);
+    expect(await page.locator('.episodes-actions').evaluate(el => el.getBoundingClientRect().bottom <= document.querySelector('.episode-entry').getBoundingClientRect().top)).toBe(true);
+    await expect(page.locator('.episode-still .episode-code').first()).toBeVisible();
+    await expect(page.locator('.episode-text').first()).not.toContainText('S01E');
     await expect(page.locator('.dock [data-tab="queue"]')).toHaveCount(0);
     await expect(page.locator('[data-enqueue], [data-enqueue-show], [data-action="title-lists"]')).toHaveCount(0);
     await page.locator('.detail-actions').getByRole('button', { name: 'Play now', exact: true }).click();
