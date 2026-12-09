@@ -25,6 +25,11 @@ test('receiver has no native bars, exposes its source switch before sign-in, and
       const win = BrowserWindow.getAllWindows()[0], outer = win.getBounds(), inner = win.getContentBounds();
       return { menu: win.isMenuBarVisible(), applicationMenu: Menu.getApplicationMenu() === null, frameHeight: outer.height - inner.height };
     })).toEqual({ menu: false, applicationMenu: true, frameHeight: 0 });
+    // The window buttons work on the sign-in screen, before the app script is loaded.
+    const maximized = () => browser.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].isMaximized());
+    const wasMaximized = await maximized();
+    await page.locator('.win-strip').getByRole('button', { name: 'Maximize' }).evaluate(button => button.click());
+    await expect.poll(maximized).toBe(!wasMaximized);
     expect(await page.evaluate(() => Object.keys(window.matroDesktop).sort())).toEqual(['chooseSource', 'fullscreen', 'onFullscreen', 'window']);
     expect(await page.evaluate(() => [typeof require, typeof window.matroSource])).toEqual(['undefined', 'undefined']);
     const opened = browser.waitForEvent('window'); await page.getByRole('button', { name: 'Change server', exact: true }).click();

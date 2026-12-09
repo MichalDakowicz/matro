@@ -8,12 +8,14 @@ export function wireWindowStrip() {
   if (!strip || !meter || strip.dataset.wired) return;
   strip.dataset.wired = '1';
   let edge = null, hideTimer = 0;
-  const reduced = () => document.body.classList.contains('reduce-motion');
+  const away = () => document.body.classList.contains('fullscreen');
+  const reduced = () => document.body.classList.contains('reduce-motion') || matchMedia('(prefers-reduced-motion: reduce)').matches;
   const reset = () => { edge = null; meter.classList.remove('on'); meter.style.transform = 'scaleX(0)'; };
-  const show = () => { strip.classList.add('show'); reset(); };
-  const hide = () => { strip.classList.remove('show'); if (strip.contains(document.activeElement)) document.activeElement.blur(); };
+  const show = () => { clearTimeout(hideTimer); strip.classList.add('show'); reset(); };
+  const hide = () => { clearTimeout(hideTimer); strip.classList.remove('show'); if (strip.contains(document.activeElement)) document.activeElement.blur(); };
   const loop = () => {
     if (!edge) return;
+    if (away()) return reset();
     const fill = (performance.now() - edge.start) / FILL_MS + edge.push / 160;
     meter.style.transform = `scaleX(${Math.min(fill, 1)})`;
     if (fill >= 1) return show();
@@ -21,12 +23,12 @@ export function wireWindowStrip() {
   };
   hot.forEach(zone => {
     zone.addEventListener('pointermove', event => {
-      if (strip.classList.contains('show')) return;
+      if (strip.classList.contains('show') || away()) return;
       if (reduced()) return show();
       if (!edge) { edge = { start: performance.now(), push: 0 }; meter.classList.add('on'); requestAnimationFrame(loop); }
       edge.push += Math.max(0, -event.movementY) + Math.max(0, event.movementX);
     });
-    zone.addEventListener('pointerleave', reset);
+    zone.addEventListener('pointerleave', event => { if (!event.relatedTarget?.closest?.('.corner-hot')) reset(); });
   });
   document.addEventListener('pointermove', event => {
     if (!strip.classList.contains('show') || strip.matches(':focus-within')) return;
@@ -34,6 +36,14 @@ export function wireWindowStrip() {
     clearTimeout(hideTimer);
     if (event.clientY > box.bottom + MARGIN || event.clientX < box.left - MARGIN) hideTimer = setTimeout(hide, HIDE_MS);
   });
-  document.documentElement.addEventListener('pointerleave', reset);
+  document.documentElement.addEventListener('pointerleave', () => {
+    reset();
+    if (strip.classList.contains('show') && !strip.matches(':focus-within')) { clearTimeout(hideTimer); hideTimer = setTimeout(hide, HIDE_MS); }
+  });
+  // Delegated here so the buttons work on the receiver sign-in screen, before app.js loads; stopping the event keeps app.js from firing it twice.
+  strip.addEventListener('click', event => {
+    const button = event.target.closest('[data-window]'); if (!button) return;
+    event.stopPropagation(); button.blur(); void (window.matroDesktop || window.matro).window(button.dataset.window);
+  });
   strip.addEventListener('keydown', event => { if (event.key === 'Escape') { event.stopPropagation(); hide(); } });
 }
