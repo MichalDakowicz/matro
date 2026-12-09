@@ -1,6 +1,6 @@
 ﻿import { useCallback, useRef, type RefObject } from 'react';
 import { titleKey } from '../../../../packages/core/client/library';
-import { isContinueDismissed, reachedCompletion } from '../../../../packages/core/client/watch-progress.js';
+import { isContinueDismissed, nearEndSeconds, reachedCompletion } from '../../../../packages/core/client/watch-progress.js';
 import { saveProgress, type Info, type Item, type Library, type Progress, type Segment } from '../lib/server';
 import { progressRecovery, recoveryScope } from '../lib/storage';
 import { checkpointDue } from './progressCadence';
@@ -14,11 +14,11 @@ export function usePlaybackProgress({ base, item, data, at, info, markers, sampl
   const saved = useRef<Progress | null>(null), confirmed = useRef<Progress | null>(null);
   const inFlight = useRef<Promise<void> | null>(null), lastTick = useRef<number | null>(null);
   const rewatching = useRef(!!data.current.progress[item.id]?.completed);
-  const marking = useRef(false), manual = useRef<{ completed: boolean; waitForReplay: boolean } | null>(null);
+  const marking = useRef(false), manual = useRef<{ completed: boolean; waitForReplay: 'end' | 'nearEnd' | false } | null>(null);
   const recoveryError = useRef(onRecoveryError);
   recoveryError.current = onRecoveryError;
 
-  const persist = useCallback(async (periodic = false, beforeMark = false) => {
+  const persist = useCallback(async (periodic = false, beforeMark = false, leaving = false) => {
     if (marking.current && !beforeMark) return;
     if (periodic) {
       const now = Date.now();
@@ -39,12 +39,16 @@ export function usePlaybackProgress({ base, item, data, at, info, markers, sampl
     const hidden = waiting
       ? (previous?.hidden || isContinueDismissed(items.filter(i => i.kind === 'show' && titleKey(i) === titleKey(item)), progress) || undefined)
       : false;
-    const reachedEnd = !waiting && reachedCompletion(position, duration, markers.current);
-    // An explicit unwatched choice in the credits holds until playback reaches completion again.
-    if (manual.current?.waitForReplay && !reachedEnd) manual.current.waitForReplay = false;
+    const nearEnd = sampled.current ? nearEndSeconds(data.current.preferences) : 0;
+    const reachedTrueEnd = !waiting && reachedCompletion(position, duration, markers.current, 0);
+    const inNearEndZone = !waiting && reachedCompletion(position, duration, markers.current, nearEnd);
+    const reachedEnd = leaving ? inNearEndZone : reachedTrueEnd;
+    // An explicit unwatched choice holds until playback leaves that zone, or reaches the true end after a near-end mark.
+    if (manual.current?.waitForReplay === 'end' && !reachedTrueEnd) manual.current.waitForReplay = false;
+    else if (manual.current?.waitForReplay === 'nearEnd' && (!inNearEndZone || reachedTrueEnd)) manual.current.waitForReplay = false;
     const completed = manual.current?.completed === false
       ? !manual.current.waitForReplay && reachedEnd
-      : manual.current?.completed ?? ((!rewatching.current && !!previous?.completed) || reachedEnd);
+      : manual.current?.completed ?? ((!rewatching.current && !!previous?.completed) || !!saved.current?.completed || reachedEnd);
     let entry: Progress = { ...previous, position, duration, hidden, completed, manual: false, updated: Date.now() };
     if (saved.current?.position === position && saved.current.duration === duration && saved.current.completed === completed && saved.current.hidden === hidden) entry = saved.current;
     if (confirmed.current === entry) return;
@@ -73,7 +77,12 @@ export function usePlaybackProgress({ base, item, data, at, info, markers, sampl
         throw error;
       }
       const duration = info.current?.duration ?? 0;
-      manual.current = { completed, waitForReplay: !completed && reachedCompletion(at.current, duration, markers.current) };
+      const waitForReplay = !completed
+        ? reachedCompletion(at.current, duration, markers.current, 0) ? 'end'
+          : sampled.current && reachedCompletion(at.current, duration, markers.current, nearEndSeconds(data.current.preferences)) ? 'nearEnd'
+            : false
+        : false;
+      manual.current = { completed, waitForReplay };
     } finally { marking.current = false; }
   };
   return { persist, markWatched };

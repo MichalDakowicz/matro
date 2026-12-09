@@ -67,6 +67,8 @@ export function usePlayback({ base, data, item, initialPosition, saved, offline 
     base, item, data: dataRef, at, info: infoRef, markers: markersRef, sampled: sampledPlayback, offline: offlineRef,
     onRecoveryError: () => { if (mounted.current) setError('Could not save playback recovery on this device. Check available storage.'); },
   });
+  const persistRef = useRef(persist);
+  persistRef.current = persist;
   const noticeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const showNotice = useCallback((message: string, ms = 5000) => {
     if (noticeTimer.current) clearTimeout(noticeTimer.current);
@@ -104,7 +106,7 @@ export function usePlayback({ base, data, item, initialPosition, saved, offline 
     if (reportsActivityRef.current) void playbackState(base, session, playing, buffering).catch(() => {});
   }, [base, session]);
   const pictureInPicture = useMemo(() => createPictureInPictureLifecycle(
-    () => { void persist().catch(() => {}); },
+    (leaving = false) => { void persist(false, false, leaving).catch(() => {}); },
     () => { intent.current = false; player.pause(); reportActivity(false); },
   ), [persist, player, reportActivity]);
   const allowPiP = !!supportsPiP && !!info?.video;
@@ -226,6 +228,7 @@ export function usePlayback({ base, data, item, initialPosition, saved, offline 
       void persist().catch(() => {});
     };
   }, [base, item.id, load, loadText, persist, flushPreferences, savedCopy, trySavedCopy, attempt]);
+  useEffect(() => () => { void persistRef.current(false, false, true).catch(() => {}); }, []);
   useEffect(() => {
     if (reportsActivity) return () => { void stopPlayback(base, session, keepPreload.current).catch(() => {}); };
   }, [base, reportsActivity, session]);
@@ -294,7 +297,7 @@ export function usePlayback({ base, data, item, initialPosition, saved, offline 
       const duration = infoRef.current.duration;
       if (!reachedPlaybackEnd(Math.max(at.current, offset.current + player.currentTime), duration)) { recover(); return; }
       intent.current = false; at.current = duration || at.current; reportActivity(false);
-      void persist().catch(() => {}).then(() => endRef.current());
+      void persist(false, false, true).catch(() => {}).then(() => endRef.current());
     });
     const appState = AppState.addEventListener('change', state => {
       if (state !== 'active' && backgroundRef.current) void persist().catch(() => {});

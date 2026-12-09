@@ -1,6 +1,7 @@
 // Which audio and subtitle track a title opens with. A choice made for that show or film always wins; the account's
 // defaults (preferences.trackDefaults) only decide titles nothing has been chosen for yet. Shared by every player.
 import { canonicalSubtitleIndex } from './subtitle-index.js';
+import { NEAR_END_CHOICES } from './watch-progress.js';
 
 export const SUBTITLE_MODES = ['off', 'forced', 'always'];
 export const LANGUAGES = 'en ja pl de fr es it pt ru uk cs sk hu ro nl sv no da fi el tr he ar zh ko hi th vi id bg hr sr sl lt lv et ca fa'.split(' ');
@@ -75,8 +76,11 @@ export function initialTracks({ audio, subtitles }, choice, preferences) {
 // The server applies patches with this; a client talking to an older server, which replaces preferences whole, sends the merged result.
 export function mergePreferences(previous, patch) {
   const isObject = value => value && typeof value === 'object' && !Array.isArray(value);
-  const { tracks, subtitles, ...fields } = patch;
+  const { tracks, subtitles, nearEndMinutes, ...fields } = patch;
   const preferences = { ...previous, ...fields };
+  if (Object.hasOwn(patch, 'nearEndMinutes') && NEAR_END_CHOICES.includes(nearEndMinutes)) {
+    preferences.nearEndMinutes = nearEndMinutes;
+  }
   if (tracks === null) delete preferences.tracks;
   else if (isObject(tracks)) {
     preferences.tracks = { ...previous.tracks, ...Object.fromEntries(Object.entries(tracks).filter(([, choice]) => isObject(choice))

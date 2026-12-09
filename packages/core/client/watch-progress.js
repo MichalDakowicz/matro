@@ -55,6 +55,21 @@ export function groupTitles(items) {
   return [...groups.values()];
 }
 
+/** @typedef {0 | 2 | 5 | 10} NearEndMinutes */
+/** @type {readonly NearEndMinutes[]} */
+export const NEAR_END_CHOICES = [0, 2, 5, 10];
+/** @type {NearEndMinutes} */
+export const DEFAULT_NEAR_END_MINUTES = 5;
+
+/** Minutes before the end that count as watched when playback stops (0 disables it). @param {{ nearEndMinutes?: unknown } | null | undefined} preferences @returns {NearEndMinutes} */
+export function nearEndMinutes(preferences) {
+  const value = preferences?.nearEndMinutes;
+  return NEAR_END_CHOICES.find(choice => choice === value) ?? DEFAULT_NEAR_END_MINUTES;
+}
+
+/** Near-end threshold in seconds from preferences (0 when off). @param {{ nearEndMinutes?: unknown } | null | undefined} preferences */
+export const nearEndSeconds = preferences => nearEndMinutes(preferences) * 60;
+
 /** @param {number} position @param {number} duration */
 export function reachedPlaybackEnd(position, duration) {
   return Number.isFinite(duration) && duration > 0 && Number.isFinite(position)
@@ -67,9 +82,15 @@ export function reachedOutro(position, duration, markers) {
     && marker.start > duration / 2 && marker.start < duration && position >= marker.start);
 }
 
-/** @param {number} position @param {number} duration @param {{type: string, start: number}[]} [markers] */
-export function reachedCompletion(position, duration, markers = []) {
-  return reachedPlaybackEnd(position, duration) || reachedOutro(position, duration, markers);
+/** Near-end completion caps the threshold at 25% of the title's length so shorter episodes and clips are not marked watched too early. @param {number} position @param {number} duration @param {number} nearEnd */
+export function reachedNearEnd(position, duration, nearEnd) {
+  return Number.isFinite(duration) && duration > 0 && Number.isFinite(position)
+    && Number.isFinite(nearEnd) && nearEnd > 0 && position >= duration - Math.min(nearEnd, duration * .25);
+}
+
+/** @param {number} position @param {number} duration @param {{type: string, start: number}[]} [markers] @param {number} [nearEnd] */
+export function reachedCompletion(position, duration, markers = [], nearEnd = 0) {
+  return reachedPlaybackEnd(position, duration) || reachedOutro(position, duration, markers) || reachedNearEnd(position, duration, nearEnd);
 }
 
 /** @param {number | null | undefined} value */

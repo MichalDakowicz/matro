@@ -235,7 +235,7 @@ export default function ViewerScreen({ base, onSignedOut, onChangeServer, onSwit
   const detail = savedOnly ? found?.filter(item => savedIds.has(item.id)) : found;
   const art = { base, headers, offline };
   const [profileWriting, setProfileWriting] = useState(false), profileWrite = useRef(false);
-  const changeProfile = async (preferences: { trackDefaults?: TrackDefaults; spoilerSafe?: boolean; tracks?: null }) => {
+  const changeProfile = async (preferences: { trackDefaults?: TrackDefaults; spoilerSafe?: boolean; nearEndMinutes?: number; tracks?: null }) => {
     if (!data || offline || profileWrite.current) return;
     profileWrite.current = true;
     setProfileWriting(true);
@@ -516,7 +516,7 @@ export default function ViewerScreen({ base, onSignedOut, onChangeServer, onSwit
     : tab === 'search' ? <SearchView {...common} data={data} groups={allGroups} onPlay={play} />
     : tab === 'server' ? <ServerPage base={base} data={data} offline={offline} layout={layout} onGo={go} onBrowseFolder={path => push('home', path)} onRefresh={load} onChangeServer={onChangeServer} onSwitchServer={onSwitchServer} notify={notify} />
     : tab === 'settings' ? <SettingsScreen base={base} data={data} offline={offline} admin={admin} layout={layout} requests={requestsLabel} busy={profileWriting} focused={!detail} onGo={go} onRefresh={() => void load()} onSignOut={onSignedOut} onDevices={openDevices} onMnemo={setMnemo} notify={notify}
-      onTrackDefaults={trackDefaults => void changeProfile({ trackDefaults })} onSpoilers={spoilerSafe => void changeProfile({ spoilerSafe })} onForget={() => void changeProfile({ tracks: null })} />
+      onTrackDefaults={trackDefaults => void changeProfile({ trackDefaults })} onSpoilers={spoilerSafe => void changeProfile({ spoilerSafe })} onNearEnd={nearEndMinutes => void changeProfile({ nearEndMinutes })} onForget={() => void changeProfile({ tracks: null })} />
     : folder ? <BrowseView key={browseIdentity(tab, folder || '')} {...common} data={data} groups={folderGroups} title={folder.split(/[\\/]/).filter(Boolean).pop()} chips={null} folder={{ path: folder, continues: continueItems(data, folderGroups), onPlay: play, onRemove: removeContinue, onAll: admin ? () => { if (trail[trail.length - 1]?.tab === 'folders') back(); else push('folders'); } : undefined }} />
     : ['movie', 'show'].includes(tab) ? <BrowseView key={browseIdentity(tab, folder || '')} {...common} data={data} kind={tab} title={tab === 'movie' ? 'Movies' : 'Shows'} groups={allGroups.filter(items => items[0].kind === tab)} chips={chips} collections={tab === 'movie'} />
     : <HomeView {...common} data={data} groups={allGroups} featured={featured} continues={continues} chips={chips} onPlay={play} onRemoveContinue={removeContinue} onSeeAll={jump} onAddFolder={() => push('folders')} onWhatToWatch={!offline && data.whatToWatchEnabled ? () => setWatchOpen(true) : undefined} />;

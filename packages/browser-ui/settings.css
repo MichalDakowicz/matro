@@ -52,6 +52,8 @@
 /* Choices read as one segmented control: a quiet track, the picked one filled. */
 .set-row .chip-row{gap:2px;padding:3px;border-radius:999px;background:rgb(var(--ink) / .06)}
 .set-row .chip{height:30px;padding:0 14px;border:0;color:var(--soft);transition:background-color .35s cubic-bezier(.2,.75,.15,1),color .35s}
+.set-row .chip-row.near-end-choices{flex-wrap:nowrap}
+.set-row .chip-row.near-end-choices .chip{white-space:nowrap}
 .set-row .chip:hover{color:var(--text)}.set-row .chip[aria-pressed=true]{background:var(--primary);color:var(--on-primary)}
 /* Activity reads as figures: big light numbers over small dim words. */
 .set-row .web-stats{grid-template-columns:repeat(4,minmax(0,1fr));gap:16px 24px}.set-row .web-stats strong{font-size:34px;font-weight:300;letter-spacing:-.045em}
@@ -82,7 +84,7 @@ body.reduce-motion .set-layer{animation:none}body.reduce-motion .set-thumb.on,bo
   .set-section{margin-top:52px;padding-top:22px}.set-search+.set-empty+.set-section{margin-top:32px}
   .set-heading{font-size:22px}.set-body{gap:28px}
   .set-row{padding:16px 0;gap:12px}
-  .set-row .web-stats{grid-template-columns:1fr 1fr}.set-row .web-stats strong{font-size:30px}.set-row .chip-row{max-width:100%}
+  .set-row .web-stats{grid-template-columns:1fr 1fr}.set-row .web-stats strong{font-size:30px}.set-row .chip-row{max-width:100%}.set-row .chip-row.near-end-choices{flex-wrap:wrap;border-radius:20px}
   .set-sub{padding:76px 16px 120px}
   .set-control{justify-content:flex-start}
 }

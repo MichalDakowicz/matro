@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { Alert, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { trackDefaults } from '../../../../packages/core/client/track-preferences.js';
+import { NEAR_END_CHOICES, nearEndMinutes } from '../../../../packages/core/client/watch-progress.js';
 import { scanMessage } from '../../../../packages/core/client/scan-status.js';
 import { ACCOUNT_COPY } from '../../../../packages/core/client/offline-copy.js';
 import { legacyServer, type Library, type MnemoStatus, type TrackDefaults } from '../lib/server';
@@ -14,16 +15,16 @@ import { colors, dock as dockSize, dockBottom, fonts, radius, themed } from '../
 import { Pill, styles as t } from '../components/Matro';
 import { scanErrors } from '../lib/rescan';
 import { MnemoLinkPanel } from '../components/MnemoLinkPanel';
-import { MotionChoiceControl, ThemeChoiceControl } from '../components/ThemeRow';
+import { MotionChoiceControl, Segmented, ThemeChoiceControl } from '../components/ThemeRow';
 import { TrackDefaultsRows } from '../components/TrackDefaults';
 import { Avatar, Empty, PageTitle, SearchField, SettingsSection, Toggle, type Row, type Section } from '../components/SettingsParts';
 
 type Props = { base: string; data: Library; offline: boolean; admin: boolean; layout: { top: number; bottom: number }; requests?: string; busy: boolean; focused: boolean;
   onGo: (tab: string) => void; onRefresh: () => void; onSignOut: () => void; onDevices?: () => void; onMnemo: (status: MnemoStatus) => void; notify: (text: string) => void;
-  onTrackDefaults: (value: TrackDefaults) => void; onSpoilers: (value: boolean) => void; onForget: () => void };
+  onTrackDefaults: (value: TrackDefaults) => void; onSpoilers: (value: boolean) => void; onNearEnd: (value: number) => void; onForget: () => void };
 
 /** The settings page, laid out like the web's: who you are (with Activity, Mnemo, Password and sign out), then Playback, Appearance, Library, People and host and About. */
-export default function SettingsScreen({ base, data, offline, admin, layout, requests, busy, focused, onGo, onRefresh, onSignOut, onDevices, onMnemo, notify, onTrackDefaults, onSpoilers, onForget }: Props) {
+export default function SettingsScreen({ base, data, offline, admin, layout, requests, busy, focused, onGo, onRefresh, onSignOut, onDevices, onMnemo, notify, onTrackDefaults, onSpoilers, onNearEnd, onForget }: Props) {
   const [query, setQuery] = useState('');
   const insets = useSafeAreaInsets();
   const updates = useUpdatePreference();
@@ -57,6 +58,9 @@ export default function SettingsScreen({ base, data, offline, admin, layout, req
         { id: 'defaults', label: 'Dub and subtitles for new titles', hint: 'Where a show or film you have not chosen for starts. Choices made per title still win.', kind: 'block' as const, terms: ['Audio', 'Subtitles', 'Original audio', 'Forced only', 'Always'],
           control: <TrackDefaultsRows disabled={busy} value={trackDefaults(data.preferences)} onChange={onTrackDefaults} /> },
         { id: 'spoilers', label: 'Hide episode spoilers', hint: 'Keeps the names and stills of episodes you have not watched out of sight.', control: <Toggle label="Hide episode spoilers" value={data.preferences.spoilerSafe === true} disabled={busy} onChange={onSpoilers} /> },
+        { id: 'near-end', label: 'Count as watched near the end', hint: 'Stopping in the last few minutes marks it watched.', kind: 'block' as const, terms: ['Off', 'Last 2 min', 'Last 5 min', 'Last 10 min'],
+          control: <Segmented scroll label="Count as watched near the end" disabled={busy} value={String(nearEndMinutes(data.preferences))} onChange={value => onNearEnd(Number(value))}
+            options={NEAR_END_CHOICES.map((minutes): [string, string] => [String(minutes), minutes ? `Last ${minutes} min` : 'Off'])} /> },
         { id: 'remembered', label: 'Remembered dub and subtitles', hint: remembered ? `${plural(remembered, 'title')} remembered.` : 'Nothing remembered yet.', control: <Pill compact label="Forget them" disabled={busy || !remembered} onPress={confirmForget} /> },
         ...(!legacy ? [link('subtitles', 'Subtitles you added', 'Rename or remove the subtitle files you added from the player.', 'subtitles', ['Edit subtitle label', 'Delete'])] : []),
         ...(onDevices ? [{ id: 'devices', label: 'Connected devices', hint: 'Play on another screen, or pick up where it left off.', control: <Pill compact label="Connected devices" onPress={() => onDevices()} /> }] : []),

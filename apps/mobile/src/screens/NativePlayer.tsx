@@ -93,7 +93,7 @@ export default function NativePlayer({ base, headers, item, data, initialPositio
     online: p.online, position: p.position, duration, markers: p.markers, session: p.session });
   const segment = p.markers.find(m => p.position >= m.start && p.position < m.end);
   const title = item.kind === 'show' ? episodeName(data, item) : nameFor(data, item);
-  const leave = async () => { await p.persist().catch(() => {}); p.player.pause(); onBack(); };
+  const leave = async () => { await p.persist(false, false, true).catch(() => {}); p.player.pause(); onBack(); };
   const toggleFullscreen = () => {
     setControls(true);
     orientation.toggle(landscape);
@@ -117,7 +117,7 @@ export default function NativePlayer({ base, headers, item, data, initialPositio
   }, [landscape, p.persist]);
   useEffect(() => { if (isAndroidTv || !p.playing || p.busy || sheet || scrub !== null || !controls) return; const timer = setTimeout(() => setControls(false), 3200); return () => clearTimeout(timer); }, [p.playing, p.busy, controls, sheet, scrub]);
   useEffect(() => { if (!p.playing || p.busy || p.error) setControls(true); }, [p.playing, p.busy, p.error]);
-  const select = async (next: Item) => { setSheet(null); await p.persist().catch(() => {}); p.player.pause(); p.keepPreload.current = preloaded(next.id); onSelect(next); };
+  const select = async (next: Item) => { setSheet(null); await p.persist(false, false, true).catch(() => {}); p.player.pause(); p.keepPreload.current = preloaded(next.id); onSelect(next); };
   const skip = (delta: number) => { setControls(true); p.seek(p.position + delta); };
   const enterPictureInPicture = async () => {
     const view = videoView.current;
