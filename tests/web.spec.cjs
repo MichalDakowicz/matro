@@ -1772,6 +1772,7 @@ test('browser back and forward step through tabs, title details, footer and play
   const f = await fixtures(), root = await fs.mkdtemp(path.join(f.dir, 'web-history-'));
   const media = path.join(root, 'media'); await fs.mkdir(media);
   await fs.copyFile(f.mkv, path.join(media, 'Northbound.mkv'));
+  for (let i = 1; i <= 16; i++) await fs.writeFile(path.join(media, `Northbound ${String(i).padStart(2, '0')}.mkv`), '');
   const { app, server, db, library } = createApp({ dataDir: path.join(root, 'data'), tmdb: { env: {} } });
   let browser;
   try {
@@ -1833,6 +1834,59 @@ test('browser back and forward step through tabs, title details, footer and play
     await expect(page.locator('#detail-overlay')).toHaveCount(0);
     await browser.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].emit('app-command', {}, 'browser-forward'));
     await expect(page.locator('#detail-overlay')).toBeVisible();
+
+    // Closing detail with Escape or the close button pops its entry so Back does not reopen it.
+    await page.locator('.brand[data-tab="home"]').click();
+    await expect(page.locator('#detail-overlay')).toHaveCount(0);
+    await page.locator('.dock-item[data-tab="movie"]').click();
+    await expect(page.locator('.dock-item[data-tab="movie"]')).toHaveAttribute('aria-current', 'page');
+    await page.getByRole('button', { name: 'Open Northbound', exact: true }).click();
+    await expect(page.locator('#detail-overlay')).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(page.locator('#detail-overlay')).toHaveCount(0);
+    await page.goBack();
+    await expect(page.locator('#detail-overlay')).toHaveCount(0);
+    await expect(page.locator('.dock-item[data-tab="movie"]')).not.toHaveAttribute('aria-current', 'page');
+
+    await page.locator('.dock-item[data-tab="movie"]').click();
+    await expect(page.locator('.dock-item[data-tab="movie"]')).toHaveAttribute('aria-current', 'page');
+    await page.getByRole('button', { name: 'Open Northbound', exact: true }).click();
+    await expect(page.locator('#detail-overlay')).toBeVisible();
+    await page.locator('[data-action="close-detail"]').click();
+    await expect(page.locator('#detail-overlay')).toHaveCount(0);
+    await page.goBack();
+    await expect(page.locator('#detail-overlay')).toHaveCount(0);
+
+    // Leaving the player via the UI button does not leave a player entry behind for Back to restart.
+    await page.locator('.brand[data-tab="home"]').click();
+    await page.getByRole('button', { name: 'Open Northbound', exact: true }).click();
+    await page.getByRole('button', { name: 'Play now', exact: true }).click();
+    await expect(page.locator('.player-layout')).toBeVisible();
+    await page.getByRole('button', { name: 'Back to library (Esc)' }).click();
+    await expect(page.locator('.player-layout')).toHaveCount(0);
+    await page.goBack();
+    await expect(page.locator('.player-layout')).toHaveCount(0);
+
+    // Search query and scroll position are preserved across Back and Forward.
+    await page.locator('.brand[data-tab="home"]').click();
+    await expect(page.locator('#detail-overlay')).toHaveCount(0);
+    await expect(page.locator('.dock-item[aria-current="page"]')).toHaveCount(0);
+    await page.locator('.shell').evaluate(el => { el.scrollTop = 180; el.dispatchEvent(new Event('scroll')); });
+    await expect.poll(() => page.locator('.shell').evaluate(el => Math.round(el.scrollTop))).toBeGreaterThan(100);
+    await page.waitForTimeout(200);
+    await page.locator('.dock-item[data-tab="search"]').click();
+    await expect(page.locator('#search')).toBeVisible();
+    await page.locator('#search').fill('North');
+    await expect(page.locator('.card')).toHaveCount(17);
+    await page.locator('.shell').evaluate(el => { el.scrollTop = 120; el.dispatchEvent(new Event('scroll')); });
+    await expect.poll(() => page.locator('.shell').evaluate(el => Math.round(el.scrollTop))).toBeGreaterThan(60);
+    await page.waitForTimeout(200);
+    await page.goBack();
+    await expect(page.locator('#search')).toHaveCount(0);
+    await expect.poll(() => page.locator('.shell').evaluate(el => Math.round(el.scrollTop))).toBeGreaterThan(100);
+    await page.goForward();
+    await expect(page.locator('#search')).toHaveValue('North');
+    await expect.poll(() => page.locator('.shell').evaluate(el => Math.round(el.scrollTop))).toBeGreaterThan(60);
   } finally {
     await browser?.close();
     server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); db.close();
