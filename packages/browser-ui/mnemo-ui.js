@@ -219,6 +219,8 @@ export function createMnemoUi({ api, getLibrary, esc, toast }) {
 
   return {
     keyFor, panel, paint, syncLink, refresh,
+    // The person's own overall for a title (0 when unrated, or with no TMDB match).
+    ratingFor: (meta, kind) => { const key = keyFor(meta, kind); return key ? get(key, 'overall') : 0; },
     // Both open the same Mnemo page; only the title the page names is passed on.
     open(meta, kind) {
       const key = keyFor(meta, kind); if (!key || !linked()) return;

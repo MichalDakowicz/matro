@@ -1180,7 +1180,7 @@ test('movie browsing combines sorting, watch status and runtime with keyboard fo
   const app = await electron.launch(launchOptions(profile));
   try {
     const page = await app.firstWindow();
-    await page.getByRole('button', { name: /^Movies/ }).click();
+    await page.locator('.dock [data-tab="movie"]').click();
     const names = page.locator('.grid .card-name');
     await expect(names).toHaveText(['Alpha', 'Bravo', 'Charlie']);
     const sort = page.getByLabel('Sort by');

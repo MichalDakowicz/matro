@@ -494,6 +494,30 @@ test('a saved rating survives a late Mnemo read and the next edit sends only wha
   } finally { await h.close(); }
 });
 
+test('the featured reel shows your own Mnemo rating beside the TMDB score, and nothing for an unrated title', async () => {
+  const h = await start();
+  try {
+    const { page } = h;
+    await linkNow(h);
+    await h.api('PUT', '/api/ratings/movie%3A603', { overall: 4.2 });
+    await page.reload();
+    const ratings = page.locator('#reel-ratings'), mine = ratings.getByLabel('Your Mnemo rating, 4.2 out of 5');
+    await expect(page.locator('#reel')).toBeVisible();
+    // Step through the reel: only The Matrix is rated, so the Mnemo score appears there and nowhere else.
+    let seen = false;
+    for (let step = 0; step < 12 && !seen; step++) {
+      await page.locator('#reel').press('ArrowRight');
+      await page.waitForTimeout(500);
+      const title = await page.locator('.show-title').innerText();
+      seen = await mine.count() > 0;
+      expect(seen).toBe(title === 'The Matrix');
+      await expect(ratings).not.toContainText('N/A');
+    }
+    expect(seen).toBe(true);
+    await expect(mine).toContainText('4.2 / 5');
+  } finally { await h.close(); }
+});
+
 test('Cancel stops a live suggestion for good: the prepared picks are not replaced', async () => {
   const ollama = { url: 'http://ollama.example', timeoutMs: 8000, fetchImpl: async (_url, init) => {
     await sleep(1500);
