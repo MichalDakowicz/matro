@@ -298,8 +298,10 @@ test('viewers request a movie and the owner searches for a release without start
     await expect(page.getByRole('button', { name: /The Example/ }).first()).toBeVisible();
     await expect.poll(() => queries).toContain('The Example');
     expect((await app.downloads.jobs('server')).length).toBe(0);
-
-    await page.getByRole('button', { name: 'Movie requests', exact: true }).click();
+    // The host's downloads live in Settings; back out of the panel and the page.
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('Escape');
+    // Still on the requests page behind it.
     await page.getByRole('button', { name: 'Decline Another Show' }).click();
     await expect(page.getByText('Another Show declined.', { exact: true })).toBeVisible();
     await page.getByRole('button', { name: 'Mark The Example (2024) handled' }).click();
