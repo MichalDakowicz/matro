@@ -40,12 +40,22 @@ function installSourceSwitch(server) {
     };
     win.webContents.on('will-navigate', keepOnServer);
     win.webContents.on('will-redirect', keepOnServer);
+    win.on('app-command', (_event, command) => {
+      const nav = win.webContents.navigationHistory, index = nav.getActiveIndex();
+      const target = command === 'browser-backward' ? index - 1 : command === 'browser-forward' ? index + 1 : -1;
+      const entry = target >= 0 ? nav.getEntryAtIndex(target) : null;
+      if (!entry?.url) return;
+      try { if (new URL(entry.url).origin !== destination.origin) return; } catch { return; }
+      if (command === 'browser-backward' && nav.canGoBack()) nav.goBack();
+      else if (command === 'browser-forward' && nav.canGoForward()) nav.goForward();
+    });
     win.webContents.setWindowOpenHandler(({ url }) => {
       if (['http:', 'https:'].includes(new URL(url).protocol)) void shell.openExternal(url);
       return { action: 'deny' };
     });
     try {
       await win.loadURL(destination.href);
+      win.webContents.navigationHistory.clear();
       win.show();
     } catch {
       if (win.isDestroyed()) return;

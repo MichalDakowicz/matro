@@ -34,7 +34,11 @@ function launchReceiver(address, { show = true, onUnavailable, onChooseSource } 
     win.on('enter-full-screen', () => win.webContents.send('receiver:fullscreen-changed', true));
     win.on('leave-full-screen', () => win.webContents.send('receiver:fullscreen-changed', false));
     win.on('app-command', (_event, command) => {
-      const nav = win.webContents.navigationHistory;
+      const nav = win.webContents.navigationHistory, index = nav.getActiveIndex();
+      const target = command === 'browser-backward' ? index - 1 : command === 'browser-forward' ? index + 1 : -1;
+      const entry = target >= 0 ? nav.getEntryAtIndex(target) : null;
+      if (!entry?.url) return;
+      try { if (new URL(entry.url).origin !== base.origin) return; } catch { return; }
       if (command === 'browser-backward' && nav.canGoBack()) nav.goBack();
       else if (command === 'browser-forward' && nav.canGoForward()) nav.goForward();
     });
@@ -58,9 +62,9 @@ function launchReceiver(address, { show = true, onUnavailable, onChooseSource } 
       win.show(); win.focus(); localOnly(require('./open-with.cjs').mediaArgs(argv, { cwd }));
     });
     if (show) win.once('ready-to-show', () => localOnly(require('./open-with.cjs').mediaArgs(process.argv)));
-    try { await win.loadURL(base.href); }
+    try { await win.loadURL(base.href); win.webContents.navigationHistory.clear(); }
     catch {
-      if (onUnavailable) { await win.loadFile(errorPage); onUnavailable(); }
+      if (onUnavailable) { await win.loadFile(errorPage); win.webContents.navigationHistory.clear(); onUnavailable(); }
       else { dialog.showErrorBox('Matro server unavailable', 'Could not reach the Matro server. Check its address and connection.'); app.quit(); }
     }
   });

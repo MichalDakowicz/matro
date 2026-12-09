@@ -67,6 +67,8 @@ function register(app) {
     const { progressTimes, queue: _queue, queueEdited: _queueEdited, ...state } = stateOf(ctx.user.id); scanner.refresh();
     state.progress = reconcileProgress(state.progress, items);
     return { api: API_LEVEL, user: ctx.user, folders: [...new Set(q.folders.all().map(f => label(f.path)))], items, ...state, markers: scanner.markers(state.markers, state.markerDismissals),
+      // legacy clients (≤0.9.4) read these; always empty
+      queue: [], lists: [],
       scanStatus: library.scanStatus(admin), scanner: scanner.snapshot(), metadata: tmdb.snapshot(), metadataEnabled: tmdb.enabled, catalogRevision: library.state.revision, movieRequestsEnabled: true, mnemo: mnemo.status(ctx.user.id),
       movieRequestPushEnabled: app.movieRequests.push.enabled, requestUpdates: app.movieRequests.updates(ctx.user), whatToWatchEnabled: true };
   });

@@ -1,4 +1,4 @@
-import { compareEpisodes, sameRun, seasonOf } from './watch-progress.js';
+import { compareEpisodes, sameRun } from './watch-progress.js';
 
 /** @typedef {{ id: string, title: string, kind: string, group?: string, groupId?: string, season?: number | null, episode?: number | null, prelude?: boolean, seasonGroup?: string }} EpisodeLike */
 
@@ -21,18 +21,17 @@ export function showRun(showEpisodes, currentId) {
 }
 
 /**
- * Remaining episodes after `currentId` in play order, each carrying its resolved season number.
+ * Remaining episodes after `currentId` in play order.
  * Returns an empty list for non-shows, the last episode of a run, or an unknown id.
  * @template {EpisodeLike} T
  * @param {T[]} showEpisodes
  * @param {string | null | undefined} currentId
- * @returns {(T & { season: number })[]}
+ * @returns {T[]}
  */
 export function upNext(showEpisodes, currentId) {
   const run = showRun(showEpisodes, currentId);
   const at = run.findIndex(item => item.id === currentId);
-  if (at < 0) return [];
-  return run.slice(at + 1).map(item => ({ ...item, season: seasonOf(item) }));
+  return at >= 0 ? run.slice(at + 1) : [];
 }
 
 /**

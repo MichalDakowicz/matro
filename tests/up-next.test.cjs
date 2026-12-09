@@ -8,7 +8,7 @@ const ep = (id, show, n, season = 1, extra = {}) => ({ id, title: id, kind: 'sho
 const movie = id => ({ id, title: id, kind: 'movie', group: id });
 const ids = list => list.map(i => i?.id);
 
-test('upNext returns remaining episodes after currentId in play order with resolved season numbers', () => {
+test('upNext returns remaining original episodes after currentId in play order', () => {
   const s1e1 = ep('s1e1', 'show', 1, 1);
   const s1e2 = ep('s1e2', 'show', 2, 1);
   const s2e1 = ep('s2e1', 'show', 1, 2);
@@ -19,17 +19,20 @@ test('upNext returns remaining episodes after currentId in play order with resol
 
   const remaining = upNext(episodes, s1e1.id);
   assert.deepEqual(ids(remaining), ['s1e2', 's2e1', 's2e2']);
-  assert.deepEqual(remaining.map(item => item.season), [1, 2, 2]);
+  assert.equal(remaining[0], s1e2);
+  assert.equal(remaining[1], s2e1);
+  assert.equal(remaining[2], s2e2);
   assert.deepEqual(ids(upNext(episodes, s2e2.id)), []);
   assert.deepEqual(ids(upNext(episodes, film.id)), []);
   assert.deepEqual(ids(upNext(episodes, 'missing')), []);
   assert.deepEqual(ids(upNext(episodes, null)), []);
 
-  // Missing season numbers resolve to season 1.
+  // Episodes without a season number are returned untouched (seasonKey resolves them when rendered).
   const u1 = ep('u1', 'unnumbered', 1, null), u2 = ep('u2', 'unnumbered', 2, null);
   const unnumberedNext = upNext([u2, u1], u1.id);
   assert.deepEqual(ids(unnumberedNext), ['u2']);
-  assert.deepEqual(unnumberedNext.map(item => item.season), [1]);
+  assert.equal(unnumberedNext[0], u2);
+  assert.equal(unnumberedNext[0].season, null);
 });
 
 test('upNext respects preludes, Specials (season 0), and keeps folder seasonGroups in their own run', () => {

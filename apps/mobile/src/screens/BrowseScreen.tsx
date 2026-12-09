@@ -23,7 +23,7 @@ type Shelf = { id: string; name: string; groups: Item[][] };
 /** One grid cell: a title, a collection stack, or the card that folds the open collection back. */
 type Cell = Item[] | Shelf | { fold: Shelf };
 const filters = [['all', 'All'], ['new', 'Unwatched'], ['progress', 'In progress'], ['done', 'Watched']] as const;
-/** A poster grid (Movies, Shows or one folder) with one scrolling row of status filters and sorts. With onCollection, TMDB collections pack into one tile. Long A–Z grids get a letter scrubber. */
+/** A poster grid (Movies, Shows or one folder) with one scrolling row of status filters and sorts. With `collections`, TMDB collections pack into one stack. Long A–Z grids get a letter scrubber. */
 type BrowseProps = ArtProps & { data: Library; groups: Item[][]; kind?: string; title?: string; layout: Layout; chips: ReactNode; refreshing: boolean; onRefresh: () => void; onOpen: (items: Item[]) => void;
   /** Movies only: TMDB collections pack into one stack that unstacks in place. */
   collections?: boolean;
@@ -38,7 +38,8 @@ export function BrowseView({ data, groups, kind, title, layout, chips, refreshin
   const shown = useMemo(() => pack ? packCollections(matching, item => metadataFor(data, item)) : matching, [matching, data, pack]);
   // One collection is open at a time: its films stand where the stack was, then a card folds them back. One left visible (or none) folds it.
   const openId = shown.some(entry => !Array.isArray(entry) && entry.id === opened) ? opened : null;
-  const cells = useMemo<Cell[]>(() => (shown as (Item[] | Shelf)[]).flatMap((entry): Cell[] => Array.isArray(entry) ? [entry] : entry.id === openId ? [...entry.groups, { fold: entry }] : [entry]), [shown, openId]);
+  useEffect(() => { if (opened && !openId) setOpened(null); }, [opened, openId]); // a filter that hides the open collection folds it for good, as on the web
+  const cells = useMemo<Cell[]>(() => (shown as (Item[] | Shelf)[]).flatMap((entry): Cell[] => Array.isArray(entry) ? [entry] : entry.id === openId ? [{ fold: entry }, ...entry.groups] : [entry]), [shown, openId]);
   const toggle = (id: string | null) => { if (!reduce) LayoutAnimation.configureNext(LayoutAnimation.create(400, 'easeInEaseOut', 'opacity')); setOpened(id); };
   const noun = kind === 'show' ? 'show' : 'title', empty = emptyState(groups.length, data.user.role === 'admin', art.offline), keyOf = (entry: Cell) => Array.isArray(entry) ? titleKey(entry[0]) : 'fold' in entry ? 'fold:' + entry.fold.id : entry.id, top = layout.top + 76;
   const nameOf = (entry: Cell) => nameFor(data, Array.isArray(entry) ? entry[0] : 'fold' in entry ? entry.fold.groups[0][0] : entry.groups[0][0]);

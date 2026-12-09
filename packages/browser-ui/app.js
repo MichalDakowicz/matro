@@ -10,7 +10,7 @@ import { browseTitles, searchText } from '../core/client/library-browse.js';
 import { formatBytes, runtimeText } from '../core/client/media-text.js';
 import { readyTitle, savingMany, savingOne } from '../core/client/offline-copy.js';
 import { coverSeed } from '../core/client/cover-seed.js';
-import { packCollections } from '../core/client/title-shelves.js';
+import { collectionShelves, packCollections } from '../core/client/title-shelves.js';
 import icons from './icons.json' with { type: 'json' };
 import { createDownloadBrowser } from './downloads.js';
 import { bufferPlayback, releaseBuffer } from './playback-buffer.js';
@@ -35,7 +35,7 @@ if (api?.chooseSource && !document.querySelector('.desktop-source-button')) {
   document.querySelector('.window-zone .brand')?.before(button);
 }
 const recovery = createRecovery(() => localStorage, api?.recoveryScope || 'desktop', message => toast(message));
-const downloads = createDownloadBrowser(api, { play: id => { void attempt(() => play(id, true)); } });
+const downloads = createDownloadBrowser(api, { play: id => { void attempt(() => play(id)); } });
 const $ = selector => document.querySelector(selector);
 const root = $('#app');
 const icon = name => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${icons[name] || icons.file}</svg>`;
@@ -70,7 +70,7 @@ $('#ssh-form').addEventListener('submit', async event => {
   try {
     library = await api.connectSSH(Object.fromEntries(new FormData(event.target)));
     const prevScroll = $('.shell')?.scrollTop || 0;
-    $('#ssh-dialog').close(); tab = 'folders'; folderFilter = null; renderLibrary(); navHistory.push(prevScroll); toast('SSH media folder added.');
+    $('#ssh-dialog').close(); tab = 'folders'; folderFilter = null; openCollection = null; renderLibrary(); navHistory.push(prevScroll); toast('SSH media folder added.');
   } catch (error) { status.textContent = failure(error); }
   finally { button.disabled = false; }
 });
@@ -394,7 +394,7 @@ function footer() {
   return `<button class="help-button" data-action="about" aria-label="About Matro and this library" aria-controls="library-footer" aria-expanded="${footerOpen}">?</button><footer id="library-footer" class="library-footer ${footerOpen ? 'open' : ''}"><span class="local-status"><span class="status-dot"></span>Media library</span>${api.downloadHostOnly ? '' : '<span class="dim">Local files and SSH media. No account, no uploads.</span>'}${library.scanStatus ? `<span data-library-scan-status role="status">${esc(scanMessage(library.scanStatus))}</span>` : ''}<span id="scanner-status" class="scanner-status" role="status"></span>${metadataEnabled ? '<span class="dim">Metadata and artwork from TMDB. This product uses the TMDB API but is not endorsed or certified by TMDB.</span>' : ''}<span class="motion-setting" role="group" aria-label="Poster motion"><span>Motion</span>${[['system', `Match Windows${reduceMotion.matches ? ' (off)' : ' (on)'}`], ['on', 'On'], ['off', 'Off']].map(([id, label]) => `<button class="chip" data-motion="${id}" aria-pressed="${(library.preferences.motion || 'system') === id}">${label}</button>`).join('')}</span><span class="theme-setting" role="group" aria-label="Theme"><span>Theme</span>${[['system', 'System'], ['light', 'Light'], ['dark', 'Dark']].map(([id, label]) => `<button class="chip" data-theme-mode="${id}" aria-pressed="${window.matroTheme?.get() === id}">${label}</button>`).join('')}</span>${trackDefaultsSetting()}${updates}<button class="chip spoiler-setting" data-action="spoiler-safe" aria-pressed="${library.preferences.spoilerSafe === true}">Hide episode spoilers</button><button class="text-button" data-action="history">Watch history</button><button class="text-button" data-action="refresh">${api.isOffline ? 'Reconnect' : 'Refresh library'}</button><button class="text-button" data-action="shortcuts" aria-label="Keyboard shortcuts">Shortcuts</button>${appVersion ? `<span class="mono dim">Matro ${esc(appVersion)}</span>` : ''}</footer>`;
 }
 // The heading is the link to the full list; the count is small type beside it, not a "See all" button.
-const sectionGrid = (title, entries, total, noun, more) => entries.length ? `<section class="section"><div class="section-heading"><h2>${more ? `<button class="heading-link" data-tab="${more}">${esc(title)}${icon('chevron')}</button>` : esc(title)}</h2><span class="section-count mono" aria-label="${count(total, noun)}">${total}</span></div><div class="grid">${entries.map(entry => gridEntry(entry)).join('')}</div></section>` : '';
+const sectionGrid = (title, entries, total, noun, more) => entries.length ? `<section class="section"><div class="section-heading"><h2>${more ? `<button class="heading-link" data-tab="${more}">${esc(title)}${icon('chevron')}</button>` : esc(title)}</h2><span class="section-count mono"><span aria-hidden="true">${total}</span><span class="sr-only">${count(total, noun)}</span></span></div><div class="grid">${entries.map(entry => gridEntry(entry)).join('')}</div></section>` : '';
 const kinds = [['show', 'Shows', 'shows'], ['movie', 'Movies', 'titles'], ['audio', 'Music & audio', 'files']];
 function landingPage() {
   if (!library.items.length) return api.isOffline ? emptyShelfMarkup(false, library.user, true) : welcomeMarkup(library.user, icon);
@@ -409,11 +409,11 @@ function landingPage() {
 const collectionCard = shelf => `<button class="card collection-card" data-collection="${esc(shelf.id)}" aria-expanded="false" aria-label="Open ${esc(shelf.name)}, ${shelf.groups.length} films"><span class="stack-edges" aria-hidden="true">${shelf.groups.slice(1, 4).map((group, at) => `<span class="stack-edge e${at + 1}">${cover(group[0])}</span>`).join('')}</span>${cover(shelf.groups[0][0])}<span class="card-name">${esc(shelf.name)}</span><span class="card-meta">${shelf.groups.length} films</span></button>`;
 // The open collection's films stand where its stack was, then a dashed card folds them back.
 const foldCard = shelf => `<button class="card fold-card" data-fold="${esc(shelf.id)}" aria-expanded="true" aria-label="Fold back ${esc(shelf.name)}"><span class="cover fold-cover">${icon('back')}<span>Fold back</span></span><span class="card-name">${esc(shelf.name)}</span><span class="card-meta">${shelf.groups.length} films</span></button>`;
-const gridEntry = entry => Array.isArray(entry) ? poster(entry) : entry.id === openCollection ? entry.groups.map(group => poster(group, entry.id)).join('') + foldCard(entry) : collectionCard(entry);
+const gridEntry = entry => Array.isArray(entry) ? poster(entry) : entry.id === openCollection ? foldCard(entry) + entry.groups.map(group => poster(group, entry.id)).join('') : collectionCard(entry);
 // Movies with each TMDB collection packed into one entry. An open collection that no longer has two visible films folds itself.
 function packEntries(items) {
   const entries = packCollections(items, meta);
-  if (openCollection && !entries.some(entry => entry.id === openCollection)) openCollection = null;
+  if (openCollection && !entries.some(entry => entry.id === openCollection)) { openCollection = null; queueMicrotask(() => navHistory.replace()); }
   return entries;
 }
 function browsePage(kind) {
@@ -435,7 +435,8 @@ function browsePage(kind) {
     </div>
   </div>`;
   const sub = count(all.length, noun);
-  const rail = options.sort === 'title' ? letterRail(entries.map(entry => displayName(Array.isArray(entry) ? entry[0] : entry.groups[0][0]))) : '';
+  // One name per grid cell, so the rail's letters land on the right card while a collection is open.
+  const rail = options.sort === 'title' ? letterRail(entries.flatMap(entry => Array.isArray(entry) ? [displayName(entry[0])] : entry.id === openCollection ? [entry.groups[0], ...entry.groups].map(group => displayName(group[0])) : [displayName(entry.groups[0][0])])) : '';
   return `<div class="page-head"><div><h1 class="page-title">${title}</h1><p class="page-sub">${sub}${items.length !== all.length ? ` · ${items.length} shown` : ''}</p></div><div class="head-actions"><button class="icon-button" data-action="refresh" aria-label="Refresh library" title="Refresh library">${icon('refresh')}</button></div></div>
     ${toolbar}
     ${kind === 'show' ? '<section class="shows-scan" id="shows-scan" aria-labelledby="shows-scan-title"><div class="scan-heading"><h2 id="shows-scan-title">Intro &amp; outro scanning</h2><span class="scan-count"></span></div><progress aria-label="Episodes checked for intros and outros" hidden></progress><p class="scan-activity"></p></section>' : ''}
@@ -505,6 +506,7 @@ function updateSearch(value) {
   while (hero.nextSibling) hero.nextSibling.remove();
   page.append(...[...next.children].filter(node => node !== fresh));
   applyStyles(page); search.wire(page, { search: updateSearch });
+  navHistory.replace();
 }
 function rerender() {
   if (!stateLoaded || view !== 'library' || tab === 'downloads' || tab === 'movie-requests') return;
@@ -893,6 +895,7 @@ function showSeason(season) {
   detailSeason = { key: titleKey(selected), season };
   document.querySelectorAll('[data-season-panel]').forEach(panel => { panel.hidden = panel.dataset.seasonPanel !== season; });
   document.querySelectorAll('[data-season-tab]').forEach(tab => { const on = tab.dataset.seasonTab === season; tab.setAttribute('aria-selected', String(on)); tab.setAttribute('aria-pressed', String(on)); });
+  navHistory.replace();
 }
 const historyView = createHistoryView({ $, getLibrary: () => library, esc, displayName, episodeName, code, fmt });
 // Manual TMDB matching: search, then pin a result (or none) to the title.
@@ -963,13 +966,15 @@ async function assignMatch(tmdbId) {
   $('#match-dialog')?.close(); matchItem = null;
   toast(tmdbId === null ? 'Using the file name for this title.' : `Matched with ${displayName(item)}.`); rerender();
 }
-function closeDetail() {
+function closeDetail(internal = false) {
+  if (!internal && selected && navHistory.backIf(s => s.detail === selected.id)) return;
   closeMenus();
   const id = selected?.id, card = document.querySelector(`.card[data-detail="${id}"]`), centre = document.querySelector(`.reel-poster[data-slot="${centreSlot()}"]`);
   // Shrink back into the card (or the centre reel poster) the title came from, when it is on screen.
   const back = card?.querySelector('.cover') || (reel.list[reelCentre()]?.some(i => i.id === id) ? centre : null);
   const overlay = $('#detail-overlay'); selected = null;
-  navHistory.push();
+  if ($('#reel')) renderShowMeta(); // a rating changed in Details shows on the reel
+  if (!internal) { if (id && navHistory.stateMatches(s => s.detail === id)) navHistory.replace(); else navHistory.push(); }
   if (overlay && canAnimate()) {
     // Drop the id at once so the page underneath (and the dock's Back button) behave as closed while this plays out.
     overlay.removeAttribute('id'); overlay.style.pointerEvents = 'none';
@@ -986,7 +991,7 @@ function stopPlayback(token, keepUrl, options) {
   stopping = stopping.catch(() => {}).then(() => { if (token === generation) return api.stop(keepUrl, options); });
   return stopping;
 }
-async function play(id, compareEdition = false, remotePosition) {
+async function play(id, compareEdition = false, remotePosition, fromHistory = false) {
   const editions = !compareEdition && remotePosition === undefined && Object.values(library.movieEditions || {}).find(group => group.editions.includes(id));
   const favorite = editions?.favorite && library.items.some(item => item.id === editions.favorite);
   if (favorite) id = editions.favorite;
@@ -1024,7 +1029,7 @@ async function play(id, compareEdition = false, remotePosition) {
     dismissedShow = isContinueDismissed(orderedEpisodes(item), library.progress);
   }
   info = { duration: 0, audio: [], subtitles: [], chapters: [] }; renderPlayer(ready?.element);
-  if (fromLibrary) navHistory.push(prevScroll); else navHistory.replace();
+  if (!fromHistory) { if (fromLibrary) navHistory.push(prevScroll); else navHistory.replace(); }
   try {
     if (ready) {
       // Preloaded: tracks were chosen and the stream has been buffering; the inspect call only tells the scanner what plays.
@@ -1791,14 +1796,16 @@ function resetPlayer() {
   clearTimeout(saveTimer); saveTimer = null;
   if (video) { video.pause(); releaseBuffer(video); video.removeAttribute('src'); video.load(); }
 }
-async function backToLibrary() {
+async function backToLibrary(fromHistory = false) {
+  const exitedId = current?.id;
   setSleepTimer('off');
   const token = ++generation; ++subtitleGeneration;
   hidePreview(); discardPrepared(); if (fullscreenActive) await api.window('fullscreen');
   if (token !== generation) return;
   remember(); await save(); if (token !== generation) return;
   resetPlayer(); await stopPlayback(token); if (token !== generation) return;
-  if (subtitleUrl) URL.revokeObjectURL(subtitleUrl); current = null; video = null; renderLibrary(); navHistory.push();
+  if (subtitleUrl) URL.revokeObjectURL(subtitleUrl); current = null; video = null; renderLibrary();
+  if (!fromHistory) { if (exitedId && navHistory.stateMatches(s => s.player === exitedId)) navHistory.replace(); else navHistory.push(); }
 }
 // Page transitions run through the View Transitions API and are skipped when motion is reduced.
 const canAnimate = () => !!document.startViewTransition && !motionReduced();
@@ -1827,18 +1834,39 @@ function openDetail(id, source) {
   if (from) hero.animate([{ clipPath: insetFrom(from, hero.getBoundingClientRect()) }, { clipPath: 'inset(0px 0px 0px 0px round 0px)' }], { duration: 700, easing: EASE });
   overlay.querySelector('.detail-body').animate([{ opacity: 0, transform: 'translateY(24px)' }, { opacity: 1, transform: 'none' }], { duration: 520, delay: 140, easing: EASE, fill: 'backwards' });
 }
-// Unstack or fold a collection in place; one is open at a time. Cards that stay move to their new spot, new ones grow out of the stack (or back into it).
+// Unstack or fold a collection in place; one is open at a time. Unstacking: the films grow out of the stack's slot. Folding: they shrink back into it and its edges re-form.
 function setCollection(id, keyboard) {
-  const shell = $('.shell'), was = openCollection, prevScroll = shell?.scrollTop || 0, key = el => el.dataset.detail || el.dataset.collection || `fold:${el.dataset.fold}`;
-  const before = new Map([...root.querySelectorAll('.grid .card')].map(el => [key(el), el.getBoundingClientRect()]));
-  const anchor = id ? before.get(id) : before.get(root.querySelector(`[data-pack="${CSS.escape(was)}"]`)?.dataset.detail);
-  openCollection = id; renderLibrary(); if (shell) $('.shell').scrollTop = prevScroll;
-  if (!motionReduced()) for (const el of root.querySelectorAll('.grid .card')) {
-    const from = before.get(key(el)) ?? anchor, to = el.getBoundingClientRect(); if (!from) continue;
-    const frames = [{ transform: `translate(${from.left - to.left}px,${from.top - to.top}px)${before.has(key(el)) ? '' : ' scale(.9)'}`, opacity: before.has(key(el)) ? 1 : 0 }, { transform: 'none', opacity: 1 }];
-    el.animate(frames, { duration: 400, easing: 'cubic-bezier(.2,.75,.15,1)' });
+  if (id === openCollection) return;
+  const shell = $('.shell'), was = openCollection, prevScroll = shell?.scrollTop || 0, ease = 'cubic-bezier(.2,.75,.15,1)';
+  const key = el => el.dataset.detail || el.dataset.collection || `fold:${el.dataset.fold}`, hook = (name, value) => `[data-${name}="${CSS.escape(value)}"]`;
+  const grids = [...root.querySelectorAll('.grid')], oldGrid = root.querySelector(was ? hook('fold', was) : hook('collection', id))?.closest('.grid'), at = grids.indexOf(oldGrid);
+  const animate = !motionReduced() && oldGrid;
+  // Reads first: where every card of this grid stands now, and a clone of each one that is about to go.
+  const before = new Map(), ghosts = [];
+  if (animate) for (const el of oldGrid.querySelectorAll('.card')) {
+    const rect = el.getBoundingClientRect(); before.set(key(el), rect);
+    if (el.dataset.pack === was || el.dataset.fold === was || el.dataset.collection === id) ghosts.push({ el: el.cloneNode(true), rect, member: el.dataset.pack === was });
   }
-  const target = id ? root.querySelector(`[data-pack="${CSS.escape(id)}"]`) : root.querySelector(`[data-collection="${CSS.escape(was)}"]`);
+  openCollection = id; renderLibrary(); if (shell) $('.shell').scrollTop = prevScroll;
+  const grid = root.querySelectorAll('.grid')[at];
+  if (animate && grid) {
+    const cards = [...grid.querySelectorAll('.card')].map(el => [el, key(el), el.getBoundingClientRect()]), slot = before.get(id), stack = was && cards.find(([, k]) => k === was)?.[2];
+    const moves = [], visible = rect => rect.bottom > 0 && rect.top < innerHeight;
+    for (const [el, k, to] of cards) {
+      const from = before.get(k);
+      if (from) { if ((Math.abs(from.left - to.left) > 1 || Math.abs(from.top - to.top) > 1) && (visible(from) || visible(to))) moves.push([el, [{ transform: `translate(${from.left - to.left}px,${from.top - to.top}px)` }, { transform: 'none' }]]); }
+      else if (slot && visible(to)) moves.push([el, [{ transform: `translate(${slot.left - to.left}px,${slot.top - to.top}px) scale(.9)`, opacity: 0 }, { transform: 'none', opacity: 1 }]]);
+      else if (k === was) for (const edge of el.querySelectorAll('.stack-edge')) moves.push([edge, [{ transform: 'translate(0,0) scale(1)', opacity: 0 }, { opacity: 1 }]]);
+    }
+    for (const [el, frames] of moves) el.animate(frames, { duration: 400, easing: ease });
+    for (const { el, rect, member } of ghosts) {
+      Object.assign(el.style, { position: 'fixed', left: rect.left + 'px', top: rect.top + 'px', width: rect.width + 'px', margin: '0', zIndex: '90', pointerEvents: 'none' });
+      el.removeAttribute('data-detail'); el.removeAttribute('data-collection'); el.removeAttribute('data-fold'); el.removeAttribute('data-pack'); el.tabIndex = -1; el.setAttribute('aria-hidden', 'true'); document.body.append(el);
+      const into = member && stack ? `translate(${stack.left - rect.left}px,${stack.top - rect.top}px) scale(.9)` : 'none';
+      el.animate([{ transform: 'none', opacity: 1 }, { transform: into, opacity: 0 }], { duration: 400, easing: ease, fill: 'forwards' }).finished.then(() => el.remove(), () => el.remove());
+    }
+  }
+  const target = id ? root.querySelector(`[data-pack="${CSS.escape(id)}"]`) : root.querySelector(hook('collection', was));
   target?.focus({ preventScroll: true, focusVisible: keyboard });
   navHistory.push(prevScroll);
 }
@@ -1885,8 +1913,8 @@ const actions = {
   files: async () => { const before = new Set(library.items.map(i => i.id)); library = await api.openFiles(); const added = library.items.find(i => !before.has(i.id)); if (added) await play(added.id); else if (view === 'library') renderLibrary(); },
   rescan: async () => { toast('Refreshing your folders…'); library = await api.rescan(); renderLibrary(); toast(library.warnings?.join('\n') || 'Library is up to date.'); },
   refresh: refreshLibrary,
-  'all-folders': () => { const prevScroll = $('.shell')?.scrollTop || 0; folderFilter = null; renderLibrary(); navHistory.push(prevScroll); }, 'close-detail': closeDetail,
-  about: () => { footerOpen = !footerOpen; $('#library-footer')?.classList.toggle('open', footerOpen); $('.help-button')?.setAttribute('aria-expanded', String(footerOpen)); navHistory.push(); },
+  'all-folders': () => { if (folderFilter && navHistory.backIf(s => s.folder === folderFilter)) return; const prevScroll = $('.shell')?.scrollTop || 0; folderFilter = null; openCollection = null; renderLibrary(); navHistory.push(prevScroll); }, 'close-detail': () => closeDetail(),
+  about: () => { if (footerOpen && navHistory.backIf(s => s.footer)) return; footerOpen = !footerOpen; $('#library-footer')?.classList.toggle('open', footerOpen); $('.help-button')?.setAttribute('aria-expanded', String(footerOpen)); if (!footerOpen && navHistory.stateMatches(s => s.footer)) navHistory.replace(); else navHistory.push(); },
   'fix-match': () => openMatch(selected), 'open-tmdb': () => openTitlePage('tmdb'), 'open-imdb': () => openTitlePage('imdb'), 'open-mnemo': () => mnemoUi.open(selected && meta(selected), selected?.kind), 'what-to-watch': () => watchSheet.open(), 'pick-prelude': () => setPrelude(false), 'clear-prelude': () => setPrelude(true), 'close-match': () => { $('#match-dialog')?.close(); matchItem = null; },
   'spoiler-safe': async () => {
     library.preferences.spoilerSafe = library.preferences.spoilerSafe !== true;
@@ -1895,7 +1923,7 @@ const actions = {
     root.querySelector('[data-action=spoiler-safe]')?.focus();
   },
   history: historyView.open, 'close-history': () => $('#history-dialog')?.close(),
-  shortcuts: () => $('#shortcuts').showModal(), library: backToLibrary,
+  shortcuts: () => $('#shortcuts').showModal(), library: () => backToLibrary(),
   devices: () => openDevices(),
   toggle, backward: () => seek(offset + video.currentTime - SKIP), forward: () => seek(offset + video.currentTime + SKIP),
   previous: () => step(-1), next: () => step(1), fullscreen: () => api.window('fullscreen'),
@@ -1973,7 +2001,7 @@ async function openDeepLink() {
 addEventListener('hashchange', () => void attempt(openDeepLink));
 document.addEventListener('matro:saved-title', event => {
   if (!library.items.some(item => item.id === event.detail)) { toast('That title is no longer in this library.'); return; }
-  void attempt(async () => { if (view === 'player') await backToLibrary(); openDetail(event.detail); });
+  void attempt(async () => { if (view === 'player') await backToLibrary(true); openDetail(event.detail); });
 });
 document.addEventListener('click', event => {
   const btn = event.target.closest('button'); if (!btn || btn.disabled) return;
@@ -2056,7 +2084,7 @@ document.addEventListener('click', event => {
     }
     if (btn.dataset.statusFilter) { statusFilter = btn.dataset.statusFilter; renderLibrary(); return; }
     if (btn.dataset.collection || btn.dataset.fold) return setCollection(btn.dataset.collection || null, event.detail === 0);
-    if (btn.dataset.folder !== undefined) { const prevScroll = $('.shell')?.scrollTop || 0; folderFilter = library.folders[Number(btn.dataset.folder)]; tab = 'home'; renderLibrary(); $('.shell')?.scrollTo(0, 0); navHistory.push(prevScroll); return; }
+    if (btn.dataset.folder !== undefined) { const prevScroll = $('.shell')?.scrollTop || 0; folderFilter = library.folders[Number(btn.dataset.folder)]; openCollection = null; tab = 'home'; renderLibrary(); $('.shell')?.scrollTo(0, 0); navHistory.push(prevScroll); return; }
     if (btn.dataset.removeFolder !== undefined) {
       const folder = library.folders[Number(btn.dataset.removeFolder)];
       if (!await confirmDialog({ title: 'Remove folder from the library?', body: 'Files on disk will be kept.', action: 'Remove' })) return;
@@ -2141,40 +2169,65 @@ async function playRequested() {
 api?.onOpen?.(() => void attempt(playRequested));
 if (!api) { root.innerHTML = '<main class="page"><h1 class="page-title">Open Matro in its desktop app.</h1><p class="page-sub">Run npm start from the project folder.</p></main>'; }
 else void start();
-async function applyHistory(state) {
+async function applyHistory(state, withoutPush) {
   if (state.player && library.items.some(item => item.id === state.player)) {
-    if (view !== 'player' || current?.id !== state.player) await play(state.player);
+    if (view !== 'player' || current?.id !== state.player) await play(state.player, false, undefined, true);
     return;
   }
   const fromPlayer = view === 'player';
-  if (fromPlayer) await backToLibrary();
-  const nextTab = api.hiddenTabs?.includes(state.tab) ? 'home' : (state.tab || 'home');
-  const nextCollection = state.collection ?? null;
-  const nextFolder = state.folder ?? null;
-  const nextFooter = !!state.footer;
-  const viewChanged = fromPlayer || nextTab !== tab || nextCollection !== openCollection || nextFolder !== folderFilter;
-  if (viewChanged) {
-    if (nextTab !== tab) statusFilter = 'all';
-    tab = nextTab; openCollection = nextCollection; folderFilter = nextFolder; footerOpen = nextFooter;
-    if (selected) { $('#detail-overlay')?.remove(); selected = null; }
-    renderLibrary();
-    if ($('.shell')) $('.shell').scrollTop = state.scroll || 0;
-  } else if (footerOpen !== nextFooter) {
-    footerOpen = nextFooter;
-    $('#library-footer')?.classList.toggle('open', footerOpen);
-    $('.help-button')?.setAttribute('aria-expanded', String(footerOpen));
+  if (fromPlayer) {
+    await backToLibrary(true);
+    if (view === 'player') return;
   }
-  if (state.detail) {
-    if (selected?.id !== state.detail && library.items.some(item => item.id === state.detail)) openDetail(state.detail);
-  } else if (selected) {
-    closeDetail();
-  }
+  withoutPush(() => {
+    const nextTab = api.hiddenTabs?.includes(state.tab) || (state.tab === 'movie-requests' && !api.movieRequests) ? 'home' : (state.tab || 'home');
+    const nextFolder = state.folder && library.folders.includes(state.folder) ? state.folder : null;
+    const prevFolder = folderFilter;
+    folderFilter = nextFolder;
+    const nextCollection = (nextTab === 'movie' || nextTab === 'home') && state.collection && collectionShelves(groups('movie'), meta).some(shelf => shelf.id === state.collection) ? state.collection : null;
+    folderFilter = prevFolder;
+    const nextQuery = nextTab === 'search' && typeof state.query === 'string' ? state.query : query;
+    const nextFooter = !!state.footer;
+    const prevCollection = openCollection;
+    const viewChanged = fromPlayer || nextTab !== tab || nextCollection !== openCollection || nextFolder !== folderFilter || (nextTab === 'search' && nextQuery !== query);
+    if (viewChanged) {
+      if (nextTab !== tab) statusFilter = 'all';
+      tab = nextTab; openCollection = nextCollection; folderFilter = nextFolder; footerOpen = nextFooter;
+      if (nextTab === 'search') query = nextQuery;
+      if (selected) { $('#detail-overlay')?.remove(); selected = null; }
+      renderLibrary();
+      if ($('.shell')) $('.shell').scrollTop = state.scroll || 0;
+      if (prevCollection && !nextCollection && (nextTab === 'movie' || nextTab === 'home')) root.querySelector(`[data-collection="${CSS.escape(prevCollection)}"]`)?.focus({ preventScroll: true });
+    } else {
+      if (footerOpen !== nextFooter) {
+        footerOpen = nextFooter;
+        $('#library-footer')?.classList.toggle('open', footerOpen);
+        $('.help-button')?.setAttribute('aria-expanded', String(footerOpen));
+      }
+      if (typeof state.scroll === 'number' && $('.shell') && !state.detail && !selected) $('.shell').scrollTop = state.scroll;
+    }
+    const detailItem = state.detail ? library.items.find(item => item.id === state.detail) : null;
+    if (detailItem) {
+      const season = state.season !== null && state.season !== undefined ? String(state.season) : null;
+      detailSeason = season !== null ? { key: titleKey(detailItem), season } : null;
+      if (selected?.id !== detailItem.id) openDetail(detailItem.id);
+      else if (season !== null) showSeason(season);
+    } else if (selected) {
+      closeDetail(true);
+    }
+  });
 }
 const navHistory = createHistory({
-  capture: () => ({ tab, collection: openCollection, folder: folderFilter, detail: selected?.id || null, player: view === 'player' ? current?.id || null : null, footer: footerOpen }),
+  capture: () => ({
+    tab, collection: openCollection, folder: folderFilter,
+    detail: selected?.id || null, player: view === 'player' ? current?.id || null : null,
+    footer: footerOpen, query: tab === 'search' ? query : '',
+    season: selected?.kind === 'show' && detailSeason?.key === titleKey(selected) ? detailSeason.season : null
+  }),
   apply: applyHistory,
   getScroll: () => $('.shell')?.scrollTop || 0
 });
+root.addEventListener('scroll', event => { if (event.target.classList?.contains('shell')) navHistory.noteScroll(); }, true);
 // A failed load offers Try again; nothing is drawn or saved until the saved state has been read.
 async function start() {
   root.innerHTML = loadingMarkup();
@@ -2189,7 +2242,7 @@ async function start() {
     library.markers ||= {};
     api.remote?.attach({ playback: remotePlayback, receive: receiveRemote });
     if (api.movieRequests?.openOnLoad) tab = 'movie-requests';
-    applyMotion(); renderLibrary(); navHistory.init(); if (restored.recovered) void attempt(save);
+    applyMotion(); renderLibrary(); await navHistory.init(!api.movieRequests?.openOnLoad); if (restored.recovered) void attempt(save);
     openReady = true;
   } catch (error) { showLoadError(root, error, () => void start()); return; }
   await attempt(async () => { await playRequested(); await openDeepLink(); });

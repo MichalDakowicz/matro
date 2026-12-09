@@ -1,5 +1,5 @@
-/** Watch-state writes (queue, progress, preferences) still on their way to the server. A library reload waits for
- * them, so a response read before a write lands never restores the queue or watched state from before it. */
+/** Watch-state writes (progress, preferences) still on their way to the server. A library reload waits for
+ * them, so a response read before a write lands never restores watched state or preferences from before it. */
 export function createPendingWrites() {
   const pending = new Set<Promise<unknown>>();
   let started = 0;
