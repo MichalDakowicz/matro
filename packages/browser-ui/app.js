@@ -35,7 +35,7 @@ if (api?.chooseSource && !document.querySelector('.desktop-source-button')) {
   document.querySelector('.window-zone .brand')?.before(button);
 }
 const recovery = createRecovery(() => localStorage, api?.recoveryScope || 'desktop', message => toast(message));
-const downloads = createDownloadBrowser(api, { play: id => { void attempt(() => play(id, true)); } });
+const downloads = createDownloadBrowser(api, { play: id => { void attempt(() => play(id)); } });
 const $ = selector => document.querySelector(selector);
 const root = $('#app');
 const icon = name => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${icons[name] || icons.file}</svg>`;
@@ -499,6 +499,7 @@ function updateSearch(value) {
   while (hero.nextSibling) hero.nextSibling.remove();
   page.append(...[...next.children].filter(node => node !== fresh));
   applyStyles(page); search.wire(page, { search: updateSearch });
+  navHistory.replace();
 }
 function rerender() {
   if (!stateLoaded || view !== 'library' || tab === 'downloads' || tab === 'movie-requests') return;
@@ -885,6 +886,7 @@ function showSeason(season) {
   detailSeason = { key: titleKey(selected), season };
   document.querySelectorAll('[data-season-panel]').forEach(panel => { panel.hidden = panel.dataset.seasonPanel !== season; });
   document.querySelectorAll('[data-season-tab]').forEach(tab => { const on = tab.dataset.seasonTab === season; tab.setAttribute('aria-selected', String(on)); tab.setAttribute('aria-pressed', String(on)); });
+  navHistory.replace();
 }
 const historyView = createHistoryView({ $, getLibrary: () => library, esc, displayName, episodeName, code, fmt });
 // Manual TMDB matching: search, then pin a result (or none) to the title.
@@ -955,13 +957,14 @@ async function assignMatch(tmdbId) {
   $('#match-dialog')?.close(); matchItem = null;
   toast(tmdbId === null ? 'Using the file name for this title.' : `Matched with ${displayName(item)}.`); rerender();
 }
-function closeDetail() {
+function closeDetail(internal = false) {
+  if (!internal && selected && navHistory.backIf(s => s.detail === selected.id)) return;
   closeMenus();
   const id = selected?.id, card = document.querySelector(`.card[data-detail="${id}"]`), centre = document.querySelector(`.reel-poster[data-slot="${centreSlot()}"]`);
   // Shrink back into the card (or the centre reel poster) the title came from, when it is on screen.
   const back = card?.querySelector('.cover') || (reel.list[reelCentre()]?.some(i => i.id === id) ? centre : null);
   const overlay = $('#detail-overlay'); selected = null;
-  navHistory.push();
+  if (!internal) { if (id && navHistory.stateMatches(s => s.detail === id)) navHistory.replace(); else navHistory.push(); }
   if (overlay && canAnimate()) {
     // Drop the id at once so the page underneath (and the dock's Back button) behave as closed while this plays out.
     overlay.removeAttribute('id'); overlay.style.pointerEvents = 'none';
@@ -978,7 +981,7 @@ function stopPlayback(token, keepUrl, options) {
   stopping = stopping.catch(() => {}).then(() => { if (token === generation) return api.stop(keepUrl, options); });
   return stopping;
 }
-async function play(id, compareEdition = false, remotePosition) {
+async function play(id, compareEdition = false, remotePosition, fromHistory = false) {
   const editions = !compareEdition && remotePosition === undefined && Object.values(library.movieEditions || {}).find(group => group.editions.includes(id));
   const favorite = editions?.favorite && library.items.some(item => item.id === editions.favorite);
   if (favorite) id = editions.favorite;
@@ -1016,7 +1019,7 @@ async function play(id, compareEdition = false, remotePosition) {
     dismissedShow = isContinueDismissed(orderedEpisodes(item), library.progress);
   }
   info = { duration: 0, audio: [], subtitles: [], chapters: [] }; renderPlayer(ready?.element);
-  if (fromLibrary) navHistory.push(prevScroll); else navHistory.replace();
+  if (!fromHistory) { if (fromLibrary) navHistory.push(prevScroll); else navHistory.replace(); }
   try {
     if (ready) {
       // Preloaded: tracks were chosen and the stream has been buffering; the inspect call only tells the scanner what plays.
@@ -1783,14 +1786,16 @@ function resetPlayer() {
   clearTimeout(saveTimer); saveTimer = null;
   if (video) { video.pause(); releaseBuffer(video); video.removeAttribute('src'); video.load(); }
 }
-async function backToLibrary() {
+async function backToLibrary(fromHistory = false) {
+  const exitedId = current?.id;
   setSleepTimer('off');
   const token = ++generation; ++subtitleGeneration;
   hidePreview(); discardPrepared(); if (fullscreenActive) await api.window('fullscreen');
   if (token !== generation) return;
   remember(); await save(); if (token !== generation) return;
   resetPlayer(); await stopPlayback(token); if (token !== generation) return;
-  if (subtitleUrl) URL.revokeObjectURL(subtitleUrl); current = null; video = null; renderLibrary(); navHistory.push();
+  if (subtitleUrl) URL.revokeObjectURL(subtitleUrl); current = null; video = null; renderLibrary();
+  if (!fromHistory) { if (exitedId && navHistory.stateMatches(s => s.player === exitedId)) navHistory.replace(); else navHistory.push(); }
 }
 // Page transitions run through the View Transitions API and are skipped when motion is reduced.
 const canAnimate = () => !!document.startViewTransition && !motionReduced();
@@ -1862,8 +1867,8 @@ const actions = {
   files: async () => { const before = new Set(library.items.map(i => i.id)); library = await api.openFiles(); const added = library.items.find(i => !before.has(i.id)); if (added) await play(added.id); else if (view === 'library') renderLibrary(); },
   rescan: async () => { toast('Refreshing your folders…'); library = await api.rescan(); renderLibrary(); toast(library.warnings?.join('\n') || 'Library is up to date.'); },
   refresh: refreshLibrary,
-  'all-folders': () => { const prevScroll = $('.shell')?.scrollTop || 0; folderFilter = null; renderLibrary(); navHistory.push(prevScroll); }, 'all-movies': () => { const prevScroll = $('.shell')?.scrollTop || 0, id = collectionFilter; collectionFilter = null; renderLibrary(); root.querySelector(`[data-collection="${CSS.escape(id)}"]`)?.focus(); navHistory.push(prevScroll); }, 'close-detail': closeDetail,
-  about: () => { footerOpen = !footerOpen; $('#library-footer')?.classList.toggle('open', footerOpen); $('.help-button')?.setAttribute('aria-expanded', String(footerOpen)); navHistory.push(); },
+  'all-folders': () => { if (folderFilter && navHistory.backIf(s => s.folder === folderFilter)) return; const prevScroll = $('.shell')?.scrollTop || 0; folderFilter = null; renderLibrary(); navHistory.push(prevScroll); }, 'all-movies': () => { if (collectionFilter && navHistory.backIf(s => s.collection === collectionFilter)) return; const prevScroll = $('.shell')?.scrollTop || 0, id = collectionFilter; collectionFilter = null; renderLibrary(); root.querySelector(`[data-collection="${CSS.escape(id)}"]`)?.focus(); navHistory.push(prevScroll); }, 'close-detail': () => closeDetail(),
+  about: () => { if (footerOpen && navHistory.backIf(s => s.footer)) return; footerOpen = !footerOpen; $('#library-footer')?.classList.toggle('open', footerOpen); $('.help-button')?.setAttribute('aria-expanded', String(footerOpen)); if (!footerOpen && navHistory.stateMatches(s => s.footer)) navHistory.replace(); else navHistory.push(); },
   'fix-match': () => openMatch(selected), 'open-tmdb': () => openTitlePage('tmdb'), 'open-imdb': () => openTitlePage('imdb'), 'open-mnemo': () => mnemoUi.open(selected && meta(selected), selected?.kind), 'what-to-watch': () => watchSheet.open(), 'pick-prelude': () => setPrelude(false), 'clear-prelude': () => setPrelude(true), 'close-match': () => { $('#match-dialog')?.close(); matchItem = null; },
   'spoiler-safe': async () => {
     library.preferences.spoilerSafe = library.preferences.spoilerSafe !== true;
@@ -1872,7 +1877,7 @@ const actions = {
     root.querySelector('[data-action=spoiler-safe]')?.focus();
   },
   history: historyView.open, 'close-history': () => $('#history-dialog')?.close(),
-  shortcuts: () => $('#shortcuts').showModal(), library: backToLibrary,
+  shortcuts: () => $('#shortcuts').showModal(), library: () => backToLibrary(),
   devices: () => openDevices(),
   toggle, backward: () => seek(offset + video.currentTime - SKIP), forward: () => seek(offset + video.currentTime + SKIP),
   previous: () => step(-1), next: () => step(1), fullscreen: () => api.window('fullscreen'),
@@ -1950,7 +1955,7 @@ async function openDeepLink() {
 addEventListener('hashchange', () => void attempt(openDeepLink));
 document.addEventListener('matro:saved-title', event => {
   if (!library.items.some(item => item.id === event.detail)) { toast('That title is no longer in this library.'); return; }
-  void attempt(async () => { if (view === 'player') await backToLibrary(); openDetail(event.detail); });
+  void attempt(async () => { if (view === 'player') await backToLibrary(true); openDetail(event.detail); });
 });
 document.addEventListener('click', event => {
   const btn = event.target.closest('button'); if (!btn || btn.disabled) return;
@@ -2118,40 +2123,65 @@ async function playRequested() {
 api?.onOpen?.(() => void attempt(playRequested));
 if (!api) { root.innerHTML = '<main class="page"><h1 class="page-title">Open Matro in its desktop app.</h1><p class="page-sub">Run npm start from the project folder.</p></main>'; }
 else void start();
-async function applyHistory(state) {
+async function applyHistory(state, withoutPush) {
   if (state.player && library.items.some(item => item.id === state.player)) {
-    if (view !== 'player' || current?.id !== state.player) await play(state.player);
+    if (view !== 'player' || current?.id !== state.player) await play(state.player, false, undefined, true);
     return;
   }
   const fromPlayer = view === 'player';
-  if (fromPlayer) await backToLibrary();
-  const nextTab = api.hiddenTabs?.includes(state.tab) ? 'home' : (state.tab || 'home');
-  const nextCollection = state.collection ?? null;
-  const nextFolder = state.folder ?? null;
-  const nextFooter = !!state.footer;
-  const viewChanged = fromPlayer || nextTab !== tab || nextCollection !== collectionFilter || nextFolder !== folderFilter;
-  if (viewChanged) {
-    if (nextTab !== tab) statusFilter = 'all';
-    tab = nextTab; collectionFilter = nextCollection; folderFilter = nextFolder; footerOpen = nextFooter;
-    if (selected) { $('#detail-overlay')?.remove(); selected = null; }
-    renderLibrary();
-    if ($('.shell')) $('.shell').scrollTop = state.scroll || 0;
-  } else if (footerOpen !== nextFooter) {
-    footerOpen = nextFooter;
-    $('#library-footer')?.classList.toggle('open', footerOpen);
-    $('.help-button')?.setAttribute('aria-expanded', String(footerOpen));
+  if (fromPlayer) {
+    await backToLibrary(true);
+    if (view === 'player') return;
   }
-  if (state.detail) {
-    if (selected?.id !== state.detail && library.items.some(item => item.id === state.detail)) openDetail(state.detail);
-  } else if (selected) {
-    closeDetail();
-  }
+  withoutPush(() => {
+    const nextTab = api.hiddenTabs?.includes(state.tab) || (state.tab === 'movie-requests' && !api.movieRequests) ? 'home' : (state.tab || 'home');
+    const nextFolder = state.folder && library.folders.includes(state.folder) ? state.folder : null;
+    const prevFolder = folderFilter;
+    folderFilter = nextFolder;
+    const nextCollection = nextTab === 'movie' && state.collection && collectionShelves(groups('movie'), meta).some(shelf => shelf.id === state.collection) ? state.collection : null;
+    folderFilter = prevFolder;
+    const nextQuery = nextTab === 'search' && typeof state.query === 'string' ? state.query : query;
+    const nextFooter = !!state.footer;
+    const prevCollection = collectionFilter;
+    const viewChanged = fromPlayer || nextTab !== tab || nextCollection !== collectionFilter || nextFolder !== folderFilter || (nextTab === 'search' && nextQuery !== query);
+    if (viewChanged) {
+      if (nextTab !== tab) statusFilter = 'all';
+      tab = nextTab; collectionFilter = nextCollection; folderFilter = nextFolder; footerOpen = nextFooter;
+      if (nextTab === 'search') query = nextQuery;
+      if (selected) { $('#detail-overlay')?.remove(); selected = null; }
+      renderLibrary();
+      if ($('.shell')) $('.shell').scrollTop = state.scroll || 0;
+      if (prevCollection && !nextCollection && nextTab === 'movie') root.querySelector(`[data-collection="${CSS.escape(prevCollection)}"]`)?.focus({ preventScroll: true });
+    } else {
+      if (footerOpen !== nextFooter) {
+        footerOpen = nextFooter;
+        $('#library-footer')?.classList.toggle('open', footerOpen);
+        $('.help-button')?.setAttribute('aria-expanded', String(footerOpen));
+      }
+      if (typeof state.scroll === 'number' && $('.shell') && !state.detail && !selected) $('.shell').scrollTop = state.scroll;
+    }
+    const detailItem = state.detail ? library.items.find(item => item.id === state.detail) : null;
+    if (detailItem) {
+      const season = state.season !== null && state.season !== undefined ? String(state.season) : null;
+      detailSeason = season !== null ? { key: titleKey(detailItem), season } : null;
+      if (selected?.id !== detailItem.id) openDetail(detailItem.id);
+      else if (season !== null) showSeason(season);
+    } else if (selected) {
+      closeDetail(true);
+    }
+  });
 }
 const navHistory = createHistory({
-  capture: () => ({ tab, collection: collectionFilter, folder: folderFilter, detail: selected?.id || null, player: view === 'player' ? current?.id || null : null, footer: footerOpen }),
+  capture: () => ({
+    tab, collection: collectionFilter, folder: folderFilter,
+    detail: selected?.id || null, player: view === 'player' ? current?.id || null : null,
+    footer: footerOpen, query: tab === 'search' ? query : '',
+    season: selected?.kind === 'show' && detailSeason?.key === titleKey(selected) ? detailSeason.season : null
+  }),
   apply: applyHistory,
   getScroll: () => $('.shell')?.scrollTop || 0
 });
+root.addEventListener('scroll', event => { if (event.target.classList?.contains('shell')) navHistory.noteScroll(); }, true);
 // A failed load offers Try again; nothing is drawn or saved until the saved state has been read.
 async function start() {
   root.innerHTML = loadingMarkup();
@@ -2166,7 +2196,7 @@ async function start() {
     library.markers ||= {};
     api.remote?.attach({ playback: remotePlayback, receive: receiveRemote });
     if (api.movieRequests?.openOnLoad) tab = 'movie-requests';
-    applyMotion(); renderLibrary(); navHistory.init(); if (restored.recovered) void attempt(save);
+    applyMotion(); renderLibrary(); await navHistory.init(!api.movieRequests?.openOnLoad); if (restored.recovered) void attempt(save);
     openReady = true;
   } catch (error) { showLoadError(root, error, () => void start()); return; }
   await attempt(async () => { await playRequested(); await openDeepLink(); });

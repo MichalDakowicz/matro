@@ -269,7 +269,10 @@ app.whenReady().then(async () => {
   win.on('enter-full-screen', () => win.webContents.send('window:fullscreen', true));
   win.on('leave-full-screen', () => win.webContents.send('window:fullscreen', false));
   win.on('app-command', (_event, command) => {
-    const nav = win.webContents.navigationHistory;
+    const nav = win.webContents.navigationHistory, index = nav.getActiveIndex();
+    const target = command === 'browser-backward' ? index - 1 : command === 'browser-forward' ? index + 1 : -1;
+    const entry = target >= 0 ? nav.getEntryAtIndex(target) : null;
+    if (!entry?.url || !entry.url.startsWith('matro://app/')) return;
     if (command === 'browser-backward' && nav.canGoBack()) nav.goBack();
     else if (command === 'browser-forward' && nav.canGoForward()) nav.goForward();
   });
