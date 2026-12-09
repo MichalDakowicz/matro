@@ -44,7 +44,7 @@ import AccountScreen from './AccountScreen';
 import { HomeView, LibraryChips } from './LibraryScreens';
 import { LibrarySkeleton } from '../components/LibrarySkeleton';
 import { BrowseView } from './BrowseScreen';
-import { SearchView } from './SearchScreen';
+import { SearchView, focusSearch } from './SearchScreen';
 import { useMovieRequestAlerts } from '../lib/movie-request-alerts';
 import { loadSmart, reconcileSmart, saveSmart } from '../lib/smart-offline';
 import { NO_SMART, type SmartRule, type SmartSettings } from '../../../../packages/core/client/smart-plan.js';
@@ -400,7 +400,7 @@ export default function ViewerScreen({ base, onSignedOut, onChangeServer, onSwit
     { text: 'Remove', style: 'destructive', onPress: () => void Promise.all(list.map(item => removeOffline(base, data!.user, item.id))).then(() => { setSelected(null); setSavedOnly(false); }).catch(e => setError(failure(e))) },
   ]);
   const resetView = () => { setSavedOnly(false); setSelected(null); setRequestSearch(null); setRequestDraft(null); };
-  const jump = (value: string) => { resetView(); setTrail([]); setNav({ tab: value, folder: null }); };
+  const jump = (value: string) => { if (value === 'search' && tab === 'search') return focusSearch(); resetView(); setTrail([]); setNav({ tab: value, folder: null }); };
   const push = (value: string, next: string | null = null) => { resetView(); setTrail(list => [...list, nav]); setNav({ tab: value, folder: next }); };
   const back = () => { const previous = trail[trail.length - 1]; if (!previous) return false; resetView(); setTrail(list => list.slice(0, -1)); setNav(previous); return true; };
   const go = (value: string) => value === 'folders' ? jump(value) : push(value);
