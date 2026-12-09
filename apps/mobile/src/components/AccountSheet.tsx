@@ -35,8 +35,6 @@ export function AccountSheet({ visible, onClose, data, base, offline, requests, 
   const go = (tab: string) => { onClose(); onGo(tab); };
   const confirm = (title: string, message: string, action: string, run: () => void) => Alert.alert(title, message, [{ text: 'Cancel', style: 'cancel' }, { text: action, style: 'destructive', onPress: () => { onClose(); run(); } }], { cancelable: true });
   const admin = !offline && data?.user.role === 'admin';
-  // Same count as the queue screen: titles still in the library and not yet watched.
-  const upNext = data ? data.queue.filter(id => !data.progress[id]?.completed && data.items.some(item => item.id === id)).length : 0;
   const { watched, inProgress, library, remembered } = profileStats(data);
   const stats = [['Watched', watched], ['In progress', inProgress], ['In the library', library], ['Remembered dub / subtitle choices', remembered]] as const;
   return <Sheet visible={visible} onClose={onClose} title="Your profile">
@@ -60,7 +58,6 @@ export function AccountSheet({ visible, onClose, data, base, offline, requests, 
     {data && !offline && <View style={{ marginTop: 18 }}><TrackDefaultsRows disabled={busy} value={trackDefaults(data.preferences)} onChange={onTrackDefaults} /></View>}
     <SwitchRow label="Hide episode spoilers" value={data?.preferences.spoilerSafe === true} disabled={offline || busy || !data} onChange={onSpoilers} />
     <SectionLabel>Library</SectionLabel>
-    {data && <Row icon="queue" label="Queue" detail={upNext ? `${upNext} to go` : undefined} chevron onPress={() => go('queue')} />}
     {admin && <Row icon="folder" label="Folders" chevron onPress={() => go('folders')} />}
     {admin && <Row icon="arrows" label="Downloads" detail="Find releases and add them to the server" chevron onPress={() => go('downloads')} />}
     {!offline && !!requests && <Row icon="requests" label={requests} chevron onPress={() => go('movie-requests')} />}

@@ -671,37 +671,22 @@ test('online subtitle search limits each account so one viewer cannot spend the 
   }
 });
 
-test('title lists are isolated by account and membership changes are idempotent', async () => {
-  const movie = (await catalog('sam')).items.find(item => item.kind === 'movie');
-  const create = await call('sam', 'POST', '/api/lists', { action: 'create', name: 'Weekend', titleId: movie.id });
-  assert.equal(create.status, 200);
-  const [list] = create.data.lists;
-  assert.deepEqual(list.titles, [movie.id]);
-  assert.deepEqual((await catalog('admin')).lists, []);
-  assert.equal((await call('admin', 'POST', '/api/lists', { action: 'set', listId: list.id, titleId: movie.id, present: false })).status, 400);
-  const later = { action: 'set', listId: 'watch-later', titleId: movie.id, present: true };
-  assert.equal((await call('sam', 'POST', '/api/lists', later)).status, 200);
-  assert.deepEqual((await call('sam', 'POST', '/api/lists', later)).data.lists[0].titles, [movie.id]);
-  assert.deepEqual((await catalog('sam')).lists.map(item => item.name), ['Watch Later', 'Weekend']);
-  await call('sam', 'POST', '/api/lists', { ...later, present: false });
-  await call('sam', 'POST', '/api/lists', { action: 'delete', listId: list.id });
-  assert.deepEqual((await catalog('sam')).lists, [{ id: 'watch-later', name: 'Watch Later', titles: [] }]);
-});
-
 test('watch state is saved per person and merged into the catalog they load', async () => {
   const { groups } = await catalog('sam');
   const episode = groups[1][0];
-  const state = { progress: { [episode.id]: { position: 30, duration: 90, completed: false } }, queue: [episode.id], preferences: { volume: 0.4, tracks: { [episode.groupId]: { audio: { language: 'ja' }, off: true } } }, markers: {} };
+  const state = { progress: { [episode.id]: { position: 30, duration: 90, completed: false } }, preferences: { volume: 0.4, tracks: { [episode.groupId]: { audio: { language: 'ja' }, off: true } } }, markers: {} };
   assert.equal((await call('sam', 'PUT', '/api/state', state)).status, 200);
-  assert.equal((await call('sam', 'PUT', '/api/state', { queue: 'nope' })).status, 400);
   assert.equal((await call('sam', 'PUT', '/api/state', { progress: [] })).status, 400);
+  assert.equal((await call('sam', 'POST', '/api/lists', { action: 'create', name: 'Weekend' })).status, 404);
   const mine = await catalog('sam');
   assert.equal(mine.progress[episode.id].position, 30);
-  assert.deepEqual(mine.queue, [episode.id]);
+  assert.equal(mine.queue, undefined);
+  assert.equal(mine.lists, undefined);
   assert.equal(mine.preferences.tracks[episode.groupId].audio.language, 'ja');
   const theirs = await catalog('eve');
   assert.deepEqual(theirs.progress, {});
-  assert.deepEqual(theirs.queue, []);
+  assert.equal(theirs.queue, undefined);
+  assert.equal(theirs.lists, undefined);
   assert.equal(theirs.preferences.tracks, undefined);
   assert.equal((await call(null, 'PUT', '/api/state', state)).status, 401);
 });
@@ -794,7 +779,7 @@ test('dismissing a show from an older client preserves current playback and othe
   const older = { [first]: { position: 10, duration: 100, completed: false, updated: 400 },
     [movie]: { position: 20, duration: 100, completed: false, updated: 400 } };
   const put = body => call('eve', 'PUT', '/api/state', body);
-  assert.equal((await put({ progress: older, queue: [movie, first], preferences: { autoplay: false } })).status, 200);
+  assert.equal((await put({ progress: older, preferences: { autoplay: false } })).status, 200);
   const movieProgress = (await catalog('eve')).progress[movie];
   const advanced = { [first]: { position: 100, duration: 100, completed: true, updated: 500 },
     [second]: { position: 35, duration: 100, completed: false, updated: 510 } };
@@ -815,7 +800,6 @@ test('dismissing a show from an older client preserves current playback and othe
   await put({ progress: advanced });
   const after = await catalog('eve');
   assert.deepEqual(after.progress, { ...hidden, [movie]: movieProgress });
-  assert.deepEqual(after.queue, [movie, first]);
   assert.deepEqual(after.preferences, { autoplay: false, volume: 0.72 });
   assert.deepEqual((await catalog('sam')).progress, otherBefore.progress);
 
@@ -855,24 +839,19 @@ test('watch state uses account-bound operations and ignores invalid or stale che
   assert.equal((await join('state-viewer', 'state-viewer', 'viewer-pass-4')).status, 200);
   const { user, groups } = await catalog('state-viewer');
   const [first, second] = groups[1];
-  const movie = groups[0][0].id;
   const headers = { 'x-matro-account': String(user.id) };
   const put = body => call('state-viewer', 'PUT', '/api/state', body, headers);
-  const mismatch = await call('eve', 'PUT', '/api/state', { queue: [] }, headers);
+  const mismatch = await call('eve', 'PUT', '/api/state', { progress: {} }, headers);
   assert.equal(mismatch.status, 409);
   assert.equal(mismatch.data.code, 'account-changed');
   assert.equal((await call('eve', 'PATCH', `/api/items/${first.id}/progress`, { dismiss: true }, headers)).status, 409);
   assert.equal((await call('eve', 'GET', '/api/library', undefined, headers)).status, 409);
 
-  await put({ queueChange: { add: [movie, first.id], remove: [] }, preferences: { autoplay: false, tracks: { show: { off: true }, other: { delay: 1 } } } });
-  await put({ queueChange: { add: [second.id], remove: [first.id] }, preferences: { tracks: { show: { delay: 2 } } } });
-  await call('state-viewer', 'PUT', '/api/state', { progress: {}, queue: [first.id], preferences: { volume: .2 } });
+  await put({ preferences: { autoplay: false, tracks: { show: { off: true }, other: { delay: 1 } } } });
+  await put({ preferences: { tracks: { show: { delay: 2 } } } });
+  await call('state-viewer', 'PUT', '/api/state', { progress: {}, preferences: { volume: .2 } });
   const options = await catalog('state-viewer');
-  assert.deepEqual(options.queue, [movie, second.id]);
   assert.deepEqual(options.preferences, { autoplay: false, volume: .2, tracks: { show: { off: true, delay: 2 }, other: { delay: 1 } } });
-  const { queueChange } = await import('../../../packages/core/client/watch-progress.js');
-  await put({ queueChange: queueChange(options.queue, [second.id, movie]) });
-  assert.deepEqual((await catalog('state-viewer')).queue, [second.id, movie]);
 
   const before = Date.now();
   const future = await put({ progress: { [first.id]: { position: 10, duration: 100, updated: 1e20 } } });

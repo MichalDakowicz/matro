@@ -1842,7 +1842,7 @@ test('older saves with caption-10005.vtt still load uploaded captions, and high 
 
 async function seedAccount(storage: ReturnType<typeof setup>['storage'], account = user) {
   await storage.saveServer(base);
-  await storage.rememberLibrary(base, { user: account, items: [], progress: {}, folders: [], queue: [], preferences: {} } as never);
+  await storage.rememberLibrary(base, { user: account, items: [], progress: {}, folders: [], preferences: {} } as never);
 }
 
 test('blocking on Wi-Fi schedules background resume, unblocking keeps it scheduled until idle, and clearing or signing out cancels it', async () => {

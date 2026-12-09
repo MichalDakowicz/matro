@@ -7,7 +7,6 @@ import { newRequestId, resumable, toVtt } from './offline-store.js';
 import { mountMovieRequests } from './movie-requests.js';
 import { alertsOn, notify } from './alerts.js';
 import { SAVED_COPY, SUBTITLE_UPLOAD_COPY } from '../../../packages/core/client/offline-copy.js';
-import { QUEUE_RECONNECT } from '../../../packages/core/client/queue.js';
 import { searchText } from '../../../packages/core/client/library-browse.js';
 import { formatBytes } from '../../../packages/core/client/media-text.js';
 import { dismissedProgress, isCompleted, isContinueDismissed, playedLength } from '../../../packages/core/client/watch-progress.js';
@@ -33,12 +32,7 @@ export function createAdapter(session, remote = null) {
   let updates = Promise.resolve();
   const updateState = body => {
     const write = () => {
-      const reconnect = () => new Error(QUEUE_RECONNECT);
-      if (!session.offline) return stateRequest('PUT', '/api/state', body).catch(error => {
-        // The request never got an answer: say what to do instead of the browser's own wording.
-        throw body.queueChange && error instanceof TypeError ? reconnect() : error;
-      });
-      if (body.queueChange) throw reconnect();
+      if (!session.offline) return stateRequest('PUT', '/api/state', body);
     };
     const update = updates.catch(() => {}).then(write);
     updates = update;
@@ -514,12 +508,6 @@ export function createAdapter(session, remote = null) {
     recoveryScope: scope,
     get isOffline() { return !!session.offline; },
     load, inspect, inspectOnline, prepare: inspect, savedPlayback, subtitles, loadSubtitle, stream,
-    get canEditLists() { return !session.offline && Array.isArray(latest?.lists); },
-    async editLists(change) {
-      const { lists } = await stateRequest('POST', '/api/lists', change);
-      if (latest) latest.lists = lists;
-      return lists;
-    },
     quality: () => quality, setQuality: id => { quality = qualityPreference(id); try { localStorage.setItem('matro-quality', quality); } catch { /* The choice only lasts for this visit. */ } },
     get subtitleSearchStatus() { return session.offline ? null : () => get('/api/subtitle-search'); },
     searchSubtitles: async ({ id, language }) => (await get(`/api/items/${id}/subtitle-search?${new URLSearchParams({ language })}`)).results,
@@ -559,7 +547,6 @@ export function createAdapter(session, remote = null) {
       catch (error) { if (!networkLost(error)) throw error; return null; }
     },
     savePreferences: preferences => updateState({ preferences }),
-    changeQueue: queueChange => updateState({ queueChange }),
     save: async ({ progress }, { keepalive = false } = {}) => {
       const body = { progress };
       // Keepalive has a small shared in-flight byte quota. Reserve it for exit;

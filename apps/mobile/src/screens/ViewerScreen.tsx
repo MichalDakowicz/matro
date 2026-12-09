@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, AppState, BackHandler, Keyboard, Platform, StyleSheet, Text, View } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { accountChanged, changeProgress, changeProgressMany, inspect, legacyServer, library, mediaHeaders, request, resolveTitle, ServerError, syncDismissal, updateWatchOptions, type DiscoverPick, type Item, type Library, type ListChange, type MnemoStatus, type TitleList, type MovieRequest, type RequestDraft, type TrackDefaults, type TrackPreference } from '../lib/server';
+import { accountChanged, changeProgress, changeProgressMany, inspect, legacyServer, library, mediaHeaders, request, resolveTitle, ServerError, syncDismissal, updateWatchOptions, type DiscoverPick, type Item, type Library, type MnemoStatus, type MovieRequest, type RequestDraft, type TrackDefaults, type TrackPreference } from '../lib/server';
 import { onPendingLink, takePendingLink } from '../lib/pending-link';
 import type { TitleLink } from '../lib/mnemo';
 import { WatchSheet } from '../components/WatchSheet';
@@ -12,12 +12,11 @@ import { progressRecovery, recoveryScope, rememberProgress } from '../lib/storag
 import { savesNeedingAttention } from '../lib/offline-storage';
 import { continueItems, groupLibrary, metadataFor, nameFor, savedServes, titleKey, trackKey } from '../../../../packages/core/client/library';
 import { failure, plainNotice } from '../lib/network-errors';
-import { useQueueWrites } from '../lib/useQueueWrites';
-import { markedProgress, normalizeProgress, playedLength, queueChange, seasonOf } from '../../../../packages/core/client/watch-progress.js';
-import { newIds, nextInQueue, playQueue, queueItems, queueToast, withoutIds } from '../../../../packages/core/client/queue.js';
+import { markedProgress, normalizeProgress, playedLength, seasonOf } from '../../../../packages/core/client/watch-progress.js';
+import { nextEpisode } from '../../../../packages/core/client/up-next.js';
 import { applyDismissals } from '../../../../packages/core/client/recovery';
 import { colors, dock, dockBottom, setSceneOverride, themed } from '../theme';
-import { collectionShelves, titleShelves } from '../../../../packages/core/client/title-shelves.js';
+import { collectionShelves } from '../../../../packages/core/client/title-shelves.js';
 import { Pill, Row, Sheet, styles as t } from '../components/Matro';
 import { AboutSheet, AccountSheet } from '../components/AccountSheet';
 import { mergePreferences } from '../../../../packages/core/client/track-preferences.js';
@@ -29,7 +28,6 @@ import { uploadSession } from '../lib/upload-session';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { addSubtitle, subtitleQueue } from '../lib/subtitle-uploads';
 import { SAVED_COPY, savingMany, savingOne } from '../../../../packages/core/client/offline-copy.js';
-import { episodeTitle } from '../lib/episodes';
 import { confirmUnwatched } from '../lib/confirm';
 import NativePlayer, { type RemotePlayer } from './NativePlayer';
 import TitleScreen from './TitleScreen';
@@ -42,7 +40,6 @@ import OfflineScreen from './OfflineScreen';
 import OfflineChoices from './OfflineChoices';
 import MovieRequestsScreen from './MovieRequestsScreen';
 import HistoryScreen from './HistoryScreen';
-import QueueScreen from './QueueScreen';
 import ServerPage from './ServerPage';
 import AccountScreen from './AccountScreen';
 import { HomeView, LibraryChips } from './LibraryScreens';
@@ -66,8 +63,7 @@ export default function ViewerScreen({ base, onSignedOut, onChangeServer, onSwit
   const { notice, show: notify, dismiss } = useNotice(), keyboard = useKeyboardOpen(), [about, setAbout] = useState(false);
   const [requestSearch, setRequestSearch] = useState<MovieRequest | null>(null), [requestDraft, setRequestDraft] = useState<RequestDraft | null>(null);
   const [openSeason, setOpenSeason] = useState<number | undefined>(), [watchOpen, setWatchOpen] = useState(false), [linkChoices, setLinkChoices] = useState<{ groups: Item[][]; season?: number } | null>(null), [linkTick, setLinkTick] = useState(0);
-  const [selected, setSelected] = useState<string | null>(null), [playing, setPlaying] = useState<{ item: Item; start?: number; queue: Item[]; saved?: SavedMedia; remoteStart?: RemoteStart } | null>(null);
-  const playingRef = useRef(playing); playingRef.current = playing;
+  const [selected, setSelected] = useState<string | null>(null), [playing, setPlaying] = useState<{ item: Item; start?: number; saved?: SavedMedia; remoteStart?: RemoteStart } | null>(null);
   const [offline, setOffline] = useState(false), playRun = useRef(0);
   const [offlineChoices, setOfflineChoices] = useState<Item[] | null>(null);
   const [refreshing, setRefreshing] = useState(false), [account, setAccount] = useState(false);
@@ -159,7 +155,7 @@ export default function ViewerScreen({ base, onSignedOut, onChangeServer, onSwit
       return false;
     }); return () => sub.remove();
   }, [playing, selected, tab, folder, trail, load]);
-  // Errors raised after the library is on screen (progress, queue, saves) become a short toast instead of a stuck banner.
+  // Errors raised after the library is on screen (progress, saves) become a short toast instead of a stuck banner.
   useEffect(() => { if (error && data) { notify(friendly(error)); setError(''); } }, [error, data]);
   const allGroups = useMemo(() => groupLibrary(data?.items || []), [data?.items]);
   const folderGroups = useMemo(() => allGroups.filter(items => items[0].root === folder), [allGroups, folder]);
@@ -298,29 +294,7 @@ export default function ViewerScreen({ base, onSignedOut, onChangeServer, onSwit
     }
   };
   const removeContinue = (item: Item) => void updateProgress(item, true);
-  const updateQueue = useQueueWrites({ base, data, offline, playing, setData, setPlaying, onSignedOut, say: message => notify(friendly(message)) });
-  const enqueue = async (items: Item[]) => {
-    if (!data) return;
-    const add = newIds(data.queue, items), action = { label: 'View queue', run: () => push('queue') };
-    if (!add.length) { notify(queueToast(0, ''), action); return; }
-    // The toast follows the write: a refused or lost change is taken back and says nothing was added.
-    if (await updateQueue([...data.queue, ...add], { add, remove: [] }) !== 'kept') return;
-    const one = items.find(i => i.id === add[0]);
-    notify(queueToast(add.length, one ? episodeTitle(data, one) : ''), action);
-  };
-  // Changes made inside the player: the queue (and what is saved as Up next) and account switches such as autoplay.
-  // `removed` is what the action takes out; saved ids that are not on screen (files that are absent) stay.
-  // Resolves to what the player should say: it covers the library's toast.
-  const changeQueue = async (queue: Item[], removed: string[]) => {
-    if (!data) return '';
-    const ids = withoutIds(data.queue, removed);
-    let said = '';
-    await updateQueue(ids, queueChange(data.queue, ids), queue, message => {
-      if (playingRef.current) said = friendly(message); else notify(friendly(message));
-    });
-    return said;
-  };
-  const startPlayback = async (item: Item, queue: Item[], start?: number) => {
+  const startPlayback = async (item: Item, start?: number) => {
     if (!data) return;
     const run = ++playRun.current;
     let saved = await savedTitle(base, data.user, item.id).catch(() => undefined);
@@ -332,24 +306,16 @@ export default function ViewerScreen({ base, onSignedOut, onChangeServer, onSwit
     }
     if (run !== playRun.current) return;
     if (offline && !saved) { setError('This title is not saved on this device.'); return; }
-    setPlaying({ item, start, queue, saved });
+    setPlaying({ item, start, saved });
   };
-  // An episode runs its show first and keeps the rest of the queue; a queued title keeps queue order; a movie that is not queued is appended.
-  const playbackQueue = (item: Item, data: Library) => playQueue(queueItems(data.queue, data.items), item, allGroups.find(items => items.some(i => i.id === item.id)));
   const play = (item: Item, start?: number) => {
     if (!data) return;
-    const queue = playbackQueue(item, data);
-    void startPlayback(item, queue, start);
-    if (!offline) {
-      // Raw saved ids stay, so entries that are missing from the library are not removed by playing something.
-      const ids = [...queue.map(i => i.id), ...data.queue.filter(id => !queue.some(i => i.id === id))];
-      updateQueue(ids, queueChange(data.queue, ids));
-    }
+    void startPlayback(item, start);
   };
   async function continueHere({ itemId, position }: Pick<RemotePlayback, 'itemId' | 'position'>) {
     const current = dataRef.current, item = current?.items.find(item => item.id === itemId);
     if (offline || !current || !item) throw new Error('That title is unavailable on this device.');
-    const queue = playbackQueue(item, current), run = ++playRun.current;
+    const run = ++playRun.current;
     if (isAndroidTv) setSelected(null); // phones keep the open title under the player
     await new Promise<void>((resolve, reject) => {
       const confirm = (ok: boolean) => {
@@ -359,7 +325,7 @@ export default function ViewerScreen({ base, onSignedOut, onChangeServer, onSwit
       };
       // Leave time for command delivery and acknowledgement within the server's 60-second window.
       const timer = setTimeout(() => confirm(false), 55_000);
-      setPlaying({ item, start: position, queue, remoteStart: { run, confirm } });
+      setPlaying({ item, start: position, remoteStart: { run, confirm } });
     });
   }
   receiveRemote.current = async command => {
@@ -463,22 +429,17 @@ export default function ViewerScreen({ base, onSignedOut, onChangeServer, onSwit
         return player && playback ? { ...playback, pause: async () => { if (remotePlayer.current === player) await player.pause(); } } : null;
       },
     } : undefined} /> : null;
-  const player = playing && data ? <View style={StyleSheet.absoluteFill}><StatusBar style="light" /><NativePlayer key={`${playing.item.id}:${playing.start ?? 'resume'}:${playing.remoteStart?.run ?? 'local'}`} {...art} item={playing.item} data={data} initialPosition={playing.start} queue={playing.queue}
+  const player = playing && data ? <View style={StyleSheet.absoluteFill}><StatusBar style="light" /><NativePlayer key={`${playing.item.id}:${playing.start ?? 'resume'}:${playing.remoteStart?.run ?? 'local'}`} {...art} item={playing.item} data={data} initialPosition={playing.start}
     onDevices={openDevices ? () => openDevices() : undefined} registerRemote={remote ? registerRemote : undefined} confirmRemoteStart={playing.remoteStart?.confirm}
-    saved={playing.saved} offline={offline} onQueue={changeQueue} onComplete={item => updateProgress(item, false)} onPreferences={patch => setData(current => current && { ...current, preferences: { ...current.preferences, ...patch } })} onBack={() => { playRun.current++; setPlaying(null); void load(); }} onSelect={item => void startPlayback(item, playing.queue)} onNext={() => {
-      const next = nextInQueue(playing.queue, playing.item, i => !!data.progress[i.id]?.completed);
-      if (next && data.preferences.autoplay !== false) void startPlayback(next, playing.queue);
+    saved={playing.saved} offline={offline} onComplete={item => updateProgress(item, false)} onPreferences={patch => setData(current => current && { ...current, preferences: { ...current.preferences, ...patch } })} onBack={() => { playRun.current++; setPlaying(null); void load(); }} onSelect={item => void startPlayback(item)} onNext={() => {
+      const next = nextEpisode(data.items, playing.item.id);
+      if (next && data.preferences.autoplay !== false) void startPlayback(next);
       else { setPlaying(null); void load(); }
     }} /></View> : null;
   const admin = !offline && data?.user.role === 'admin', layout = { top: insets.top + (offline ? 44 : 0), bottom: insets.bottom };
-  const list = data && tab.startsWith('list:') ? [...titleShelves(allGroups, data.lists, titleKey), ...collectionShelves(allGroups, item => metadataFor(data, item))].find(shelf => 'list:' + shelf.id === tab) : null;
-  const editLists = async (body: ListChange) => {
-    const { lists }: { lists: TitleList[] } = await request(base, '/api/lists', { method: 'POST', body, accountId: data?.user.id });
-    setData(current => current && { ...current, lists });
-  };
+  const collection = data && tab.startsWith('list:tmdb-') ? collectionShelves(allGroups, item => metadataFor(data, item)).find(shelf => 'list:' + shelf.id === tab) : null;
   const libraryTab = ['home', 'movie', 'show', 'folders'].includes(tab);
   const requestsLabel = !offline && data?.movieRequestsEnabled ? (data.user.role === 'admin' ? 'Movie requests' : 'Request a movie') : undefined;
-  // The queue opens from the profile sheet and the "View queue" toast; it sits under Library.
   const dockTab: DockTab = tab === 'search' ? 'search' : tab === 'offline' ? 'offline' : ['server', 'downloads', 'movie-requests', 'history', 'account'].includes(tab) ? 'server' : 'home';
   const chips = data && libraryTab && !folder ? <LibraryChips tab={tab} admin={admin} onPick={jump} /> : null;
   const [openedId, setOpenedId] = useState<string>();
@@ -537,18 +498,6 @@ export default function ViewerScreen({ base, onSignedOut, onChangeServer, onSwit
       return { ...latest, ratings };
     }),
   } : undefined;
-  // From the Queue screen the player gets the queue itself, not the show's episode list.
-  const playFromQueue = (item: Item) => { if (data) void startPlayback(item, queueItems(data.queue, data.items)); };
-  const setQueue = (queue: string[]) => {
-    if (!data) return;
-    updateQueue(queue, queueChange(data.queue, queue));
-  };
-  const setAutoplay = (autoplay: boolean) => {
-    if (!data) return;
-    const preferences = { ...data.preferences, autoplay };
-    setData({ ...data, preferences });
-    if (!offline) void updateWatchOptions(base, data, { preferences: { autoplay } }).catch(error => { if (accountChanged(error)) onSignedOut(); else notify('Couldn’t save the autoplay setting.'); });
-  };
   const top = (node: React.ReactNode) => <View style={{ flex: 1, paddingTop: layout.top + 76 }}>{node}</View>;
   const common = { ...art, layout, refreshing, onRefresh: () => void load(), onOpen: open };
   const screen = !data ? (refreshing || !error ? <LibrarySkeleton layout={layout} /> : <View style={[s.center, { padding: 24 }]}><Text style={t.heading}>Your library</Text><Text style={[t.muted, { marginVertical: 16 }]}>{error || 'Could not load your library.'}</Text><Pill label="Try again" onPress={() => void load()} /></View>)
@@ -562,9 +511,8 @@ export default function ViewerScreen({ base, onSignedOut, onChangeServer, onSwit
     : tab === 'downloads' && admin ? top(<DownloadsScreen {...art} initialRequest={requestSearch} />)
     : tab === 'folders' && !offline ? top(<FoldersScreen base={base} data={data} header={chips} notify={notify} onRefresh={load} onBrowse={path => push('home', path)} />)
     : tab === 'search' ? <SearchView {...common} data={data} groups={allGroups} onPlay={play} />
-    : tab === 'queue' ? <QueueScreen {...art} data={data} layout={layout} onPlay={playFromQueue} onMark={(item, done) => void markMany([item], done)} onQueue={setQueue} onAutoplay={setAutoplay} onBrowse={() => jump('home')} />
     : tab === 'server' ? <ServerPage base={base} data={data} offline={offline} layout={layout} requests={requestsLabel} onGo={go} onBrowseFolder={path => push('home', path)} onRefresh={load} onChangeServer={onChangeServer} onSwitchServer={onSwitchServer} notify={notify} />
-    : tab.startsWith('list:') ? <BrowseView key={browseIdentity(tab, folder || '')} {...common} data={data} groups={list?.groups || []} title={list?.name || 'List'} chips={null} {...tab.startsWith('list:tmdb-') ? { kind: 'movie', onAllMovies: () => jump('movie') } : {}} />
+    : tab.startsWith('list:tmdb-') ? <BrowseView key={browseIdentity(tab, folder || '')} {...common} data={data} kind="movie" groups={collection?.groups || []} title={collection?.name || 'Collection'} chips={null} onAllMovies={() => jump('movie')} />
     : folder ? <BrowseView key={browseIdentity(tab, folder || '')} {...common} data={data} groups={folderGroups} title={folder.split(/[\\/]/).filter(Boolean).pop()} chips={null} folder={{ path: folder, continues: continueItems(data, folderGroups), onPlay: play, onRemove: removeContinue, onAll: admin ? () => jump('folders') : undefined }} />
     : ['movie', 'show'].includes(tab) ? <BrowseView key={browseIdentity(tab, folder || '')} {...common} data={data} kind={tab} title={tab === 'movie' ? 'Movies' : 'Shows'} groups={allGroups.filter(items => items[0].kind === tab)} chips={chips} onCollection={tab === 'movie' ? id => push('list:' + id) : undefined} />
     : <HomeView {...common} data={data} groups={allGroups} featured={featured} continues={continues} chips={chips} onPlay={play} onRemoveContinue={removeContinue} onSeeAll={jump} onAddFolder={() => jump('folders')} onWhatToWatch={!offline && data.whatToWatchEnabled ? () => setWatchOpen(true) : undefined} />;
@@ -578,7 +526,7 @@ export default function ViewerScreen({ base, onSignedOut, onChangeServer, onSwit
       <Dock active={dockTab} onChange={jump} saving={saving} hidden={keyboard} />
     </View>
     {/* The title page is an overlay, so the list underneath stays mounted and keeps its scroll position. */}
-    {detail && data && <View style={s.overlay}><TitleScreen key={`${selected}:${openSeason ?? ''}`} {...art} subtitles={{ send: (item, file, label) => addSubtitle(base, data.user, offline, item.id, file, label), notify }} rate={rate} initialSeason={openSeason} opened={openedId} data={data} items={detail} onBack={() => setSelected(null)} onPlay={play} onDevices={offline || savedOnly ? undefined : openDevices} smart={offline || savedOnly || !smartReady ? undefined : { rule: smart.rules[titleKey(detail[0])], onChange: rule => keepRule(detail, rule) }} onEditLists={!offline && !savedOnly && data.lists ? editLists : undefined} onEnqueue={enqueue} onMark={(list, done) => void markMany(list, done)} online={offline || savedOnly ? undefined : { admin, tmdb: data.metadataEnabled === true, notify, onMetadata: metadata => setData(latest => latest && { ...latest, metadata }) }} onSave={offline || savedOnly ? undefined : item => openOfflineChoices([item])} onSaveMany={offline || savedOnly ? undefined : openOfflineChoices} onRemoveSaved={savedOnly ? removeSaved : undefined} savedIds={savedIds} savingIds={savingIds} unavailableIds={unavailableIds} /></View>}
+    {detail && data && <View style={s.overlay}><TitleScreen key={`${selected}:${openSeason ?? ''}`} {...art} subtitles={{ send: (item, file, label) => addSubtitle(base, data.user, offline, item.id, file, label), notify }} rate={rate} initialSeason={openSeason} opened={openedId} data={data} items={detail} onBack={() => setSelected(null)} onPlay={play} onDevices={offline || savedOnly ? undefined : openDevices} smart={offline || savedOnly || !smartReady ? undefined : { rule: smart.rules[titleKey(detail[0])], onChange: rule => keepRule(detail, rule) }} onMark={(list, done) => void markMany(list, done)} online={offline || savedOnly ? undefined : { admin, tmdb: data.metadataEnabled === true, notify, onMetadata: metadata => setData(latest => latest && { ...latest, metadata }) }} onSave={offline || savedOnly ? undefined : item => openOfflineChoices([item])} onSaveMany={offline || savedOnly ? undefined : openOfflineChoices} onRemoveSaved={savedOnly ? removeSaved : undefined} savedIds={savedIds} savingIds={savingIds} unavailableIds={unavailableIds} /></View>}
     <Grain />
     <Toast notice={notice} bottom={toastBottom} onDismiss={dismiss} />
   </View>;

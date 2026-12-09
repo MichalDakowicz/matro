@@ -79,7 +79,7 @@ function fallbackSuggestions(owned, discover) {
   };
 }
 
-function createWhatToWatch({ db, tmdb, catalog, userState, mnemo, titleLists }, {
+function createWhatToWatch({ db, tmdb, catalog, userState, mnemo }, {
   url = config.ollamaUrl, model = config.ollamaModel, fetchImpl = fetch, timeoutMs = 15_000, ...cacheOptions
 } = {}) {
   async function generate(user, exclude, priority, signal) {
@@ -104,8 +104,7 @@ function createWhatToWatch({ db, tmdb, catalog, userState, mnemo, titleLists }, 
       .flatMap(item => parseTitleKey(item.key)?.titleKey ?? []);
     const seeds = [...new Set([...watched.filter(key => parseTitleKey(key)).slice(0, 3), ...highlyRated, ...watched, ...history.map(item => item.key)])]
       .map(parseTitleKey).filter(Boolean).slice(0, 6);
-    const watchLater = titleLists.read(userId).find(list => list.id === 'watch-later')?.titles ?? [];
-    const owned = makeOwned(snapshot, state, new Set([...watchlist, ...watchLater]), exclude, `${user.accountKey}/${Math.floor(Date.now() / shuffleMs)}`);
+    const owned = makeOwned(snapshot, state, new Set(watchlist), exclude, `${user.accountKey}/${Math.floor(Date.now() / shuffleMs)}`);
     const { candidates: discover, failed: tmdbFailed } = await makeDiscover(tmdb, snapshot, seeds, remote, exclude);
     signal.throwIfAborted();
     let result;

@@ -783,19 +783,18 @@ test('Ollama fallback and failed TMDB discovery schedule short refreshes', async
   await eventually(() => row().due_at === null);
 });
 
-test('catalog and Watch Later changes debounce only the affected suggestions', async t => {
+test('catalog and completion changes debounce only the affected suggestions', async t => {
   const { app, db, call, ownerId, viewerId, advance } = await fixture(t, { enabled: false });
   for (const who of ['owner', 'viewer']) await call(who, 'POST', '/api/what-to-watch');
   const get = id => db.prepare('SELECT due_at FROM watch_suggestions WHERE user_id = ?').get(id).due_at;
   assert.equal(get(ownerId), null);
   assert.equal(get(viewerId), null);
-  const edit = { action: 'set', listId: 'watch-later', titleId: 'arrival', present: true };
-  await call('owner', 'POST', '/api/lists', edit);
+  await call('owner', 'PATCH', '/api/items/arrival/progress', { completed: true });
   const firstDue = get(ownerId);
   assert.ok(firstDue);
   assert.equal(get(viewerId), null);
   advance(1000);
-  await call('owner', 'POST', '/api/lists', edit);
+  await call('owner', 'PATCH', '/api/items/arrival/progress', { completed: true });
   assert.equal(get(ownerId), firstDue, 'repeating an edit leaves the current debounce intact');
   app.library.changed();
   assert.ok(get(ownerId) > firstDue);

@@ -4,7 +4,7 @@ import type { Item, Library } from '../../../../packages/core/client/server.ts';
 import { episodeArt, episodeTitle, hidesSpoilers, progressText } from './episodes.ts';
 
 const episode = (over: Partial<Item> = {}): Item => ({ id: 'e1', title: 'Show S01E02 Arrival', groupId: 'show', group: 'Show', kind: 'show', season: 1, episode: 2, format: 'MKV', ...over });
-const library = (preferences = {}, progress: Library['progress'] = {}): Library => ({ user: { id: 1, username: 'v', role: 'viewer' }, items: [], progress, queue: [], preferences, metadata: { show: { title: 'Show', backdrop: 'b.jpg', episodes: { 1: { 2: { name: '2 Pilots', still: 's.jpg' } } } } } });
+const library = (preferences = {}, progress: Library['progress'] = {}): Library => ({ user: { id: 1, username: 'v', role: 'viewer' }, items: [], progress, preferences, metadata: { show: { title: 'Show', backdrop: 'b.jpg', episodes: { 1: { 2: { name: '2 Pilots', still: 's.jpg' } } } } } });
 
 test('a TMDB episode name keeps its number; a file name is cleaned', () => {
   assert.equal(episodeTitle(library(), episode()), '2 Pilots');
