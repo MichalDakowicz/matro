@@ -680,13 +680,13 @@ test('watch state is saved per person and merged into the catalog they load', as
   assert.equal((await call('sam', 'POST', '/api/lists', { action: 'create', name: 'Weekend' })).status, 404);
   const mine = await catalog('sam');
   assert.equal(mine.progress[episode.id].position, 30);
-  assert.equal(mine.queue, undefined);
-  assert.equal(mine.lists, undefined);
+  assert.deepEqual(mine.queue, []);
+  assert.deepEqual(mine.lists, []);
   assert.equal(mine.preferences.tracks[episode.groupId].audio.language, 'ja');
   const theirs = await catalog('eve');
   assert.deepEqual(theirs.progress, {});
-  assert.equal(theirs.queue, undefined);
-  assert.equal(theirs.lists, undefined);
+  assert.deepEqual(theirs.queue, []);
+  assert.deepEqual(theirs.lists, []);
   assert.equal(theirs.preferences.tracks, undefined);
   assert.equal((await call(null, 'PUT', '/api/state', state)).status, 401);
 });
