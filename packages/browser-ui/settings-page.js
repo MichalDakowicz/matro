@@ -22,6 +22,19 @@ const fragment = content => {
   }
   return out;
 };
+// Rows sit in panels: a run of rows makes one panel, a `.set-own` block (the account card, sign out) gets its own, and
+// notes stay outside as plain footnotes.
+function grouped(body) {
+  const out = document.createDocumentFragment();
+  let group = null;
+  for (const node of [...body.childNodes]) {
+    if (node.nodeType !== 1 || node.classList.contains('set-note')) { out.append(node); group = null; continue; }
+    if (node.classList.contains('set-own')) { out.append(el('div', { class: 'set-group' }, node)); group = null; continue; }
+    if (!group) out.append(group = el('div', { class: 'set-group' }));
+    group.append(node);
+  }
+  return out;
+}
 const asNode = control => typeof control === 'string' ? el('div', { class: 'set-inline', html: control }) : control;
 
 // A setting: its name and a line of help on the left, the control on the right. A row with `block` puts the control underneath.
@@ -48,7 +61,7 @@ export function openSettingsPage({ sections, title = 'Settings', sub = '', start
   const rail = el('nav', { class: 'set-rail', 'aria-label': 'Settings sections' }, el('i', { class: 'set-thumb', 'aria-hidden': 'true' }),
     list.map(section => el('button', { type: 'button', class: 'set-tab', 'data-section': section.id, onclick: () => jump(section.id) }, section.label)));
   const blocks = built.map(({ section, body }) => el('section', { class: 'set-section', id: `set-${section.id}`, 'aria-labelledby': `set-h-${section.id}` },
-    el('h2', { class: 'set-heading', id: `set-h-${section.id}` }, section.label), body));
+    el('h2', { class: 'set-heading', id: `set-h-${section.id}` }, section.label), grouped(body)));
   const main = el('div', { class: 'set-wrap' }, rail, el('main', { class: 'page set-page' },
     el('header', { class: 'page-head' }, el('div', {}, el('h1', { class: 'page-title', tabindex: -1 }, title), sub ? el('p', { class: 'page-sub' }, sub) : null)), blocks));
   const back = el('button', { class: 'web-back', type: 'button', 'aria-label': closeLabel, title: 'Back (Esc)', onclick: () => (sub1 ? pop() : close()) }, '←');

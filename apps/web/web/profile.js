@@ -54,17 +54,20 @@ export function accountSettings({ session, getState, signOut }) {
       if (!await ask('Sign out?', 'You will need your password to sign back in. Titles saved on this device stay here.', 'Sign out')) return;
       mnemo?.dispose(); ctx.close(); await signOut();
     });
+    signOutButton.classList.add('danger');
     ctx.onClose(() => mnemo?.dispose());
     return [
-      window.matroDesktop && h('div', { class: 'set-server' },
+      window.matroDesktop && h('div', { class: 'set-server set-own' },
         row({ label: 'Server', hint: h('span', { class: 'mono' }, location.origin) }),
         row({ label: 'Change server', hint: 'Switch to another Matro server or back to your own library.', control: pill('Change server', () => { void window.matroDesktop.chooseSource(); }) })),
-      h('div', { class: 'set-who' }, avatar(user.username, true), h('div', { class: 'set-who-text' }, h('p', { class: 'set-name', title: user.username }, user.username),
-        h('p', { class: 'set-hint' }, admin ? 'Head account · looks after the library and everyone on it' : session.offline ? 'Offline · showing titles saved on this device' : 'Viewer · watches and adds subtitles')), signOutButton),
+      h('div', { class: 'set-who set-own' }, avatar(user.username, true), h('div', { class: 'set-who-text' }, h('p', { class: 'set-name', title: user.username }, user.username),
+        h('p', { class: 'set-hint' }, admin ? 'Head account · looks after the library and everyone on it' : session.offline ? 'Offline · showing titles saved on this device' : 'Viewer · watches and adds subtitles'))),
       session.offline ? row({ label: 'Reconnect', hint: 'Go back online to see the whole library and keep your progress in step.', control: pill('Reconnect', () => { ctx.close(); document.dispatchEvent(new CustomEvent('matro:refresh')); }) })
         : row({ label: 'Activity', block: true, control: stats }),
       mnemo && row({ label: 'Mnemo', block: true, control: mnemo }),
-      !session.offline && panelRow({ label: 'Password', hint: 'Other devices are signed out when you change it.', push: ctx.push, build: passwordForm })
+      !session.offline && panelRow({ label: 'Password', hint: 'Other devices are signed out when you change it.', push: ctx.push, build: passwordForm }),
+      // Leaving sits apart from the settings above it.
+      h('div', { class: 'set-row set-own set-leave' }, h('div', { class: 'set-text' }, h('b', { class: 'set-label' }, 'Sign out'), h('span', { class: 'set-hint' }, 'Titles saved on this device stay here.')), h('div', { class: 'set-control' }, signOutButton))
     ];
   }
 
