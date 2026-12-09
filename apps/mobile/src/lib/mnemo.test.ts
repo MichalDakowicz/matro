@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { average, ratedSeasons, seasonList, dirtyBody, imdbUrl, isExpired, mnemoTitleUrls, parseTitleLink, roundCategory, roundOverall, safeWebUrl, scoresOf, stepLink, suggestionsSuperseded, titleKeyFor, tmdbUrl, toggleTick, type LinkState } from './mnemo.ts';
+import { average, ratedSeasons, seasonList, dirtyBody, imdbUrl, isExpired, mnemoTitleUrls, parseTitleLink, reelScores, roundCategory, roundOverall, safeWebUrl, scoresOf, stepLink, suggestionsSuperseded, titleKeyFor, tmdbUrl, toggleTick, type LinkState } from './mnemo.ts';
 
 const link = { code: 'ABCD-EFGH', approveUrl: 'https://log-mnemo.web.app/link?code=ABCDEFGH', expiresAt: '2099-12-02T12:10:00Z' };
 const waiting: LinkState = { phase: 'waiting', link };
@@ -133,4 +133,14 @@ test('link poll: a late answer after the wait ended changes nothing', () => {
   const idle: LinkState = { phase: 'idle' };
   assert.deepEqual(stepLink(idle, { type: 'poll', result: { status: 'expired' } }), { state: idle, next: 'stop' });
   assert.equal(stepLink({ phase: 'linked' }, { type: 'pollError', status: 409, message: 'x' }).next, 'stop');
+});
+
+test('the reel shows TMDB and your own Mnemo overall, leaving out whichever is missing', () => {
+  const movie = { tmdbId: 603, type: 'movie' as const };
+  assert.deepEqual(reelScores(7.84, { 'movie:603': { overall: 4.2 } }, movie, false), { text: 'TMDB 7.8 · Mnemo 4.2', label: 'TMDB rating 7.8, Your Mnemo rating 4.2 out of 5' });
+  assert.equal(reelScores(7.8, {}, movie, false)?.text, 'TMDB 7.8');
+  assert.equal(reelScores(undefined, { 'movie:603': { value: 3 } }, movie, false)?.text, 'Mnemo 3.0');
+  assert.equal(reelScores(7.8, { 'tv:603': { overall: 5 } }, movie, false)?.text, 'TMDB 7.8');
+  assert.equal(reelScores(0, { 'movie:603': { overall: 0 } }, movie, false), null);
+  assert.equal(reelScores(7.8, { 'tv:1399': { overall: 4 } }, { tmdbId: 1399, type: 'tv' }, true)?.text, 'TMDB 7.8 · Mnemo 4.0');
 });

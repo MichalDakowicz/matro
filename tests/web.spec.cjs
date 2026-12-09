@@ -601,7 +601,7 @@ for (const kind of ['movie', 'episode']) test(`leaving playback keeps the latest
     if (kind === 'episode') {
       let scanner = { message: 'Scanning · Northbound · 35%', ready: 1, total: 3, complete: false };
       await page.route('**/api/segments', route => route.fulfill({ json: { scanner, markers: {} } }));
-      await page.getByRole('button', { name: /^Shows/ }).click();
+      await page.locator('.dock [data-tab="show"]').click();
       const scan = page.getByRole('region', { name: 'Intro & outro scanning' });
       await expect(scan.getByText('1 of 3 episodes checked')).toBeVisible();
       await expect(scan.getByText('Scanning · Northbound · 35%')).toBeVisible();
@@ -1471,7 +1471,7 @@ test('movie editions share a TMDB match and default to the unlabelled file', asy
   }
 });
 
-test('TMDB collections pack into one Movies tile and stay off the landing page', async () => {
+test('TMDB collections pack into one tile that unstacks in place', async () => {
   const f = await fixtures(), root = await fs.mkdtemp(path.join(f.dir, 'collections-'));
   const media = path.join(root, 'media'); await fs.mkdir(media);
   const films = [[1, 'Saga One', 2001, 10], [2, 'Saga Two', 2004, 10], [3, 'Harbor Lights', 2015, 0]];
@@ -1515,23 +1515,45 @@ test('TMDB collections pack into one Movies tile and stay off the landing page',
       expect(await page.evaluate(() => [...document.querySelectorAll('.browse-bar > *, .browse-selects > *')].every(node => node.getBoundingClientRect().right <= innerWidth))).toBe(true);
     }
     await page.setViewportSize({ width: 1280, height: 800 });
+    // Unstack in place: the films stand where the stack was, a dashed card folds them back, focus follows the keyboard.
+    const names = page.locator('.grid .card-name'), fold = page.getByRole('button', { name: 'Fold back Saga Collection' });
+    await expect(tile).toHaveAttribute('aria-expanded', 'false');
     await tile.focus();
     await page.keyboard.press('Enter');
-    await expect(page.getByRole('heading', { name: 'Saga Collection', level: 1 })).toBeVisible();
-    await expect(page.locator('.grid .card-name')).toHaveText(['Saga Two', 'Saga One']);
+    await expect(names).toHaveText(['Harbor Lights', 'Saga Collection', 'Saga Two', 'Saga One']);
+    await expect(fold).toHaveAttribute('aria-expanded', 'true');
+    await expect(page.getByRole('heading', { name: 'Movies', level: 1 })).toBeVisible();
+    await expect(page.locator('.grid [data-pack]').first()).toBeFocused();
+    await expect(page.locator('.status-badge')).toHaveCount(0);
     await page.keyboard.press('Escape');
     await expect(tile).toBeFocused();
+    await expect(names).toHaveText(['Harbor Lights', 'Saga Collection']);
+    // After the mouse: no focus ring on the stack that comes back, and Back folds it.
     await tile.click();
+    await expect(fold).toBeVisible();
+    await page.goBack();
+    await expect(names).toHaveText(['Harbor Lights', 'Saga Collection']);
+    await tile.click();
+    await fold.click();
+    await expect(tile).toBeFocused();
+    expect(await tile.evaluate(node => node.matches(':focus-visible'))).toBe(false);
+    // Hiding every member but one folds the open collection by itself.
+    await tile.click();
+    await page.getByRole('button', { name: 'Watched', exact: true }).click();
+    await expect(page.locator('.grid')).toHaveCount(0);
+    await page.getByRole('button', { name: 'All', exact: true }).click();
+    await expect(names).toHaveText(['Harbor Lights', 'Saga Collection']);
+    // Selecting Movies again lands on home, where the stack sits in the Movies grid and the heading carries the count.
     const dockMovies = page.locator('.dock [data-tab="movie"]');
-    await expect(dockMovies).not.toHaveAttribute('aria-current', 'page');
-    await dockMovies.click();
-    await expect(page.getByRole('heading', { name: 'Movies', level: 1 })).toBeVisible();
-    await expect(dockMovies).toHaveAttribute('aria-current', 'page');
-    // Selecting Movies again lands on home: no collection shelf there, the films sit in the Movies row.
     await dockMovies.click();
     await expect(page.getByRole('heading', { name: 'Movies', level: 2 })).toBeVisible();
-    await expect(page.getByRole('heading', { name: 'Saga Collection' })).toHaveCount(0);
+    await expect(page.locator('.section-heading', { hasText: 'Movies' }).locator('.section-count [aria-hidden]')).toHaveText('3');
+    await expect(page.getByText('See all')).toHaveCount(0);
+    await expect(page.locator('.section .card-name', { hasText: 'Saga One' })).toHaveCount(0);
+    await page.locator('.section .collection-card').click();
     await expect(page.locator('.section .card-name', { hasText: 'Saga One' })).toHaveCount(1);
+    await page.getByRole('heading', { name: 'Movies', level: 2 }).getByRole('button').click();
+    await expect(page.getByRole('heading', { name: 'Movies', level: 1 })).toBeVisible();
   } finally {
     await browser?.close();
     server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); db.close();
