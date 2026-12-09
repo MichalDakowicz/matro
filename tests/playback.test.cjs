@@ -506,6 +506,39 @@ test('a same-size source replacement cannot supply the duration of a saved copy'
   assert.equal(savedDuration(item, { info }, Infinity), info.duration, 'use the saved length while the decoder loads');
 });
 
+test('near-end watched normalizes preferences and requires duration longer than twice the threshold', async () => {
+  const { DEFAULT_NEAR_END_MINUTES, NEAR_END_CHOICES, nearEndMinutes, nearEndSeconds, reachedCompletion, reachedNearEnd } = await import('../packages/core/client/watch-progress.js');
+  assert.deepEqual(NEAR_END_CHOICES, [0, 2, 5, 10]);
+  assert.equal(DEFAULT_NEAR_END_MINUTES, 5);
+  assert.equal(nearEndMinutes(undefined), 5);
+  assert.equal(nearEndMinutes({}), 5);
+  assert.equal(nearEndMinutes({ nearEndMinutes: 0 }), 0);
+  assert.equal(nearEndMinutes({ nearEndMinutes: 2 }), 2);
+  assert.equal(nearEndMinutes({ nearEndMinutes: 10 }), 10);
+  assert.equal(nearEndMinutes({ nearEndMinutes: 7 }), 5);
+  assert.equal(nearEndMinutes({ nearEndMinutes: '5' }), 5);
+  assert.equal(nearEndSeconds({ nearEndMinutes: 0 }), 0);
+  assert.equal(nearEndSeconds({ nearEndMinutes: 5 }), 300);
+
+  // Off (0) never completes early.
+  assert.equal(reachedNearEnd(540, 720, 0), false);
+  assert.equal(reachedCompletion(540, 720, [], 0), false);
+  // Default 5 min (300 s): duration must be strictly longer than 2×300 = 600 s.
+  assert.equal(reachedNearEnd(400, 600, 300), false);
+  assert.equal(reachedNearEnd(301, 601, 300), true);
+  assert.equal(reachedNearEnd(300.9, 601, 300), false);
+  assert.equal(reachedNearEnd(10, 12, 300), false, 'short clips are not marked watched early');
+  // Movie (720 s) stopped at duration - 3 min (540 s) completes with 5 min, not with 2 min.
+  assert.equal(reachedCompletion(540, 720, [], 300), true);
+  assert.equal(reachedCompletion(540, 720, [], 120), false);
+  // Invalid inputs never complete.
+  for (const bad of [0, -1, NaN, Infinity, -Infinity]) {
+    assert.equal(reachedNearEnd(540, bad, 300), false);
+    assert.equal(reachedNearEnd(bad, 720, 300), false);
+    assert.equal(reachedNearEnd(540, 720, bad), false);
+  }
+});
+
 test('browser code avoids APIs missing on plain-http servers', async () => {
   // Self-hosted servers are often reached over http, where crypto.randomUUID is undefined.
   for (const dir of ['packages/browser-ui', 'apps/web/web', 'packages/core/client']) {

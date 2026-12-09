@@ -579,3 +579,47 @@ test('repeated playback preferences send the final volume and subtitle size in o
   t.mock.timers.tick(1);
   assert.deepEqual(JSON.parse(JSON.stringify(h.preferencesSent)), [{ preferences: { volume: .6, subtitles: { size: 1.3 } } }]);
 });
+
+test('leaving or backgrounding near the end marks watched by default and respects Off', async t => {
+  const on = harness(t, true, false, [], {}, 2, undefined, {}, { duration: 1200 });
+  await flush(); on.pending[0].resolve(); await flush();
+  on.hook.seek(1020); await flush();
+  assert.equal(on.saved.at(-1).completed, false, 'seeking near the end does not mark watched mid-playback');
+  await on.hook.persist(false, false, true);
+  assert.equal(on.saved.at(-1).completed, true);
+  assert.equal(on.saved.at(-1).manual, false);
+
+  // App backgrounding without PiP also counts as leaving playback.
+  const bg = harness(t, true, false, [], {}, 2, undefined, {}, { duration: 1200 });
+  await flush(); bg.pending[0].resolve(); await flush();
+  bg.hook.seek(1020); await flush();
+  assert.equal(bg.saved.at(-1).completed, false);
+  bg.app.currentState = 'background';
+  bg.emit('appState', 'background'); await flush();
+  assert.equal(bg.saved.at(-1).completed, true);
+  assert.equal(bg.saved.at(-1).manual, false);
+
+  // With near-end Off (0), leaving or backgrounding at duration - 3 min does not complete.
+  const off = harness(t, true, false, [], { nearEndMinutes: 0 }, 2, undefined, {}, { duration: 1200 });
+  await flush(); off.pending[0].resolve(); await flush();
+  off.hook.seek(1020); await flush();
+  await off.hook.persist(false, false, true);
+  assert.equal(off.saved.at(-1).completed, false);
+});
+
+test('explicitly marking unwatched near the end holds across leaving until seeking earlier', async t => {
+  const h = harness(t, true, false, [], {}, 2, undefined, {}, { duration: 1200 });
+  h.data.progress = { movie: { position: 1020, duration: 1200, completed: true, updated: 1 } };
+  await flush(); h.pending[0].resolve(); await flush();
+  h.hook.seek(1020); await flush();
+  await h.hook.markWatched(() => { h.data.progress.movie.completed = false; return true; });
+  // Periodic tick in the near-end zone must not clear waitForReplay.
+  h.advanceClock(10_000); h.player.currentTime = 1025; h.emit('timeUpdate'); await flush();
+  await h.hook.persist(false, false, true);
+  assert.equal(h.saved.at(-1).completed, false);
+  // Leaving the near-end zone and returning lets stop mark it watched again.
+  h.hook.seek(500); await flush();
+  h.hook.seek(1020); await flush();
+  await h.hook.persist(false, false, true);
+  assert.equal(h.saved.at(-1).completed, true);
+});

@@ -104,7 +104,7 @@ export function usePlayback({ base, data, item, initialPosition, saved, offline 
     if (reportsActivityRef.current) void playbackState(base, session, playing, buffering).catch(() => {});
   }, [base, session]);
   const pictureInPicture = useMemo(() => createPictureInPictureLifecycle(
-    () => { void persist().catch(() => {}); },
+    (leaving = false) => { void persist(false, false, leaving).catch(() => {}); },
     () => { intent.current = false; player.pause(); reportActivity(false); },
   ), [persist, player, reportActivity]);
   const allowPiP = !!supportsPiP && !!info?.video;
@@ -223,7 +223,7 @@ export function usePlayback({ base, data, item, initialPosition, saved, offline 
       cancelDownload.current?.(); cancelDownload.current = null; disk.current = null;
       if (bitmapTimer.current) clearTimeout(bitmapTimer.current);
       if (prefTimer.current) { clearTimeout(prefTimer.current); flushPreferences(); }
-      void persist().catch(() => {});
+      void persist(false, false, true).catch(() => {});
     };
   }, [base, item.id, load, loadText, persist, flushPreferences, savedCopy, trySavedCopy, attempt]);
   useEffect(() => {
@@ -294,7 +294,7 @@ export function usePlayback({ base, data, item, initialPosition, saved, offline 
       const duration = infoRef.current.duration;
       if (!reachedPlaybackEnd(Math.max(at.current, offset.current + player.currentTime), duration)) { recover(); return; }
       intent.current = false; at.current = duration || at.current; reportActivity(false);
-      void persist().catch(() => {}).then(() => endRef.current());
+      void persist(false, false, true).catch(() => {}).then(() => endRef.current());
     });
     const appState = AppState.addEventListener('change', state => {
       if (state !== 'active' && backgroundRef.current) void persist().catch(() => {});

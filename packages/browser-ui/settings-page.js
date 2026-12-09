@@ -46,7 +46,7 @@ export function locate(text, query) {
 const asNode = control => typeof control === 'string' ? el('div', { class: 'set-inline', html: control }) : control;
 
 // A setting: its name and a line of help on the left, the control on the right. A row with `block` puts the control underneath.
-export const row = ({ label, hint, control, block, id }) => el('div', { class: `set-row${block ? ' block' : ''}`, id },
+export const row = ({ label, hint, control, block, id, terms }) => el('div', { class: `set-row${block ? ' block' : ''}`, id, 'data-terms': terms?.join('\n') },
   el('div', { class: 'set-text' }, el('b', { class: 'set-label' }, label), hint ? el('span', { class: 'set-hint' }, hint) : null),
   control ? el('div', { class: 'set-control' }, asNode(control)) : null);
 // A row that opens its own panel.

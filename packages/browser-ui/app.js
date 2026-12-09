@@ -16,7 +16,7 @@ import { createDownloadBrowser } from './downloads.js';
 import { bufferPlayback, releaseBuffer } from './playback-buffer.js';
 import { createRecovery } from './recovery.js';
 import { randomReelStart } from '../core/client/reel-start.js';
-import { compareEditions, compareEpisodes, continueWatching, dismissedProgress, groupTitles, isCompleted, isContinueDismissed, markedProgress, normalizeProgress, playedLength, reconcileProgress, savedDuration, reachedCompletion, reachedOutro, reachedPlaybackEnd, resumeTarget, seasonKey, seasonKeys, seasonLabel } from '../core/client/watch-progress.js';
+import { compareEditions, compareEpisodes, continueWatching, dismissedProgress, groupTitles, isCompleted, isContinueDismissed, markedProgress, NEAR_END_CHOICES, nearEndMinutes, nearEndSeconds, normalizeProgress, playedLength, reconcileProgress, savedDuration, reachedCompletion, reachedOutro, reachedPlaybackEnd, resumeTarget, seasonKey, seasonKeys, seasonLabel } from '../core/client/watch-progress.js';
 import { initialTracks, LANGUAGES, savedServes, SUBTITLE_MODES, trackDefaults } from '../core/client/track-preferences.js';
 import { createAutoSkip } from '../core/client/auto-skip.js';
 import { createMnemoUi } from './mnemo-ui.js';
@@ -281,7 +281,7 @@ async function removeContinue(id) {
 }
 // Progress is offset + currentTime of the stream that belongs to `current`. While a new stream is being requested (a seek,
 // an audio change, a resume) the target position counts instead, so exiting mid-load or mid-buffer still saves where you were.
-function remember() {
+function remember(leaving = false) {
   if (!current || !video || !info?.duration) return;
   settlePending?.();
   const pending = pendingStream?.id === current.id ? pendingStream.position : null;
@@ -300,7 +300,8 @@ function remember() {
   if (waitingForPlayback && (rewatchingShow || position === old.position)) return;
   // Paused seeks can save a new position without overriding a dismissal on the server.
   const hidden = waitingForPlayback ? (old.hidden || dismissedShow || undefined) : false;
-  const reachedEnd = !waitingForPlayback && reachedCompletion(position, info.duration, library.markers?.[current.id]);
+  const nearEnd = leaving ? nearEndSeconds(library.preferences) : 0;
+  const reachedEnd = !waitingForPlayback && reachedCompletion(position, info.duration, library.markers?.[current.id], nearEnd);
   const entry = { ...old, position, duration: info.duration, completed: (!rewatchingShow && !!old.completed) || (!hidden && reachedEnd), hidden, manual: false, updated: Date.now() };
   rewatchingShow = false;
   const sameVisibility = current.kind === 'show' ? old.hidden === hidden : !!old.hidden === hidden;
@@ -394,8 +395,9 @@ function setTrackDefaults(change) {
 // Settings: one page for every setting there is. This file owns the shared ones (playback, theme, library, about); on a
 // server the web layer adds the account (`api.settings.you`), the person's own subtitles and, for the head account, the host.
 const GEAR = icon('settings');
+const NEAR_END_OPTIONS = NEAR_END_CHOICES.map(minutes => [String(minutes), minutes ? `Last ${minutes} min` : 'Off']);
 const switchControl = (on, label, attrs) => `<button type="button" class="switch ${on ? 'on' : ''}" role="switch" aria-label="${label}" aria-checked="${on}" ${attrs}></button>`;
-const chips = (items, attr, pressed) => `<span class="chip-row">${items.map(([id, label]) => `<button class="chip" ${attr}="${id}" aria-pressed="${pressed(id)}">${label}</button>`).join('')}</span>`;
+const chips = (items, attr, pressed, label) => `<span class="chip-row"${label ? ` role="group" aria-label="${esc(label)}"` : ''}>${items.map(([id, text]) => `<button type="button" class="chip" ${attr}="${id}" aria-pressed="${pressed(id)}">${text}</button>`).join('')}</span>`;
 const canFolders = () => !api.isOffline && (api.settings ? api.settings.admin : true);
 function playbackRows(ctx) {
   const remembered = Object.keys(library.preferences.tracks || {}).length;
@@ -408,6 +410,7 @@ function playbackRows(ctx) {
     row({ label: 'Poster motion', hint: 'Posters lift and tilt as you move over them.', control: chips([['system', `Match system${reduceMotion.matches ? ' (off)' : ' (on)'}`], ['on', 'On'], ['off', 'Off']], 'data-motion', id => (library.preferences.motion || 'system') === id) }),
     row({ label: 'Dub and subtitles for new titles', hint: 'Where a show or film you have not chosen for starts. Choices made per title still win.', control: trackDefaultsControl(), block: true }),
     row({ label: 'Hide episode spoilers', hint: 'Keeps the names and stills of episodes you have not watched out of sight.', control: switchControl(library.preferences.spoilerSafe === true, 'Hide episode spoilers', 'data-action="spoiler-safe"') }),
+    row({ label: 'Count as watched near the end', hint: 'Stopping in the last few minutes marks it watched.', terms: NEAR_END_OPTIONS.map(([, text]) => text), control: chips(NEAR_END_OPTIONS, 'data-near-end', id => String(nearEndMinutes(library.preferences)) === id, 'Count as watched near the end') }),
     row({ label: 'Remembered dub and subtitles', hint: remembered ? `Remembered for ${count(remembered, 'titles')}.` : 'Nothing remembered yet.', control: forget }),
     api.settings?.playback?.(ctx),
     api.remote && row({ label: 'Connected devices', hint: 'Play on another screen, or pick up where it left off.', control: pill('Connected devices', () => { ctx.close(); openDevices(); }) }),
@@ -1135,7 +1138,7 @@ async function play(id, compareEdition = false, remotePosition, fromHistory = fa
   const fromLibrary = view !== 'player';
   const prevScroll = fromLibrary ? $('.shell')?.scrollTop || 0 : undefined;
   if (fromLibrary) queueOpen = false;
-  hidePreview(); remember();
+  hidePreview(); remember(true);
   // The web checkpoint is already durable locally. Playback can switch while it syncs.
   if (api.savedPlayback) void attempt(save);
   else await save();
@@ -1317,7 +1320,7 @@ function renderPlayer(adopt = null) {
     const stop = sleepMode === 'episode' || (sleepDeadline && Date.now() >= sleepDeadline);
     if (stop) expireSleepTimer();
     else setPlaying(false);
-    remember(); void attempt(save); if (!stop && library.preferences.autoplay) void step(1);
+    remember(true); void attempt(save); if (!stop && library.preferences.autoplay) void step(1);
   });
   listen('error', recover);
   listen('durationchange', measureSaved);
@@ -1936,7 +1939,7 @@ async function backToLibrary(fromHistory = false) {
   const token = ++generation; ++subtitleGeneration;
   hidePreview(); discardPrepared(); if (fullscreenActive) await api.window('fullscreen');
   if (token !== generation) return;
-  remember(); await save(); if (token !== generation) return;
+  remember(true); await save(); if (token !== generation) return;
   resetPlayer(); await stopPlayback(token); if (token !== generation) return;
   if (subtitleUrl) URL.revokeObjectURL(subtitleUrl); current = null; video = null; renderLibrary();
   if (!fromHistory) { if (exitedId && navHistory.stateMatches(s => s.player === exitedId)) navHistory.replace(); else navHistory.push(); }
@@ -2222,6 +2225,15 @@ document.addEventListener('click', event => {
       document.querySelectorAll('[data-motion]').forEach(chip => chip.setAttribute('aria-pressed', String(chip.dataset.motion === btn.dataset.motion)));
       reel.hover = null; updateReel(); return;
     }
+    if (btn.dataset.nearEnd !== undefined) {
+      const previous = library.preferences.nearEndMinutes;
+      const value = nearEndMinutes({ nearEndMinutes: Number(btn.dataset.nearEnd) });
+      library.preferences.nearEndMinutes = value;
+      try { await savePreferences({ nearEndMinutes: value }); }
+      catch (error) { library.preferences.nearEndMinutes = previous; throw error; }
+      document.querySelectorAll('[data-near-end]').forEach(chip => chip.setAttribute('aria-pressed', String(Number(chip.dataset.nearEnd) === value)));
+      return;
+    }
     if (btn.dataset.statusFilter) {
       browseOptions.set(tab, { ...browseOptions.get(tab), status: btn.dataset.statusFilter }); renderLibrary(); navHistory.replace();
       root.querySelector('[data-status-filter="' + btn.dataset.statusFilter + '"]')?.focus({ preventScroll: true, focusVisible: event.detail === 0 });
@@ -2286,11 +2298,11 @@ document.addEventListener('dragenter', event => { event.preventDefault(); if (!e
 document.addEventListener('dragover', event => event.preventDefault());
 document.addEventListener('dragleave', event => { event.preventDefault(); if (--dragDepth <= 0) { dragDepth = 0; $('#drop-overlay')?.remove(); } });
 document.addEventListener('drop', event => { event.preventDefault(); dragDepth = 0; $('#drop-overlay')?.remove(); const files = Array.from(event.dataTransfer.files); void attempt(async () => { const before = new Set(library.items.map(i => i.id)); library = await api.importDrop(files); const item = library.items.find(i => !before.has(i.id)); if (item) await play(item.id); else toast('No new supported media files found. Use Add folder for directories.'); }); });
-window.addEventListener('beforeunload', () => { remember(); void save({ keepalive: true }).catch(() => {}); });
+window.addEventListener('beforeunload', () => { remember(true); void save({ keepalive: true }).catch(() => {}); });
 window.addEventListener('pagehide', () => { if (video) { void api.playbackHeartbeat?.(false); releaseBuffer(video); } discardPrepared(); });
-document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') { remember(); void attempt(save); } });
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') { remember(!inPictureInPicture(video)); void attempt(save); } });
 // Closing the window waits for the latest position to be written before the app quits.
-api?.onClosing?.(async () => { try { remember(); await save(); } finally { void api.window('close'); } });
+api?.onClosing?.(async () => { try { remember(true); await save(); } finally { void api.window('close'); } });
 api?.onFullscreen(active => { fullscreenActive = active; fullscreenQueueOpen = false; document.body.classList.toggle('fullscreen', active); hidePreview(); if (view === 'player') { renderQueue(); $('.stage')?.classList.remove('idle'); scheduleIdle(); } });
 api?.onDownloads?.(state => {
   library = { ...library, ...state };

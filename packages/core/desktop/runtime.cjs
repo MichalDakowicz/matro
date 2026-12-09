@@ -12,7 +12,7 @@ const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { mediaArgs } = require('./open-with.cjs');
 const { scan, describe, groupFolders, existingShowGroups, applyPreludes, sidecars, keepSidecar, SIDECAR, extensions, probe, probeDurations, probeWithDurationKey, run, ffmpeg } = require('./media.cjs');
-const { reconcileProgress } = require('../client/watch-progress.js');
+const { nearEndMinutes, reconcileProgress } = require('../client/watch-progress.js');
 const { createStreamServer } = require('./stream.cjs');
 const { createPreviews } = require('./previews.cjs');
 const { createSegments } = require('./segments.cjs');
@@ -390,7 +390,7 @@ app.whenReady().then(async () => {
         state.markers[id] = mergeMarkers(manual, (state.markers[id] || []).filter(s => s.source === 'automatic'), state.markerDismissals?.[id]);
       }
     }
-    if (data.preferences) state.preferences = { autoplay: !!data.preferences.autoplay, autoSkip: data.preferences.autoSkip === true, volume: Math.max(0, Math.min(1.5, Number(data.preferences.volume) || 0)), tracks: data.preferences.tracks && typeof data.preferences.tracks === 'object' ? data.preferences.tracks : {}, motion: ['on', 'off'].includes(data.preferences.motion) ? data.preferences.motion : 'system', subtitles: subtitleStyle(data.preferences.subtitles), trackDefaults: trackDefaults(data.preferences.trackDefaults), spoilerSafe: data.preferences.spoilerSafe === true };
+    if (data.preferences) state.preferences = { autoplay: !!data.preferences.autoplay, autoSkip: data.preferences.autoSkip === true, volume: Math.max(0, Math.min(1.5, Number(data.preferences.volume) || 0)), tracks: data.preferences.tracks && typeof data.preferences.tracks === 'object' ? data.preferences.tracks : {}, motion: ['on', 'off'].includes(data.preferences.motion) ? data.preferences.motion : 'system', subtitles: subtitleStyle(data.preferences.subtitles), trackDefaults: trackDefaults(data.preferences.trackDefaults), spoilerSafe: data.preferences.spoilerSafe === true, nearEndMinutes: nearEndMinutes(data.preferences) };
     await persist(); scanner.refresh();
   });
   handle('media:inspect', async id => { const item = find(id); scanner.setPlayback(true); scanner.setCurrent(id); try { return await inspectForPlayback(item); } catch (error) { scanner.setPlayback(false); throw error; } });
