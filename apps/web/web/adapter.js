@@ -470,7 +470,7 @@ export function createAdapter(session, remote = null) {
       latest.preferences.tracks = { ...latest.preferences.tracks, [key]: { ...latest.preferences.tracks?.[key], ...patch } };
       void updateState({ preferences: { tracks: { [key]: patch } } }).catch(() => {});
     }
-    const firstAudio = first.audio.find(track => track.index === choice.audio), firstBurn = bitmaps.find(track => track.index === choice.burn);
+    const firstAudio = [choice.audio, ...choice.extraAudio].map(index => first.audio.find(track => track.index === index)).filter(Boolean), firstBurn = bitmaps.find(track => track.index === choice.burn);
     const firstText = (choice.subtitles || []).map(index => text.find(track => track.index === index)).filter(Boolean);
     return {
       ids: chosen,
@@ -478,7 +478,8 @@ export function createAdapter(session, remote = null) {
         if (itemId === id) return choice;
         const info = await inspect(itemId), others = info.subtitles.filter(track => track.text && !track.bitmap);
         const subtitles = choice.subtitles && [...new Set(firstText.map(track => matchOfflineTrack(others, track)?.index).filter(index => index != null))];
-        return { audio: matchOfflineTrack(info.audio, firstAudio)?.index ?? null, burn: matchOfflineTrack(info.subtitles.filter(track => track.bitmap), firstBurn)?.index ?? null, quality: info.video ? choice.quality : 'original', subtitles };
+        const [audio = null, ...extraAudio] = [...new Set(firstAudio.map(track => matchOfflineTrack(info.audio, track)?.index).filter(index => index != null))];
+        return { audio, extraAudio, burn: matchOfflineTrack(info.subtitles.filter(track => track.bitmap), firstBurn)?.index ?? null, quality: info.video ? choice.quality : 'original', subtitles };
       }
     };
   }

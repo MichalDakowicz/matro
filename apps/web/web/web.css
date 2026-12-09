@@ -38,7 +38,7 @@ body.in-player .offline-indicator,body.fullscreen .offline-indicator{display:non
 .web-form,.web-inline{display:flex;flex-direction:column;gap:6px}
 .web-inline{flex-direction:row;flex-wrap:wrap;gap:10px;margin-top:16px}.web-inline input{flex:1;min-width:160px;height:44px;padding:0 14px;border:1px solid rgb(var(--ink) / 0.19);border-radius:8px;background:rgb(var(--ink) / 0.03);color:var(--text);font:inherit}
 .web-error,.web-status{min-height:1.4em;margin:0;font-size:13px;color:var(--warn)}.web-status{color:var(--muted)}
-.movie-request-form{max-width:600px;margin-bottom:12px;display:grid;gap:12px}
+.movie-request-form{max-width:600px;margin:0 auto 12px;display:grid;gap:12px}
 .movie-request-form>button[type=submit]{justify-self:start}.movie-request-form [hidden]{display:none}
 .movie-request-picks{list-style:none;margin:0;padding:0;display:grid;gap:6px}.movie-request-picks:empty{display:none}
 .movie-request-pick{display:flex;align-items:center;gap:12px;width:100%;min-height:54px;padding:6px 12px 6px 6px;text-align:left;background:var(--panel);border:1px solid var(--line);border-radius:12px}
@@ -224,5 +224,4 @@ body.no-fullscreen [data-action="fullscreen"]{display:none!important}
 @media(pointer:coarse){.save-dialog .chip{height:44px}.save-episode{min-height:44px}.save-dialog input[type=checkbox]{width:22px;height:22px}}
 body.reduce-motion .save-dialog .chip{transition:none}
 /* Sign-in, invite and first-run setup: the column sits in the middle of the page, not against its left edge. */
-.welcome.auth{margin-inline:auto;align-items:center;text-align:center}.welcome.auth p{margin-inline:auto}.welcome.auth .web-login{width:100%;text-align:left}.welcome.auth .show-hint,.welcome.auth .web-login>.text-button{align-self:center;text-align:center}
 .show-hint kbd{margin-right:6px}

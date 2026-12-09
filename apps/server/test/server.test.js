@@ -554,6 +554,32 @@ test('offline media preparation is authenticated and serves versioned, seekable 
   await sized.arrayBuffer();
 });
 
+test('an offline copy can keep several audio tracks, the first one as the default', async () => {
+  const { groups } = await catalog('sam');
+  const episode = `/api/items/${groups[1][0].id}/offline`, info = (await call('sam', 'GET', episode.replace('/offline', '/info'))).data;
+  const [english, japanese] = info.audio.map(track => track.index);
+  for (const bad of [`${english},${english}`, `${english},99`, `${english},`, 'x']) assert.equal((await call('sam', 'GET', `${episode}?audio=${bad}`)).status, 400, bad);
+  const copies = new Map();
+  for (const order of [[japanese, english], [english, japanese]]) {
+    const query = `?audio=${order.join(',')}`;
+    let ready;
+    for (let i = 0; i < 100; i++) {
+      ready = (await call('sam', 'GET', episode + query)).data;
+      if (ready.state === 'ready') break;
+      await new Promise(resolve => setTimeout(resolve, 50));
+    }
+    assert.equal(ready.state, 'ready');
+    const bytes = Buffer.from(await (await fetch(`${base}${episode}/file${query}&version=${ready.version}`, { headers: { cookie: jar.sam } })).arrayBuffer());
+    const file = path.join(root, `multi-${order.join('-')}.mp4`);
+    fs.writeFileSync(file, bytes);
+    const saved = await require('../../../packages/core/server/media').probe(file);
+    assert.deepEqual(saved.audio.map(track => track.language), order.map(track => track === english ? 'eng' : 'jpn'), 'every chosen track is kept, in the order asked');
+    assert.deepEqual(saved.audio.map(track => track.default), [true, false]);
+    copies.set(query, ready.version);
+  }
+  assert.equal(new Set(copies.values()).size, 2, 'the track set and its order are part of the copy identity');
+});
+
 test('subtitle files next to the video are listed and served as WebVTT', async () => {
   const movie = (await catalog('sam')).groups[0][0];
   const { files } = (await call('sam', 'GET', `/api/items/${movie.id}/info`)).data;

@@ -12,11 +12,13 @@ const MORE_AFTER = 8;
 /**
  * @param {{ title: string, info: { audio: any[], subtitles: any[], video?: any }, start: { audio: number|null, burn: number|null }, wanted: number|null,
  *   ids: string[], episodes: { id: string, season: string|number, seasonName: string, code: string, name: string, saved: boolean }[]|null }} options
- * @returns {Promise<null | { ids: string[], audio: number|null, burn: number|null, quality: string, subtitles: number[]|undefined }>}
+ * @returns {Promise<null | { ids: string[], audio: number|null, extraAudio: number[], burn: number|null, quality: string, subtitles: number[]|undefined }>}
  */
 export function saveDialog({ title, info, start, wanted, ids, episodes, lookup }) {
   const text = info.subtitles.filter(track => track.text && !track.bitmap), bitmaps = info.subtitles.filter(track => track.bitmap);
-  let audio = start.audio ?? info.audio[0]?.index ?? null;
+  // At least one audio track stays picked; the player's own start is picked first. The first kept track is the one the copy opens with.
+  const audio = new Set([start.audio ?? info.audio[0]?.index].filter(index => index != null));
+  const chosen = () => { const order = info.audio.map(track => track.index).filter(index => audio.has(index)); return audio.has(start.audio) ? [start.audio, ...order.filter(index => index !== start.audio)] : order; };
   // Few tracks: keep them all. Many: the language the player would open with, so the choice is short.
   const home = text.find(track => track.index === wanted)?.language ?? text[0]?.language;
   const subtitles = new Set((text.length <= 3 ? text : text.filter(track => track.language === home)).map(track => track.index));
@@ -55,9 +57,10 @@ export function saveDialog({ title, info, start, wanted, ids, episodes, lookup }
   };
 
   const audioGroup = () => {
-    const chips = info.audio.map(track => h('button', { class: 'chip', type: 'button', role: 'radio', 'aria-checked': String(track.index === audio),
-      onclick: () => { audio = track.index; chips.forEach((chip, i) => chip.setAttribute('aria-checked', String(info.audio[i].index === audio))); refresh.forEach(run => run()); } }, audioName(track)));
-    return group('Audio', h('div', { class: 'chip-row', role: 'radiogroup', 'aria-label': 'Audio track' }, chips));
+    const count = h('small', {}), chips = info.audio.map(track => h('button', { class: 'chip', type: 'button', 'aria-pressed': String(audio.has(track.index)),
+      onclick: () => { if (audio.has(track.index)) { if (audio.size > 1) audio.delete(track.index); } else audio.add(track.index); refresh.forEach(run => run()); } }, audioName(track)));
+    refresh.push(() => { count.textContent = `${audio.size} selected`; chips.forEach((chip, i) => chip.setAttribute('aria-pressed', String(audio.has(info.audio[i].index)))); });
+    return group([h('span', {}, 'Audio'), count], h('div', { class: 'chip-row', role: 'group', 'aria-label': 'Audio tracks to save' }, chips));
   };
 
   const subtitleGroup = () => {
@@ -76,9 +79,9 @@ export function saveDialog({ title, info, start, wanted, ids, episodes, lookup }
   // Resolution, with what the picked episodes would take together at each one (an estimate from file size, length and the tier's bitrate cap).
   const quality = info.video && h('select', { 'aria-label': 'Resolution' }, qualityOptions(info.video).map(tier => h('option', { value: tier.id }, tier.label)));
   if (quality) refresh.push(() => {
-    const dropped = info.audio.filter(track => track.index !== audio);
+    const dropped = info.audio.filter(track => !audio.has(track.index));
     for (const option of quality.options) {
-      const bytes = [...picked].reduce((sum, id) => sum + estimateSaveBytes(lookup?.(id), option.value, dropped), 0);
+      const bytes = [...picked].reduce((sum, id) => sum + estimateSaveBytes(lookup?.(id), option.value, dropped, audio.size - 1), 0);
       const name = option.value === 'original' ? ['Original', info.video.height && `${info.video.height}p`] : [option.value];
       option.textContent = [...name, bytes > 0 && formatBytes(bytes)].filter(Boolean).join(' · ');
     }
@@ -88,7 +91,8 @@ export function saveDialog({ title, info, start, wanted, ids, episodes, lookup }
   const form = h('form', { class: 'save-dialog', onsubmit: event => {
     event.preventDefault();
     if (!picked.size) return;
-    box.close({ ids: (episodes ? episodes.filter(episode => picked.has(episode.id)).map(episode => episode.id) : ids), audio, burn: burn && burn.value !== '' ? Number(burn.value) : null,
+    const [first = null, ...extraAudio] = chosen();
+    box.close({ ids: (episodes ? episodes.filter(episode => picked.has(episode.id)).map(episode => episode.id) : ids), audio: first, extraAudio, burn: burn && burn.value !== '' ? Number(burn.value) : null,
       quality: quality?.value || 'original', subtitles: text.length ? [...subtitles] : undefined });
   } },
   episodes && episodes.length > 1 ? episodeGroup() : null,

@@ -22,7 +22,8 @@ const decode = <T>(raw: string | null): T | null => {
 
 /** `info` in the row is cut down for 0.8.0 to read; `sidecar` saves keep the full info and each caption in files next to the video. */
 type Media = { uri: string; version: string; sourceRevision?: string; info: Info; text: Record<string, string>; sidecar?: boolean };
-export type OfflineChoice = { audio: number | null; burn: number | null; quality: string };
+/** `audio` opens the copy; `extraAudio` lists more tracks kept beside it, in order. */
+export type OfflineChoice = { audio: number | null; extraAudio?: number[]; burn: number | null; quality: string };
 type RecordState = {
   id: string; title: string; size: number; have: number; complete: boolean; paused?: boolean;
   choice?: OfflineChoice;
@@ -450,7 +451,7 @@ export function retryInterrupted(base: string, user: MatroUser) {
 export type Batch = { id: string; label: string };
 type SmartCheck = () => Promise<(id: string) => boolean>;
 const choiceChanged = (previous: OfflineChoice | undefined, choice: OfflineChoice) =>
-  (previous?.audio ?? null) !== choice.audio || (previous?.burn ?? null) !== choice.burn || (previous?.quality || '') !== choice.quality;
+  (previous?.audio ?? null) !== choice.audio || (previous?.extraAudio ?? []).join() !== (choice.extraAudio ?? []).join() || (previous?.burn ?? null) !== choice.burn || (previous?.quality || '') !== choice.quality;
 /** Resolves to the ids it skipped because their row can't be read on this version. */
 export function saveOfflineBatch(base: string, user: MatroUser, items: Item[], nameOf: (item: Item) => string, { batch, choices, retrying: retried, checkSmart }: { batch?: Batch; choices?: ReadonlyMap<string, OfflineChoice>; retrying?: { has(id: string): boolean }; checkSmart?: SmartCheck } = {}) {
   const scope = account(base, user);

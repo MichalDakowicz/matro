@@ -8,13 +8,13 @@ export const QUALITIES = [
 // Each tier caps both height and bitrate, including on sources below its height.
 export const qualityOptions = video => video ? QUALITIES : [];
 const AUDIO_BYTES_PER_CHANNEL_SECOND = 8000; // about 64 kbit/s a channel; no per-track bitrate is probed
-/** Rough bytes one saved title takes at a size tier. A tier caps the bitrate, so it never exceeds the file; Original keeps the file minus the audio tracks not kept.
- * @param {{ size?: number, duration?: number }} item @param {string} id @param {{ channels?: number }[]} [dropped] audio tracks the save leaves out */
-export function estimateSaveBytes({ size = 0, duration = 0 } = {}, id, dropped = []) {
+/** Rough bytes one saved title takes at a size tier. A tier caps the picture's bitrate and adds 192 kbit/s for each audio track beyond the first, so it never exceeds the file; Original keeps the file minus the audio tracks not kept.
+ * @param {{ size?: number, duration?: number }} item @param {string} id @param {{ channels?: number }[]} [dropped] audio tracks the save leaves out @param {number} [extra] audio tracks kept beyond the first */
+export function estimateSaveBytes({ size = 0, duration = 0 } = {}, id, dropped = [], extra = 0) {
   const tier = QUALITIES.find(q => q.id === id);
-  if (tier?.mbps && duration) return Math.min(size, duration * tier.mbps * 125_000);
-  const extra = dropped.reduce((sum, track) => sum + (track.channels || 2), 0) * AUDIO_BYTES_PER_CHANNEL_SECOND * duration;
-  return Math.max(size * 0.5, size - extra);
+  if (tier?.mbps && duration) return Math.min(size, duration * (tier.mbps * 125_000 + extra * 24_000));
+  const left = dropped.reduce((sum, track) => sum + (track.channels || 2), 0) * AUDIO_BYTES_PER_CHANNEL_SECOND * duration;
+  return Math.max(size * 0.5, size - left);
 }
 export const knownQuality = id => QUALITIES.some(q => q.id === id) ? id : 'original';
 const playbackOptions = [{ id: 'auto', label: 'Auto', detail: 'Choose a stream for the connection' }, ...QUALITIES];

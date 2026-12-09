@@ -32,7 +32,7 @@ export async function signIn(root, onOffline) {
     if (!networkLost(error)) throw error;
     const user = await lastOfflineUser().catch(() => null);
     if (user && !localStorage.getItem(pendingLogout)) { onOffline(); return user; }
-    root.replaceChildren(h('main', { class: 'page' }, h('section', { class: 'welcome auth' },
+    root.replaceChildren(h('main', { class: 'page' }, h('section', { class: 'welcome' },
       h('h1', {}, 'Matro is unavailable.'), h('p', {}, 'Connect to your server to open the library.'),
       h('button', { class: 'pill', onclick: () => location.reload() }, 'Try again'))));
     return new Promise(() => {});
@@ -41,7 +41,7 @@ export async function signIn(root, onOffline) {
   if (user && !localStorage.getItem(pendingLogout)) return user;
   await forgetOfflineSession().catch(() => {});
   if (setup) {
-    root.replaceChildren(h('main', { class: 'page' }, h('section', { class: 'welcome auth' }, h('p', { class: 'show-kicker' }, 'Matro · first run'), h('h1', {}, 'This server needs setting up.'),
+    root.replaceChildren(h('main', { class: 'page' }, h('section', { class: 'welcome' }, h('p', { class: 'show-kicker' }, 'Matro · first run'), h('h1', {}, 'This server needs setting up.'),
       h('p', {}, 'Create the head account on the machine that runs Matro, then come back and sign in here. Everything after that happens in the browser.'),
       h('pre', { class: 'web-command mono' }, 'npm run setup --workspace @matro/server'), h('p', { class: 'dim' }, 'In Docker: docker compose exec matro npm run setup --workspace @matro/server'))));
     return new Promise(() => {});
@@ -93,7 +93,7 @@ export async function signIn(root, onOffline) {
     // Press Enter anywhere on the page to start typing.
     const wake = e => { if (e.key === 'Enter' && document.activeElement === document.body) { e.preventDefault(); (joining && !code.value ? code : username).focus(); } };
     document.addEventListener('keydown', wake);
-    root.replaceChildren(h('main', { class: 'page' }, h('section', { class: 'welcome auth' }, kicker, heading, lede, form)));
+    root.replaceChildren(h('main', { class: 'page' }, h('section', { class: 'welcome' }, kicker, heading, lede, form)));
     paint();
   });
 }

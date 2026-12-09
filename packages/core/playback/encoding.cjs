@@ -64,7 +64,7 @@ function audioFilter(seconds) {
   if (!seconds) return null;
   return seconds > 0 ? `adelay=${Math.round(seconds * 1000)}:all=1` : `atrim=start=${-seconds},asetpts=PTS-STARTPTS`;
 }
-function argumentsFor({ input, offset = 0, audio = null, burn = null, delay = 0, audioDelay = 0, info, remote = false, quality = null, channels = 2, copyAudio = false, toneMap = !!info.video?.hdr }, encoder = SOFTWARE) {
+function argumentsFor({ input, offset = 0, audio = null, more = [], burn = null, delay = 0, audioDelay = 0, info, remote = false, quality = null, channels = 2, copyAudio = false, toneMap = !!info.video?.hdr }, encoder = SOFTWARE) {
   const tier = QUALITIES[quality], name = encoder[1], vaapi = name === 'h264_vaapi';
   const scale = tier ? cappedScale(tier) : 'scale=trunc(iw/2)*2:trunc(ih/2)*2';
   // Shrink the high-bit-depth input before expanding it to float for tone-mapping.
@@ -103,6 +103,15 @@ function argumentsFor({ input, offset = 0, audio = null, burn = null, delay = 0,
   // their first timestamps independently and stretches the first audio gap.
   const shift = audioFilter(audioDelay);
   args.push('-map', audio === null ? '0:a:0?' : `0:${audio}`);
+  // An offline copy can carry several audio tracks. The first one is the default; the rest keep their language and title.
+  more.forEach(index => args.push('-map', `0:${index}`));
+  if (more.length) {
+    [audio, ...more].forEach((index, n) => {
+      const title = info.audio?.find(track => track.index === index)?.title;
+      args.push(`-disposition:a:${n}`, n === 0 ? 'default' : '0');
+      if (title) args.push(`-metadata:s:a:${n}`, `handler_name=${title}`);
+    });
+  }
   if (copyAudio && !shift) args.push('-c:a', 'copy');
   else args.push(...(shift ? ['-af', shift] : []), '-c:a', 'aac', '-ac', String(count), '-b:a', `${audioRate}k`);
   args.push('-sn', '-movflags', '+frag_keyframe+delay_moov+default_base_moof', '-frag_duration', '500000', '-f', 'mp4', 'pipe:1');

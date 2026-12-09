@@ -38,19 +38,30 @@ export default function OfflineChoices({ base, items, preferences, legacy = fals
     }).catch(reason => { if (!run.signal.aborted) setError(failure(reason)); });
     return () => run.abort();
   }, [base, firstId, key, legacy]);
+  // Several audio tracks can be kept (a server up to 0.7.12 takes one). One always stays picked; the track the player opens with leads.
+  const chosen = [choice.audio, ...choice.extraAudio ?? []].filter((index): index is number => index != null);
+  const toggleAudio = (index: number) => {
+    if (!first) return;
+    if (legacy) return setChoice({ ...choice, audio: index, extraAudio: [] });
+    const now = chosen.includes(index) ? (chosen.length > 1 ? chosen.filter(kept => kept !== index) : chosen) : [...chosen, index];
+    const order = first.audio.map(track => track.index).filter(kept => now.includes(kept));
+    const lead = start.audio != null && now.includes(start.audio) ? start.audio : order[0];
+    setChoice({ ...choice, audio: lead, extraAudio: order.filter(kept => kept !== lead) });
+  };
   const bitmaps = legacy ? [] : first?.embedded.filter(track => track.bitmap) ?? [];
   const text = first ? subtitleTracks(first).filter(isTextCaption).map(name) : [];
   async function confirm() {
     if (!first || saving) return;
     setSaving(true); setError('');
     try {
-      const audio = first.audio.find(track => track.index === choice.audio);
+      const audio = chosen.map(index => first.audio.find(track => track.index === index)).filter(track => track !== undefined);
       const burn = bitmaps.find(track => track.index === choice.burn);
       const choices = new Map([[items[0].id, choice]]);
       for (const item of items.slice(1)) {
         const info = await inspect(base, item.id);
+        const [lead = null, ...extraAudio] = [...new Set(audio.map(track => matchOfflineTrack(info.audio, track)?.index).filter(index => index != null))];
         choices.set(item.id, {
-          audio: matchOfflineTrack(info.audio, audio)?.index ?? null,
+          audio: lead, extraAudio,
           burn: matchOfflineTrack(info.embedded.filter(track => track.bitmap), burn)?.index ?? null,
           quality: info.video ? choice.quality : 'original',
         });
@@ -67,8 +78,8 @@ export default function OfflineChoices({ base, items, preferences, legacy = fals
     <ScrollView style={{ flex: 1, backgroundColor: colors.ground }} contentContainerStyle={{ padding: 18, paddingTop: insets.top + 18, paddingBottom: insets.bottom + 24, gap: 12 }}>
       <View style={t.sectionHeading}><Text accessibilityRole="header" style={t.sectionTitle}>Save offline</Text><IconButton name="close" label="Close offline choices" disabled={saving} onPress={close} /></View>
       {first ? <>
-        <Text style={t.muted}>{first.audio.length ? 'Audio' : 'No audio tracks'}</Text>
-        <View style={[t.row, { flexWrap: 'wrap' }]}>{first.audio.map(track => <Pill key={track.index} label={name(track)} accessibilityLabel={`Audio track: ${name(track)}`} selected={choice.audio === track.index} primary={choice.audio === track.index} disabled={saving} onPress={() => setChoice({ ...choice, audio: track.index })} />)}</View>
+        <Text style={t.muted}>{first.audio.length ? (first.audio.length > 1 && !legacy ? 'Audio · pick one or more' : 'Audio') : 'No audio tracks'}</Text>
+        <View style={[t.row, { flexWrap: 'wrap' }]}>{first.audio.map(track => <Pill key={track.index} label={name(track)} accessibilityLabel={`Audio track: ${name(track)}`} selected={chosen.includes(track.index)} primary={chosen.includes(track.index)} disabled={saving} onPress={() => toggleAudio(track.index)} />)}</View>
         {bitmaps.length > 0 && <><Text style={t.muted}>Burn bitmap subtitles into the video</Text><View style={[t.row, { flexWrap: 'wrap' }]}>
           <Pill label="None" accessibilityLabel="Do not burn subtitles into the video" selected={choice.burn === null} primary={choice.burn === null} disabled={saving} onPress={() => setChoice({ ...choice, burn: null })} />
           {bitmaps.map(track => <Pill key={track.index} label={name(track)} accessibilityLabel={`Burn subtitles: ${name(track)}`} selected={choice.burn === track.index} primary={choice.burn === track.index} disabled={saving} onPress={() => setChoice({ ...choice, burn: track.index })} />)}

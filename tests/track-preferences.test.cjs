@@ -54,6 +54,26 @@ test('partial remembered choices keep the defaults for untouched tracks', async 
   assert.deepEqual(initialTracks(details, { subtitle: null, off: true }, preferences), { audio: 3, subtitle: null });
 });
 
+test('a saved copy with several audio tracks serves any of them only where the player can switch', async () => {
+  const { savedServes } = await load();
+  const full = { audio, subtitles: subs }, saved = { audio: [audio[0], audio[2]], subtitles: [subs[2]] };
+  assert.equal(savedServes(saved, full, undefined, prefs({ audio: 'pl' })), true);
+  assert.equal(savedServes(saved, full, undefined, prefs({ audio: 'pl' }), false), false, 'the first saved track is the only one that plays');
+  assert.equal(savedServes(saved, full, undefined, {}, false), true);
+  assert.equal(savedServes({ ...saved, audio: [audio[0], audio[1]] }, full, undefined, prefs({ audio: 'pl' })), false, 'a track left out of the copy needs the stream');
+});
+
+test('a save keeps every chosen audio track, in order, and asks the server for them as one list', async () => {
+  const { keptAudio, offlineParams } = await import('../packages/core/client/offline-rules.js');
+  assert.deepEqual(keptAudio(audio, { audio: 3, extraAudio: [1] }).map(track => track.index), [3, 1]);
+  assert.deepEqual(keptAudio(audio, { audio: 2 }).map(track => track.index), [2]);
+  assert.deepEqual(keptAudio(audio, { audio: 9, extraAudio: [1] }).map(track => track.index), [1], 'an unknown first choice falls back to the first track');
+  assert.deepEqual(keptAudio(audio, { audio: 1, extraAudio: [9] }).map(track => track.index), [1]);
+  assert.equal(offlineParams({ audio: 3, extraAudio: [1, 2] }).get('audio'), '3,1,2');
+  assert.equal(offlineParams({ audio: 3 }).get('audio'), '3');
+  assert.equal(offlineParams({ audio: null }).has('audio'), false);
+});
+
 test('bad stored defaults fall back to off', async () => {
   const { trackDefaults } = await load();
   assert.deepEqual(trackDefaults({ trackDefaults: { audio: 5, subtitles: 'x', subtitleLanguage: '!!' } }), { audio: '', subtitles: 'off', subtitleLanguage: '' });

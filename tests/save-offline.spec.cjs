@@ -147,20 +147,30 @@ test('Save offline picks episodes, subtitles and audio with the shared dropdown'
     await expect(dialog.getByRole('button', { name: 'Start download' })).toBeDisabled();
     await dialog.getByRole('checkbox', { name: /S1 E1/ }).check();
 
-    // Audio: the first episode has two tracks, so the group shows and takes one choice.
-    const audio = dialog.getByRole('radiogroup', { name: 'Audio track' });
-    await expect(audio.getByRole('radio')).toHaveCount(2);
-    await expect(audio.getByRole('radio', { name: 'English · Original mix' })).toHaveAttribute('aria-checked', 'true');
-    await audio.getByRole('radio', { name: 'Polish · Dub' }).click();
-    await expect(audio.getByRole('radio', { name: 'Polish · Dub' })).toHaveAttribute('aria-checked', 'true');
-    await expect(audio.getByRole('radio', { name: 'English · Original mix' })).toHaveAttribute('aria-checked', 'false');
-
-    // Subtitles: a chip per language that toggles, the way every multiple choice here works.
-    const english = dialog.getByRole('group', { name: 'Subtitles to save' }).getByRole('button', { name: 'English' });
+    // Audio: the first episode has two tracks, so the group shows. Chips toggle like the subtitles, and one always stays picked.
+    const audio = dialog.getByRole('group', { name: 'Audio tracks to save' }), tally = dialog.getByRole('heading', { name: /^Audio/ });
+    const english = audio.getByRole('button', { name: 'English · Original mix' }), polish = audio.getByRole('button', { name: 'Polish · Dub' });
+    await expect(audio.getByRole('button')).toHaveCount(2);
     await expect(english).toHaveAttribute('aria-pressed', 'true');
+    await expect(polish).toHaveAttribute('aria-pressed', 'false');
+    await expect(tally.filter({ hasText: '1 selected' })).toBeVisible();
+    await english.click(); // the only one picked stays picked
+    await expect(english).toHaveAttribute('aria-pressed', 'true');
+    await polish.click();
+    await expect(tally.filter({ hasText: '2 selected' })).toBeVisible();
     await english.click();
     await expect(english).toHaveAttribute('aria-pressed', 'false');
+    await polish.click(); // now the only one
+    await expect(polish).toHaveAttribute('aria-pressed', 'true');
     await english.click();
+    await expect(english).toHaveAttribute('aria-pressed', 'true');
+
+    // Subtitles: a chip per language that toggles, the way every multiple choice here works.
+    const captions = dialog.getByRole('group', { name: 'Subtitles to save' }).getByRole('button', { name: 'English' });
+    await expect(captions).toHaveAttribute('aria-pressed', 'true');
+    await captions.click();
+    await expect(captions).toHaveAttribute('aria-pressed', 'false');
+    await captions.click();
 
     // The size is a dropdown; Escape closes its list, not the dialog.
     const size = dropdown(dialog.locator('select[aria-label="Resolution"]'));
@@ -177,14 +187,44 @@ test('Save offline picks episodes, subtitles and audio with the shared dropdown'
 
     await dialog.getByRole('button', { name: 'Start download' }).click();
     await expect(dialog).toHaveCount(0);
-    // Only the ticked episode was saved, with the Polish dub and its English subtitle.
+    // Only the ticked episode was saved, with both audio tracks (the player's own start first) and its English subtitle.
     const saved = () => page.evaluate(async () => {
       const ids = (await window.matro.load()).items.filter(item => /Northbound/.test(item.path)).map(item => item.id);
       const left = await window.matro.offlineUnsaved(ids), done = ids.find(id => !left.includes(id));
       const info = done && (await window.matro.savedPlayback(done))?.info;
       return { left: left.length, audio: info?.audio.map(track => track.language), subtitles: info?.subtitles.length };
     });
-    await expect.poll(saved, { timeout: 60000 }).toEqual({ left: 2, audio: ['pl'], subtitles: 1 });
+    await expect.poll(saved, { timeout: 60000 }).toEqual({ left: 2, audio: ['en', 'pl'], subtitles: 1 });
+
+    // Playing the saved copy where the browser cannot switch audio tracks: only the first is offered, and the panel says so.
+    const tracks = () => page.getByRole('button', { name: 'Audio and subtitles', exact: true });
+    const replay = async () => {
+      const play = page.getByRole('button', { name: /^Play/ }).first();
+      if (!await play.isVisible()) {
+        await page.getByRole('button', { name: 'Open Northbound', exact: true }).click();
+      }
+      await play.click();
+      await tracks().click();
+    };
+    await replay();
+    const panel = page.getByRole('region', { name: 'Audio and subtitles' });
+    await expect(panel.locator('[data-audio]')).toHaveCount(1);
+    await expect(panel.getByText('This browser plays the first saved audio track only.')).toBeVisible();
+    for (let i = 0; i < 3 && await page.locator('.player-layout').count(); i++) await page.keyboard.press('Escape');
+    await expect(page.locator('.player-layout')).toHaveCount(0);
+
+    // Where the browser has audioTracks, every saved track is offered and picking one enables it without reloading.
+    await page.evaluate(() => {
+      const list = [{ enabled: true }, { enabled: false }];
+      Object.defineProperty(HTMLMediaElement.prototype, 'audioTracks', { configurable: true, get() { return list; } });
+      window.fakeAudioTracks = list;
+    });
+    await replay();
+    await expect(panel.locator('[data-audio]')).toHaveCount(2);
+    await expect(panel.getByText('This browser plays the first saved audio track only.')).toHaveCount(0);
+    await panel.getByRole('button', { name: /Polish/ }).click();
+    await expect(panel.getByRole('button', { name: /Polish/ })).toHaveAttribute('aria-pressed', 'true');
+    await expect.poll(() => page.evaluate(() => window.fakeAudioTracks.map(track => track.enabled))).toEqual([false, true]);
   } finally { await close(); }
 });
 

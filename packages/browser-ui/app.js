@@ -84,6 +84,9 @@ let refreshing = false;
 let tab = 'home', query = '', view = 'library', selected = null, folderFilter = null, openCollection = null;
 let current = null, info = null, video = null, offset = 0, audio = null, subtitle = null, subtitleText = null, subtitleUrl = null, delay = 0, audioDelay = 0;
 let savedAsset = null; // the saved copy chosen for this title, if any
+// A saved copy can hold several audio tracks. Only browsers with media audioTracks (Safari, Firefox with the flag) can switch between them; Chrome and Electron play the first.
+const canSwitchSavedAudio = () => 'audioTracks' in HTMLMediaElement.prototype;
+let savedAudioHidden = 0;
 let queueOpen = false, sidePanel = null, generation = 0, lastSave = 0, idleTimer, toastTimer, subtitleGeneration = 0;
 let loading = false, playbackError = '', trackCues = [];
 const playerStatus = createPlayerStatus({ esc, fmt });
@@ -1147,7 +1150,7 @@ async function play(id, compareEdition = false, remotePosition, fromHistory = fa
   if (saved && api.inspectOnline) {
     const full = await api.inspectOnline(id).catch(() => null);
     if (token !== generation) return;
-    if (full && !savedServes(saved.info, full, library.preferences.tracks?.[titleKey(item)], library.preferences)) saved = null;
+    if (full && !savedServes(saved.info, full, library.preferences.tracks?.[titleKey(item)], library.preferences, canSwitchSavedAudio())) saved = null;
   }
   loading = true; frameRun++; selected = null;
   // A preloaded stream is used only if its track choice still matches what this title would pick now.
@@ -1171,6 +1174,9 @@ async function play(id, compareEdition = false, remotePosition, fromHistory = fa
       ({ info, audio, subtitle, delay, audioDelay, subtitleText } = ready); if (!saved) void api.inspect(id).catch(() => {});
     } else {
       const metadata = saved ? { ...saved.info, qualities: [] } : await api.inspect(id); if (token !== generation) return; info = metadata;
+      // Without audioTracks only the first saved track can play, so the others are not offered.
+      savedAudioHidden = saved && !canSwitchSavedAudio() ? Math.max(0, info.audio.length - 1) : 0;
+      if (savedAudioHidden) info = { ...info, audio: info.audio.slice(0, 1) };
       ({ audio, subtitle, delay, audioDelay } = chooseTracks(item, info));
       if (info.subtitles.find(t => t.index === subtitle)?.text) {
         const text = saved ? saved.subtitles[subtitle] ?? null : await api.subtitles({ id, index: subtitle }).catch(() => null);
@@ -1367,6 +1373,12 @@ function applyVolume(value) {
 const currentVolume = () => boost?.element === video ? video.volume * boost.gain.gain.value : video.volume;
 function updateVolume() { const input = $('#volume'), output = $('#volume-value'); if (!input || !video) return; const volume = currentVolume(); input.value = volume; fillRange(input); output.textContent = video.muted ? 'Muted' : `${Math.round(volume * 100)}%`; output.classList.toggle('boosted', !video.muted && volume > 1.005); }
 function scheduleIdle() { clearTimeout(idleTimer); idleTimer = setTimeout(() => { if (view === 'player' && !video.paused && !sidePanel && !loading && !previewHovered && !$('.stage').querySelector(':focus-visible')) $('.stage').classList.add('idle'); }, 3200); }
+// The saved file holds the kept tracks in the order its info lists them.
+function applySavedAudio() {
+  const tracks = video?.audioTracks, at = info.audio.findIndex(track => track.index === audio);
+  if (!savedAsset || !tracks || tracks.length < 2 || at < 0) return;
+  for (let i = 0; i < tracks.length; i++) tracks[i].enabled = i === at;
+}
 function updateMetadata() {
   $('#player-chips').innerHTML = `<span class="chip">${esc(current.format)}</span>${info.video ? `<span class="chip">${info.video.height}p · ${esc(info.video.codec.toUpperCase())}</span>` : '<span class="chip">Audio</span>'}${info.audio.length ? `<span class="chip">${esc(info.audio.find(a => a.index === audio)?.codec.toUpperCase())}</span>` : ''}`;
   $('#seek').max = info.duration || 1; $('#duration').textContent = fmt(info.duration); showTimes(offset + (video?.currentTime || 0)); renderSeekMarks();
@@ -1391,6 +1403,7 @@ async function loadStream(position, shouldPlay = true, token = generation, saved
   settlePending = settle;
   player.addEventListener('loadedmetadata', () => { if (token === generation && video === player && start) player.currentTime = start; }, { once: true });
   player.addEventListener('timeupdate', settle);
+  if (savedAsset && String(result.url).split('#')[0] === savedAsset.url) player.addEventListener('loadedmetadata', () => { if (video === player) applySavedAudio(); }, { once: true });
   releaseBuffer(video);
   video.src = result.progressive ? result.url : bufferPlayback(video, result.url, info.duration - offset, !!info.video); video.load(); applySubtitle(); updateTime();
   if (playIntent) { try { await video.play(); } catch (error) { if (token === generation && error.name !== 'AbortError') playbackFailed(error); } }
@@ -1669,7 +1682,7 @@ function renderTracks() {
   panel.innerHTML = `<section class="tracks-panel" aria-label="Audio and subtitles">
     <div class="tracks-heading"><h3>Audio & subtitles</h3><button class="icon-button" data-action="tracks" aria-label="Close audio and subtitles">×</button></div>
     ${diagnostics ? `<details class="sub-style" ${panel.querySelector('details')?.open ? 'open' : ''}><summary>Playback info · ${esc(diagnostics.mode)}</summary><p class="scan-note">${esc(diagnostics.reason)}</p></details>` : ''}
-    <div class="track-columns"><div><h3>Audio</h3>${audioRows || '<p class="scan-note">No audio tracks</p>'}</div>
+    <div class="track-columns"><div><h3>Audio</h3>${audioRows || '<p class="scan-note">No audio tracks</p>'}${savedAudioHidden ? '<p class="scan-note">This browser plays the first saved audio track only.</p>' : ''}</div>
     <div><h3>Subtitles</h3><button class="track-option ${subtitle === null ? 'selected' : ''}" data-subtitle="off" aria-pressed="${subtitle === null}"><span class="radio"></span><span><strong>Off</strong><small>No subtitles</small></span></button>${subtitleRows}
     ${subtitle === 'external' ? '<button class="track-option selected" disabled><span class="radio"></span><span><strong>External file</strong><small>Loaded subtitles</small></span></button>' : ''}</div></div>
     ${qualityRow()}
@@ -2247,6 +2260,7 @@ document.addEventListener('click', event => {
       if (!await confirmDialog({ title: 'Remove folder from the library?', body: 'Files on disk will be kept.', action: 'Remove' })) return;
       library = await api.removeFolder(folder); renderLibrary(); return;
     }
+    if (btn.dataset.audio && savedAsset && canSwitchSavedAudio()) { audio = Number(btn.dataset.audio); rememberTracks(['audio']); updateMetadata(); renderTracks(); applySavedAudio(); return; }
     if (btn.dataset.audio) { const position = offset + video.currentTime, playing = playIntent; audio = Number(btn.dataset.audio); rememberTracks(['audio']); updateMetadata(); renderTracks(); const token = ++generation; await loadStream(position, playing, token); return; }
     if (btn.dataset.quality) { if (btn.dataset.quality === api.quality()) return; api.setQuality(btn.dataset.quality); discardPrepared(); renderTracks(); await restartStream(); return; }
     if (btn.dataset.subtitle) return pickSubtitle(btn.dataset.subtitle);

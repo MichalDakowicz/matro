@@ -40,6 +40,11 @@ test('compatible H.264 is remuxed; precise seeks and bitmap subtitles require en
   assert.equal(offline[offline.indexOf('-c:v') + 1], 'copy');
   assert.equal(offline[offline.indexOf('-c:a') + 1], 'copy');
   assert.ok(offline.includes('0:2'));
+  const several = argumentsFor({ ...options, info: { ...options.info, audio: [{ index: 1, title: '' }, { index: 2, title: 'Director commentary' }, { index: 5, title: '' }] }, audio: 1, more: [2, 5], copyAudio: true });
+  assert.deepEqual(several.filter((arg, at) => several[at - 1] === '-map').slice(-3), ['0:1', '0:2', '0:5']);
+  assert.deepEqual([several[several.indexOf('-disposition:a:0') + 1], several[several.indexOf('-disposition:a:1') + 1]], ['default', '0']);
+  assert.equal(several[several.indexOf('-metadata:s:a:1') + 1], 'handler_name=Director commentary');
+  assert.equal(several.includes('-metadata:s:a:0') || several.includes('-metadata:s:a:2'), false);
   assert.ok(argumentsFor({ ...options, offset: 20 }).includes('libx264'));
   assert.ok(argumentsFor({ ...options, burn: 2 }).includes('-filter_complex'));
   assert.equal(argumentsFor({ ...options, offset: 20 }).filter(x => x === '-threads').length, 2);
@@ -522,6 +527,7 @@ test('the size estimate follows the tier cap and the audio tracks left out', () 
   assert.equal(estimateSaveBytes(hour, '720p'), 3600 * 4 * 125000); // capped by the 4 Mbit/s tier, 1.8 GB
   assert.equal(estimateSaveBytes(hour, '480p'), 3600 * 1.5 * 125000);
   assert.equal(estimateSaveBytes({ size: 1e8, duration: 3600 }, '480p'), 1e8); // never above the file
+  assert.equal(estimateSaveBytes(hour, '720p', [], 2), 3600 * (4 * 125000 + 2 * 24000)); // each extra audio track adds 192 kbit/s
   assert.equal(estimateSaveBytes(hour, 'original'), 4e9);
   assert.equal(estimateSaveBytes(hour, 'original', [{ channels: 6 }, { channels: 2 }]), 4e9 - 8 * 8000 * 3600);
   assert.equal(estimateSaveBytes({ size: 100, duration: 3600 }, 'original', [{ channels: 6 }]), 50); // never below half
