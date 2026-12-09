@@ -620,8 +620,9 @@ test('the title page folds TMDB and your Mnemo rating into one line that opens i
     await expect(page.locator('[data-action="open-mnemo"]')).toHaveCount(1);
     await expect(page.locator('#mnemo-link')).toHaveText('Mnemo');
     await expect(page.locator('.title-links')).not.toContainText(/\d\.\d/);
-    // A film has no Play on device and no Mark complete.
-    await expect(page.getByRole('button', { name: /Play on device|Mark (un)?watched|Mark complete/ })).toHaveCount(0);
+    // A film has no Play on device and no Mark complete pill; Mark watched is a quiet text action.
+    await expect(page.getByRole('button', { name: /Play on device|Mark complete/ })).toHaveCount(0);
+    await expect(page.locator('.detail-actions .text-button.mark-watched')).toHaveText('Mark watched');
   } finally { await h.close(); }
 });
 

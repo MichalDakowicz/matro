@@ -29,8 +29,6 @@ type Props = ArtProps & {
   data: Library; items: Item[]; onBack: () => void; onPlay: (item: Item, start?: number) => void;
   /** Marks every item watched (done) or unwatched; items already in that state are skipped. */
   onMark: (items: Item[], done: boolean) => void;
-  /** Hands a show to a connected device. */
-  onDevices?: (item: Item) => void;
   /** Present when the server can be reached: subtitle upload for everyone, TMDB fixes for the head account when the server has TMDB. */
   /** Adds a picked subtitle file: uploaded now, or queued when the server cannot be reached. Offline it only applies to saved titles. */
   subtitles?: { send: (item: Item, file: File, label: { name: string; language: string; kind: SubtitleKind }) => Promise<{ result: 'sent' | 'queued'; id?: number }>; notify: (text: string) => void };
@@ -42,7 +40,7 @@ type Props = ArtProps & {
 };
 type Menu = null | 'save' | 'watched' | 'metadata';
 
-export default function TitleScreen({ data, items, onBack, onPlay, onMark, onDevices, online, onSave, onSaveMany, onRemoveSaved, savedIds, savingIds, unavailableIds, smart, rate, initialSeason, opened, subtitles, ...art }: Props) {
+export default function TitleScreen({ data, items, onBack, onPlay, onMark, online, onSave, onSaveMany, onRemoveSaved, savedIds, savingIds, unavailableIds, smart, rate, initialSeason, opened, subtitles, ...art }: Props) {
   const item = items[0], m = metadataFor(data, item), target = resumeItem(data, items, items.find(i => i.id === opened)), p = data.progress[target.id], name = nameFor(data, item);
   const insets = useSafeAreaInsets(), seasons = seasonKeys(items);
   const [season, setSeason] = useState(() => seasons.find(value => initialSeason !== undefined && String(value) === String(initialSeason)) ?? seasonKey(target)), [menu, setMenu] = useState<Menu>(null), [scrolled, setScrolled] = useState(false), [picked, setPicked] = useState<{ item: Item; file: File } | null>(null);
@@ -78,17 +76,17 @@ export default function TitleScreen({ data, items, onBack, onPlay, onMark, onDev
       </View>
       <View style={[t.row, { marginTop: 10, flexWrap: 'wrap' }]}>
         {resume && <Pill label="Play from start" icon="restart" style={s.action} onPress={() => void confirmStartOver().then(yes => { if (yes) onPlay(target, 0); })} />}
-        {show ? <Pill label="Mark watched" icon="check" style={s.action} onPress={() => setMenu('watched')} />
-          : <Pill label={markLabel(done([target]))} icon="check" style={s.action} onPress={() => onMark([target], !done([target]))} />}
+        {show && <Pill label="Mark watched" icon="check" style={s.action} onPress={() => setMenu('watched')} />}
         {onSave && (show ? onSaveMany && <Pill label="Save offline" icon="download" style={s.action} onPress={() => setMenu('save')} />
           : <Pill label={saveLabel(target.id)} icon={state(target.id) === 'saved' ? 'check' : 'download'} style={s.action} disabled={state(target.id) !== 'idle'} onPress={() => onSave(target)} />)}
         {canSubtitle(target) && !show && <Pill label="Add subtitles" icon="plus" style={s.action} onPress={() => void pickSubtitles(target)} />}
         {onRemoveSaved && <Pill label="Remove from this device" icon="trash" style={s.action} onPress={() => onRemoveSaved(items)} />}
+        {/* A film's watched state is a quiet text action, not a pill. */}
+        {!show && <Pressable accessibilityRole="button" onPress={() => onMark([target], !done([target]))} hitSlop={8} style={s.quiet}><Text style={s.quietLabel}>{markLabel(done([target]))}</Text></Pressable>}
       </View>
       <TitleRating base={art.base} meta={m} show={show} seasons={[...new Set(items.map(seasonOf))].sort((a, b) => a - b)} initialSeason={initialSeason} rate={rate} notify={rate?.notify ?? online?.notify ?? (() => {})} />
       {show && <View style={{ marginTop: 28 }}><View style={t.sectionHeading}><Text accessibilityRole="header" style={[t.sectionTitle, { flex: 1 }]}>Episodes</Text><Text style={t.dim}>{items.filter(i => data.progress[i.id]?.completed).length} / {items.length} watched</Text></View><ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginHorizontal: -18 }} contentContainerStyle={{ gap: 8, paddingHorizontal: 18, paddingBottom: 14 }}>{seasons.map(value => { const list = items.filter(i => seasonKey(i) === value); return <Chip key={value} small label={seasonChip(seasonLabel(value), list.filter(i => data.progress[i.id]?.completed).length, list.length)} selected={season === value} onPress={() => setSeason(value)} />; })}</ScrollView></View>}
     </View>
-    {show && onDevices && <View style={{ alignSelf: 'flex-start', marginTop: 12 }}><Pill label="Play on device" icon="network" onPress={() => onDevices(target)} /></View>}
     {editions && <View style={{ marginTop: 24, gap: 8 }}>
       <Text accessibilityRole="header" style={t.sectionTitle}>Editions</Text>
       {items.map(edition => {
@@ -103,7 +101,7 @@ export default function TitleScreen({ data, items, onBack, onPlay, onMark, onDev
   return <GlassScope><View style={s.fill}>
     <Backdrop style={s.fill}><FlatList removeClippedSubviews={isAndroidTv ? false : undefined} data={show ? inSeason : []} keyExtractor={i => i.id} contentContainerStyle={{ paddingHorizontal: 18, paddingBottom: insets.bottom + 40 }} ListHeaderComponent={header} ListFooterComponent={footer} showsVerticalScrollIndicator={false}
       scrollEventThrottle={64} onScroll={e => { const far = e.nativeEvent.contentOffset.y > 160; if (far !== scrolled) setScrolled(far); }}
-      renderItem={({ item: ep }) => <EpisodeRow {...art} data={data} ep={ep} save={state(ep.id) !== 'idle' ? saveLabel(ep.id, true) : undefined} onPlay={() => onPlay(ep)} />} />
+      renderItem={({ item: ep }) => <EpisodeRow {...art} data={data} ep={ep} save={state(ep.id) !== 'idle' ? saveLabel(ep.id, true) : undefined} current={ep.id === target.id} onPlay={() => onPlay(ep)} />} />
     {scrolled && <TopFade />}</Backdrop>
     <Glass style={[s.back, { top: insets.top + 12 }]}><IconButton name="back" label="Close details" onPress={onBack} /></Glass>
     <TitleLinks meta={m} show={show} rate={rate} notify={rate?.notify ?? online?.notify ?? (() => {})} style={{ top: insets.top + 12 + 4 }} />
@@ -123,5 +121,6 @@ export default function TitleScreen({ data, items, onBack, onPlay, onMark, onDev
 const s = themed(() => StyleSheet.create({
   fill: { flex: 1, backgroundColor: colors.ground }, action: { height: 44, paddingHorizontal: 16 },
   back: { position: 'absolute', left: 14, borderRadius: radius.pill, backgroundColor: colors.glass, borderWidth: 1, borderColor: colors.hairlineStrong, zIndex: 20 },
+  quiet: { minHeight: 44, paddingHorizontal: 8, justifyContent: 'center' }, quietLabel: { color: colors.muted, fontSize: 14 },
   fix: { alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 36, marginTop: 4 }, fixLabel: { color: colors.dim, fontSize: 14 },
 }));

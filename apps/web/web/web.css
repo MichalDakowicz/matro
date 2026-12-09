@@ -149,7 +149,6 @@ body.no-fullscreen [data-action="fullscreen"]{display:none!important}
   /* The receiver's drag strip would otherwise lie over the player's Back. */
   body.in-player .window-zone,body.in-player .titlebar{display:none}
   .player-top{padding:calc(12px + env(safe-area-inset-top)) 14px 20px;min-height:0;gap:8px}.player-chips{display:none}.player-heading h1{font-size:15px}.player-heading p{font-size:12px}
-  .player-actions [data-action="complete-current"]{display:none}
   .stage:not(.idle) .segment-tools{right:14px;bottom:calc(188px + env(safe-area-inset-bottom))}
   .player-controls{padding:56px 14px calc(12px + env(safe-area-inset-bottom))}
   .timeline{flex-wrap:wrap;gap:0 10px}.seek-area{order:-1;flex-basis:100%;height:34px}

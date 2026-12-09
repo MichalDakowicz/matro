@@ -37,9 +37,7 @@ document.addEventListener('click', event => {
   if (!button || button === confirmed) { confirmed = null; return; }
   const restart = button.hasAttribute('data-restart');
   const label = button.getAttribute('aria-label') || button.textContent.trim();
-  // An episode's watched toggle keeps one label and says its state with aria-pressed.
-  const unmark = button.hasAttribute('data-complete') && button.hasAttribute('aria-pressed') ? button.getAttribute('aria-pressed') === 'true' : /^Mark unwatched\b/i.test(label);
-  if (!restart && !unmark) return;
+  if (!restart && !/^Mark unwatched\b/i.test(label)) return;
   event.stopPropagation(); event.preventDefault();
   confirmDialog({ title: restart ? 'Start from the beginning?' : 'Mark unwatched?', action: restart ? 'Start over' : 'Mark unwatched' })
     .then(yes => { if (yes && button.isConnected) { confirmed = button; button.click(); } });

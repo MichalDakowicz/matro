@@ -760,7 +760,6 @@ test('show continuation crosses seasons, finds a skipped episode and preserves d
   const continuePlay = page.locator('.continue-card [data-play]');
   const title = page.getByRole('button', { name: 'Open Northbound', exact: true });
   const detailPlay = page.locator('.detail-actions .primary');
-  const markSkipped = page.locator(`.episode-entry [data-complete="${skipped.id}"]`);
   const state = () => page.evaluate(() => window.matro.load());
   try {
     await expect(continuePlay).toHaveAttribute('data-play', seasonStart.id);
@@ -768,7 +767,7 @@ test('show continuation crosses seasons, finds a skipped episode and preserves d
     await title.press('Enter');
     await expect(detailPlay).toHaveAttribute('data-play', seasonStart.id);
     await expect(page.getByRole('tab', { name: /Season 2/ })).toHaveAttribute('aria-selected', 'true');
-    await page.locator(`.episode-entry [data-complete="${seasonStart.id}"]`).click();
+    await page.locator('[data-season-panel="2"] [data-mark-season]').click();
     await expect(detailPlay).toHaveAttribute('data-play', skipped.id);
     expect((await state()).progress[seasonEnd.id]).toMatchObject({ completed: true, updated: 0 });
     await page.keyboard.press('Escape');
@@ -780,15 +779,12 @@ test('show continuation crosses seasons, finds a skipped episode and preserves d
     await expect(title).toBeVisible();
     await expect(continuePlay).toHaveCount(0);
     await title.click();
-    await markSkipped.click();
-    await expect(markSkipped).toHaveAttribute('aria-pressed', 'true');
-    await expect.poll(async () => (await state()).progress[skipped.id]).toMatchObject({ completed: true, hidden: true });
-    await markSkipped.click();
-    await expect(markSkipped).toHaveAttribute('aria-pressed', 'false');
-    await expect.poll(async () => (await state()).progress[skipped.id]).toMatchObject({ completed: false, hidden: true });
-    await expect(continuePlay).toHaveCount(0);
-
+    // Episodes have no watched toggle; the player's Mark watched marks the one playing.
     await detailPlay.click();
+    await page.getByRole('button', { name: 'Mark watched', exact: true }).click();
+    await expect.poll(async () => (await state()).progress[skipped.id]).toMatchObject({ completed: true, hidden: true });
+    await page.getByRole('button', { name: 'Mark unwatched', exact: true }).click();
+    await expect.poll(async () => (await state()).progress[skipped.id]).toMatchObject({ completed: false, hidden: true });
     await expect.poll(() => page.locator('video').evaluate(video => video.currentTime)).toBeGreaterThan(.5);
     await page.getByRole('button', { name: 'Back to library (Esc)' }).click();
     await expect(continuePlay).toHaveAttribute('data-play', skipped.id);

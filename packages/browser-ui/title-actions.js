@@ -1,9 +1,9 @@
 import { confirmDialog } from './library-states.js';
 import { removeBody, SAVED_COPY } from '../core/client/offline-copy.js';
 import { compareEpisodes, seasonKey } from '../core/client/watch-progress.js';
-import { saveFromLabel, saveLabel, savePace, saveSeasonLabel } from '../core/client/title-text.js';
+import { markLabel, saveFromLabel, saveLabel, savePace, saveSeasonLabel } from '../core/client/title-text.js';
 
-export function createTitleActions({ api, $, esc, icon, code, menuToggle, toast }) {
+export function createTitleActions({ api, $, esc, icon, code, completed, menuToggle, toast }) {
   const menuItem = (attribute, label, glyph, detail = '') => `<button class="pill" role="menuitem" ${attribute}>${glyph ? icon(glyph) : ''}${detail ? `<span class="save-text">${esc(label)}<small class="save-detail">${esc(detail)}</small></span>` : esc(label)}</button>`;
   const saveButton = (item, cls) => `<button class="${cls}" data-offline-save="${esc(item.id)}" data-episode="${item.kind === 'show'}"${api.offlineSave ? '' : ' disabled hidden'}>${icon('download')}<span>${saveLabel('idle', item.kind === 'show')}</span></button>`;
   const subtitleButton = item => !api.loadSubtitle || item.kind === 'audio' ? ''
@@ -24,6 +24,9 @@ export function createTitleActions({ api, $, esc, icon, code, menuToggle, toast 
     if (!main) return `<button class="pill" data-upgrade="${esc(target.id)}">${icon('search')}Find better quality / compare editions</button>`;
     return `<span class="menu split" role="group" aria-label="Save offline">${main}${menuToggle('pill', 'More save options', icon('chevron'))}<span class="menu-items" role="menu">${actions.join('')}</span></span>`;
   }
+
+  // A quiet text action beside the pills: marking a film watched is rare next to playing it.
+  const mark = target => `<button class="text-button mark-watched" data-complete="${esc(target.id)}">${markLabel(completed(target.id))}</button>`;
 
   function paint(scope = $('#detail-overlay')) {
     if (!scope?.isConnected || !api.offlineState) return;
@@ -49,5 +52,5 @@ export function createTitleActions({ api, $, esc, icon, code, menuToggle, toast 
     if (result) toast(result.warning || `Added “${result.track?.title || 'subtitles'}”. Pick it in the player’s subtitle list.`);
   }
 
-  return { save, subtitleButton, paint, remove, addSubtitle };
+  return { save, mark, subtitleButton, paint, remove, addSubtitle };
 }

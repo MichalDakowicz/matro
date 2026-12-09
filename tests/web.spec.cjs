@@ -1060,6 +1060,21 @@ test('a receiver plays saved media during an outage and syncs offline changes af
     await expect(page.locator('#duration')).toHaveText('0:12');
     await page.getByRole('button', { name: 'Back to library (Esc)' }).click();
     await page.getByRole('button', { name: 'Open Northbound', exact: true }).click();
+    // A film's quiet Mark watched marks it (manual); un-marking asks first on a phone.
+    await page.getByRole('button', { name: 'Mark watched', exact: true }).click();
+    await expect(page.getByRole('button', { name: 'Mark unwatched', exact: true })).toBeVisible();
+    expect(await page.evaluate(async () => Object.values((await window.matro.load()).progress)[0].completed)).toBe(true);
+    await page.setViewportSize({ width: 375, height: 800 });
+    const unmark = page.getByRole('button', { name: 'Mark unwatched', exact: true });
+    const unmarkDialog = page.getByRole('dialog', { name: 'Mark unwatched?' });
+    await unmark.click();
+    await unmarkDialog.getByRole('button', { name: 'Cancel' }).click();
+    await expect(unmark).toBeVisible();
+    await unmark.click();
+    await unmarkDialog.getByRole('button', { name: 'Mark unwatched', exact: true }).click();
+    await expect(page.getByRole('button', { name: 'Mark watched', exact: true })).toBeVisible();
+    await page.setViewportSize({ width: 1200, height: 800 });
+    expect(await page.evaluate(async () => Object.values((await window.matro.load()).progress)[0].manual)).toBe(true);
     await page.keyboard.press('Escape');
     const removeContinue = page.getByRole('button', { name: 'Remove Northbound from Continue watching' });
     await removeContinue.click();
@@ -1088,7 +1103,7 @@ test('a receiver plays saved media during an outage and syncs offline changes af
     await expect(page.getByRole('button', { name: 'Open Northbound', exact: true })).toBeVisible();
     await expect.poll(() => db.prepare('SELECT count(*) AS total FROM subtitles').get().total).toBe(1);
     const progress = await page.evaluate(async () => Object.values((await (await fetch('/api/library')).json()).progress)[0]);
-    expect(progress).toMatchObject({ completed: false, hidden: true });
+    expect(progress).toMatchObject({ completed: false, hidden: true, manual: true });
     await page.setViewportSize({ width: 375, height: 800 });
     await page.evaluate(() => window.matroTheme.set('light'));
     await page.getByRole('button', { name: 'Profile: head' }).click();
@@ -1264,10 +1279,8 @@ test('on a phone the show page keeps every action labelled and reachable, with m
     await expect(page.locator('.title-mark-menu')).toHaveCount(0);
     await expect(page.locator('.detail-actions').getByRole('button', { name: /Mark (un)?watched|Mark complete/ })).toHaveCount(0);
     await expect(page.locator('[data-mark-season="1"]')).toBeVisible();
-    // No per-episode menu or "mark earlier": one quiet watched toggle per row.
-    await expect(page.locator('.episode-menu, [data-mark-before]')).toHaveCount(0);
-    const watchedToggle = page.getByRole('button', { name: 'Watched: Arrival', exact: true });
-    const size = await box(watchedToggle); expect(size.width).toBeGreaterThanOrEqual(44); expect(size.height).toBeGreaterThanOrEqual(44);
+    // No per-episode menu, "mark earlier" or watched toggle, and no Play on device on a show.
+    await expect(page.locator('.episode-menu, [data-mark-before], .episode-entry [data-complete], [data-remote-title]')).toHaveCount(0);
     await page.setViewportSize({ width: 1200, height: 800 });
     // Episodes sit flat on the page: actions above the list, no panel behind them, one hairline border per episode.
     const style = (selector, props) => page.locator(selector).first().evaluate((el, props) => { const c = getComputedStyle(el); return props.map(p => c[p]); }, props);
@@ -1276,23 +1289,6 @@ test('on a phone the show page keeps every action labelled and reachable, with m
     expect(await page.locator('.episodes-actions').evaluate(el => el.getBoundingClientRect().bottom <= document.querySelector('.episode-entry').getBoundingClientRect().top)).toBe(true);
     await expect(page.locator('.episode-still .episode-code').first()).toBeVisible();
     await expect(page.locator('.episode-text').first()).not.toContainText('S01E');
-    // The watched toggle marks one episode (manual, saved on the server); un-marking asks first on a phone.
-    const toggle = page.getByRole('button', { name: 'Watched: Arrival', exact: true });
-    await expect(toggle).toHaveAttribute('aria-pressed', 'false');
-    await toggle.click();
-    await expect(toggle).toHaveAttribute('aria-pressed', 'true');
-    await expect(toggle).toBeFocused();
-    const progress = () => page.evaluate(async () => Object.values((await (await fetch('/api/library')).json()).progress).map(({ completed, manual }) => ({ completed, manual })));
-    await expect.poll(progress).toEqual([{ completed: true, manual: true }]);
-    await page.setViewportSize({ width: 375, height: 800 });
-    const unmarkDialog = page.getByRole('dialog', { name: 'Mark unwatched?' });
-    await toggle.click();
-    await unmarkDialog.getByRole('button', { name: 'Cancel' }).click();
-    await expect(toggle).toHaveAttribute('aria-pressed', 'true');
-    await toggle.click();
-    await unmarkDialog.getByRole('button', { name: 'Mark unwatched', exact: true }).click();
-    await expect(toggle).toHaveAttribute('aria-pressed', 'false');
-    await page.setViewportSize({ width: 1200, height: 800 });
     await expect(page.locator('.dock [data-tab="queue"]')).toHaveCount(0);
     await expect(page.locator('[data-enqueue], [data-enqueue-show], [data-action="title-lists"]')).toHaveCount(0);
     await page.locator('.detail-actions').getByRole('button', { name: 'Play now', exact: true }).click();
