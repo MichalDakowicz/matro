@@ -14,7 +14,7 @@ export function usePlaybackProgress({ base, item, data, at, info, markers, sampl
   const saved = useRef<Progress | null>(null), confirmed = useRef<Progress | null>(null);
   const inFlight = useRef<Promise<void> | null>(null), lastTick = useRef<number | null>(null);
   const rewatching = useRef(!!data.current.progress[item.id]?.completed);
-  const marking = useRef(false), manual = useRef<{ completed: boolean; waitForReplay: boolean } | null>(null);
+  const marking = useRef(false), manual = useRef<{ completed: boolean; waitForReplay: 'end' | 'nearEnd' | false } | null>(null);
   const recoveryError = useRef(onRecoveryError);
   recoveryError.current = onRecoveryError;
 
@@ -39,14 +39,16 @@ export function usePlaybackProgress({ base, item, data, at, info, markers, sampl
     const hidden = waiting
       ? (previous?.hidden || isContinueDismissed(items.filter(i => i.kind === 'show' && titleKey(i) === titleKey(item)), progress) || undefined)
       : false;
-    const nearEnd = nearEndSeconds(data.current.preferences);
-    const inCompletionZone = !waiting && reachedCompletion(position, duration, markers.current, nearEnd);
-    const reachedEnd = !waiting && reachedCompletion(position, duration, markers.current, leaving ? nearEnd : 0);
-    // An explicit unwatched choice near the end holds until playback leaves that zone.
-    if (manual.current?.waitForReplay && !inCompletionZone) manual.current.waitForReplay = false;
+    const nearEnd = sampled.current ? nearEndSeconds(data.current.preferences) : 0;
+    const reachedTrueEnd = !waiting && reachedCompletion(position, duration, markers.current, 0);
+    const inNearEndZone = !waiting && reachedCompletion(position, duration, markers.current, nearEnd);
+    const reachedEnd = leaving ? inNearEndZone : reachedTrueEnd;
+    // An explicit unwatched choice holds until playback leaves that zone, or reaches the true end after a near-end mark.
+    if (manual.current?.waitForReplay === 'end' && !reachedTrueEnd) manual.current.waitForReplay = false;
+    else if (manual.current?.waitForReplay === 'nearEnd' && (!inNearEndZone || reachedTrueEnd)) manual.current.waitForReplay = false;
     const completed = manual.current?.completed === false
       ? !manual.current.waitForReplay && reachedEnd
-      : manual.current?.completed ?? ((!rewatching.current && !!previous?.completed) || reachedEnd);
+      : manual.current?.completed ?? ((!rewatching.current && !!previous?.completed) || !!saved.current?.completed || reachedEnd);
     let entry: Progress = { ...previous, position, duration, hidden, completed, manual: false, updated: Date.now() };
     if (saved.current?.position === position && saved.current.duration === duration && saved.current.completed === completed && saved.current.hidden === hidden) entry = saved.current;
     if (confirmed.current === entry) return;
@@ -75,7 +77,12 @@ export function usePlaybackProgress({ base, item, data, at, info, markers, sampl
         throw error;
       }
       const duration = info.current?.duration ?? 0;
-      manual.current = { completed, waitForReplay: !completed && reachedCompletion(at.current, duration, markers.current, nearEndSeconds(data.current.preferences)) };
+      const waitForReplay = !completed
+        ? reachedCompletion(at.current, duration, markers.current, 0) ? 'end'
+          : sampled.current && reachedCompletion(at.current, duration, markers.current, nearEndSeconds(data.current.preferences)) ? 'nearEnd'
+            : false
+        : false;
+      manual.current = { completed, waitForReplay };
     } finally { marking.current = false; }
   };
   return { persist, markWatched };

@@ -67,6 +67,8 @@ export function usePlayback({ base, data, item, initialPosition, saved, offline 
     base, item, data: dataRef, at, info: infoRef, markers: markersRef, sampled: sampledPlayback, offline: offlineRef,
     onRecoveryError: () => { if (mounted.current) setError('Could not save playback recovery on this device. Check available storage.'); },
   });
+  const persistRef = useRef(persist);
+  persistRef.current = persist;
   const noticeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const showNotice = useCallback((message: string, ms = 5000) => {
     if (noticeTimer.current) clearTimeout(noticeTimer.current);
@@ -223,9 +225,10 @@ export function usePlayback({ base, data, item, initialPosition, saved, offline 
       cancelDownload.current?.(); cancelDownload.current = null; disk.current = null;
       if (bitmapTimer.current) clearTimeout(bitmapTimer.current);
       if (prefTimer.current) { clearTimeout(prefTimer.current); flushPreferences(); }
-      void persist(false, false, true).catch(() => {});
+      void persist().catch(() => {});
     };
   }, [base, item.id, load, loadText, persist, flushPreferences, savedCopy, trySavedCopy, attempt]);
+  useEffect(() => () => { void persistRef.current(false, false, true).catch(() => {}); }, []);
   useEffect(() => {
     if (reportsActivity) return () => { void stopPlayback(base, session, keepPreload.current).catch(() => {}); };
   }, [base, reportsActivity, session]);

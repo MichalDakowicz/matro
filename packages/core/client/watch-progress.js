@@ -82,10 +82,10 @@ export function reachedOutro(position, duration, markers) {
     && marker.start > duration / 2 && marker.start < duration && position >= marker.start);
 }
 
-/** Near-end completion only applies when duration > 2×threshold so short clips are never marked watched prematurely. @param {number} position @param {number} duration @param {number} nearEnd */
+/** Near-end completion caps the threshold at 25% of the title's length so shorter episodes and clips are not marked watched too early. @param {number} position @param {number} duration @param {number} nearEnd */
 export function reachedNearEnd(position, duration, nearEnd) {
   return Number.isFinite(duration) && duration > 0 && Number.isFinite(position)
-    && Number.isFinite(nearEnd) && nearEnd > 0 && duration > nearEnd * 2 && position >= duration - nearEnd;
+    && Number.isFinite(nearEnd) && nearEnd > 0 && position >= duration - Math.min(nearEnd, duration * .25);
 }
 
 /** @param {number} position @param {number} duration @param {{type: string, start: number}[]} [markers] @param {number} [nearEnd] */

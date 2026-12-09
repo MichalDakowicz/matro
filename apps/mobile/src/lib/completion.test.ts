@@ -58,19 +58,22 @@ test('completion uses markers when given and the file end otherwise', () => {
   assert.equal(isCompleted({ position: 10, duration: 200, completed: true }), true);
 });
 
-test('near-end completion honors preferences and skips clips up to twice the threshold', () => {
+test('near-end completion honors preferences and caps the window at 25% of duration', () => {
   assert.equal(nearEndMinutes(undefined), 5);
   assert.equal(nearEndMinutes({ nearEndMinutes: 0 }), 0);
   assert.equal(nearEndMinutes({ nearEndMinutes: 2 }), 2);
   assert.equal(nearEndMinutes({ nearEndMinutes: 10 }), 10);
   assert.equal(nearEndMinutes({ nearEndMinutes: 3 }), 5);
   assert.equal(nearEndSeconds({}), 300);
-  assert.equal(reachedNearEnd(540, 720, 300), true);
-  assert.equal(reachedNearEnd(420, 720, 300), true);
-  assert.equal(reachedNearEnd(419.9, 720, 300), false);
-  assert.equal(reachedNearEnd(540, 720, 120), false);
-  assert.equal(reachedNearEnd(540, 720, 0), false);
-  assert.equal(reachedNearEnd(400, 600, 300), false);
-  assert.equal(reachedCompletion(540, 720, [], 300), true);
-  assert.equal(reachedCompletion(540, 720, [], 0), false);
+  assert.equal(reachedNearEnd(1020, 1200, 300), true);
+  assert.equal(reachedNearEnd(900, 1200, 300), true);
+  assert.equal(reachedNearEnd(899.9, 1200, 300), false);
+  assert.equal(reachedNearEnd(1020, 1200, 120), false);
+  assert.equal(reachedNearEnd(1020, 1200, 0), false);
+  // 22-min episode (1320 s) at N=10 min (600 s): capped at 25% (330 s) -> 990 s (16.5 min), not 720 s.
+  assert.equal(reachedNearEnd(720, 1320, 600), false);
+  assert.equal(reachedNearEnd(989.9, 1320, 600), false);
+  assert.equal(reachedNearEnd(990, 1320, 600), true);
+  assert.equal(reachedCompletion(1020, 1200, [], 300), true);
+  assert.equal(reachedCompletion(1020, 1200, [], 0), false);
 });

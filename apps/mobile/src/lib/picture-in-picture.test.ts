@@ -20,10 +20,11 @@ test('automatic PiP keeps playback across AppState and saves at each transition'
   assert.equal(paused, 0);
 });
 
-test('playback pauses when background PiP fails or is dismissed', context => {
+test('playback pauses when background PiP fails or is dismissed, and background stop never marks leaving', context => {
   context.mock.timers.enable({ apis: ['setTimeout'] });
   let paused = 0;
-  const pip = createPictureInPictureLifecycle(() => {}, () => paused++);
+  const leaves: Array<boolean | undefined> = [];
+  const pip = createPictureInPictureLifecycle(leaving => leaves.push(leaving), () => paused++);
   pip.appState(false, true);
   context.mock.timers.tick(2000);
   assert.equal(paused, 1);
@@ -43,4 +44,6 @@ test('playback pauses when background PiP fails or is dismissed', context => {
   pip.appState(true, false);
   pip.appState(false, false);
   assert.equal(paused, 4);
+  assert.ok(leaves.length > 0);
+  assert.equal(leaves.includes(true), false);
 });

@@ -6,7 +6,7 @@ export function createPictureInPictureLifecycle(save: (leaving?: boolean) => voi
 
   const clear = () => { clearTimeout(timer); timer = undefined; };
   const stopInBackground = () => {
-    save(true);
+    save(false);
     pause();
   };
   const settle = () => {

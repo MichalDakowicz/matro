@@ -88,7 +88,7 @@ let loading = false, playbackError = '', trackCues = [];
 const playerStatus = createPlayerStatus({ esc, fmt });
 let audioDelayTimer, playIntent = true, streamId = null, pendingStream = null, diagnostics = null, playerEvents;
 let sleepMode = 'off', sleepTimer, sleepDeadline = 0;
-let showPlaybackAdvanced = false, rewatchingShow = false, dismissedShow = false;
+let playbackAdvanced = false, rewatchingShow = false, dismissedShow = false;
 let segmentStatus = '', markerDraft = null;
 let scannerSummary = null;
 function renderScannerStatus() {
@@ -288,19 +288,19 @@ function remember(leaving = false) {
   if (pending === null && streamId !== current.id) return;
   const old = library.progress[current.id] || {};
   const position = Math.min(info.duration || Infinity, pending ?? offset + video.currentTime);
-  if (current.kind === 'show' && !showPlaybackAdvanced) {
+  if (!playbackAdvanced) {
     // Played ranges include actual media playback, even if the user has already paused between samples.
     const played = video.played;
     for (let i = 0; i < played.length; i++) {
-      if (played.end(i) - played.start(i) > .03) { showPlaybackAdvanced = true; break; }
+      if (played.end(i) - played.start(i) > .03) { playbackAdvanced = true; break; }
     }
   }
   if (!position && !old.position) return;
-  const waitingForPlayback = current.kind === 'show' && !showPlaybackAdvanced;
+  const waitingForPlayback = current.kind === 'show' && !playbackAdvanced;
   if (waitingForPlayback && (rewatchingShow || position === old.position)) return;
   // Paused seeks can save a new position without overriding a dismissal on the server.
   const hidden = waitingForPlayback ? (old.hidden || dismissedShow || undefined) : false;
-  const nearEnd = leaving ? nearEndSeconds(library.preferences) : 0;
+  const nearEnd = leaving && playbackAdvanced ? nearEndSeconds(library.preferences) : 0;
   const reachedEnd = !waitingForPlayback && reachedCompletion(position, info.duration, library.markers?.[current.id], nearEnd);
   const entry = { ...old, position, duration: info.duration, completed: (!rewatchingShow && !!old.completed) || (!hidden && reachedEnd), hidden, manual: false, updated: Date.now() };
   rewatchingShow = false;
@@ -397,7 +397,7 @@ function setTrackDefaults(change) {
 const GEAR = icon('settings');
 const NEAR_END_OPTIONS = NEAR_END_CHOICES.map(minutes => [String(minutes), minutes ? `Last ${minutes} min` : 'Off']);
 const switchControl = (on, label, attrs) => `<button type="button" class="switch ${on ? 'on' : ''}" role="switch" aria-label="${label}" aria-checked="${on}" ${attrs}></button>`;
-const chips = (items, attr, pressed, label) => `<span class="chip-row"${label ? ` role="group" aria-label="${esc(label)}"` : ''}>${items.map(([id, text]) => `<button type="button" class="chip" ${attr}="${id}" aria-pressed="${pressed(id)}">${text}</button>`).join('')}</span>`;
+const chips = (items, attr, pressed, label, extraClass = '') => `<span class="chip-row${extraClass ? ` ${extraClass}` : ''}"${label ? ` role="group" aria-label="${esc(label)}"` : ''}>${items.map(([id, text]) => `<button type="button" class="chip" ${attr}="${id}" aria-pressed="${pressed(id)}">${text}</button>`).join('')}</span>`;
 const canFolders = () => !api.isOffline && (api.settings ? api.settings.admin : true);
 function playbackRows(ctx) {
   const remembered = Object.keys(library.preferences.tracks || {}).length;
@@ -410,7 +410,7 @@ function playbackRows(ctx) {
     row({ label: 'Poster motion', hint: 'Posters lift and tilt as you move over them.', control: chips([['system', `Match system${reduceMotion.matches ? ' (off)' : ' (on)'}`], ['on', 'On'], ['off', 'Off']], 'data-motion', id => (library.preferences.motion || 'system') === id) }),
     row({ label: 'Dub and subtitles for new titles', hint: 'Where a show or film you have not chosen for starts. Choices made per title still win.', control: trackDefaultsControl(), block: true }),
     row({ label: 'Hide episode spoilers', hint: 'Keeps the names and stills of episodes you have not watched out of sight.', control: switchControl(library.preferences.spoilerSafe === true, 'Hide episode spoilers', 'data-action="spoiler-safe"') }),
-    row({ label: 'Count as watched near the end', hint: 'Stopping in the last few minutes marks it watched.', terms: NEAR_END_OPTIONS.map(([, text]) => text), control: chips(NEAR_END_OPTIONS, 'data-near-end', id => String(nearEndMinutes(library.preferences)) === id, 'Count as watched near the end') }),
+    row({ label: 'Count as watched near the end', hint: 'Stopping in the last few minutes marks it watched.', terms: NEAR_END_OPTIONS.map(([, text]) => text), control: chips(NEAR_END_OPTIONS, 'data-near-end', id => String(nearEndMinutes(library.preferences)) === id, 'Count as watched near the end', 'near-end-choices') }),
     row({ label: 'Remembered dub and subtitles', hint: remembered ? `Remembered for ${count(remembered, 'titles')}.` : 'Nothing remembered yet.', control: forget }),
     api.settings?.playback?.(ctx),
     api.remote && row({ label: 'Connected devices', hint: 'Play on another screen, or pick up where it left off.', control: pill('Connected devices', () => { ctx.close(); openDevices(); }) }),
@@ -1926,7 +1926,7 @@ function resetPlayer() {
   // load() resets currentTime and queues media events. Invalidate the stream
   // first so those events cannot overwrite the checkpoint we just saved.
   streamId = null; pendingStream = null; settlePending = null;
-  showPlaybackAdvanced = false; rewatchingShow = false; dismissedShow = false;
+  playbackAdvanced = false; rewatchingShow = false; dismissedShow = false;
   playerEvents?.abort();
   stopMediaSession();
   if (video && inPictureInPicture(video)) void document.exitPictureInPicture().catch(() => {});
@@ -2230,8 +2230,13 @@ document.addEventListener('click', event => {
       const value = nearEndMinutes({ nearEndMinutes: Number(btn.dataset.nearEnd) });
       library.preferences.nearEndMinutes = value;
       try { await savePreferences({ nearEndMinutes: value }); }
-      catch (error) { library.preferences.nearEndMinutes = previous; throw error; }
-      document.querySelectorAll('[data-near-end]').forEach(chip => chip.setAttribute('aria-pressed', String(Number(chip.dataset.nearEnd) === value)));
+      catch (error) {
+        if (library.preferences.nearEndMinutes === value) library.preferences.nearEndMinutes = previous;
+        throw error;
+      }
+      if (library.preferences.nearEndMinutes === value) {
+        document.querySelectorAll('[data-near-end]').forEach(chip => chip.setAttribute('aria-pressed', String(Number(chip.dataset.nearEnd) === value)));
+      }
       return;
     }
     if (btn.dataset.statusFilter) {
@@ -2300,7 +2305,7 @@ document.addEventListener('dragleave', event => { event.preventDefault(); if (--
 document.addEventListener('drop', event => { event.preventDefault(); dragDepth = 0; $('#drop-overlay')?.remove(); const files = Array.from(event.dataTransfer.files); void attempt(async () => { const before = new Set(library.items.map(i => i.id)); library = await api.importDrop(files); const item = library.items.find(i => !before.has(i.id)); if (item) await play(item.id); else toast('No new supported media files found. Use Add folder for directories.'); }); });
 window.addEventListener('beforeunload', () => { remember(true); void save({ keepalive: true }).catch(() => {}); });
 window.addEventListener('pagehide', () => { if (video) { void api.playbackHeartbeat?.(false); releaseBuffer(video); } discardPrepared(); });
-document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') { remember(!inPictureInPicture(video)); void attempt(save); } });
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') { remember(); void attempt(save); } });
 // Closing the window waits for the latest position to be written before the app quits.
 api?.onClosing?.(async () => { try { remember(true); await save(); } finally { void api.window('close'); } });
 api?.onFullscreen(active => { fullscreenActive = active; fullscreenQueueOpen = false; document.body.classList.toggle('fullscreen', active); hidePreview(); if (view === 'player') { renderQueue(); $('.stage')?.classList.remove('idle'); scheduleIdle(); } });

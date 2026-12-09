@@ -853,6 +853,16 @@ test('watch state uses account-bound operations and ignores invalid or stale che
   const options = await catalog('state-viewer');
   assert.deepEqual(options.preferences, { autoplay: false, volume: .2, tracks: { show: { off: true, delay: 2 }, other: { delay: 1 } } });
 
+  // nearEndMinutes only accepts the known choices and drops untrusted values.
+  await put({ preferences: { nearEndMinutes: 10 } });
+  assert.equal((await catalog('state-viewer')).preferences.nearEndMinutes, 10);
+  await put({ preferences: { nearEndMinutes: 0 } });
+  assert.equal((await catalog('state-viewer')).preferences.nearEndMinutes, 0);
+  for (const bad of [99, -2, '5', null]) {
+    await put({ preferences: { nearEndMinutes: bad } });
+    assert.equal((await catalog('state-viewer')).preferences.nearEndMinutes, 0);
+  }
+
   const before = Date.now();
   const future = await put({ progress: { [first.id]: { position: 10, duration: 100, updated: 1e20 } } });
   assert.ok(future.data.progress[first.id].updated >= before && future.data.progress[first.id].updated <= Date.now());
