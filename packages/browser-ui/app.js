@@ -26,6 +26,7 @@ import { failure, plainNotice } from '../core/client/playback-status.js';
 import { confirmDialog, emptyShelfMarkup, loadingMarkup, showLoadError, welcomeMarkup } from './library-states.js';
 import { createSearch } from './search-page.js';
 import { letterRail, wireLetterRail } from './letter-rail.js';
+import { wireWindowStrip } from './window-strip.js';
 const api = window.matro;
 if (api?.chooseSource && !document.querySelector('.desktop-source-button')) {
   const button = document.createElement('button'); button.className = 'pill desktop-source-button'; button.textContent = 'Server'; button.setAttribute('aria-label', 'Change server');
@@ -469,7 +470,11 @@ function renderLibrary() {
   const movieRequests = api.movieRequests;
   if (tab === 'movie-requests' && !movieRequests) tab = 'home';
   const page = tab === 'movie-requests' ? '<div id="movie-requests"></div>' : tab === 'downloads' ? downloads.markup() : tab === 'search' ? searchPage() : tab === 'folders' ? foldersPage() : ['movie', 'show', 'audio'].includes(tab) ? browsePage(tab) : landingPage();
+  // Background polls re-render the page; an unchanged dock stays mounted so its backdrop blur and view transition do not flash.
+  const oldDock = $('.dock-wrap');
   root.innerHTML = `<div class="shell">${dock()}<main class="page">${page}</main>${footer()}</div>`;
+  const newDock = $('.dock-wrap');
+  if (oldDock && oldDock.outerHTML === newDock.outerHTML) newDock.replaceWith(oldDock);
   if (api.configureSubtitleSearch) $('#library-footer').insertAdjacentHTML('beforeend', '<button class="text-button" data-action="subtitle-search-settings">OpenSubtitles settings</button>');
   applyStyles(root);
   if (tab === 'search') search.wire($('.page'), { search: updateSearch });
@@ -527,6 +532,7 @@ window.addEventListener('matro-theme', event => {
   if (document.querySelector('.reel')) updateReel();
 });
 function applyMotion() { document.body.classList.toggle('reduce-motion', motionReduced()); }
+wireWindowStrip();
 reduceMotion.addEventListener('change', () => { applyMotion(); if (view === 'library') renderLibrary(); });
 // The reel is driven frame by frame: mode is 'idle', 'drag' (follows the pointer), 'wheel' (follows trackpad deltas),
 // 'free' (coasting on release velocity with friction) or 'spring' (easing into a poster with a soft, slightly bouncy spring).

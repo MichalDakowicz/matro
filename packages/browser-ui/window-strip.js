@@ -1,0 +1,39 @@
+// Frameless window controls. They stay hidden; pushing the pointer into the top-right corner fills a thin meter,
+// then the strip pops out. Focus reveals it too. The hot zones are the only no-drag bits of the drag band.
+const icon = shape => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${shape}</svg>`;
+export const windowStripMarkup = `<div class="edge-meter" aria-hidden="true"></div><div class="corner-hot" aria-hidden="true"></div><div class="corner-hot side" aria-hidden="true"></div><div class="win-strip" role="group" aria-label="Window"><button data-window="minimize" aria-label="Minimize">${icon('<path d="M6.5 12h11"/>')}</button><button data-window="maximize" aria-label="Maximize">${icon('<rect x="6.5" y="6.5" width="11" height="11" rx="2.5"/>')}</button><button data-window="close" aria-label="Close">${icon('<path d="m7.5 7.5 9 9M16.5 7.5l-9 9"/>')}</button></div>`;
+const FILL_MS = 700, MARGIN = 24, HIDE_MS = 250;
+export function wireWindowStrip() {
+  const strip = document.querySelector('.win-strip'), meter = document.querySelector('.edge-meter'), hot = document.querySelectorAll('.corner-hot');
+  if (!strip || !meter || strip.dataset.wired) return;
+  strip.dataset.wired = '1';
+  let edge = null, hideTimer = 0;
+  const reduced = () => document.body.classList.contains('reduce-motion');
+  const reset = () => { edge = null; meter.classList.remove('on'); meter.style.transform = 'scaleX(0)'; };
+  const show = () => { strip.classList.add('show'); reset(); };
+  const hide = () => { strip.classList.remove('show'); if (strip.contains(document.activeElement)) document.activeElement.blur(); };
+  const loop = () => {
+    if (!edge) return;
+    const fill = (performance.now() - edge.start) / FILL_MS + edge.push / 160;
+    meter.style.transform = `scaleX(${Math.min(fill, 1)})`;
+    if (fill >= 1) return show();
+    requestAnimationFrame(loop);
+  };
+  hot.forEach(zone => {
+    zone.addEventListener('pointermove', event => {
+      if (strip.classList.contains('show')) return;
+      if (reduced()) return show();
+      if (!edge) { edge = { start: performance.now(), push: 0 }; meter.classList.add('on'); requestAnimationFrame(loop); }
+      edge.push += Math.max(0, -event.movementY) + Math.max(0, event.movementX);
+    });
+    zone.addEventListener('pointerleave', reset);
+  });
+  document.addEventListener('pointermove', event => {
+    if (!strip.classList.contains('show') || strip.matches(':focus-within')) return;
+    const box = strip.getBoundingClientRect();
+    clearTimeout(hideTimer);
+    if (event.clientY > box.bottom + MARGIN || event.clientX < box.left - MARGIN) hideTimer = setTimeout(hide, HIDE_MS);
+  });
+  document.documentElement.addEventListener('pointerleave', reset);
+  strip.addEventListener('keydown', event => { if (event.key === 'Escape') { event.stopPropagation(); hide(); } });
+}

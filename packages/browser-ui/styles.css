@@ -6,14 +6,18 @@
 .sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0}
 [hidden]{display:none!important}
 #ssh-dialog{width:min(640px,calc(100vw - 48px));max-height:calc(100vh - 48px);overflow:auto}#ssh-dialog .muted{margin:16px 0}.ssh-fields{display:grid;grid-template-columns:2fr 2fr 1fr;gap:16px;margin:24px 0}.ssh-fields label{display:flex;flex-direction:column;gap:8px;font-size:13px}.ssh-fields input{width:100%;box-sizing:border-box;padding:12px;border:1px solid rgb(var(--ink) / 0.19);border-radius:8px;background:rgb(var(--ink) / 0.03);color:var(--text);font:inherit}.ssh-fields input:focus-visible{outline:2px solid var(--text);outline-offset:2px}.ssh-wide{grid-column:1/-1}#ssh-status{white-space:pre-wrap;overflow-wrap:anywhere;margin:16px 0;min-height:1.5em}#ssh-dialog .note{line-height:1.6}#ssh-dialog code{overflow-wrap:anywhere}
-/* Window chrome: a transparent drag strip; no header row. */
-.titlebar{position:fixed;top:0;left:0;right:0;height:36px;z-index:84;-webkit-app-region:drag;user-select:none}
-/* Window buttons stay hidden until the top-right corner is hovered or focused, then slide in from the right and push the brand left. */
-.window-zone{position:fixed;top:0;right:0;z-index:85;display:flex;align-items:center;padding:18px 28px 12px 24px;-webkit-app-region:no-drag}
-.window-actions{max-width:0;opacity:0;overflow:hidden;transition:max-width .45s cubic-bezier(.2,.75,.15,1),opacity .25s}.window-buttons{display:flex;gap:2px;margin-left:12px;padding:4px;border-radius:999px;background:rgb(var(--glass) / .55);border:1px solid rgb(var(--ink) / 0.08);backdrop-filter:blur(18px);transform:translateX(40px);transition:transform .45s cubic-bezier(.2,.75,.15,1)}
-.window-zone:hover .window-actions,.window-actions:has(:focus-visible){max-width:180px;opacity:1}.window-zone:hover .window-buttons,.window-actions:has(:focus-visible) .window-buttons{transform:none}
-.window-buttons button{width:40px;height:40px;border-radius:999px;display:flex;align-items:center;justify-content:center;color:var(--soft)}.window-buttons svg{width:18px;height:18px}.window-buttons button:hover{background:rgb(var(--ink) / 0.08);color:var(--text)}.window-buttons button:last-child:hover{background:#9f3939;color:#fff}
-body.in-player .window-zone{padding:16px 20px}body.in-player .brand,body.fullscreen .window-zone{display:none}
+/* Window chrome: a transparent drag band as tall as the dock's top offset plus the dock (18px + 50px). Nothing above it claims no-drag except the controls themselves. */
+.titlebar{position:fixed;top:0;left:0;right:0;height:68px;z-index:79;-webkit-app-region:drag;user-select:none}body.in-player .titlebar{height:36px}
+/* Brand, source switch and title links live in the corner; the zone's padding stays draggable. */
+.window-zone{position:fixed;top:0;right:0;z-index:85;display:flex;align-items:center;padding:18px 28px 12px 24px}.dock,.dock-back{-webkit-app-region:no-drag}
+/* Window buttons wait in a hidden strip. Pushing the pointer into the top-right corner fills a thin meter, then the strip pops out of the corner; focus reveals it too. */
+.edge-meter{position:fixed;top:0;right:0;z-index:91;width:160px;height:2px;border-radius:0 0 0 2px;background:var(--text);opacity:0;transform:scaleX(0);transform-origin:right;pointer-events:none;transition:opacity .25s}.edge-meter.on{opacity:.5}
+.corner-hot{position:fixed;top:0;right:0;z-index:89;width:320px;height:4px;-webkit-app-region:no-drag}.corner-hot.side{width:4px;height:80px}
+.win-strip{position:fixed;top:0;right:0;z-index:90;display:flex;gap:2px;padding:4px;border-radius:0 0 0 16px;background:rgb(var(--panel-rgb));border:1px solid rgb(var(--ink) / 0.08);border-top:0;border-right:0;box-shadow:0 10px 30px #0006;opacity:0;pointer-events:none;transform:translate(16px,-16px) scale(.6);transform-origin:top right;transition:opacity .25s cubic-bezier(.2,.75,.15,1),transform .25s cubic-bezier(.2,.75,.15,1);-webkit-app-region:no-drag}
+.win-strip.show,.win-strip:focus-within{opacity:1;pointer-events:auto;transform:none}
+.win-strip button{pointer-events:inherit;width:40px;height:40px;border-radius:999px;display:flex;align-items:center;justify-content:center;color:var(--soft)}.win-strip svg{width:18px;height:18px}.win-strip button:hover{background:rgb(var(--ink) / 0.08);color:var(--text)}.win-strip button:last-child:hover{background:#9f3939;color:#fff}
+body.reduce-motion .win-strip{transition:none}body.reduce-motion .edge-meter{display:none}
+body.in-player .window-zone{padding:16px 20px}body.in-player .brand,body.fullscreen .window-zone,body.fullscreen .win-strip,body.fullscreen .edge-meter{display:none}
 img{-webkit-user-drag:none}
 #app{height:100vh}
 /* Floating dock + brand */
@@ -106,7 +110,7 @@ body.reduce-motion .reel-lines path{animation:none!important;stroke-dashoffset:0
 .subtitle-caption{position:absolute;left:var(--caption-x);top:var(--caption-y);translate:calc(-1 * var(--caption-x)) calc(-1 * var(--caption-y));width:max-content;max-width:100%;max-height:100%;overflow:hidden;text-align:center;white-space:pre-line;overflow-wrap:anywhere;color:var(--white);font-family:var(--cue-font,Geist,system-ui);font-size:min(calc(26px * var(--cue-scale,1)),35cqh);font-weight:var(--cue-weight,400);font-style:var(--cue-style,normal);text-shadow:var(--cue-shadow,none)}
 .subtitle-caption div>span{background:var(--cue-bg);box-decoration-break:clone;padding-inline:.18em}
 .player-top{position:absolute;top:0;left:0;right:0;padding:20px 52px 26px 28px;display:flex;align-items:flex-start;gap:14px;background:linear-gradient(#0009,#0000);min-height:150px;transition:opacity .2s}.player-heading{flex:1;min-width:0}.player-heading h1{font-size:16px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-shadow:0 1px 8px #0006}.player-heading p{font-size:13px;color:rgb(var(--ink) / 0.75);margin-top:2px}.player-chips{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}.player-chips .chip{height:auto;padding:3px 8px;font-size:11px;border-color:rgb(var(--ink) / 0.14);color:rgb(var(--ink) / 0.7)}
-.player-actions{display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end;transition:transform .45s cubic-bezier(.2,.75,.15,1)}body:has(.window-zone:hover) .player-actions{transform:translateX(-150px)}.player-actions .pill{height:36px;padding:0 14px;font-size:13px;background:#14141680;backdrop-filter:blur(12px);border-color:rgb(var(--ink) / 0.16)}
+.player-actions{display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end;transition:transform .45s cubic-bezier(.2,.75,.15,1)}body:has(.win-strip.show) .player-actions{transform:translateX(-150px)}.player-actions .pill{height:36px;padding:0 14px;font-size:13px;background:#14141680;backdrop-filter:blur(12px);border-color:rgb(var(--ink) / 0.16)}
 .player-controls{position:absolute;bottom:0;left:0;right:0;background:linear-gradient(0deg,#000000d9,#0006 55%,#0000);padding:90px 40px 22px;transition:opacity .2s}
 .timeline{display:flex;gap:16px;align-items:center}.time{font-size:12.5px;font-variant-numeric:tabular-nums;min-width:54px;font-family:'Geist Mono',ui-monospace,Consolas,monospace}.timeline .time:last-child{text-align:right;color:rgb(var(--ink) / 0.75)}.time-pair{display:flex;gap:5px;white-space:nowrap}.time-pair #duration,.time-sep{color:rgb(var(--ink) / 0.75)}
 .seek-area{flex:1;min-width:0;position:relative;display:flex;align-items:center;height:24px}.seek-marks{position:absolute;left:0;right:0;top:50%;height:3px;margin-top:-1.5px;pointer-events:none}.seek-marks span{position:absolute;top:0;height:3px;background:rgb(var(--ink) / 0.55);border-radius:2px}.seek-mark i{position:absolute;left:0;bottom:calc(100% + 7px);font-style:normal;font-size:10.5px;font-weight:600;letter-spacing:.02em;color:rgb(var(--ink) / 0.7);white-space:nowrap;text-shadow:0 1px 3px #000c;transition:opacity .2s}.seek-area:hover .seek-mark i{opacity:0}.seek-marks .seek-chapter{width:2px;margin-left:-1px;background:#0a0a0bcc;border-radius:0}.seek-preview strong{display:block;font-size:11.5px;font-weight:600;padding-top:6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.seek-preview strong+output{padding-top:1px}
@@ -240,7 +244,7 @@ body.in-player .desktop-source-button{display:none}
 :root[data-theme=light] .search-field{box-shadow:0 20px 50px #0002}
 :root[data-theme=light] .library-footer{box-shadow:0 -10px 40px #0001}
 :root[data-theme=light] dialog{box-shadow:0 30px 100px #0004}:root[data-theme=light] dialog::backdrop{background:#0004}
-:root[data-theme=light] .window-buttons button:hover{color:var(--text)}
+:root[data-theme=light] .win-strip button:hover{color:var(--text)}
 :root[data-theme=light] .detail-hero .cover-title{color:#fff}
 :root[data-theme=light] .formats span{border-color:rgb(var(--ink) / .28);color:var(--soft)}
 :root[data-theme=light] .reel-poster{color:#fff}
@@ -264,7 +268,7 @@ body.in-player .desktop-source-button{display:none}
 :root[data-theme=light] .episode-still .status-badge{color:var(--on-primary)}
 :root[data-theme=light] .show-meta:before{background:radial-gradient(closest-side,rgb(var(--bg-rgb) / .55),rgb(var(--bg-rgb) / 0))}
 :root[data-theme=light] .reel-glow span.on{opacity:.18}:root[data-theme=light] .reel-glow.hot span.on{opacity:.24}
-:root[data-theme=light] .window-buttons button:last-child:hover{background:#f2d4d0;color:#9f2f27}
+:root[data-theme=light] .win-strip button:last-child:hover{background:#f2d4d0;color:#9f2f27}
 /* The generated cover under a loaded picture peeks out as a dark 1px fringe on the rounded corners; drop it once the picture is in. */
 :root[data-theme=light] .cw-art,:root[data-theme=light] .xfer,:root[data-theme=light] .xfer:hover{box-shadow:none}
 /* Clip the card as one group: with overflow alone, the dark cover and the fade over it are each anti-aliased at the rounded corner, which leaves a dark 1px fringe on a light page. */
