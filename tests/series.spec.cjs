@@ -46,7 +46,7 @@ test('Movies and Series have separate searches and series filters send episode f
     await page.getByRole('button', { name: 'Downloads', exact: true }).click();
     await page.getByRole('searchbox', { name: 'Search movie torrents', exact: true }).fill('A movie query');
     await page.getByRole('button', { name: 'Series', exact: true }).click();
-    await expect(page.locator('.download-destination .mono')).toContainText(showRoot);
+    await expect(page.locator('.dl-status .dl-path')).toContainText(showRoot);
     await page.getByRole('searchbox', { name: 'Search series torrents', exact: true }).fill('Sample Show');
     expect(metadataRequests).toBe(0); expect(releaseRequests).toBe(0); expect(movieRequests).toBe(0);
     await page.getByRole('searchbox', { name: 'Search series torrents', exact: true }).press('Enter');

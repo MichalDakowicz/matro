@@ -394,7 +394,7 @@ function setTrackDefaults(change) {
 // Settings: one page for every setting there is. This file owns the shared ones (playback, theme, library, about); on a
 // server the web layer adds the account (`api.settings.you`), the person's own subtitles and, for the head account, the host.
 const GEAR = icon('settings');
-const toggle = (on, label, attrs) => `<button type="button" class="switch ${on ? 'on' : ''}" role="switch" aria-label="${label}" aria-checked="${on}" ${attrs}></button>`;
+const switchControl = (on, label, attrs) => `<button type="button" class="switch ${on ? 'on' : ''}" role="switch" aria-label="${label}" aria-checked="${on}" ${attrs}></button>`;
 const chips = (items, attr, pressed) => `<span class="chip-row">${items.map(([id, label]) => `<button class="chip" ${attr}="${id}" aria-pressed="${pressed(id)}">${label}</button>`).join('')}</span>`;
 const canFolders = () => !api.isOffline && (api.settings ? api.settings.admin : true);
 function playbackRows(ctx) {
@@ -407,7 +407,7 @@ function playbackRows(ctx) {
   return [
     row({ label: 'Poster motion', hint: 'Posters lift and tilt as you move over them.', control: chips([['system', `Match system${reduceMotion.matches ? ' (off)' : ' (on)'}`], ['on', 'On'], ['off', 'Off']], 'data-motion', id => (library.preferences.motion || 'system') === id) }),
     row({ label: 'Dub and subtitles for new titles', hint: 'Where a show or film you have not chosen for starts. Choices made per title still win.', control: trackDefaultsControl(), block: true }),
-    row({ label: 'Hide episode spoilers', hint: 'Keeps the names and stills of episodes you have not watched out of sight.', control: toggle(library.preferences.spoilerSafe === true, 'Hide episode spoilers', 'data-action="spoiler-safe"') }),
+    row({ label: 'Hide episode spoilers', hint: 'Keeps the names and stills of episodes you have not watched out of sight.', control: switchControl(library.preferences.spoilerSafe === true, 'Hide episode spoilers', 'data-action="spoiler-safe"') }),
     row({ label: 'Remembered dub and subtitles', hint: remembered ? `Remembered for ${count(remembered, 'titles')}.` : 'Nothing remembered yet.', control: forget }),
     api.settings?.playback?.(ctx),
     api.remote && row({ label: 'Connected devices', hint: 'Play on another screen, or pick up where it left off.', control: pill('Connected devices', () => { ctx.close(); openDevices(); }) }),
@@ -433,7 +433,7 @@ function settingsSections() {
     !offline && { id: 'library', label: 'Library', build: libraryRows },
     server?.host && { id: 'host', label: 'People and host', build: ctx => server.host({ ...ctx, downloadsRow: () => panelRow({ label: 'Download to the server', hint: 'Find films and series, add magnet links and watch transfers.', push: ctx.push, wide: true, build: mountHostDownloads, onLeave: leaveHostDownloads }) }) },
     { id: 'about', label: 'About', build: () => [
-      api.setUpdateChecks && row({ label: 'Check for updates', hint: 'Look for a newer version of Matro.', control: toggle(library.checkForUpdates === true, 'Check for updates', 'data-update-checks') }),
+      api.setUpdateChecks && row({ label: 'Check for updates', hint: 'Look for a newer version of Matro.', control: switchControl(library.checkForUpdates === true, 'Check for updates', 'data-update-checks') }),
       row({ label: 'Keyboard shortcuts', hint: 'Every key Matro listens for.', control: el('button', { class: 'pill small', type: 'button', 'data-action': 'shortcuts', 'aria-label': 'Keyboard shortcuts' }, 'Shortcuts') }),
       appVersion && row({ label: 'Version', control: `<span class="mono">Matro ${esc(appVersion)}</span>` }),
       metadataEnabled && note('Metadata and artwork from TMDB. This product uses the TMDB API but is not endorsed or certified by TMDB.'),
@@ -2067,7 +2067,7 @@ document.addEventListener('click', event => {
       return;
     }
     if (btn.dataset.historyDays) return historyView.setDays(Number(btn.dataset.historyDays));
-    if (btn.dataset.historyItem) { $('#history-dialog')?.close(); return openDetail(btn.dataset.historyItem); }
+    if (btn.dataset.historyItem) { $('#history-dialog')?.close(); settingsPage?.close(); return openDetail(btn.dataset.historyItem); }
     if (btn.dataset.complete) return markComplete(btn.dataset.complete);
     if (btn.dataset.removeContinue) return removeContinue(btn.dataset.removeContinue);
     if (btn.dataset.markerStart) { markerDraft = { type: btn.dataset.markerStart, start: offset + video.currentTime }; renderTracks(); return; }

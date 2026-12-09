@@ -83,7 +83,8 @@ test('library states: loading skeleton, load error, letter jump, search and remo
     await search.fill('nothing like this');
     await expect(page.getByText('No matches.', { exact: true })).toBeVisible();
 
-    await page.locator('.dock [data-tab="folders"]').click();
+    await page.getByRole('button', { name: /^Profile:/ }).click();
+    await page.getByRole('button', { name: /^Folders/ }).click();
     const remove = page.getByRole('button', { name: 'Remove media from library' });
     await remove.click();
     const dialog = page.getByRole('dialog', { name: 'Remove folder from the library?' });
@@ -93,6 +94,8 @@ test('library states: loading skeleton, load error, letter jump, search and remo
     await remove.click();
     await dialog.getByRole('button', { name: 'Remove', exact: true }).click();
     await expect(page.locator('.source-row')).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('Escape');
     await page.locator('.dock [data-tab="movie"]').click();
     await expect(page.getByText('Add a folder on your server to fill this shelf.')).toBeVisible();
     await expect(fs.readdir(media)).resolves.toHaveLength(31);

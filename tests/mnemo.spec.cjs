@@ -113,7 +113,7 @@ test('account settings link Mnemo with a code, wait for approval and unlink afte
   try {
     const { page } = h;
     await openProfile(page);
-    await expect(page.getByRole('heading', { name: 'Mnemo', exact: true })).toBeVisible();
+    await expect(page.locator('.set-label', { hasText: /^Mnemo$/ })).toBeVisible();
     await shot(page, '01-link-unlinked');
     await page.getByRole('button', { name: 'Link Mnemo', exact: true }).click();
     await expect(page.locator('.mnemo-code')).toHaveText(/^[A-Z0-9]{4}-[A-Z0-9]{4}$/);
@@ -335,6 +335,8 @@ test('What to watch shows a calm wait, then picks from the library and suggestio
     await expect(page.locator('#torrent-query')).toHaveValue('Blade Runner 2049');
     await expect.poll(() => h.searches.length).toBeGreaterThan(0);
     expect(h.searches[0]).toBe('Blade Runner 2049');
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('Escape');
     await page.getByRole('button', { name: 'Matro, back to landing' }).click();
     await page.getByRole('button', { name: 'What to watch', exact: true }).click();
     await sheet.locator('[data-watch-action=another]').waitFor({ timeout: 8000 });

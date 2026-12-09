@@ -165,7 +165,7 @@ test('desktop update checks require opt-in and remember the setting across launc
   async function openSettings(theme) {
     app = await electron.launch(options);
     const page = await app.firstWindow();
-    await page.getByRole('button', { name: 'About Matro and this library' }).press('Enter');
+    await page.getByRole('button', { name: 'Settings', exact: true }).press('Enter');
     await page.getByRole('button', { name: theme, exact: true }).press('Enter');
     await expect(page.locator('html')).toHaveAttribute('data-theme', theme.toLowerCase());
     return page.getByRole('switch', { name: 'Check for updates' });
@@ -647,7 +647,9 @@ test('idle scanning prioritizes Continue watching, saves markers and resumes aft
     await expect(page.locator(`.cw-art[data-frame="${resume.id}"] img`)).toHaveCount(1, { timeout: 15000 });
     await expect.poll(async () => { const s = await page.evaluate(() => window.matro.load()); return items.every(i => s.segmentScans?.[i.id]?.quick); }, { timeout: 15000 }).toBe(true);
     expect((await page.evaluate(() => window.scanStarts))[0]).toBe(resume.id);
+    await page.getByRole('button', { name: 'Settings', exact: true }).click();
     await expect(page.locator('#scanner-status')).toContainText('episodes ready');
+    await page.keyboard.press('Escape');
     const state = await page.evaluate(() => window.matro.load());
     expect(state.markers[resume.id].some(s => s.type === 'intro')).toBe(true);
     // An old renderer save cannot erase matches prepared in the background.
@@ -1134,7 +1136,7 @@ test('default audio language and subtitle mode apply to a title with no remember
   await fs.writeFile(path.join(profile, 'library.json'), JSON.stringify({ libraryVersion: 2, items: [describe(video)], folders: [], queue: [], progress: {}, preferences: { autoplay: false, volume: .3, motion: 'off' } }));
   const launch = launchOptions(profile); let app = await electron.launch(launch), page = await app.firstWindow();
   try {
-    await page.getByRole('button', { name: 'About Matro and this library' }).click();
+    await page.getByRole('button', { name: 'Settings', exact: true }).click();
     await page.getByLabel('Preferred audio language').selectOption('pl');
     await page.getByRole('button', { name: 'Always', exact: true }).click();
     await page.getByLabel('Preferred subtitle language').selectOption('en');
@@ -1262,8 +1264,8 @@ test('watch history lists what was played with dates and opens the title', async
     progress: { [one.id]: { position: 5, duration: 12, completed: false, updated: now }, [two.id]: { position: 11.9, duration: 12, completed: true, updated: now - 20 * 864e5 }, [three.id]: { position: 0, duration: 12, completed: true, updated: now } } }));
   const app = await electron.launch(launchOptions(profile)), page = await app.firstWindow();
   try {
-    await page.getByRole('button', { name: 'About Matro and this library' }).click();
-    await page.locator('#library-footer').getByRole('button', { name: 'Watch history', exact: true }).click();
+    await page.getByRole('button', { name: 'Settings', exact: true }).click();
+    await page.getByRole('dialog', { name: 'Settings' }).getByRole('button', { name: /^Watch history/ }).click();
     const dialog = page.getByRole('dialog', { name: 'Watch history' });
     await expect(dialog.getByRole('heading', { name: 'Today' })).toBeVisible();
     await expect(dialog.locator('[data-history-item]')).toHaveCount(1);
@@ -1277,11 +1279,37 @@ test('watch history lists what was played with dates and opens the title', async
     await expect(dialog.locator(`[data-history-item="${three.id}"]`)).toHaveCount(0);
     await page.keyboard.press('Escape');
     await expect(dialog).toBeHidden();
-    const about = page.getByRole('button', { name: 'About Matro and this library' });
-    if (await about.getAttribute('aria-expanded') !== 'true') await about.click();
-    await page.locator('#library-footer').getByRole('button', { name: 'Watch history', exact: true }).click();
+    await page.getByRole('dialog', { name: 'Settings' }).getByRole('button', { name: /^Watch history/ }).click();
     await page.locator(`[data-history-item="${one.id}"]`).click();
     await expect(page.locator('#detail-overlay')).toBeVisible();
+  } finally { await app.close(); }
+});
+
+test('local settings page opens from the gear, has no account or host sections, and closes with back and Escape', async () => {
+  const f = await fixtures();
+  const profile = await fs.mkdtemp(path.join(f.dir, 'settings-profile-'));
+  await fs.writeFile(path.join(profile, 'library.json'), JSON.stringify({ libraryVersion: 2, items: [], folders: [], queue: [], progress: {}, preferences: { autoplay: false, volume: .3, motion: 'off' } }));
+  const app = await electron.launch(launchOptions(profile)), page = await app.firstWindow();
+  try {
+    const gear = page.getByRole('button', { name: 'Settings', exact: true });
+    await expect(page.getByRole('button', { name: 'About Matro and this library' })).toHaveCount(0);
+    await gear.click();
+    await expect(gear).toHaveClass(/turned/);
+    const dialog = page.getByRole('dialog', { name: 'Settings' });
+    await expect(dialog.getByRole('navigation').getByRole('button')).toHaveText(['Playback', 'Appearance', 'Library', 'About']);
+    await expect(dialog.getByRole('button', { name: 'Sign out' })).toHaveCount(0);
+    await expect(dialog.getByRole('button', { name: /^Download to the server/ })).toHaveCount(0);
+    await expect(dialog).toContainText('Local files and SSH media. No account, no uploads.');
+    await dialog.getByRole('button', { name: /^Folders/ }).click();
+    await expect(dialog.getByRole('heading', { name: 'Folders' })).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(dialog.getByRole('heading', { name: 'Settings', exact: true })).toBeVisible();
+    await page.getByRole('button', { name: 'Close settings' }).click();
+    await expect(dialog).toHaveCount(0);
+    await expect(gear).not.toHaveClass(/turned/);
+    await gear.click();
+    await page.keyboard.press('Escape');
+    await expect(dialog).toHaveCount(0);
   } finally { await app.close(); }
 });
 

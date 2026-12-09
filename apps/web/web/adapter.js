@@ -503,7 +503,6 @@ export function createAdapter(session, remote = null) {
   };
   let requestPrefill = null;
   const matro = {
-    chooseSource: window.matroDesktop?.chooseSource,
     remote,
     recoveryScope: scope,
     get isOffline() { return !!session.offline; },

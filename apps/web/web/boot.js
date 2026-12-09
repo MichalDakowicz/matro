@@ -17,6 +17,8 @@ const user = await signIn(root, () => { offline = true; });
 if (!offline && user.legacyScope) await migrateLegacyScope(user).catch(error => console.warn('Offline account migration failed:', error));
 const session = { user, offline, openMovieRequests };
 root.replaceChildren();
+// Signed in, the server address and Change server live in Settings; the pill is only for the sign-in screen.
+document.querySelector('.desktop-source-button')?.remove();
 document.body.classList.add(user.role === 'admin' ? 'role-admin' : 'role-viewer');
 
 const adapter = createAdapter(session, offline ? null : createRemoteUi(user.id));

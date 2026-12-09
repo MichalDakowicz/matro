@@ -40,6 +40,10 @@ test('movie browser searches explicitly, saves encrypted destinations, and sends
     const page = await app.firstWindow(), errors = [];
     page.on('pageerror', error => errors.push(error.message));
     await page.getByRole('button', { name: 'Downloads', exact: true }).click();
+    // Not connected: one calm card, and no settings dialog until the person asks for it.
+    await expect(page.getByRole('heading', { name: 'Connect a download client' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Download settings', exact: true })).toHaveCount(0);
+    await page.getByRole('button', { name: 'Connect download client' }).click();
     await expect(page.getByRole('heading', { name: 'Download settings', exact: true })).toBeVisible();
     expect(searches).toBe(0); expect(added).toHaveLength(0);
     const configure = async (destination, folder) => {

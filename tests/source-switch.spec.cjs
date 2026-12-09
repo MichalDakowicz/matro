@@ -57,7 +57,7 @@ test('the local desktop opens server movie requests without changing playback so
     }
     await signIn('viewer');
     await expect(requests.getByRole('heading', { name: 'Request a movie' })).toBeVisible();
-    await expect(requests.getByRole('button', { name: 'Downloads', exact: true })).toHaveCount(0);
+    await expect(requests.getByRole('button', { name: 'Downloads', exact: true })).toBeVisible();
     await requests.getByLabel('Movie title').fill('Desktop Example');
     await requests.getByRole('button', { name: 'Send request' }).click();
     await expect(requests.getByText('Request sent.', { exact: true })).toBeVisible();
