@@ -42,7 +42,7 @@ export function createDownloadBrowser(api, { play = () => {} } = {}) {
   const defaults = hostOnly ? { server: 'http://127.0.0.1:8080' } : { local: 'http://127.0.0.1:8080', server: '' };
   let config = { local: null, server: null }, target = localStorage.getItem('download-destination') === 'server' ? 'server' : 'local';
   if (hostOnly) target = 'server';
-  let results = null, query = '', searchText = '', message = '', searching = false, requestedMovie = null;
+  let results = null, query = '', searchText = '', message = '', searching = false;
   let container, detail, settings, timer, mountId = 0, searchId = 0, listId = 0, open = null;
   let list = [], jobs = [], listError = '', loaded = false, refreshing = false, upgrade = null, searchOnMount = false;
   let listRetryable = false, connectionFailures = 0, nextRefreshAt = 0;
@@ -356,7 +356,7 @@ export function createDownloadBrowser(api, { play = () => {} } = {}) {
       <section class="section" id="download-activity" hidden><div class="section-heading"><h2>On ${labels[target]}</h2><span><button class="text-button" id="refresh-downloads">Refresh downloads</button></span></div><div class="cw-row" id="download-transfers" aria-live="off"></div><details class="download-done" id="download-done" hidden><summary>Done <span class="dim"></span></summary><div class="cw-row"></div></details></section>
       <section class="section"><div class="section-heading"><h2>Results</h2><span id="download-count"></span></div><div id="download-results"></div></section>
       <div class="dl-add"><button type="button" class="pill" id="download-add-magnet">Add a magnet</button></div>
-      <dialog id="download-magnet-dialog" class="match-dialog" aria-label="Add ${article} ${titleKind} magnet"><div class="section-heading"><h2>Add ${article} ${titleKind} magnet</h2><button type="button" class="icon-button" data-close-magnet aria-label="Close">×</button></div><form id="download-magnet-form" class="download-fields">${kind === 'anime' ? '<label>Save as<select name="kind"><option value="show">Series</option><option value="movie">Movie</option></select></label>' : `<input type="hidden" name="kind" value="${magnetKind}">`}<label>Title<input name="title" required maxlength="200"></label><label>Year (optional)<input name="year" pattern="[0-9]{4}" maxlength="4"></label>${magnetKind === 'show' ? '<label>Fallback season<input name="season" type="number" min="0" max="99" value="1"></label>' : ''}<label class="download-wide">Magnet link<input name="magnet" required maxlength="20000" placeholder="magnet:?xt=urn:btih:…"></label><button class="pill primary" ${!connected ? 'disabled' : ''}>Add selected download</button></form></dialog>
+      <dialog id="download-magnet-dialog" class="match-dialog" aria-label="Add ${article} ${titleKind} magnet"><div class="section-heading"><h2>Add ${article} ${titleKind} magnet</h2><button type="button" class="icon-button" data-close-magnet aria-label="Close">×</button></div><form id="download-magnet-form" class="download-fields">${kind === 'anime' ? '<label>Save as<select name="kind"><option value="show">Series</option><option value="movie">Movie</option></select></label>' : `<input type="hidden" name="kind" value="${magnetKind}">`}<label>Title<input name="title" required maxlength="200"></label><label>Year (optional)<input name="year" pattern="[0-9]{4}" maxlength="4"></label>${magnetKind === 'show' ? '<label>Fallback season<input name="season" type="number" min="0" max="99" value="1"></label>' : ''}<label class="download-wide">Magnet link<input name="magnet" required maxlength="20000" placeholder="magnet:?xt=urn:btih:…"></label><p class="download-wide set-status" data-magnet-error role="alert"></p><button class="pill primary" ${!connected ? 'disabled' : ''}>Add selected download</button></form></dialog>
       <p class="dl-credit">${kind === 'show' ? 'Series titles from TVmaze · releases from EZTV and configured sources.' : kind === 'anime' ? 'Releases from Nyaa and configured sources.' : 'Movies from YTS and configured sources.'}</p>`;
     drawResults(); drawList(); drawUpgrade();
   }
@@ -506,9 +506,11 @@ export function createDownloadBrowser(api, { play = () => {} } = {}) {
     if (event.target.id === 'anime-season-form') { await loadSeason(); return; }
     if (event.target.id === 'download-magnet-form') {
       const values = Object.fromEntries(new FormData(event.target)), destination = target, mount = mountId, button = event.target.querySelector('button');
+      // The dialog is modal, so a failure is said inside it rather than on the page behind.
+      const error = event.target.querySelector('[data-magnet-error]'); error.textContent = '';
       button.disabled = true;
       try { const choice = await seedChoice(); if (!choice || mount !== mountId) return; await api.downloadAdd({ target: destination, ...values, ...choice }); if (choice.rememberSeed) config.seeding = choice.seed; if (current() && mount === mountId) { event.target.closest('dialog')?.close(); announce(MAGNET_ADDED); await refresh(); } }
-      catch (error) { if (current() && mount === mountId) announce(error.message); }
+      catch (failed) { if (current() && mount === mountId) { error.textContent = failed.message; announce(failed.message); } }
       finally { if (button.isConnected) button.disabled = false; }
     }
   }
@@ -545,18 +547,15 @@ export function createDownloadBrowser(api, { play = () => {} } = {}) {
   return {
     openMovieSearch(title, year) {
       upgrade = null;
-      requestedMovie = { title, year };
       prepareMovieSearch(title);
     },
     // A suggestion from What to watch: a film searches the movie catalog, a series the show catalog.
     openTitleSearch(title, year, series) {
       upgrade = null;
-      requestedMovie = series ? null : { title, year };
       prepareMovieSearch(title, series ? 'show' : 'movie');
     },
     async openUpgrade(id) {
       upgrade = await api.downloadUpgrade(id);
-      requestedMovie = null;
       prepareMovieSearch(upgrade.title);
     },
     markup: () => '<div id="download-browser" aria-label="Movie, series, and anime downloads"></div>',

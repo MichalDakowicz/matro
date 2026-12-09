@@ -117,5 +117,5 @@ export function createHistory({ capture, apply, getScroll }) {
     }).catch(() => {});
   });
 
-  return { init, push, replace, backIf, stateMatches, noteScroll };
+  return { init, push, replace, backIf, stateMatches, noteScroll, withoutPush };
 }

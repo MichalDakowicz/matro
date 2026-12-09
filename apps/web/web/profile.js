@@ -39,7 +39,9 @@ function watchAttention(button, username, offline) {
 }
 
 export function accountSettings({ session, getState, signOut }) {
-  const user = session.user, admin = user.role === 'admin' && !session.offline;
+  const user = session.user;
+  // Read on every build: a session that drops offline later loses the head account's half until it is back.
+  const isAdmin = () => user.role === 'admin' && !session.offline;
   const state = () => getState();
   const wrap = (...nodes) => nodes;
 
@@ -61,7 +63,7 @@ export function accountSettings({ session, getState, signOut }) {
         row({ label: 'Server', hint: h('span', { class: 'mono' }, location.origin) }),
         row({ label: 'Change server', hint: 'Switch to another Matro server or back to your own library.', control: pill('Change server', () => { void window.matroDesktop.chooseSource(); }) })),
       h('div', { class: 'set-who set-own' }, avatar(user.username, true), h('div', { class: 'set-who-text' }, h('p', { class: 'set-name', title: user.username }, user.username),
-        h('p', { class: 'set-hint' }, admin ? 'Head account · looks after the library and everyone on it' : session.offline ? 'Offline · showing titles saved on this device' : 'Viewer · watches and adds subtitles'))),
+        h('p', { class: 'set-hint' }, isAdmin() ? 'Head account · looks after the library and everyone on it' : session.offline ? 'Offline · showing titles saved on this device' : 'Viewer · watches and adds subtitles'))),
       session.offline ? row({ label: 'Reconnect', hint: 'Go back online to see the whole library and keep your progress in step.', control: pill('Reconnect', () => { ctx.close(); document.dispatchEvent(new CustomEvent('matro:refresh')); }) })
         : row({ label: 'Activity', block: true, control: stats }),
       mnemo && row({ label: 'Mnemo', block: true, control: mnemo }),
@@ -86,7 +88,7 @@ export function accountSettings({ session, getState, signOut }) {
     async function load() {
       const { subtitles } = await get('/api/me/subtitles');
       added.replaceChildren(...(subtitles.length ? subtitles.map(s => h('div', { class: 'source-row web-row' }, h('span', { class: 'source-icon' }, h('span', { class: 'mono' }, s.language.toUpperCase())),
-        h('div', { class: 'min' }, h('span', { class: 'source-name' }, s.name), h('span', { class: 'source-path' }, `${languageName(s.language)} · ${KIND[s.kind]} · ${s.groupTitle}${s.itemKind === 'show' ? ` S${String(s.season).padStart(2, '0')}E${String(s.episode).padStart(2, '0')}` : ''}${admin && s.addedBy ? ` · by ${s.addedBy}` : ''}`)),
+        h('div', { class: 'min' }, h('span', { class: 'source-name' }, s.name), h('span', { class: 'source-path' }, `${languageName(s.language)} · ${KIND[s.kind]} · ${s.groupTitle}${s.itemKind === 'show' ? ` S${String(s.season).padStart(2, '0')}E${String(s.episode).padStart(2, '0')}` : ''}${isAdmin() && s.addedBy ? ` · by ${s.addedBy}` : ''}`)),
         h('span'), h('div', { class: 'source-actions' }, h('button', { class: 'pill small', type: 'button', onclick: () => relabel(s) }, 'Edit'),
           h('button', { class: 'pill small danger', type: 'button', 'aria-label': `Delete ${s.name}`, onclick: async () => { if (confirm(`Delete the subtitles "${s.name}" for everyone?`)) { try { await del(`/api/subtitles/${s.id}`); load(); } catch (e) { fail(e); } } } }, 'Delete'))))
         : [h('p', { class: 'muted' }, 'Subtitles you add from the player show up here, where you can rename or remove them.')]));
@@ -160,7 +162,7 @@ export function accountSettings({ session, getState, signOut }) {
     return row({ label: 'OpenSubtitles', hint: 'Lets viewers search subtitles from the player.', block: true, control: h('form', { class: 'set-stack wide', onsubmit: event => { event.preventDefault(); void configure(key.value); } },
       status, h('label', { class: 'search-field small' }, key), h('div', { class: 'show-actions' }, h('button', { class: 'pill primary', type: 'submit' }, 'Save API key'), off)) });
   }
-  const host = ctx => wrap(nowPlaying(), openSubtitles(), ctx.downloadsRow(), panelRow({ label: 'People and invites', hint: 'Accounts, password resets and one-time invite codes.', push: ctx.push, build: people }));
+  const host = ctx => !isAdmin() ? [] : wrap(nowPlaying(), openSubtitles(), ctx.downloadsRow(), panelRow({ label: 'People and invites', hint: 'Accounts, password resets and one-time invite codes.', push: ctx.push, build: people }));
 
-  return { admin, you, playback, ...(admin ? { host } : {}) };
+  return { get admin() { return isAdmin(); }, you, playback, host };
 }

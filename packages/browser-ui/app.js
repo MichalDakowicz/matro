@@ -414,12 +414,13 @@ function playbackRows(ctx) {
     !api.settings && api.configureSubtitleSearch && row({ label: 'OpenSubtitles', hint: 'Search subtitles from the player with your own API key.', control: el('button', { class: 'pill small', type: 'button', 'data-action': 'subtitle-search-settings' }, 'OpenSubtitles settings') })
   ];
 }
+const historyRow = () => el('button', { type: 'button', class: 'set-row set-link', onclick: () => document.dispatchEvent(new CustomEvent('matro:history')) }, el('div', { class: 'set-text' }, el('b', { class: 'set-label' }, 'Watch history'), el('span', { class: 'set-hint' }, 'What you played, and when')), el('span', { class: 'set-chevron', 'aria-hidden': 'true', html: icon('chevron') }));
 function libraryRows(ctx) {
   const status = library.scanStatus;
   return [
     row({ label: 'Scan status', block: true, control: `<p class="set-status" ${status ? 'data-library-scan-status' : ''} role="status">${esc(status ? scanMessage(status) : 'Media library')}</p>${status ? `<ul class="scan-errors" data-library-scan-errors>${scanErrorsMarkup(status)}</ul>` : ''}<p id="scanner-status" class="set-status" role="status"></p>` }),
     row({ label: 'Refresh library', hint: api.settings ? 'Read the library from the server again.' : 'Look for new and removed files in your folders.', control: el('button', { class: 'pill small', type: 'button', 'data-action': 'refresh' }, api.isOffline ? 'Reconnect' : 'Refresh library') }),
-    el('button', { type: 'button', class: 'set-row set-link', onclick: () => document.dispatchEvent(new CustomEvent('matro:history')) }, el('div', { class: 'set-text' }, el('b', { class: 'set-label' }, 'Watch history'), el('span', { class: 'set-hint' }, 'What you played, and when')), el('span', { class: 'set-chevron', 'aria-hidden': 'true', html: icon('chevron') })),
+    historyRow(),
     canFolders() && panelRow({ label: 'Folders', hint: `${count(library.folders.length, 'sources')} · ${count(library.items.length, 'items')}`, push: ctx.push, wide: false,
       build: () => { foldersPanel = el('div', { class: 'set-folders', html: foldersPage(true) }); applyStyles(foldersPanel); return foldersPanel; }, onLeave: () => { foldersPanel = null; } })
   ];
@@ -430,7 +431,8 @@ function settingsSections() {
     server?.you && { id: 'you', label: 'You', build: ctx => server.you(ctx) },
     !offline && { id: 'playback', label: 'Playback', build: playbackRows },
     { id: 'appearance', label: 'Appearance', build: () => row({ label: 'Theme', hint: 'Follows your system unless you pick one here.', control: chips([['system', 'System'], ['light', 'Light'], ['dark', 'Dark']], 'data-theme-mode', id => window.matroTheme?.get() === id) }) },
-    !offline && { id: 'library', label: 'Library', build: libraryRows },
+    // Offline there is no library to scan, but watch history still opens.
+    { id: 'library', label: 'Library', build: offline ? historyRow : libraryRows },
     server?.host && { id: 'host', label: 'People and host', build: ctx => server.host({ ...ctx, downloadsRow: () => panelRow({ label: 'Download to the server', hint: 'Find films and series, add magnet links and watch transfers.', push: ctx.push, wide: true, build: mountHostDownloads, onLeave: leaveHostDownloads }) }) },
     { id: 'about', label: 'About', build: () => [
       api.setUpdateChecks && row({ label: 'Check for updates', hint: 'Look for a newer version of Matro.', control: switchControl(library.checkForUpdates === true, 'Check for updates', 'data-update-checks') }),
@@ -467,6 +469,8 @@ function openHostDownloads() {
   if (!api.settings.admin) return;
   openSettings('host').push('Download to the server', mountHostDownloads, { wide: true, onLeave: leaveHostDownloads });
 }
+// Leaving settings for somewhere else: the caller records the next history step, so closing adds none of its own.
+function closeSettingsQuietly() { if (settingsPage?.layer.isConnected) navHistory.withoutPush(() => settingsPage.close()); }
 window.matroSettings = { open: start => void openSettings(start) };
 // A server has no gear: the profile avatar opens the same page. Without one, the gear sits where the old footer button did.
 const settingsButton = () => api.settings ? '' : `<button class="help-button ${settingsPage ? 'turned' : ''}" data-action="settings" aria-label="Settings" aria-haspopup="dialog" aria-expanded="${!!settingsPage}">${GEAR}</button>`;
@@ -1087,6 +1091,7 @@ async function play(id, compareEdition = false, remotePosition, fromHistory = fa
   const fresh = remotePosition === undefined && prepared?.id === id && (!saved || prepared.url.split('#')[0] === saved.url)
     && (({ audio: a, subtitle: s, delay: d, audioDelay: x }) => a === prepared.audio && s === prepared.subtitle && d === prepared.delay && x === prepared.audioDelay)(chooseTracks(item, prepared.info));
   const ready = fresh ? prepared : null; if (ready) prepared = null; discardPrepared();
+  closeSettingsQuietly(); savedPage?.(); savedPage = null;
   resetPlayer(); playIntent = true;
   await stopPlayback(token, saved?.url || ready?.url, saved ? { background: true } : undefined);
   if (token !== generation) { if (ready) releaseBuffer(ready.element); return; }
@@ -2116,7 +2121,7 @@ document.addEventListener('click', event => {
     }
     if (btn.dataset.statusFilter) { statusFilter = btn.dataset.statusFilter; renderLibrary(); return; }
     if (btn.dataset.collection) { const prevScroll = $('.shell')?.scrollTop || 0; collectionFilter = btn.dataset.collection; renderLibrary(); $('.shell')?.scrollTo(0, 0); $('.page-title')?.focus(); navHistory.push(prevScroll); return; }
-    if (btn.dataset.folder !== undefined) { const prevScroll = $('.shell')?.scrollTop || 0; folderFilter = library.folders[Number(btn.dataset.folder)]; tab = 'home'; renderLibrary(); $('.shell')?.scrollTo(0, 0); navHistory.push(prevScroll); return; }
+    if (btn.dataset.folder !== undefined) { closeSettingsQuietly(); const prevScroll = $('.shell')?.scrollTop || 0; folderFilter = library.folders[Number(btn.dataset.folder)]; tab = 'home'; renderLibrary(); $('.shell')?.scrollTo(0, 0); navHistory.push(prevScroll); return; }
     if (btn.dataset.removeFolder !== undefined) {
       const folder = library.folders[Number(btn.dataset.removeFolder)];
       if (!await confirmDialog({ title: 'Remove folder from the library?', body: 'Files on disk will be kept.', action: 'Remove' })) return;
@@ -2156,7 +2161,7 @@ document.addEventListener('keydown', event => {
   if (document.querySelector('dialog[open] .remote-device, #watch-dialog[open]')) return;
   const typing = /INPUT|TEXTAREA|SELECT/.test(event.target.tagName) && (event.target.type !== 'range' || event.target.dataset.subPositionAxis);
   if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'o') { event.preventDefault(); void attempt(actions.files); return; }
-  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k' && view === 'library' && stateLoaded) { event.preventDefault(); if (tab !== 'search') goTab('search'); $('#search')?.focus(); return; }
+  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k' && view === 'library' && stateLoaded) { event.preventDefault(); closeSettingsQuietly(); if (tab !== 'search') goTab('search'); $('#search')?.focus(); return; }
   if (event.key === 'Escape') { if ($('dialog[open]')) return; if (fullscreenActive) { void api.window('fullscreen'); return; } if (selected) closeDetail(); else if (collectionFilter && view === 'library') actions['all-movies'](); else if (sidePanel) { sidePanel = null; renderTracks(); } else if (view === 'player') void attempt(backToLibrary); return; }
   if (typing || $('dialog[open]') || view !== 'player') return;
   // Enter takes a visible skip (intro, recap, outro) unless a control has focus and Enter belongs to it.

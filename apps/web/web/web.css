@@ -25,9 +25,6 @@ body.role-viewer [data-action="folder"],body.role-viewer [data-action="files"]{d
 .saved-download-row .pill{justify-self:start}
 .offline-indicator{white-space:nowrap}
 body.in-player .offline-indicator,body.fullscreen .offline-indicator{display:none}
-.web-layer{position:fixed;inset:0;z-index:120;background:var(--bg);overflow-y:auto}
-.web-back{position:fixed;top:18px;left:28px;z-index:121;width:50px;height:50px;border-radius:50%;background:rgb(var(--glass) / .55);border:1px solid rgb(var(--ink) / 0.08);backdrop-filter:blur(18px);box-shadow:0 10px 30px #0006;color:var(--soft);font-size:20px;display:flex;align-items:center;justify-content:center}
-.web-back:hover{color:var(--text);background:rgb(var(--glass-hi) / .8)}
 .web-page{max-width:1000px}
 .web-who{display:flex;align-items:center;gap:24px}
 .web-group-title{margin:0 0 18px;padding-top:22px;border-top:1px solid var(--line);font-size:12px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--dim)}
@@ -74,7 +71,7 @@ dialog.web-dialog .muted{margin:10px 0}
 .remote-device .remote-device-actions .pill{flex:1 1 auto;white-space:nowrap}
 .remote-device [hidden]{display:none}
 .web-dialog:has(.remote-device) .icon-button{width:44px;height:44px}
-@media(max-width:720px),(pointer:coarse) and (max-height:480px){.web-back{left:12px}.web-fields{grid-template-columns:1fr}.web-who{gap:16px}}
+@media(max-width:720px),(pointer:coarse) and (max-height:480px){.web-fields{grid-template-columns:1fr}.web-who{gap:16px}}
 /* The player owns the whole window. */
 body.in-player .web-profile,body.fullscreen .web-profile{display:none}
 .web-code{white-space:nowrap;margin:18px 0 8px;padding:18px;border-radius:12px;background:rgb(var(--ink) / 0.05);border:1px solid var(--line);font-size:28px;letter-spacing:.12em;text-align:center;user-select:all}

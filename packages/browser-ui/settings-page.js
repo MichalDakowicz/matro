@@ -51,7 +51,7 @@ export const note = text => el('p', { class: 'set-note' }, text);
 export function openSettingsPage({ sections, title = 'Settings', sub = '', start, label = 'Settings', onClose, closeLabel = 'Close settings' }) {
   const reduced = () => document.body.classList.contains('reduce-motion') || matchMedia('(prefers-reduced-motion: reduce)').matches;
   const layer = el('div', { class: 'web-layer set-layer', role: 'dialog', 'aria-modal': 'true', 'aria-label': label });
-  let sub1 = null, leave = null, opener = null, closed = false;
+  let sub1 = null, leave = null, opener = null, closed = false, mainScroll = 0;
   const closers = [];
   const ctx = { close, push, onClose: fn => { closers.push(fn); } };
   // A section with nothing to show for this person is left out, and so is its place on the rail.
@@ -59,9 +59,9 @@ export function openSettingsPage({ sections, title = 'Settings', sub = '', start
   const list = built.map(({ section }) => section);
 
   const rail = el('nav', { class: 'set-rail', 'aria-label': 'Settings sections' }, el('i', { class: 'set-thumb', 'aria-hidden': 'true' }),
-    list.map(section => el('button', { type: 'button', class: 'set-tab', 'data-section': section.id, onclick: () => jump(section.id) }, section.label)));
+    list.map(section => el('button', { type: 'button', class: 'set-tab', 'data-section': section.id, onclick: () => jump(section.id, true) }, section.label)));
   const blocks = built.map(({ section, body }) => el('section', { class: 'set-section', id: `set-${section.id}`, 'aria-labelledby': `set-h-${section.id}` },
-    el('h2', { class: 'set-heading', id: `set-h-${section.id}` }, section.label), grouped(body)));
+    el('h2', { class: 'set-heading', id: `set-h-${section.id}`, tabindex: -1 }, section.label), grouped(body)));
   const main = el('div', { class: 'set-wrap' }, rail, el('main', { class: 'page set-page' },
     el('header', { class: 'page-head' }, el('div', {}, el('h1', { class: 'page-title', tabindex: -1 }, title), sub ? el('p', { class: 'page-sub' }, sub) : null)), blocks));
   const back = el('button', { class: 'web-back', type: 'button', 'aria-label': closeLabel, title: 'Back (Esc)', onclick: () => (sub1 ? pop() : close()) }, '←');
@@ -76,9 +76,12 @@ export function openSettingsPage({ sections, title = 'Settings', sub = '', start
     thumb.classList.add('on');
     if (rail.scrollWidth > rail.clientWidth) rail.scrollTo({ left: tab.offsetLeft - 70, behavior: reduced() ? 'auto' : 'smooth' });
   }
-  function jump(id) {
-    mark(id);
+  // Moving through the rail moves focus too, so the keyboard lands in the section it picked.
+  function jump(id, focus = false) {
     const target = layer.querySelector(`#set-${CSS.escape(id)}`);
+    if (!target || sub1) return;
+    mark(id);
+    if (focus) target.querySelector('.set-heading').focus({ preventScroll: true });
     const top = target.getBoundingClientRect().top - layer.getBoundingClientRect().top + layer.scrollTop - (matchMedia('(max-width:720px)').matches ? 72 : 112);
     layer.scrollTo({ top, behavior: reduced() ? 'auto' : 'smooth' });
   }
@@ -93,8 +96,11 @@ export function openSettingsPage({ sections, title = 'Settings', sub = '', start
   layer.addEventListener('scroll', spy, { passive: true });
 
   // A sub-panel replaces the column until its back pill (or Esc) brings the settings back.
+  // Only one sub-panel at a time: a second one replaces the first. The column's scroll comes back when it closes.
   function push(heading, build, { wide = false, onLeave, from } = {}) {
-    opener = from || document.activeElement; leave = onLeave || null;
+    const origin = from || document.activeElement;
+    pop();
+    opener = origin?.isConnected ? origin : document.activeElement; leave = onLeave || null; mainScroll = layer.scrollTop;
     const body = el('div', { class: 'set-sub-body' });
     sub1 = el('main', { class: `page set-page set-sub${wide ? ' wide' : ''}` },
       el('button', { type: 'button', class: 'pill small set-back', onclick: pop }, '‹ Settings'),
@@ -106,7 +112,7 @@ export function openSettingsPage({ sections, title = 'Settings', sub = '', start
   }
   function pop() {
     if (!sub1) return;
-    leave?.(); leave = null; sub1.remove(); sub1 = null; main.hidden = false;
+    leave?.(); leave = null; sub1.remove(); sub1 = null; main.hidden = false; layer.scrollTop = mainScroll;
     back.setAttribute('aria-label', closeLabel);
     if (opener?.isConnected) opener.focus({ preventScroll: true });
     opener = null; spy();
@@ -121,7 +127,7 @@ export function openSettingsPage({ sections, title = 'Settings', sub = '', start
   document.addEventListener('keydown', onKey, true);
   document.body.append(layer); document.body.classList.add('web-layer-open');
   mark(start && list.some(section => section.id === start) ? start : list[0].id);
-  if (start && start !== list[0].id) requestAnimationFrame(() => jump(start));
+  if (start && start !== list[0].id && list.some(section => section.id === start)) requestAnimationFrame(() => jump(start));
   addEventListener('resize', remark, { passive: true });
   back.focus();
   return { close, push, layer };
