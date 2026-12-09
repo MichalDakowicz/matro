@@ -166,12 +166,11 @@ export function createMnemoUi({ api, getLibrary, esc, toast }) {
     drawer.dataset.open = String(open); drawer.toggleAttribute('inert', !open);
     if (open) expanded.add(box.dataset.ratingPanel); else expanded.delete(box.dataset.ratingPanel);
   }
-  // Escape folds the controls back into the line, and keeps the page open behind it.
-  document.addEventListener('keydown', event => {
-    const box = event.key === 'Escape' && !event.defaultPrevented && document.querySelector('[data-rating-panel] [data-rating-toggle][aria-expanded=true]')?.closest('[data-rating-panel]');
-    if (!box || !box.contains(document.activeElement)) return;
-    event.stopPropagation(); setOpen(box, false); box.querySelector('[data-rating-toggle]').focus();
-  }, true);
+  // Escape folds an open drawer back into the line (the page calls this before it closes), wherever the focus is.
+  function fold() {
+    const toggle = document.querySelector('[data-rating-panel] [data-rating-toggle][aria-expanded=true]'); if (!toggle) return false;
+    setOpen(toggle.closest('[data-rating-panel]'), false); toggle.focus(); return true;
+  }
   document.addEventListener('click', event => {
     const target = event.target.closest?.('button'); if (!target) return;
     const box = target.closest('[data-rating-panel]'); if (!box) return;
@@ -227,7 +226,7 @@ export function createMnemoUi({ api, getLibrary, esc, toast }) {
   }
 
   return {
-    keyFor, panel, paint, syncLink, refresh,
+    keyFor, panel, paint, syncLink, refresh, fold,
     // The person's own overall for a title (0 when unrated, or with no TMDB match).
     ratingFor: (meta, kind) => { const key = keyFor(meta, kind); return key ? get(key, 'overall') : 0; },
     // Both open the same Mnemo page; only the title the page names is passed on.

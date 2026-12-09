@@ -32,8 +32,7 @@ export function createTitleActions({ api, $, esc, icon, code, menuToggle, toast 
       const label = saveLabel(state, button.dataset.episode === 'true');
       button.disabled = state !== 'idle' || !api.offlineSave;
       button.hidden = state === 'idle' && !api.offlineSave;
-      if (button.classList.contains('pill')) button.innerHTML = icon(state === 'saved' ? 'check' : 'download') + `<span>${label}</span>`;
-      else button.textContent = label;
+      button.innerHTML = icon(state === 'saved' ? 'check' : 'download') + `<span>${label}</span>`;
     }
     const remove = scope.querySelector('[data-offline-remove]');
     if (remove) remove.hidden = !remove.dataset.offlineRemove.split(',').some(id => api.offlineState(id) === 'saved');

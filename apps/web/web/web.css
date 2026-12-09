@@ -92,6 +92,7 @@ body.no-fullscreen [data-action="fullscreen"]{display:none!important}
   .offline-indicator{position:fixed;top:64px;right:14px;max-width:calc(100vw - 28px);height:auto;min-height:36px;white-space:normal;background:rgb(var(--glass) / .85);backdrop-filter:blur(18px)}
   .window-zone{padding:12px 14px 8px;gap:10px}body:not(.in-player):not(:has(#detail-overlay)) .window-zone:before{content:'';position:fixed;top:0;left:0;right:0;height:68px;z-index:-1;pointer-events:none;background:linear-gradient(var(--bg) 55%,rgb(var(--bg-rgb) / 0))}.brand{height:44px;padding:0}.brand span{display:none}.brand-mark{width:34px;height:34px}.web-avatar{width:36px;height:36px;font-size:14px}
   .title-links button:not(#mnemo-link){display:none}
+  .title-links #mnemo-link{min-height:44px;padding:0 16px;align-items:center;border-radius:999px;background:rgb(var(--glass) / .55);border:1px solid rgb(var(--ink) / 0.08);backdrop-filter:blur(18px)}
   /* Dock moves to the bottom as an icon-only pill. */
   .dock-wrap{top:auto;left:14px;right:14px;margin:0 auto;bottom:calc(14px + env(safe-area-inset-bottom));max-width:420px}
   .dock{width:100%;justify-content:space-between;padding:4px}.dock-item{flex:1;justify-content:center;height:46px;padding:0}.dock-item svg{width:20px;height:20px}.dock-label{display:none}
@@ -131,10 +132,9 @@ body.no-fullscreen [data-action="fullscreen"]{display:none!important}
   .menu{display:block;position:relative;flex:none}.menu-toggle{display:inline-flex}.menu-toggle svg:last-child{transform:rotate(90deg);transition:transform .2s}.menu.open .menu-toggle svg:last-child{transform:rotate(-90deg)}
   .menu-items{display:none;position:absolute;z-index:30;top:calc(100% + 6px);left:0;min-width:100%;width:max-content;max-width:calc(100vw - 36px);flex-direction:column;gap:2px;padding:6px;border-radius:16px;background:rgb(var(--glass-solid) / .97);border:1px solid var(--line);box-shadow:0 18px 50px #0009;backdrop-filter:blur(24px)}.menu.open .menu-items{display:flex}
   .detail-actions .split{flex:1 1 100%}.detail-actions .split .split-main{flex:1 1 auto}
-  .menu-items .text-button{flex:none;width:100%;height:48px;margin:0;padding:0 14px;justify-content:flex-start;border:0;border-radius:12px;color:var(--text);font-size:14px;text-align:left;white-space:nowrap}.menu-items .text-button:hover{background:rgb(var(--ink) / 0.07)}
   .ratings{margin-top:22px;max-width:none}
   .detail-panels{gap:16px;margin-top:28px}.panel{flex-basis:100%;padding:18px}.panel.flat{padding:0}
-  .panel-head{flex-wrap:wrap}.season-tabs{flex-basis:100%;overflow-x:auto;flex-wrap:nowrap;padding-bottom:4px}.season-tabs .chip{flex:none}.episodes-actions{margin-left:0;justify-content:flex-start}
+  .panel-head{flex-wrap:wrap}.season-tabs{flex-basis:100%;overflow-x:auto;flex-wrap:nowrap;padding-bottom:4px}.season-tabs .chip{flex:none}.episodes-actions{margin-left:0;justify-content:flex-start}.episodes-actions .split .menu-items{left:0;right:auto}
   /* Episodes: pills on their own row, actions under them, rows full width. */
   .path-box{display:none}.episode-grid{grid-template-columns:minmax(0,1fr)}.episode-still{width:112px}
   .panel.flat .facts{grid-template-columns:1fr 1fr;gap:16px}

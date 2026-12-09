@@ -1,10 +1,10 @@
 import { useEffect } from 'react';
-import { Linking, StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
+import { Linking, StyleSheet, Text, View, type StyleProp, type ViewStyle } from 'react-native';
 import type { Metadata, MnemoStatus, Rating, TitleKey } from '../lib/server';
 import { imdbUrl, mnemoTitleUrls, ratedSeasons, safeWebUrl, seasonList, titleKeyFor, tmdbUrl } from '../lib/mnemo';
 import { useRatings } from '../lib/useRatings';
-import { colors, radius, themed } from '../theme';
-import { Pill } from './Matro';
+import { colors, fonts, radius, themed } from '../theme';
+import { FocusPressable as Pressable } from './TvFocus';
 import { Glass } from './Glass';
 import { MnemoRating, TmdbScore } from './MnemoRating';
 
@@ -24,7 +24,8 @@ export function TitleLinks({ meta, show, rate, notify, style }: { meta: Metadata
     const web = () => urls.web ? Linking.openURL(urls.web) : Promise.reject(new Error('No Mnemo address.'));
     void Promise.resolve().then(() => urls.app ? Linking.openURL(urls.app) : web()).catch(web).catch(() => notify('Couldn’t open Mnemo.'));
   };
-  const link = (label: string, accessibilityLabel: string, onPress: () => void) => <Glass key={label} style={s.glass}><Pill compact label={label} accessibilityLabel={accessibilityLabel} onPress={onPress} /></Glass>;
+  // The 44dp touch target is the outer Pressable, so the glass behind the label can clip freely.
+  const link = (label: string, accessibilityLabel: string, onPress: () => void) => <Pressable key={label} accessibilityRole="button" accessibilityLabel={accessibilityLabel} onPress={onPress} style={s.hit}><Glass style={s.glass} pointerEvents="none"><Text style={s.label}>{label}</Text></Glass></Pressable>;
   return <View style={[s.links, style]}>
     {imdb ? link('IMDb', 'Open on IMDb', () => open(imdb)) : null}
     {link('TMDB', 'Open on TMDB', () => open(tmdb))}
@@ -49,6 +50,8 @@ export function TitleRating({ base, meta, show, seasons, initialSeason, rate, no
   return rate ? <MnemoRating k={key} show={show} seasons={all} rated={rated} initialSeason={initialSeason} r={ratings} notify={rate.notify} tmdb={tmdb} /> : tmdb ? <View style={{ marginTop: 22 }}><TmdbScore {...tmdb} /></View> : null;
 }
 const s = themed(() => StyleSheet.create({
-  links: { position: 'absolute', right: 14, flexDirection: 'row', gap: 8, zIndex: 20 },
-  glass: { borderRadius: radius.pill, backgroundColor: colors.glass, borderWidth: 1, borderColor: colors.hairlineStrong },
+  links: { position: 'absolute', left: 66, right: 14, flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'flex-end', columnGap: 4, zIndex: 20 },
+  hit: { minHeight: 44, justifyContent: 'center' },
+  glass: { height: 36, paddingHorizontal: 14, justifyContent: 'center', borderRadius: radius.pill, backgroundColor: colors.glass, borderWidth: 1, borderColor: colors.hairlineStrong },
+  label: { color: colors.text, fontFamily: fonts.medium, fontSize: 13 },
 }));

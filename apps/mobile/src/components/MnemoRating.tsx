@@ -50,12 +50,12 @@ export function MnemoRating({ k, show, seasons, rated = [], initialSeason, r, no
   const [open, setOpen] = useState(false), list = show ? (seasons.length ? seasons : [1]) : [];
   const [season, setSeason] = useState(initialSeason !== undefined && list.includes(initialSeason) ? initialSeason : list[0]);
   const overall = r.get(k).overall, seasonKey = `${k}:s${season}` as TitleKey;
-  if (isAndroidTv) return <View style={s.panel}>{tmdb && <TmdbScore {...tmdb} />}{overall > 0 && <View style={s.tmdb}><Text style={t.mono}>Mnemo</Text><Text style={s.summary}>{shown(overall)}</Text></View>}</View>; // D-pad: sliders and half-point taps do not suit a remote, so TV shows the scores only
+  if (isAndroidTv) return !tmdb && overall <= 0 ? null : <View style={[s.panel, s.line]}>{tmdb && <TmdbScore {...tmdb} />}{overall > 0 && <View style={s.tmdb}><Text style={t.mono}>Mnemo</Text><Text style={s.summary}>{shown(overall)}</Text></View>}</View>; // D-pad: sliders and half-point taps do not suit a remote, so TV shows the scores only
   const toggle = () => { if (!reduce) LayoutAnimation.configureNext(LayoutAnimation.create(400, LayoutAnimation.Types.easeInEaseOut, LayoutAnimation.Properties.opacity)); setOpen(!open); };
   return <View style={s.panel}>
     <View style={s.line}>
       {tmdb && <TmdbScore {...tmdb} />}
-      <Pressable accessibilityRole="button" accessibilityLabel="Your rating" accessibilityState={{ expanded: open }} onPress={toggle} style={s.toggle}>
+      <Pressable accessibilityRole="button" accessibilityLabel={`Your rating, ${shown(overall)}`} accessibilityState={{ expanded: open }} onPress={toggle} style={s.toggle}>
         <Text style={t.mono}>Mnemo</Text><Text style={s.summary}>{shown(overall)}</Text><Icon name="chevron" size={16} color={colors.dim} />
       </Pressable>
     </View>

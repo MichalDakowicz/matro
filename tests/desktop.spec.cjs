@@ -1241,7 +1241,7 @@ test('the sleep timer stops autoplay and Media Session controls the full timelin
   } finally { await app.close(); }
 });
 
-test('a season, the earlier episodes or a whole show are marked watched in one step', async () => {
+test('a season or a whole show is marked watched in one step', async () => {
   const f = await fixtures();
   const names = ['Batchwatch.S01E01.One.mkv', 'Batchwatch.S01E02.Two.mkv', 'Batchwatch.S02E01.Three.mkv'].map(name => path.join(f.dir, name));
   await Promise.all(names.map(file => fs.copyFile(f.mkv, file)));

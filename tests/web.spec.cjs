@@ -1266,7 +1266,7 @@ test('on a phone the show page keeps every action labelled and reachable, with m
     await expect(page.locator('[data-mark-season="1"]')).toBeVisible();
     // No per-episode menu or "mark earlier": one quiet watched toggle per row.
     await expect(page.locator('.episode-menu, [data-mark-before]')).toHaveCount(0);
-    const watchedToggle = page.getByRole('button', { name: 'Mark watched: Arrival', exact: true });
+    const watchedToggle = page.getByRole('button', { name: 'Watched: Arrival', exact: true });
     const size = await box(watchedToggle); expect(size.width).toBeGreaterThanOrEqual(44); expect(size.height).toBeGreaterThanOrEqual(44);
     await page.setViewportSize({ width: 1200, height: 800 });
     // Episodes sit flat on the page: actions above the list, no panel behind them, one hairline border per episode.
@@ -1276,6 +1276,23 @@ test('on a phone the show page keeps every action labelled and reachable, with m
     expect(await page.locator('.episodes-actions').evaluate(el => el.getBoundingClientRect().bottom <= document.querySelector('.episode-entry').getBoundingClientRect().top)).toBe(true);
     await expect(page.locator('.episode-still .episode-code').first()).toBeVisible();
     await expect(page.locator('.episode-text').first()).not.toContainText('S01E');
+    // The watched toggle marks one episode (manual, saved on the server); un-marking asks first on a phone.
+    const toggle = page.getByRole('button', { name: 'Watched: Arrival', exact: true });
+    await expect(toggle).toHaveAttribute('aria-pressed', 'false');
+    await toggle.click();
+    await expect(toggle).toHaveAttribute('aria-pressed', 'true');
+    await expect(toggle).toBeFocused();
+    const progress = () => page.evaluate(async () => Object.values((await (await fetch('/api/library')).json()).progress).map(({ completed, manual }) => ({ completed, manual })));
+    await expect.poll(progress).toEqual([{ completed: true, manual: true }]);
+    await page.setViewportSize({ width: 375, height: 800 });
+    const unmarkDialog = page.getByRole('dialog', { name: 'Mark unwatched?' });
+    await toggle.click();
+    await unmarkDialog.getByRole('button', { name: 'Cancel' }).click();
+    await expect(toggle).toHaveAttribute('aria-pressed', 'true');
+    await toggle.click();
+    await unmarkDialog.getByRole('button', { name: 'Mark unwatched', exact: true }).click();
+    await expect(toggle).toHaveAttribute('aria-pressed', 'false');
+    await page.setViewportSize({ width: 1200, height: 800 });
     await expect(page.locator('.dock [data-tab="queue"]')).toHaveCount(0);
     await expect(page.locator('[data-enqueue], [data-enqueue-show], [data-action="title-lists"]')).toHaveCount(0);
     await page.locator('.detail-actions').getByRole('button', { name: 'Play now', exact: true }).click();

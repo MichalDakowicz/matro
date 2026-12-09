@@ -102,6 +102,8 @@ async function linkNow(h) {
   expect((await h.api('POST', '/api/mnemo/link/poll')).status).toBe('linked');
   await h.page.reload();
 }
+// Escape folds an open rating drawer first and closes the page the second time.
+const leave = async page => { await page.keyboard.press('Escape'); if (await page.locator('#detail-overlay').count()) await page.keyboard.press('Escape'); };
 const openTitle = (page, name) => page.getByRole('button', { name: `Open ${name}`, exact: true }).first().click();
 // Finishing a film changes what the server prepares; wait until the prepared picks have caught up.
 const watched = async h => {
@@ -203,7 +205,7 @@ test('ratings use Mnemo scales: overall, four categories, per season, cleared, k
     expect(await field('movie:603', 'story')).toBe(5);
     await page.keyboard.press('Escape');
     await expect(box.locator('.rating-drawer')).toBeHidden();
-    await page.keyboard.press('Escape');
+    await leave(page);
 
     await openTitle(page, 'Game of Thrones');
     const show = page.locator('[data-rating-panel="tv:1399"]');
@@ -236,7 +238,7 @@ test('ratings use Mnemo scales: overall, four categories, per season, cleared, k
     await shot(page, '10-rating-show-seasons');
     await page.keyboard.press('Escape');
     await expect(show.locator('.rating-drawer')).toBeHidden();
-    await page.keyboard.press('Escape');
+    await leave(page);
     await openTitle(page, 'Primer');
     await expect(page.locator('[data-rating-panel]')).toHaveCount(0);
   } finally { await h.close(); }
@@ -248,12 +250,12 @@ test('the Mnemo button shows only when linked and opens the title on Mnemo', asy
     const { page } = h;
     await openTitle(page, 'The Matrix');
     await expect(page.locator('#mnemo-link')).toBeHidden();
-    await page.keyboard.press('Escape');
+    await leave(page);
     await linkNow(h);
     await openTitle(page, 'The Matrix');
     const button = page.locator('#mnemo-link');
     await expect(button).toBeVisible();
-    await expect(button).toHaveAccessibleName('Mnemo');
+    await expect(button).toHaveAccessibleName('Open in Mnemo');
     await expect(button).toHaveText('Mnemo');
     await expect(page.locator('[data-mnemo-open]')).toHaveCount(0);
     await page.getByRole('button', { name: 'Your rating for The Matrix' }).click();
@@ -268,7 +270,7 @@ test('the Mnemo button shows only when linked and opens the title on Mnemo', asy
     expect(await page.evaluate(() => window.__opened.length)).toBe(2);
     await shot(page, '12-mnemo-narrow');
     expect(await page.locator('.detail-body').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
-    await page.keyboard.press('Escape');
+    await leave(page);
     await openTitle(page, 'Primer');
     await expect(page.locator('#mnemo-link')).toBeHidden();
   } finally { await h.close(); }
@@ -639,8 +641,9 @@ test('a long description shows a few lines with a More toggle that grows it, and
     await expect.poll(async () => (await text.boundingBox()).height).toBeGreaterThan(short + 40);
     await page.keyboard.press('Enter');
     await expect.poll(async () => (await text.boundingBox()).height).toBeLessThan(120);
-    await page.keyboard.press('Escape');
-    await openTitle(page, 'Primer');
+    await leave(page);
+    await openTitle(page, 'Arrival');
+    await expect(page.locator('#detail-overview')).toHaveText('A quiet fixture film.');
     await expect(page.locator('[data-more-toggle]')).toBeHidden();
   } finally { await h.close(); }
 });

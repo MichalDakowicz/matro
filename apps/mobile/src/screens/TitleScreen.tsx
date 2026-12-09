@@ -6,12 +6,11 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { File } from 'expo-file-system';
 import type { Item, Library, Metadata } from '../lib/server';
 import type { SubtitleKind } from '../lib/admin';
-import { compareEpisodes, sameRun, seasonKey, seasonKeys, seasonLabel, seasonOf } from '../../../../packages/core/client/watch-progress.js';
-import { episodeCode, episodeHeading, formatTime, metadataFor, nameFor, resumeItem, titleKey } from '../../../../packages/core/client/library';
+import { compareEpisodes, seasonKey, seasonKeys, seasonLabel, seasonOf } from '../../../../packages/core/client/watch-progress.js';
+import { episodeCode, formatTime, metadataFor, nameFor, resumeItem, titleKey } from '../../../../packages/core/client/library';
 import { markLabel, markSeasonLabel, markShowLabel, resumeLabel, saveFromLabel, saveLabel as saveText, savePace, saveSeasonLabel, seasonChip } from '../../../../packages/core/client/title-text.js';
 import { plural, titleFacts } from '../lib/text';
 import { confirmStartOver } from '../lib/confirm';
-import { episodeTitle as episodeName } from '../lib/episodes';
 import { formatBytes } from '../../../../packages/core/client/media-text.js';
 import { Chip, Icon, IconButton, MediaArt, Pill, Row, Sheet, styles as t } from '../components/Matro';
 import { EpisodeRow } from '../components/EpisodeRow';
@@ -30,6 +29,8 @@ type Props = ArtProps & {
   data: Library; items: Item[]; onBack: () => void; onPlay: (item: Item, start?: number) => void;
   /** Marks every item watched (done) or unwatched; items already in that state are skipped. */
   onMark: (items: Item[], done: boolean) => void;
+  /** Hands a show to a connected device. */
+  onDevices?: (item: Item) => void;
   /** Present when the server can be reached: subtitle upload for everyone, TMDB fixes for the head account when the server has TMDB. */
   /** Adds a picked subtitle file: uploaded now, or queued when the server cannot be reached. Offline it only applies to saved titles. */
   subtitles?: { send: (item: Item, file: File, label: { name: string; language: string; kind: SubtitleKind }) => Promise<{ result: 'sent' | 'queued'; id?: number }>; notify: (text: string) => void };
@@ -39,9 +40,9 @@ type Props = ArtProps & {
   rate?: RateProps; initialSeason?: number; /** The file the person opened, e.g. from history: what Play falls back to when nothing is in progress. */ opened?: string;
   onSave?: (item: Item) => void; onSaveMany?: (items: Item[]) => void; onRemoveSaved?: (items: Item[]) => void; savedIds?: Set<string>; savingIds?: Set<string>; unavailableIds?: Set<string>;
 };
-type Menu = null | 'save' | 'watched' | 'metadata' | { episode: Item };
+type Menu = null | 'save' | 'watched' | 'metadata';
 
-export default function TitleScreen({ data, items, onBack, onPlay, onMark, online, onSave, onSaveMany, onRemoveSaved, savedIds, savingIds, unavailableIds, smart, rate, initialSeason, opened, subtitles, ...art }: Props) {
+export default function TitleScreen({ data, items, onBack, onPlay, onMark, onDevices, online, onSave, onSaveMany, onRemoveSaved, savedIds, savingIds, unavailableIds, smart, rate, initialSeason, opened, subtitles, ...art }: Props) {
   const item = items[0], m = metadataFor(data, item), target = resumeItem(data, items, items.find(i => i.id === opened)), p = data.progress[target.id], name = nameFor(data, item);
   const insets = useSafeAreaInsets(), seasons = seasonKeys(items);
   const [season, setSeason] = useState(() => seasons.find(value => initialSeason !== undefined && String(value) === String(initialSeason)) ?? seasonKey(target)), [menu, setMenu] = useState<Menu>(null), [scrolled, setScrolled] = useState(false), [picked, setPicked] = useState<{ item: Item; file: File } | null>(null);
@@ -62,7 +63,6 @@ export default function TitleScreen({ data, items, onBack, onPlay, onMark, onlin
       if (!result.canceled) setPicked({ item: target, file: result.result });
     } catch { subtitles?.notify('Couldn’t open the file picker.'); }
   };
-  const episodeTitle = (episode: Item) => episodeName(data, episode);
 
   const header = <View>
     <MediaArt {...art} quiet path={m.backdrop || m.poster} artKey={titleKey(item)} title={name} style={{ position: 'absolute', top: 0, left: -18, right: -18, height: 420 + insets.top }}><LinearGradient colors={[colors.veil, colors.clear, colors.heroFade, colors.ground]} locations={[0, .24, .58, .96]} style={StyleSheet.absoluteFill} /></MediaArt>
@@ -88,6 +88,7 @@ export default function TitleScreen({ data, items, onBack, onPlay, onMark, onlin
       <TitleRating base={art.base} meta={m} show={show} seasons={[...new Set(items.map(seasonOf))].sort((a, b) => a - b)} initialSeason={initialSeason} rate={rate} notify={rate?.notify ?? online?.notify ?? (() => {})} />
       {show && <View style={{ marginTop: 28 }}><View style={t.sectionHeading}><Text accessibilityRole="header" style={[t.sectionTitle, { flex: 1 }]}>Episodes</Text><Text style={t.dim}>{items.filter(i => data.progress[i.id]?.completed).length} / {items.length} watched</Text></View><ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginHorizontal: -18 }} contentContainerStyle={{ gap: 8, paddingHorizontal: 18, paddingBottom: 14 }}>{seasons.map(value => { const list = items.filter(i => seasonKey(i) === value); return <Chip key={value} small label={seasonChip(seasonLabel(value), list.filter(i => data.progress[i.id]?.completed).length, list.length)} selected={season === value} onPress={() => setSeason(value)} />; })}</ScrollView></View>}
     </View>
+    {show && onDevices && <View style={{ alignSelf: 'flex-start', marginTop: 12 }}><Pill label="Play on device" icon="network" onPress={() => onDevices(target)} /></View>}
     {editions && <View style={{ marginTop: 24, gap: 8 }}>
       <Text accessibilityRole="header" style={t.sectionTitle}>Editions</Text>
       {items.map(edition => {
@@ -99,13 +100,10 @@ export default function TitleScreen({ data, items, onBack, onPlay, onMark, onlin
     </View>}
   </View>;
   const footer = <TitleFooter {...art} item={item} meta={m} show={show} />;
-  const episode = menu && typeof menu === 'object' ? menu.episode : null;
-  // Episodes before the chosen one that are not watched yet (items are in play order).
-  const earlier = episode ? items.slice(0, items.indexOf(episode)).filter(i => sameRun(i, episode) && !data.progress[i.id]?.completed) : [];
   return <GlassScope><View style={s.fill}>
     <Backdrop style={s.fill}><FlatList removeClippedSubviews={isAndroidTv ? false : undefined} data={show ? inSeason : []} keyExtractor={i => i.id} contentContainerStyle={{ paddingHorizontal: 18, paddingBottom: insets.bottom + 40 }} ListHeaderComponent={header} ListFooterComponent={footer} showsVerticalScrollIndicator={false}
       scrollEventThrottle={64} onScroll={e => { const far = e.nativeEvent.contentOffset.y > 160; if (far !== scrolled) setScrolled(far); }}
-      renderItem={({ item: ep }) => <EpisodeRow {...art} data={data} ep={ep} save={state(ep.id) !== 'idle' ? saveLabel(ep.id, true) : undefined} onPlay={() => onPlay(ep)} onMore={() => setMenu({ episode: ep })} />} />
+      renderItem={({ item: ep }) => <EpisodeRow {...art} data={data} ep={ep} save={state(ep.id) !== 'idle' ? saveLabel(ep.id, true) : undefined} onPlay={() => onPlay(ep)} />} />
     {scrolled && <TopFade />}</Backdrop>
     <Glass style={[s.back, { top: insets.top + 12 }]}><IconButton name="back" label="Close details" onPress={onBack} /></Glass>
     <TitleLinks meta={m} show={show} rate={rate} notify={rate?.notify ?? online?.notify ?? (() => {})} style={{ top: insets.top + 12 + 4 }} />
@@ -120,15 +118,6 @@ export default function TitleScreen({ data, items, onBack, onPlay, onMark, onlin
     </Sheet>
     {subtitles && <SubtitleSheet send={subtitles.send} picked={picked} onClose={() => setPicked(null)} onDone={subtitles.notify} />}
     {online?.admin && online.tmdb && <MetadataSheet {...art} visible={menu === 'metadata'} items={items} name={name} onClose={() => setMenu(null)} onChanged={(metadata, message) => { online.onMetadata(metadata); online.notify(message); }} />}
-    <Sheet visible={!!episode} onClose={() => setMenu(null)} title={episode ? episodeHeading(episode, episodeTitle(episode)) : 'Episode'}>
-      {episode && <>
-        <Row icon="play" label="Play" onPress={() => close(() => onPlay(episode))} />
-        <Row icon="check" label={markLabel(!!data.progress[episode.id]?.completed)} onPress={() => close(() => onMark([episode], !data.progress[episode.id]?.completed))} />
-        {earlier.length > 0 && <Row icon="check" label="Mark earlier episodes watched" detail={plural(earlier.length, 'episode')} onPress={() => close(() => onMark(earlier, true))} />}
-        {canSubtitle(episode) && <Row icon="plus" label="Add subtitles" last={!onSave} onPress={() => close(() => void pickSubtitles(episode))} />}
-        {onSave && <Row icon={state(episode.id) === 'saved' ? 'check' : 'download'} label={saveLabel(episode.id, true)} last onPress={() => state(episode.id) === 'idle' ? close(() => onSave(episode)) : setMenu(null)} />}
-      </>}
-    </Sheet>
   </View></GlassScope>;
 }
 const s = themed(() => StyleSheet.create({
