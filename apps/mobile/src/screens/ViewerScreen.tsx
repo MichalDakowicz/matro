@@ -37,12 +37,13 @@ import { isAndroidTv } from '../components/TvFocus';
 import { createRemote, type RemoteCommand, type RemotePlayback, type RemoteState } from '../../../../packages/core/client/remote';
 import FoldersScreen from './FoldersScreen';
 import OfflineScreen from './OfflineScreen';
+import { ACCOUNT_COPY } from '../../../../packages/core/client/offline-copy.js';
 import OfflineChoices from './OfflineChoices';
 import MovieRequestsScreen from './MovieRequestsScreen';
 import HistoryScreen from './HistoryScreen';
 import ServerPage from './ServerPage';
-import ProfileScreen from './ProfileScreen';
-import { PasswordPage, PeoplePage, SubtitlesPage } from './ProfilePages';
+import SettingsScreen from './SettingsScreen';
+import { PasswordPage, PeoplePage, SubtitlesPage } from './SettingsPages';
 import { HomeView, LibraryChips } from './LibraryScreens';
 import { LibrarySkeleton } from '../components/LibrarySkeleton';
 import { BrowseView } from './BrowseScreen';
@@ -440,8 +441,8 @@ export default function ViewerScreen({ base, onSignedOut, onChangeServer, onSwit
   const admin = !offline && data?.user.role === 'admin', layout = { top: insets.top + (offline ? 44 : 0), bottom: insets.bottom };
   const libraryTab = ['home', 'movie', 'show'].includes(tab);
   const requestsLabel = !offline && data?.movieRequestsEnabled ? (data.user.role === 'admin' ? 'Movie requests' : 'Request a movie') : undefined;
-  const dockTab: DockTab = tab === 'search' ? 'search' : tab === 'offline' ? 'offline' : ['profile', 'server', 'password', 'subtitles', 'people', 'folders', 'downloads', 'movie-requests', 'history'].includes(tab) ? 'profile' : 'home';
-  const chips = data && libraryTab && !folder ? <LibraryChips tab={tab} admin={admin} onPick={jump} /> : null;
+  const dockTab: DockTab = tab === 'search' ? 'search' : tab === 'offline' ? 'offline' : ['settings', 'server', 'password', 'subtitles', 'people', 'folders', 'downloads', 'movie-requests', 'history'].includes(tab) ? 'settings' : 'home';
+  const chips = data && libraryTab && !folder ? <LibraryChips tab={tab} onPick={jump} /> : null;
   const [openedId, setOpenedId] = useState<string>();
   // `opened` is the file the person chose (a history row); Play falls back to it when nothing is in progress.
   const open = (items: Item[], opened?: Item) => { setOpenSeason(undefined); setOpenedId(opened?.id); setSelected(titleKey(items[0])); };
@@ -500,7 +501,7 @@ export default function ViewerScreen({ base, onSignedOut, onChangeServer, onSwit
   } : undefined;
   const top = (node: React.ReactNode) => <View style={{ flex: 1, paddingTop: layout.top + 16 }}>{node}</View>;
   const common = { ...art, layout, refreshing, onRefresh: () => void load(), onOpen: open };
-  const screen = !data ? (refreshing || !error ? <LibrarySkeleton layout={layout} /> : <View style={[s.center, { padding: 24 }]}><Text style={t.heading}>Your library</Text><Text style={[t.muted, { marginVertical: 16 }]}>{error || 'Could not load your library.'}</Text><Pill label="Try again" onPress={() => void load()} /></View>)
+  const screen = !data ? (refreshing || !error ? <LibrarySkeleton layout={layout} /> : <View style={[s.center, { padding: 24 }]}><Text style={t.heading}>Your library</Text><Text style={[t.muted, { marginVertical: 16 }]}>{error || 'Could not load your library.'}</Text><View style={{ gap: 10, alignItems: 'flex-start' }}><Pill label="Try again" onPress={() => void load()} /><Pill label="Change server" onPress={onChangeServer} /><Pill label="Sign out" onPress={() => Alert.alert(ACCOUNT_COPY.signOutTitle, ACCOUNT_COPY.signOutBody, [{ text: 'Cancel', style: 'cancel' }, { text: ACCOUNT_COPY.signOut, style: 'destructive', onPress: onSignedOut }], { cancelable: true })} /></View></View>)
     : tab === 'offline' ? <View style={{ flex: 1, paddingTop: offline ? 44 : 0 }}><OfflineScreen {...art} data={data} offline={offline} smart={{ settings: smart, capped, onCap: capBytes => changeSmart({ ...smart, capBytes }), onStop: key => { const rules = { ...smart.rules }; delete rules[key]; changeSmart({ ...smart, rules }); } }}
       onOpenTitle={items => { setSavedOnly(true); setSelected(titleKey(items[0])); }}
       onResume={id => { const item = data.items.find(item => item.id === id); if (item) resumeSave(item); }}
@@ -514,9 +515,9 @@ export default function ViewerScreen({ base, onSignedOut, onChangeServer, onSwit
     : tab === 'folders' && !offline ? top(<FoldersScreen base={base} data={data} notify={notify} onRefresh={load} onBrowse={path => push('home', path)} />)
     : tab === 'search' ? <SearchView {...common} data={data} groups={allGroups} onPlay={play} />
     : tab === 'server' ? <ServerPage base={base} data={data} offline={offline} layout={layout} onGo={go} onBrowseFolder={path => push('home', path)} onRefresh={load} onChangeServer={onChangeServer} onSwitchServer={onSwitchServer} notify={notify} />
-    : tab === 'profile' ? <ProfileScreen base={base} data={data} offline={offline} admin={admin} layout={layout} requests={requestsLabel} busy={profileWriting} focused={!detail} onGo={go} onRefresh={() => void load()} onSignOut={onSignedOut} onDevices={openDevices} onMnemo={setMnemo} notify={notify}
+    : tab === 'settings' ? <SettingsScreen base={base} data={data} offline={offline} admin={admin} layout={layout} requests={requestsLabel} busy={profileWriting} focused={!detail} onGo={go} onRefresh={() => void load()} onSignOut={onSignedOut} onDevices={openDevices} onMnemo={setMnemo} notify={notify}
       onTrackDefaults={trackDefaults => void changeProfile({ trackDefaults })} onSpoilers={spoilerSafe => void changeProfile({ spoilerSafe })} onForget={() => void changeProfile({ tracks: null })} />
-    : folder ? <BrowseView key={browseIdentity(tab, folder || '')} {...common} data={data} groups={folderGroups} title={folder.split(/[\\/]/).filter(Boolean).pop()} chips={null} folder={{ path: folder, continues: continueItems(data, folderGroups), onPlay: play, onRemove: removeContinue, onAll: admin ? () => { if (!back()) push('folders'); } : undefined }} />
+    : folder ? <BrowseView key={browseIdentity(tab, folder || '')} {...common} data={data} groups={folderGroups} title={folder.split(/[\\/]/).filter(Boolean).pop()} chips={null} folder={{ path: folder, continues: continueItems(data, folderGroups), onPlay: play, onRemove: removeContinue, onAll: admin ? () => { if (trail[trail.length - 1]?.tab === 'folders') back(); else push('folders'); } : undefined }} />
     : ['movie', 'show'].includes(tab) ? <BrowseView key={browseIdentity(tab, folder || '')} {...common} data={data} kind={tab} title={tab === 'movie' ? 'Movies' : 'Shows'} groups={allGroups.filter(items => items[0].kind === tab)} chips={chips} collections={tab === 'movie'} />
     : <HomeView {...common} data={data} groups={allGroups} featured={featured} continues={continues} chips={chips} onPlay={play} onRemoveContinue={removeContinue} onSeeAll={jump} onAddFolder={() => push('folders')} onWhatToWatch={!offline && data.whatToWatchEnabled ? () => setWatchOpen(true) : undefined} />;
   const overlay = !!(detail && data), toastBottom = overlay || keyboard ? insets.bottom + 24 : dockBottom(insets.bottom) + dock.height + 18;
@@ -525,7 +526,7 @@ export default function ViewerScreen({ base, onSignedOut, onChangeServer, onSwit
       {/* What the dock and sheets blur. The fades belong to the content, so the glass blurs them too. */}
       <Backdrop style={s.fill}>{screen}<TopFade />{!keyboard && <BottomFade />}</Backdrop>
       {offline && data && <OfflinePill onReconnect={() => void load()} />}
-      <Dock active={dockTab} onChange={jump} saving={saving} hidden={keyboard} initial={data?.user.username} />
+      <Dock active={dockTab} onChange={jump} saving={saving} hidden={keyboard} />
     </View>
     {/* The title page is an overlay, so the list underneath stays mounted and keeps its scroll position. */}
     {detail && data && <View style={s.overlay}><TitleScreen key={`${selected}:${openSeason ?? ''}`} {...art} subtitles={{ send: (item, file, label) => addSubtitle(base, data.user, offline, item.id, file, label), notify }} rate={rate} initialSeason={openSeason} opened={openedId} data={data} items={detail} onBack={() => setSelected(null)} onPlay={play} onDevices={offline || savedOnly ? undefined : openDevices} smart={offline || savedOnly || !smartReady ? undefined : { rule: smart.rules[titleKey(detail[0])], onChange: rule => keepRule(detail, rule) }} onMark={(list, done) => void markMany(list, done)} online={offline || savedOnly ? undefined : { admin, tmdb: data.metadataEnabled === true, notify, onMetadata: metadata => setData(latest => latest && { ...latest, metadata }) }} onSave={offline || savedOnly ? undefined : item => openOfflineChoices([item])} onSaveMany={offline || savedOnly ? undefined : openOfflineChoices} onRemoveSaved={savedOnly ? removeSaved : undefined} savedIds={savedIds} savingIds={savingIds} unavailableIds={unavailableIds} /></View>}

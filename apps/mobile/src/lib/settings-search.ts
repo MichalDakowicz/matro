@@ -1,15 +1,22 @@
 /** Settings search, the same rules as the web settings page: case and accents fold away, a section name keeps its whole section. */
 export const fold = (text: string) => text.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
 
-/** Where `query` (already folded) sits in `text`, as [start, end) in the original letters, or null. */
+/** Where `query` (already folded) sits in `text`, as [start, end) UTF-16 offsets in the original letters, or null. Each code point
+ *  keeps its own span, so surrogate pairs stay whole and the end runs past any combining marks that follow the last matched letter. */
 export function locate(text: string, query: string): [number, number] | null {
   let folded = '';
-  const at: number[] = [];
-  for (let i = 0; i < text.length; i++) for (const ch of fold(text[i])) { folded += ch; at.push(i); }
+  const from: number[] = [], to: number[] = [];
+  let offset = 0;
+  for (const char of text) {
+    for (const piece of fold(char)) { folded += piece; from.push(offset); to.push(offset + char.length); }
+    offset += char.length;
+  }
   const start = query ? folded.indexOf(query) : -1;
-  return start < 0 ? null : [at[start], at[start + query.length - 1] + 1];
+  if (start < 0) return null;
+  let end = to[start + [...query].length - 1];
+  for (const char of text.slice(end)) { if (!/^\p{M}$/u.test(char)) break; end += char.length; }
+  return [from[start], end];
 }
-
 export type SettingRow = { id: string; label: string; hint?: string; terms?: string[] };
 export type SettingSection<R extends SettingRow = SettingRow> = { id: string; label: string; rows: R[] };
 

@@ -13,9 +13,9 @@ import { emptyState, welcomeBody } from '../lib/browse';
 
 const kindNames = { show: ['Shows', 'show'], movie: ['Movies', 'title'] } as const;
 
-/** Library / Movies / Shows / Folders: the artboard's chips, one level above the dock. */
-export function LibraryChips({ tab, admin, onPick }: { tab: string; admin: boolean; onPick: (tab: string) => void }) {
-  const chips = [['home', 'All'], ['movie', 'Movies'], ['show', 'Shows'], ...(admin ? [['folders', 'Folders']] : [])];
+/** Library / Movies / Shows: the artboard's chips, one level above the dock. */
+export function LibraryChips({ tab, onPick }: { tab: string; onPick: (tab: string) => void }) {
+  const chips = [['home', 'All'], ['movie', 'Movies'], ['show', 'Shows']];
   return <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginHorizontal: -18 }} contentContainerStyle={{ paddingHorizontal: 18, gap: 8 }}>
     {chips.map(([id, label]) => <Chip key={id} label={label} selected={tab === id} onPress={() => onPick(id)} />)}
   </ScrollView>;

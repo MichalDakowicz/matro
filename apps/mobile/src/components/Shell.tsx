@@ -45,18 +45,17 @@ export function OfflinePill({ onReconnect }: { onReconnect: () => void }) {
   </View>;
 }
 
-export type DockTab = 'home' | 'search' | 'offline' | 'profile';
-const dockItems: { id: DockTab; label: string; icon: Glyph }[] = [{ id: 'home', label: 'Library', icon: 'movies' }, { id: 'search', label: 'Search', icon: 'search' }, { id: 'offline', label: 'Downloads', icon: 'download' }, { id: 'profile', label: 'Profile', icon: 'network' }];
-/** The four-item dock: Library, Search, Downloads, Profile. The active item shows its label; Downloads carries a dot while downloads run or fail. Its bottom fade is drawn in the Backdrop. */
-export function Dock({ active, onChange, saving, hidden, initial }: { active: DockTab; onChange: (tab: DockTab) => void; saving: number; hidden?: boolean; /** The profile item's glyph: the account's first letter. */ initial?: string }) {
+export type DockTab = 'home' | 'search' | 'offline' | 'settings';
+const dockItems: { id: DockTab; label: string; icon: Glyph }[] = [{ id: 'home', label: 'Library', icon: 'movies' }, { id: 'search', label: 'Search', icon: 'search' }, { id: 'offline', label: 'Downloads', icon: 'download' }, { id: 'settings', label: 'Settings', icon: 'settings' }];
+/** The four-item dock: Library, Search, Downloads, Settings. The active item shows its label; Downloads carries a dot while downloads run or fail. Its bottom fade is drawn in the Backdrop. */
+export function Dock({ active, onChange, saving, hidden }: { active: DockTab; onChange: (tab: DockTab) => void; saving: number; hidden?: boolean }) {
   const insets = useSafeAreaInsets();
   if (hidden) return null;
   return <View pointerEvents="box-none" style={[s.dockWrap, { bottom: dockBottom(insets.bottom) }]}>
     <Glass style={s.dock} fill={colors.dockFill} blurDp={20} accessibilityRole="tablist">{dockItems.map(item => {
       const on = active === item.id, count = item.id === 'offline' && saving ? `, ${saving} downloading or failed` : '';
       return <Pressable key={item.id} onPress={() => onChange(item.id)} accessibilityRole="tab" accessibilityLabel={item.label + count} accessibilityState={{ selected: on }} style={({ pressed }) => [s.dockItem, on && s.dockOn, pressed && { opacity: .65 }]}>
-        {item.id === 'profile' ? <View style={[s.avatar, { borderColor: on ? colors.onPrimary : colors.soft }]}><Text style={[s.avatarLetter, { color: on ? colors.onPrimary : colors.soft }]}>{(initial || 'M').slice(0, 1).toUpperCase()}</Text></View>
-          : <Icon name={item.icon} size={22} color={on ? colors.onPrimary : colors.soft} />}
+        <Icon name={item.icon} size={22} color={on ? colors.onPrimary : colors.soft} />
         {on && <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={.7} style={s.dockLabel}>{item.label}</Text>}
         {!on && !!count && <View style={s.dockBadge} />}
       </Pressable>;
@@ -99,8 +98,6 @@ const s = themed(() => StyleSheet.create({
   dock: { width: '100%', maxWidth: 420, height: dockSize.height, padding: 6, borderRadius: radius.pill, borderWidth: activeScheme() === 'light' ? 1 : 0, borderColor: colors.dockLine, backgroundColor: colors.dockSolid, flexDirection: 'row', gap: 4, elevation: 12, boxShadow: colors.dockShadow },
   dockItem: { flex: 1, height: dockSize.item, paddingHorizontal: 2, borderRadius: radius.pill, justifyContent: 'center', alignItems: 'center', flexDirection: 'row', gap: 5 },
   dockOn: { backgroundColor: colors.primary },
-  avatar: { width: 24, height: 24, borderRadius: radius.pill, borderWidth: 1.5, alignItems: 'center', justifyContent: 'center' },
-  avatarLetter: { fontFamily: fonts.semibold, fontSize: 12, lineHeight: 15, includeFontPadding: false },
   dockLabel: { flexShrink: 1, color: colors.onPrimary, fontFamily: fonts.semibold, fontSize: 13 },
   dockBadge: { position: 'absolute', top: 11, right: '28%', width: 7, height: 7, borderRadius: radius.pill, backgroundColor: colors.text },
   toastWrap: { position: 'absolute', left: 18, right: 18, alignItems: 'center', zIndex: 60, elevation: 30 },

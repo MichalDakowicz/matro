@@ -28,3 +28,10 @@ test('highlight points at the original letters', () => {
   assert.equal(highlight('Hide', 'x'), null);
   assert.equal(highlight('Hide', ''), null);
 });
+
+test('locate keeps surrogate pairs whole and takes trailing combining marks', () => {
+  assert.deepEqual(locate('a??b', 'b'), [3, 4]);
+  assert.deepEqual(locate('a??b', '??'), [1, 3]);
+  assert.deepEqual(locate('cafe\u0301 au lait', 'cafe'), [0, 5]);
+  assert.deepEqual(highlight('Cafe\u0301 au lait', 'cafe'), ['', 'Cafe\u0301', ' au lait']);
+});
