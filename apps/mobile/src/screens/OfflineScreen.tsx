@@ -90,7 +90,7 @@ export default function OfflineScreen({ data, offline, smart, onResume, onOpenTi
   ]);
   const shelves = shelvesOf.map(shelf => ({ ...shelf, groups: saved.filter(items => items[0].kind === shelf.kind) })).filter(shelf => shelf.groups.length);
   const savedSize = size(bytes), freeSize = size(free);
-  return <FlatList data={rows} keyExtractor={row => row.id} contentContainerStyle={{ paddingTop: insets.top + 74, paddingBottom: insets.bottom + 100, paddingHorizontal: 18, gap: 14 }}
+  return <FlatList data={rows} keyExtractor={row => row.id} contentContainerStyle={{ paddingTop: insets.top + 16, paddingBottom: insets.bottom + 100, paddingHorizontal: 18, gap: 14 }}
     ListHeaderComponent={<View style={{ gap: 8 }}><Text style={t.heading}>{SAVED_COPY.title}</Text><Text style={t.dim}>{done.size} saved · {savedSize} on this device</Text>{free > 0 ? <View accessible accessibilityLabel={`Saved titles use ${savedSize}. ${freeSize} free on this phone.`} style={{ gap: 6, marginTop: 2 }}><ProgressBar value={meterFill(bytes, free)} /><Text style={t.dim}>{freeSize} free on this phone</Text></View> : null}
       {Platform.OS === 'android' && <SwitchRow label="Only download on Wi-Fi" value={wifiOnly === true} disabled={wifiOnly === null} onChange={changeWifi} />}
       {error ? <Text style={t.text}>{error}</Text> : null}{smart.capped > 0 && !offline ? <Text style={t.dim}>{capReached(smart.capped)}</Text> : null}<SmartSaves settings={smart.settings} names={names} batches={batchesOf(downloads, 1)} resumableBatches={resumableBatches} offline={offline} onCap={smart.onCap} onStop={smart.onStop} onPause={id => void pauseBatch(base, user, id).catch(fail)} onResume={id => void resumeBatch(base, user, id).catch(fail)} onCancel={cancel} /></View>}

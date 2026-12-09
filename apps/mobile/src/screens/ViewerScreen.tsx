@@ -17,9 +17,10 @@ import { nextEpisode } from '../../../../packages/core/client/up-next.js';
 import { applyDismissals } from '../../../../packages/core/client/recovery';
 import { colors, dock, dockBottom, setSceneOverride, themed } from '../theme';
 import { Pill, Row, Sheet, styles as t } from '../components/Matro';
-import { AboutSheet, AccountSheet } from '../components/AccountSheet';
+import { BackContext } from '../components/BackRow';
+import { pageLabel } from '../lib/page-labels';
 import { mergePreferences } from '../../../../packages/core/client/track-preferences.js';
-import { BottomFade, Corner, Dock, Grain, OfflinePill, Toast, TopFade, useKeyboardOpen, useNotice, type DockTab } from '../components/Shell';
+import { BottomFade, Dock, Grain, OfflinePill, Toast, TopFade, useKeyboardOpen, useNotice, type DockTab } from '../components/Shell';
 import { Backdrop, GlassScope } from '../components/Glass';
 import { plural } from '../lib/text';
 import { createRequestTeller } from '../lib/request-notice';
@@ -40,7 +41,8 @@ import OfflineChoices from './OfflineChoices';
 import MovieRequestsScreen from './MovieRequestsScreen';
 import HistoryScreen from './HistoryScreen';
 import ServerPage from './ServerPage';
-import AccountScreen from './AccountScreen';
+import ProfileScreen from './ProfileScreen';
+import { PasswordPage, PeoplePage, SubtitlesPage } from './ProfilePages';
 import { HomeView, LibraryChips } from './LibraryScreens';
 import { LibrarySkeleton } from '../components/LibrarySkeleton';
 import { BrowseView } from './BrowseScreen';
@@ -57,15 +59,15 @@ type RemoteStart = { run: number; confirm: (ok: boolean) => void };
 export default function ViewerScreen({ base, onSignedOut, onChangeServer, onSwitchServer }: Props) {
   const [data, setData] = useState<(Library & { catalogIds?: string[] }) | null>(null), [headers, setHeaders] = useState<Record<string, string>>({});
   const dataRef = useRef(data); dataRef.current = data; const [error, setError] = useState('');
-  // Dock tabs and chips replace each other; screens opened from them (Saved, Downloads, a folder) push onto `trail` so Back returns.
+  // Dock tabs and chips replace each other; screens opened from them (Downloads, a folder) push onto `trail` so Back returns.
   const [nav, setNav] = useState<Nav>({ tab: 'home', folder: null }), [trail, setTrail] = useState<Nav[]>([]), { tab, folder } = nav;
-  const { notice, show: notify, dismiss } = useNotice(), keyboard = useKeyboardOpen(), [about, setAbout] = useState(false);
+  const { notice, show: notify, dismiss } = useNotice(), keyboard = useKeyboardOpen();
   const [requestSearch, setRequestSearch] = useState<MovieRequest | null>(null), [requestDraft, setRequestDraft] = useState<RequestDraft | null>(null);
   const [openSeason, setOpenSeason] = useState<number | undefined>(), [watchOpen, setWatchOpen] = useState(false), [linkChoices, setLinkChoices] = useState<{ groups: Item[][]; season?: number } | null>(null), [linkTick, setLinkTick] = useState(0);
   const [selected, setSelected] = useState<string | null>(null), [playing, setPlaying] = useState<{ item: Item; start?: number; saved?: SavedMedia; remoteStart?: RemoteStart } | null>(null);
   const [offline, setOffline] = useState(false), playRun = useRef(0);
   const [offlineChoices, setOfflineChoices] = useState<Item[] | null>(null);
-  const [refreshing, setRefreshing] = useState(false), [account, setAccount] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
   const revision = useRef<string | undefined>(undefined), loading = useRef(false);
   const alerts = useMovieRequestAlerts(base, !offline && data?.movieRequestPushEnabled === true, data?.user.role === 'admin');
   const [remoteSheet, setRemoteSheet] = useState<{ item?: Item } | null>(null);
@@ -330,7 +332,6 @@ export default function ViewerScreen({ base, onSignedOut, onChangeServer, onSwit
   receiveRemote.current = async command => {
     if (command.action === 'start') {
       await continueHere(command);
-      setAccount(false);
       setRemoteSheet(null);
     } else {
       if (!remotePlayer.current) throw new Error('No title is playing on this device.');
@@ -403,11 +404,12 @@ export default function ViewerScreen({ base, onSignedOut, onChangeServer, onSwit
   const jump = (value: string) => { resetView(); setTrail([]); setNav({ tab: value, folder: null }); };
   const push = (value: string, next: string | null = null) => { resetView(); setTrail(list => [...list, nav]); setNav({ tab: value, folder: next }); };
   const back = () => { const previous = trail[trail.length - 1]; if (!previous) return false; resetView(); setTrail(list => list.slice(0, -1)); setNav(previous); return true; };
-  const go = (value: string) => value === 'folders' ? jump(value) : push(value);
+  // Library pages replace each other like the chips; everything else opens on top, with Back to where it came from.
+  const go = (value: string) => ['home', 'movie', 'show'].includes(value) ? jump(value) : push(value);
+  const backTo = trail.length ? { label: pageLabel(trail[trail.length - 1]), onBack: () => { back(); } } : null;
   useEffect(() => {
     if (playing || !alerts.supported || alerts.opened === openedAlerts.current) return;
     openedAlerts.current = alerts.opened;
-    setAccount(false);
     push('movie-requests');
   }, [alerts.opened, alerts.supported, playing]);
   useEffect(() => () => setSceneOverride(null), []);
@@ -436,9 +438,9 @@ export default function ViewerScreen({ base, onSignedOut, onChangeServer, onSwit
       else { setPlaying(null); void load(); }
     }} /></View> : null;
   const admin = !offline && data?.user.role === 'admin', layout = { top: insets.top + (offline ? 44 : 0), bottom: insets.bottom };
-  const libraryTab = ['home', 'movie', 'show', 'folders'].includes(tab);
+  const libraryTab = ['home', 'movie', 'show'].includes(tab);
   const requestsLabel = !offline && data?.movieRequestsEnabled ? (data.user.role === 'admin' ? 'Movie requests' : 'Request a movie') : undefined;
-  const dockTab: DockTab = tab === 'search' ? 'search' : tab === 'offline' ? 'offline' : ['server', 'downloads', 'movie-requests', 'history', 'account'].includes(tab) ? 'server' : 'home';
+  const dockTab: DockTab = tab === 'search' ? 'search' : tab === 'offline' ? 'offline' : ['profile', 'server', 'password', 'subtitles', 'people', 'folders', 'downloads', 'movie-requests', 'history'].includes(tab) ? 'profile' : 'home';
   const chips = data && libraryTab && !folder ? <LibraryChips tab={tab} admin={admin} onPick={jump} /> : null;
   const [openedId, setOpenedId] = useState<string>();
   // `opened` is the file the person chose (a history row); Play falls back to it when nothing is in progress.
@@ -447,12 +449,12 @@ export default function ViewerScreen({ base, onSignedOut, onChangeServer, onSwit
   const groupsRef = useRef(allGroups); groupsRef.current = allGroups;
   const showTitle = (items: Item[], season?: number) => {
     const missing = season !== undefined && !items.some(item => seasonOf(item) === season);
-    setSavedOnly(false); setAccount(false); setWatchOpen(false); setOpenSeason(missing ? undefined : season); setSelected(titleKey(items[0]));
+    setSavedOnly(false); setWatchOpen(false); setOpenSeason(missing ? undefined : season); setSelected(titleKey(items[0]));
     if (missing) notify(`Season ${season} isn’t in your library. Showing the whole show.`);
   };
   // A resolve that is still out when a newer link arrives, or when the person goes somewhere else, must not open its title afterwards.
   const linkRun = useRef(0);
-  useEffect(() => { linkRun.current++; }, [nav, selected, account, watchOpen, !!playing]);
+  useEffect(() => { linkRun.current++; }, [nav, selected, watchOpen, !!playing]);
   useEffect(() => () => { linkRun.current++; }, []);
   const openLink = async (link: TitleLink) => {
     const current = dataRef.current, run = ++linkRun.current;
@@ -496,7 +498,7 @@ export default function ViewerScreen({ base, onSignedOut, onChangeServer, onSwit
       return { ...latest, ratings };
     }),
   } : undefined;
-  const top = (node: React.ReactNode) => <View style={{ flex: 1, paddingTop: layout.top + 76 }}>{node}</View>;
+  const top = (node: React.ReactNode) => <View style={{ flex: 1, paddingTop: layout.top + 16 }}>{node}</View>;
   const common = { ...art, layout, refreshing, onRefresh: () => void load(), onOpen: open };
   const screen = !data ? (refreshing || !error ? <LibrarySkeleton layout={layout} /> : <View style={[s.center, { padding: 24 }]}><Text style={t.heading}>Your library</Text><Text style={[t.muted, { marginVertical: 16 }]}>{error || 'Could not load your library.'}</Text><Pill label="Try again" onPress={() => void load()} /></View>)
     : tab === 'offline' ? <View style={{ flex: 1, paddingTop: offline ? 44 : 0 }}><OfflineScreen {...art} data={data} offline={offline} smart={{ settings: smart, capped, onCap: capBytes => changeSmart({ ...smart, capBytes }), onStop: key => { const rules = { ...smart.rules }; delete rules[key]; changeSmart({ ...smart, rules }); } }}
@@ -505,22 +507,25 @@ export default function ViewerScreen({ base, onSignedOut, onChangeServer, onSwit
       onRemoved={() => { if (offline) void load(); }} /></View>
     : tab === 'movie-requests' && !offline && data.movieRequestsEnabled ? top(<MovieRequestsScreen key={alerts.opened} {...art} admin={data.user.role === 'admin'} legacy={legacyServer(data)} alerts={alerts} onSearch={request => { push('downloads'); setRequestSearch(request); }} draft={requestDraft} />)
     : tab === 'history' ? <HistoryScreen {...art} data={data} layout={layout} onOpen={item => open(allGroups.find(items => items.some(i => i.id === item.id)) || [item], item)} />
-    : tab === 'account' && !offline ? <AccountScreen focused={!detail} onMnemo={setMnemo} onPasswordChanged={async () => setHeaders(await mediaHeaders(base))} base={base} data={data} layout={layout} admin={admin} notify={notify} />
+    : tab === 'password' && !offline ? <PasswordPage base={base} layout={layout} onPasswordChanged={async () => setHeaders(await mediaHeaders(base))} notify={notify} />
+    : tab === 'subtitles' && !offline && !legacyServer(data) ? <SubtitlesPage base={base} layout={layout} admin={admin} notify={notify} />
+    : tab === 'people' && admin ? <PeoplePage base={base} layout={layout} accountId={data.user.id} host={!legacyServer(data)} notify={notify} />
     : tab === 'downloads' && admin ? top(<DownloadsScreen {...art} initialRequest={requestSearch} />)
-    : tab === 'folders' && !offline ? top(<FoldersScreen base={base} data={data} header={chips} notify={notify} onRefresh={load} onBrowse={path => push('home', path)} />)
+    : tab === 'folders' && !offline ? top(<FoldersScreen base={base} data={data} notify={notify} onRefresh={load} onBrowse={path => push('home', path)} />)
     : tab === 'search' ? <SearchView {...common} data={data} groups={allGroups} onPlay={play} />
-    : tab === 'server' ? <ServerPage base={base} data={data} offline={offline} layout={layout} requests={requestsLabel} onGo={go} onBrowseFolder={path => push('home', path)} onRefresh={load} onChangeServer={onChangeServer} onSwitchServer={onSwitchServer} notify={notify} />
-    : folder ? <BrowseView key={browseIdentity(tab, folder || '')} {...common} data={data} groups={folderGroups} title={folder.split(/[\\/]/).filter(Boolean).pop()} chips={null} folder={{ path: folder, continues: continueItems(data, folderGroups), onPlay: play, onRemove: removeContinue, onAll: admin ? () => jump('folders') : undefined }} />
+    : tab === 'server' ? <ServerPage base={base} data={data} offline={offline} layout={layout} onGo={go} onBrowseFolder={path => push('home', path)} onRefresh={load} onChangeServer={onChangeServer} onSwitchServer={onSwitchServer} notify={notify} />
+    : tab === 'profile' ? <ProfileScreen base={base} data={data} offline={offline} admin={admin} layout={layout} requests={requestsLabel} busy={profileWriting} focused={!detail} onGo={go} onRefresh={() => void load()} onSignOut={onSignedOut} onDevices={openDevices} onMnemo={setMnemo} notify={notify}
+      onTrackDefaults={trackDefaults => void changeProfile({ trackDefaults })} onSpoilers={spoilerSafe => void changeProfile({ spoilerSafe })} onForget={() => void changeProfile({ tracks: null })} />
+    : folder ? <BrowseView key={browseIdentity(tab, folder || '')} {...common} data={data} groups={folderGroups} title={folder.split(/[\\/]/).filter(Boolean).pop()} chips={null} folder={{ path: folder, continues: continueItems(data, folderGroups), onPlay: play, onRemove: removeContinue, onAll: admin ? () => { if (!back()) push('folders'); } : undefined }} />
     : ['movie', 'show'].includes(tab) ? <BrowseView key={browseIdentity(tab, folder || '')} {...common} data={data} kind={tab} title={tab === 'movie' ? 'Movies' : 'Shows'} groups={allGroups.filter(items => items[0].kind === tab)} chips={chips} collections={tab === 'movie'} />
-    : <HomeView {...common} data={data} groups={allGroups} featured={featured} continues={continues} chips={chips} onPlay={play} onRemoveContinue={removeContinue} onSeeAll={jump} onAddFolder={() => jump('folders')} onWhatToWatch={!offline && data.whatToWatchEnabled ? () => setWatchOpen(true) : undefined} />;
+    : <HomeView {...common} data={data} groups={allGroups} featured={featured} continues={continues} chips={chips} onPlay={play} onRemoveContinue={removeContinue} onSeeAll={jump} onAddFolder={() => push('folders')} onWhatToWatch={!offline && data.whatToWatchEnabled ? () => setWatchOpen(true) : undefined} />;
   const overlay = !!(detail && data), toastBottom = overlay || keyboard ? insets.bottom + 24 : dockBottom(insets.bottom) + dock.height + 18;
   const shell = <View style={s.fill}>
     <View style={s.fill} importantForAccessibility={overlay ? 'no-hide-descendants' : 'auto'} accessibilityElementsHidden={overlay}>
-      {/* What the corner, dock and sheets blur. The fades belong to the content, so the glass blurs them too. */}
+      {/* What the dock and sheets blur. The fades belong to the content, so the glass blurs them too. */}
       <Backdrop style={s.fill}>{screen}<TopFade />{!keyboard && <BottomFade />}</Backdrop>
       {offline && data && <OfflinePill onReconnect={() => void load()} />}
-      <Corner username={data?.user.username} canBack={trail.length > 0} onBack={back} onHome={() => jump('home')} onProfile={() => setAccount(true)} />
-      <Dock active={dockTab} onChange={jump} saving={saving} hidden={keyboard} />
+      <Dock active={dockTab} onChange={jump} saving={saving} hidden={keyboard} initial={data?.user.username} />
     </View>
     {/* The title page is an overlay, so the list underneath stays mounted and keeps its scroll position. */}
     {detail && data && <View style={s.overlay}><TitleScreen key={`${selected}:${openSeason ?? ''}`} {...art} subtitles={{ send: (item, file, label) => addSubtitle(base, data.user, offline, item.id, file, label), notify }} rate={rate} initialSeason={openSeason} opened={openedId} data={data} items={detail} onBack={() => setSelected(null)} onPlay={play} onDevices={offline || savedOnly ? undefined : openDevices} smart={offline || savedOnly || !smartReady ? undefined : { rule: smart.rules[titleKey(detail[0])], onChange: rule => keepRule(detail, rule) }} onMark={(list, done) => void markMany(list, done)} online={offline || savedOnly ? undefined : { admin, tmdb: data.metadataEnabled === true, notify, onMetadata: metadata => setData(latest => latest && { ...latest, metadata }) }} onSave={offline || savedOnly ? undefined : item => openOfflineChoices([item])} onSaveMany={offline || savedOnly ? undefined : openOfflineChoices} onRemoveSaved={savedOnly ? removeSaved : undefined} savedIds={savedIds} savingIds={savingIds} unavailableIds={unavailableIds} /></View>}
@@ -530,7 +535,7 @@ export default function ViewerScreen({ base, onSignedOut, onChangeServer, onSwit
   // The player covers the library instead of replacing it, so scroll, tab, season and filters survive. The library is not
   // re-rendered meanwhile: nothing under the player needs updating, and it would pick up the player's dark palette.
   if (!player) kept.current = shell;
-  return <><GlassScope>
+  return <BackContext.Provider value={backTo}><GlassScope>
     <View style={player ? s.hidden : s.fill} pointerEvents={player ? 'none' : 'auto'} importantForAccessibility={player ? 'no-hide-descendants' : 'auto'} accessibilityElementsHidden={!!player}>
       {/* Android TV still swaps screens: React Native cannot keep D-pad focus out of views under the player. */}
       {player && isAndroidTv ? null : kept.current}
@@ -542,7 +547,6 @@ export default function ViewerScreen({ base, onSignedOut, onChangeServer, onSwit
           setOfflineChoices(null);
           notify([started ? savingMany(started) : '', skipped ? `${plural(skipped, 'title')} can’t be saved on this version.` : ''].filter(Boolean).join(' '), savedLink);
         }} />}
-      <AccountSheet visible={account} onClose={() => setAccount(false)} data={data} base={base} offline={offline} requests={requestsLabel} onGo={go} onRefresh={() => void load()} onAbout={() => setAbout(true)} onServer={onChangeServer} onSignOut={onSignedOut} busy={profileWriting} onTrackDefaults={trackDefaults => void changeProfile({ trackDefaults })} onSpoilers={spoilerSafe => void changeProfile({ spoilerSafe })} onForget={() => void changeProfile({ tracks: null })} onDevices={openDevices} />
       {data && !offline && <WatchSheet {...art} visible={watchOpen} onClose={() => setWatchOpen(false)} data={data} onOpen={id => { const group = allGroups.find(items => items.some(item => item.id === id)); if (group) showTitle(group); }}
         onPlay={id => { const item = data.items.find(item => item.id === id); if (item) play(item); }}
         onSearch={admin ? searchPick : undefined} onRequest={data.movieRequestsEnabled ? requestPick : undefined} />}
@@ -551,9 +555,8 @@ export default function ViewerScreen({ base, onSignedOut, onChangeServer, onSwit
         {linkChoices?.groups.map((items, index) => <Row key={titleKey(items[0])} icon="play" label={nameFor(data, items[0])} detail={[metadataFor(data, items[0]).year, items[0].root?.split(/[\/]/).filter(Boolean).pop()].filter(Boolean).join(' · ') || undefined} last={index === linkChoices.groups.length - 1}
           onPress={() => { const choice = linkChoices; setLinkChoices(null); showTitle(items, choice.season); }} />)}
       </Sheet>}
-      <AboutSheet visible={about} onClose={() => setAbout(false)} files={data?.items.length || 0} metadata={data?.metadataEnabled} />
     </>}
     {remoteDialog}
-  </GlassScope>{player}</>;
+  </GlassScope>{player}</BackContext.Provider>;
 }
 const s = themed(() => StyleSheet.create({ fill: { flex: 1, backgroundColor: colors.ground }, center: { flex: 1, justifyContent: 'center' }, overlay: { ...StyleSheet.absoluteFill, zIndex: 50, elevation: 24, backgroundColor: colors.ground }, hidden: { flex: 1, opacity: 0 } }));

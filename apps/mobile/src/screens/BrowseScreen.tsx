@@ -18,6 +18,7 @@ import { CollectionCard, FoldCard, PosterCard, gridCardWidth, gridColumns, gridR
 import { LetterScrubber, scrubGutter, scrubSlot } from '../components/LetterScrubber';
 import { useReduceMotion } from '../components/Motion';
 import { content, type Layout } from './layout';
+import { BackRow } from '../components/BackRow';
 
 type Shelf = { id: string; name: string; groups: Item[][] };
 /** One grid cell: a title, a collection stack, or the card that folds the open collection back. */
@@ -41,7 +42,7 @@ export function BrowseView({ data, groups, kind, title, layout, chips, refreshin
   useEffect(() => { if (opened && !openId) setOpened(null); }, [opened, openId]); // a filter that hides the open collection folds it for good, as on the web
   const cells = useMemo<Cell[]>(() => (shown as (Item[] | Shelf)[]).flatMap((entry): Cell[] => Array.isArray(entry) ? [entry] : entry.id === openId ? [{ fold: entry }, ...entry.groups] : [entry]), [shown, openId]);
   const toggle = (id: string | null) => { if (!reduce) LayoutAnimation.configureNext(LayoutAnimation.create(400, 'easeInEaseOut', 'opacity')); setOpened(id); };
-  const noun = kind === 'show' ? 'show' : 'title', empty = emptyState(groups.length, data.user.role === 'admin', art.offline), keyOf = (entry: Cell) => Array.isArray(entry) ? titleKey(entry[0]) : 'fold' in entry ? 'fold:' + entry.fold.id : entry.id, top = layout.top + 76;
+  const noun = kind === 'show' ? 'show' : 'title', empty = emptyState(groups.length, data.user.role === 'admin', art.offline), keyOf = (entry: Cell) => Array.isArray(entry) ? titleKey(entry[0]) : 'fold' in entry ? 'fold:' + entry.fold.id : entry.id, top = layout.top + 16;
   const nameOf = (entry: Cell) => nameFor(data, Array.isArray(entry) ? entry[0] : 'fold' in entry ? entry.fold.groups[0][0] : entry.groups[0][0]);
   // A collection tile sits where its first film sorts, so it files under that film's letter.
   const letters = useMemo(() => sort === 'title' && !isAndroidTv && cells.length >= 30 ? letterStarts(cells.map(nameOf)) : [], [cells, sort, data]);
@@ -56,8 +57,9 @@ export function BrowseView({ data, groups, kind, title, layout, chips, refreshin
     if (index !== null) jumpTo(index, top);
   };
   return <View style={{ flex: 1 }} onLayout={event => setHeight(event.nativeEvent.layout.height)}><FlatList {...anchor} removeClippedSubviews={isAndroidTv ? false : undefined} key={browseIdentity(String(columns), filter, sort, genre, short)} data={cells} numColumns={columns} keyExtractor={keyOf} contentContainerStyle={content(layout)} columnWrapperStyle={{ gap: 12, paddingRight: gutter }} showsVerticalScrollIndicator={false}
-    refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.text} progressViewOffset={layout.top + 70} />}
+    refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.text} progressViewOffset={layout.top + 10} />}
     ListHeaderComponent={<View style={{ marginBottom: 18 }} onLayout={event => setHeader(event.nativeEvent.layout.height + 18)}>
+      {folder ? <BackRow /> : null}
       {chips}
       {title ? <Text accessibilityRole="header" style={[t.heading, { marginTop: 20 }]} numberOfLines={2}>{title}</Text> : null}
       {folder ? <Text style={[t.mono, { marginTop: 6 }]}>{folder.path}</Text> : null}

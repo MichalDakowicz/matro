@@ -8,6 +8,7 @@ import { plural } from '../lib/text';
 import { episodeArt, episodeTitle, hidesSpoilers } from '../lib/episodes';
 import { colors, fonts, radius, themed } from '../theme';
 import { Chip, MediaArt, SectionLabel, styles as t } from '../components/Matro';
+import { BackRow } from '../components/BackRow';
 import type { ArtProps } from '../components/LibraryParts';
 
 type Props = ArtProps & { data: Library; layout: { top: number; bottom: number }; onOpen: (item: Item) => void };
@@ -20,7 +21,8 @@ export default function HistoryScreen({ data, layout, onOpen, ...art }: Props) {
   const [days, setDays] = useState<number>(keptDays);
   const rows = useMemo(() => watchHistory(data.items, data.progress, { since: days ? Date.now() - days * 864e5 : 0 }), [data.items, data.progress, days]);
   let last = '';
-  return <ScrollView contentContainerStyle={{ paddingTop: layout.top + 76, paddingBottom: layout.bottom + 120, paddingHorizontal: 18 }} showsVerticalScrollIndicator={false}>
+  return <ScrollView contentContainerStyle={{ paddingTop: layout.top + 16, paddingBottom: layout.bottom + 120, paddingHorizontal: 18 }} showsVerticalScrollIndicator={false}>
+    <BackRow />
     <Text accessibilityRole="header" style={t.heading}>Watch history</Text>
     {rows.length > 0 && <Text style={[t.muted, { marginTop: 2 }]}>{plural(rows.length, 'item')} played</Text>}
     <View style={[t.row, { gap: 8, marginTop: 16 }]}>{PERIODS.map(([value, label]) => <Chip key={value} small label={label} selected={days === value} onPress={() => { keptDays = value; setDays(value); }} />)}</View>
