@@ -9,7 +9,8 @@ import { filterSettings } from '../lib/settings-search';
 import { plural } from '../lib/text';
 import { useUpdatePreference } from '../lib/useUpdateCheck';
 import app from '../../app.json';
-import { colors, fonts, radius, themed } from '../theme';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { colors, dock as dockSize, dockBottom, fonts, radius, themed } from '../theme';
 import { Pill, styles as t } from '../components/Matro';
 import { scanErrors } from '../lib/rescan';
 import { MnemoLinkPanel } from '../components/MnemoLinkPanel';
@@ -24,6 +25,7 @@ type Props = { base: string; data: Library; offline: boolean; admin: boolean; la
 /** The settings page, laid out like the web's: who you are (with Activity, Mnemo, Password and sign out), then Playback, Appearance, Library, People and host and About. */
 export default function SettingsScreen({ base, data, offline, admin, layout, requests, busy, focused, onGo, onRefresh, onSignOut, onDevices, onMnemo, notify, onTrackDefaults, onSpoilers, onForget }: Props) {
   const [query, setQuery] = useState('');
+  const insets = useSafeAreaInsets();
   const updates = useUpdatePreference();
   const { user } = data, host = base.replace(/^https?:\/\//, ''), legacy = legacyServer(data);
   const { watched, inProgress, library, remembered } = profileStats(data);
@@ -83,19 +85,19 @@ export default function SettingsScreen({ base, data, offline, admin, layout, req
     return all.filter(section => section.rows.length);
   }, [data, offline, admin, legacy, requests, busy, focused, updates.enabled, updates.busy, base]);
   const shown = filterSettings(sections, query);
-  return <ScrollView contentContainerStyle={{ paddingTop: layout.top + 24, paddingBottom: layout.bottom + 120, paddingHorizontal: 16 }} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag" showsVerticalScrollIndicator={false}>
+  return <ScrollView contentContainerStyle={{ paddingTop: layout.top + 16, paddingBottom: dockBottom(insets.bottom) + dockSize.height + 32, paddingHorizontal: 16 }} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag" showsVerticalScrollIndicator={false}>
     <PageTitle>Settings</PageTitle>
     <SearchField value={query} onChange={setQuery} />
-    {query.trim() && !shown.length ? <Empty query={query} /> : shown.map(section => <SettingsSection key={section.id} section={section} query={query} />)}
+    {query.trim() && !shown.length ? <Empty query={query} /> : shown.map((section, index) => <SettingsSection key={section.id} section={section} query={query} first={index === 0} />)}
   </ScrollView>;
 }
 
 const s = themed(() => StyleSheet.create({
-  who: { flexDirection: 'row', alignItems: 'center', gap: 18, paddingVertical: 16 },
+  who: { flexDirection: 'row', alignItems: 'center', gap: 16, paddingTop: 8 },
   name: { color: colors.text, fontFamily: fonts.regular, fontSize: 30, lineHeight: 34, letterSpacing: -1.35 },
   whoHint: { color: colors.dim, fontFamily: fonts.regular, fontSize: 13, lineHeight: 19.5 },
-  stats: { flexDirection: 'row', flexWrap: 'wrap', rowGap: 16 }, stat: { width: '50%', paddingRight: 12, gap: 2 },
-  count: { color: colors.text, fontFamily: fonts.regular, fontSize: 30, lineHeight: 34, letterSpacing: -1.35 },
+  stats: { flexDirection: 'row', flexWrap: 'wrap', rowGap: 12 }, stat: { width: '50%', paddingRight: 12 },
+  count: { color: colors.text, fontFamily: fonts.regular, fontSize: 30, lineHeight: 32, letterSpacing: -1.35 },
   statLabel: { color: colors.dim, fontFamily: fonts.regular, fontSize: 13, lineHeight: 18 },
   status: { color: colors.muted, fontFamily: fonts.regular, fontSize: 13, lineHeight: 19.5 },
 }));

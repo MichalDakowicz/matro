@@ -76,23 +76,23 @@ export function MnemoLinkPanel({ base, accountId, status, onStatus, notify, focu
   if (status.linked) return <View style={s.box}>
     <Text style={t.text}>Linked to <Text style={{ fontFamily: fonts.semibold }}>{status.name || 'your Mnemo account'}</Text>.</Text>
     <Text style={t.muted}>{status.lastSync ? `Last synced ${when(status.lastSync)}.` : 'Not synced yet.'}</Text>
-    <Pill label="Unlink" disabled={busy} onPress={unlink} style={s.pill} />
+    <Pill compact label="Unlink" disabled={busy} onPress={unlink} style={s.pill} />
   </View>;
   if (state.phase === 'waiting') return <View style={s.box}>
     <Text style={t.muted}>Open Mnemo, sign in and approve this code to link.</Text>
     <Text selectable accessibilityRole="text" accessibilityLabel={`Link code ${state.link.code.split('').join(' ')}`} style={s.code}>{state.link.code}</Text>
     <Text style={t.dim}>Valid until {new Date(state.link.expiresAt).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}. Waiting for approval…</Text>
     {state.note ? <Text accessibilityLiveRegion="polite" style={t.muted}>{state.note}</Text> : null}
-    <View style={s.actions}><Pill label="Open Mnemo" primary onPress={() => openMnemo(state.link.approveUrl)} /><Pill label="Cancel" onPress={cancel} /></View>
+    <View style={s.actions}><Pill compact label="Open Mnemo" primary onPress={() => openMnemo(state.link.approveUrl)} /><Pill compact label="Cancel" onPress={cancel} /></View>
   </View>;
   return <View style={s.box}>
     <Text style={t.muted}>{state.phase === 'expired' ? 'That code expired.' : 'Link a Mnemo account to send what you watch to it and see your Mnemo rating on each title. Linking stays with this Matro account.'}</Text>
     {state.phase === 'error' ? <Text accessibilityRole="alert" style={[t.muted, { color: colors.warn }]}>{state.message}</Text> : null}
     {state.phase === 'idle' && state.note ? <Text accessibilityLiveRegion="polite" style={t.muted}>{state.note}</Text> : null}
-    <Pill label={busy ? 'Getting a code…' : state.phase === 'expired' ? 'Get a new code' : 'Link Mnemo'} primary disabled={busy} onPress={() => void start()} style={s.pill} />
+    <Pill compact label={busy ? 'Getting a code…' : state.phase === 'expired' ? 'Get a new code' : 'Link Mnemo'} primary disabled={busy} onPress={() => void start()} style={s.pill} />
   </View>;
 }
 const s = themed(() => StyleSheet.create({
-  box: { gap: 10, marginTop: 8, maxWidth: 460 }, pill: { alignSelf: 'flex-start' }, actions: { flexDirection: 'row', gap: 8, flexWrap: 'wrap' },
+  box: { gap: 6, maxWidth: 460 }, pill: { alignSelf: 'flex-start', marginTop: 4 }, actions: { flexDirection: 'row', gap: 8, flexWrap: 'wrap' },
   code: { color: colors.text, fontFamily: fonts.mono, fontSize: 28, letterSpacing: 2, marginVertical: 8 },
 }));

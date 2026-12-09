@@ -36,7 +36,7 @@ export function Toggle({ label, value, onChange, disabled }: { label: string; va
 }
 
 function SettingItem({ row, query, lead }: { row: Row; query: string; lead: boolean }) {
-  const line = lead ? null : s.line;
+  const line = lead ? s.lead : s.line;
   if (row.kind === 'own') return row.node ? <View>{row.node}</View> : <View style={[s.row, s.link, row.warn && { marginTop: 12 }]}><View style={s.linkText}><Body row={row} query={query} /></View>{row.control}</View>;
   if (row.kind === 'link') return <Pressable accessibilityRole="button" accessibilityLabel={row.hint ? `${row.label}, ${row.hint}` : row.label} onPress={row.onPress} style={({ pressed }) => [s.row, s.link, line, pressed && { opacity: .68 }]}>
     <View style={s.linkText}><Body row={row} query={query} /></View><Icon name="chevron" size={18} color={colors.dim} />
@@ -53,8 +53,8 @@ function groups(rows: Row[]): Row[][] {
 }
 
 /** A section: its title, then its rows split by hairlines. */
-export function SettingsSection({ section, query }: { section: Section; query: string }) {
-  return <View style={s.section}>
+export function SettingsSection({ section, query, first }: { section: Section; query: string; first?: boolean }) {
+  return <View style={first ? s.first : s.section}>
     <Marked text={section.label} query={query} style={s.heading} />
     <View style={s.body}>{groups(section.rows).map(group => <View key={group[0].id}>{group.map((row, index) => <SettingItem key={row.id} row={row} query={query} lead={index === 0} />)}</View>)}</View>
   </View>;
@@ -83,22 +83,24 @@ export const Empty = ({ query }: { query: string }) => <Text accessibilityRole="
 
 const s = themed(() => StyleSheet.create({
   title: { color: colors.text, fontFamily: fonts.regular, fontSize: 40, lineHeight: 44, letterSpacing: -1.8 },
-  section: { marginTop: 52, paddingTop: 22, borderTopWidth: 1, borderTopColor: colors.hairline },
+  first: { marginTop: 24 },
+  section: { marginTop: 36, paddingTop: 20, borderTopWidth: 1, borderTopColor: colors.hairline },
   heading: { color: colors.text, fontFamily: fonts.semibold, fontSize: 22, lineHeight: 26, letterSpacing: -1, marginBottom: 4 },
-  body: { gap: 28 },
-  row: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', columnGap: 40, rowGap: 12, paddingVertical: 16 },
+  body: { gap: 16 },
+  row: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', columnGap: 24, rowGap: 8, paddingVertical: 12 },
+  lead: { paddingTop: 8 },
   link: { flexWrap: 'nowrap', columnGap: 12 },
   linkText: { flex: 1, minWidth: 0 },
-  block: { flexDirection: 'column', flexWrap: 'nowrap', alignItems: 'stretch', justifyContent: 'flex-start', gap: 14 },
+  block: { flexDirection: 'column', flexWrap: 'nowrap', alignItems: 'stretch', justifyContent: 'flex-start', gap: 10 },
   line: { borderTopWidth: 1, borderTopColor: colors.hairline },
-  text: { flexGrow: 1, flexShrink: 1, flexBasis: 240, minWidth: 0, gap: 4 },
+  text: { flexGrow: 1, flexShrink: 1, flexBasis: 240, minWidth: 0, gap: 2 },
   control: { flexShrink: 1, alignItems: 'flex-start' },
   label: { color: colors.text, fontFamily: fonts.medium, fontSize: 15, letterSpacing: -.15 },
-  hint: { color: colors.dim, fontFamily: fonts.regular, fontSize: 13, lineHeight: 19.5 },
+  hint: { color: colors.dim, fontFamily: fonts.regular, fontSize: 13, lineHeight: 18 },
   mark: { textDecorationLine: 'underline' },
   toggle: { width: 46, height: 28, borderRadius: 999, justifyContent: 'center', paddingHorizontal: 4 },
   knob: { width: 20, height: 20, borderRadius: 999 },
-  search: { flexDirection: 'row', alignItems: 'center', gap: 10, height: 48, paddingLeft: 16, paddingRight: 4, marginTop: 20, borderRadius: radius.pill, borderWidth: 1, borderColor: colors.hairlineStrong },
+  search: { flexDirection: 'row', alignItems: 'center', gap: 10, height: 48, paddingLeft: 16, paddingRight: 4, marginTop: 16, borderRadius: radius.pill, borderWidth: 1, borderColor: colors.hairlineStrong },
   input: { flex: 1, color: colors.text, fontFamily: fonts.regular, fontSize: 15, paddingVertical: 0 },
   clear: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
   empty: { marginTop: 48, fontSize: 22, lineHeight: 28, fontFamily: fonts.regular, letterSpacing: -.7 },

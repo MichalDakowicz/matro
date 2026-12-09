@@ -1,7 +1,8 @@
 import { useState, type ReactNode } from 'react';
 import { ScrollView, Text, View } from 'react-native';
 import { changePassword } from '../lib/admin';
-import { colors } from '../theme';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { colors, dock as dockSize, dockBottom } from '../theme';
 import { Field } from '../ui';
 import { Pill, styles as t } from '../components/Matro';
 import { PageTitle } from '../components/SettingsParts';
@@ -14,7 +15,8 @@ import { failure } from '../lib/network-errors';
 type Layout = { top: number; bottom: number };
 /** A page pushed from Settings: the back pill, the heading, then its content, all in one scroll. */
 export function SettingsPage({ layout, title, sub, children }: { layout: Layout; title: string; sub?: string; children: ReactNode }) {
-  return <ScrollView contentContainerStyle={{ paddingTop: layout.top + 24, paddingBottom: layout.bottom + 120, paddingHorizontal: 16 }} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
+  const insets = useSafeAreaInsets();
+  return <ScrollView contentContainerStyle={{ paddingTop: layout.top + 16, paddingBottom: dockBottom(insets.bottom) + dockSize.height + 32, paddingHorizontal: 16 }} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
     <BackRow />
     <PageTitle>{title}</PageTitle>
     {sub ? <Text style={[t.muted, { marginTop: 8 }]}>{sub}</Text> : null}
