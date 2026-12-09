@@ -61,16 +61,16 @@ export function createMnemoUi({ api, getLibrary, esc, toast }) {
       ${seasonBlock(titleKey, season)}`;
   }
 
-  // The title page block: one line (your overall, tap to open) and the drawer with every scale.
-  function panel(meta, kind, label, seasons = []) {
+  // The title page block: one line (TMDB's score, then your overall; tap yours to open) and the drawer with every scale.
+  // The drawer animates its height (a 0fr to 1fr grid row), so it opens in place without pushing a fixed amount of space.
+  function panel(meta, kind, label, seasons = [], lead = '') {
     const key = keyFor(meta, kind);
     if (!available() || !key) return '';
     const tv = key.startsWith('tv:'), list = tv ? (seasons.length ? seasons : [1]) : [], open = expanded.has(key);
-    return `<section class="my-ratings" data-rating-panel="${esc(key)}" data-seasons="${list.join(',')}">
-      <button type="button" class="rating-toggle" data-rating-toggle aria-expanded="${open}" aria-controls="rating-drawer" aria-label="Your rating for ${esc(label)}">
-        <span class="rating-name">Your rating</span><strong class="rating-summary mono" data-rating-summary></strong><span class="rating-chevron">${chevron}</span></button>
-      <div class="rating-drawer" id="rating-drawer"${open ? '' : ' hidden'}>${drawer(key, tv, list)}</div>
-      <button type="button" class="text-button mnemo-open" data-action="open-mnemo" data-mnemo-open hidden>Open in Mnemo</button></section>`;
+    return `<section class="ratings my-ratings" data-rating-panel="${esc(key)}" data-seasons="${list.join(',')}">
+      <div class="ratings-line">${lead}<button type="button" class="rating-toggle" data-rating-toggle aria-expanded="${open}" aria-controls="rating-drawer" aria-label="Your rating for ${esc(label)}">
+        <span class="rating-name">Mnemo</span><strong class="rating-summary mono" data-rating-summary></strong><span class="rating-chevron">${chevron}</span></button></div>
+      <div class="rating-drawer" id="rating-drawer" data-open="${open}"${open ? '' : ' inert'}><div class="rating-drawer-in">${drawer(key, tv, list)}</div></div></section>`;
   }
 
   // ---- painting: values only, so a slider being dragged keeps its focus ----------------------------------------------
@@ -96,13 +96,12 @@ export function createMnemoUi({ api, getLibrary, esc, toast }) {
     syncLink();
   }
 
-  // The Mnemo button next to IMDb / TMDB (wide screens) and the plain link inside the rating block (every width).
+  // The one Mnemo button, beside IMDb / TMDB at the top of the page.
   function syncLink(meta, kind) {
     if (meta !== undefined) lastLink = { meta, kind };
     const key = lastLink && keyFor(lastLink.meta, lastLink.kind), on = linked() && !!key;
     const button = document.querySelector('#mnemo-link');
     if (button) button.hidden = !on;
-    document.querySelectorAll('[data-mnemo-open]').forEach(link => { link.hidden = !on; });
   }
 
   // ---- saving: the whole ratings object of one title or season, one request at a time per key ------------------------
@@ -161,14 +160,24 @@ export function createMnemoUi({ api, getLibrary, esc, toast }) {
     const row = rowOf(range), key = row.dataset.rateKey, field = row.dataset.rateField;
     change(key, { [field]: rounded(range) }); paint(row.closest('[data-rating-panel]'));
   });
+  function setOpen(box, open) {
+    const drawer = box.querySelector('.rating-drawer');
+    box.querySelector('[data-rating-toggle]').setAttribute('aria-expanded', String(open));
+    drawer.dataset.open = String(open); drawer.toggleAttribute('inert', !open);
+    if (open) expanded.add(box.dataset.ratingPanel); else expanded.delete(box.dataset.ratingPanel);
+  }
+  // Escape folds the controls back into the line, and keeps the page open behind it.
+  document.addEventListener('keydown', event => {
+    const box = event.key === 'Escape' && !event.defaultPrevented && document.querySelector('[data-rating-panel] [data-rating-toggle][aria-expanded=true]')?.closest('[data-rating-panel]');
+    if (!box || !box.contains(document.activeElement)) return;
+    event.stopPropagation(); setOpen(box, false); box.querySelector('[data-rating-toggle]').focus();
+  }, true);
   document.addEventListener('click', event => {
     const target = event.target.closest?.('button'); if (!target) return;
     const box = target.closest('[data-rating-panel]'); if (!box) return;
     const titleKey = box.dataset.ratingPanel, row = rowOf(target);
     if (target.matches('[data-rating-toggle]')) {
-      const open = target.getAttribute('aria-expanded') !== 'true';
-      target.setAttribute('aria-expanded', String(open)); box.querySelector('.rating-drawer').hidden = !open;
-      if (open) expanded.add(titleKey); else expanded.delete(titleKey);
+      setOpen(box, target.getAttribute('aria-expanded') !== 'true');
     } else if (target.matches('[data-rate-tick]')) {
       const key = row.dataset.rateKey, field = row.dataset.rateField, value = Number(target.dataset.rateTick);
       change(key, { [field]: get(key, field) === value ? 0 : value }); paint(box);

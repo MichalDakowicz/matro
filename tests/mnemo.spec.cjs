@@ -9,6 +9,7 @@ const { createApp } = require('../packages/core/server');
 const PASSWORD = 'correct horse battery';
 const shots = process.env.MATRO_SHOTS;
 const shot = async (page, name) => { if (shots) { await fs.mkdir(shots, { recursive: true }); await page.screenshot({ path: path.join(shots, `${name}.png`) }); } };
+const LONG = 'In deep space the crew of a commercial towing vessel answers a distress call from a moon nobody has charted. What they bring back aboard is patient, adaptable and far better at surviving than they are, and the ship\'s own protocols turn out to be written for someone else\'s benefit. Cut off from home, with a corporation that regards them as expendable, they have to decide how much of the mission is worth finishing. Part haunted house, part workplace drama, it keeps asking what the crew owes one another when nobody is coming to help.';
 const ROWS = [
   { id: 'matrix', title: 'The Matrix', tmdbId: 603, editionGroup: 'matrix-editions' },
   { id: 'matrix-alt', title: 'The Matrix', tmdbId: 603, editionGroup: 'matrix-editions' },
@@ -17,7 +18,7 @@ const ROWS = [
   { id: 'thrones-s2', title: 'Game of Thrones', tmdbId: 1399, season: 2, episode: 1 },
   { id: 'arrival', title: 'Arrival', tmdbId: 329865 },
   { id: 'arrival-copy', title: 'Arrival (copy)', tmdbId: 329865 },
-  { id: 'alien', title: 'Alien', tmdbId: 348 },
+  { id: 'alien', title: 'Alien', tmdbId: 348, overview: LONG },
   { id: 'primer', title: 'Primer' }
 ];
 const recommendations = [
@@ -59,11 +60,11 @@ async function start({ rpc = {}, ollama = { url: '' }, who = 'head' } = {}) {
   db.prepare('INSERT INTO folders (id, path, added) VALUES (1, ?, 1)').run(media);
   const insert = db.prepare(`INSERT INTO items (id, folder_id, path, title, group_id, group_title, kind, season, episode, size, mtime, added, edition_group)
     VALUES (?, 1, ?, ?, ?, ?, ?, ?, ?, 1, 1, 1, ?)`);
-  for (const { id, title, tmdbId, season, episode, editionGroup } of ROWS) {
+  for (const { id, title, tmdbId, season, episode, editionGroup, overview } of ROWS) {
     const kind = season === undefined ? 'movie' : 'show', group = kind === 'show' ? 'thrones' : id;
     await fs.writeFile(path.join(media, `${id}.mp4`), '');
     insert.run(id, path.join(media, `${id}.mp4`), title, group, title, kind, season ?? null, episode ?? null, editionGroup ?? null);
-    if (tmdbId) metadata[kind === 'show' ? group : editionGroup || id] = { tmdbId, type: kind === 'show' ? 'tv' : 'movie', title, year: '1999', overview: 'A quiet fixture film.', ...(kind === 'show' ? { seasonCount: 3 } : {}) };
+    if (tmdbId) metadata[kind === 'show' ? group : editionGroup || id] = { tmdbId, type: kind === 'show' ? 'tv' : 'movie', title, year: '1999', rating: 7.5, votes: 2048, overview: overview || 'A quiet fixture film.', ...(kind === 'show' ? { seasonCount: 3 } : {}) };
   }
   app.tmdb.snapshot = () => metadata;
   app.tmdb.sync = () => {};
@@ -201,6 +202,8 @@ test('ratings use Mnemo scales: overall, four categories, per season, cleared, k
     await expect.poll(() => field('movie:603', 'overall')).toBe(0);
     expect(await field('movie:603', 'story')).toBe(5);
     await page.keyboard.press('Escape');
+    await expect(box.locator('.rating-drawer')).toBeHidden();
+    await page.keyboard.press('Escape');
 
     await openTitle(page, 'Game of Thrones');
     const show = page.locator('[data-rating-panel="tv:1399"]');
@@ -232,6 +235,8 @@ test('ratings use Mnemo scales: overall, four categories, per season, cleared, k
     await expect.poll(() => field('tv:1399', 'overall')).toBe(3);
     await shot(page, '10-rating-show-seasons');
     await page.keyboard.press('Escape');
+    await expect(show.locator('.rating-drawer')).toBeHidden();
+    await page.keyboard.press('Escape');
     await openTitle(page, 'Primer');
     await expect(page.locator('[data-rating-panel]')).toHaveCount(0);
   } finally { await h.close(); }
@@ -243,25 +248,23 @@ test('the Mnemo button shows only when linked and opens the title on Mnemo', asy
     const { page } = h;
     await openTitle(page, 'The Matrix');
     await expect(page.locator('#mnemo-link')).toBeHidden();
-    await expect(page.locator('[data-mnemo-open]')).toBeHidden();
     await page.keyboard.press('Escape');
     await linkNow(h);
     await openTitle(page, 'The Matrix');
     const button = page.locator('#mnemo-link');
     await expect(button).toBeVisible();
-    await expect(button).toHaveAccessibleName('Open in Mnemo');
+    await expect(button).toHaveAccessibleName('Mnemo');
+    await expect(button).toHaveText('Mnemo');
+    await expect(page.locator('[data-mnemo-open]')).toHaveCount(0);
     await page.getByRole('button', { name: 'Your rating for The Matrix' }).click();
     await page.getByRole('slider', { name: 'Overall, out of 5' }).fill('4.2');
-    await expect(button).toHaveAccessibleName('Open in Mnemo');
-    await expect(button).toHaveText('Open in Mnemo');
     await shot(page, '11-mnemo-button');
     await page.evaluate(() => { window.__opened = []; window.open = url => { window.__opened.push(url); return null; }; });
     await button.click();
     expect(await page.evaluate(() => window.__opened)).toEqual(['https://log-mnemo.web.app/title/movie/603']);
     await page.setViewportSize({ width: 390, height: 800 });
-    await expect(page.locator('[data-mnemo-open]')).toBeVisible();
-    await expect(page.locator('[data-mnemo-open]')).toHaveText('Open in Mnemo');
-    await page.locator('[data-mnemo-open]').click();
+    await expect(button).toBeVisible();
+    await button.click();
     expect(await page.evaluate(() => window.__opened.length)).toBe(2);
     await shot(page, '12-mnemo-narrow');
     expect(await page.locator('.detail-body').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
@@ -585,5 +588,59 @@ test('a superseded suggestion request is ignored without an error, and library s
     await expect(page.locator('#search')).toHaveCount(0);
     await page.keyboard.press('Escape');
     await expect(sheet).toBeHidden();
+  } finally { await h.close(); }
+});
+
+test('the title page folds TMDB and your Mnemo rating into one line that opens in place and folds back on Escape', async () => {
+  const h = await start();
+  try {
+    const { page } = h;
+    await linkNow(h);
+    await openTitle(page, 'The Matrix');
+    const box = page.locator('[data-rating-panel="movie:603"]'), toggle = box.getByRole('button', { name: 'Your rating for The Matrix' });
+    await expect(box.locator('.rating-tmdb')).toContainText('7.5');
+    await expect(page.locator('.ratings')).toHaveCount(1);
+    const line = await box.locator('.ratings-line').boundingBox();
+    expect(line.height).toBeLessThan(60);
+    await expect(box.locator('.rating-drawer')).toBeHidden();
+    await toggle.click();
+    await expect(box.locator('.rating-drawer')).toBeVisible();
+    await expect(box.getByRole('slider', { name: 'Overall, out of 5' })).toBeVisible();
+    // The drawer is not a card: no fill, no border.
+    expect(await box.locator('.rating-drawer').evaluate(el => { const c = getComputedStyle(el); return [c.backgroundColor, c.borderTopWidth]; })).toEqual(['rgba(0, 0, 0, 0)', '0px']);
+    await toggle.focus(); await page.keyboard.press('Escape');
+    await expect(box.locator('.rating-drawer')).toBeHidden();
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    await expect(page.locator('#detail-overlay')).toBeVisible();
+    await toggle.click(); await toggle.click();
+    await expect(box.locator('.rating-drawer')).toBeHidden();
+    // One Mnemo control, labelled "Mnemo", and the rating is not repeated at the top.
+    await expect(page.locator('[data-action="open-mnemo"]')).toHaveCount(1);
+    await expect(page.locator('#mnemo-link')).toHaveText('Mnemo');
+    await expect(page.locator('.title-links')).not.toContainText(/\d\.\d/);
+    // A film has no Play on device and no Mark complete.
+    await expect(page.getByRole('button', { name: /Play on device|Mark (un)?watched|Mark complete/ })).toHaveCount(0);
+  } finally { await h.close(); }
+});
+
+test('a long description shows a few lines with a More toggle that grows it, and a short one has no toggle', async () => {
+  const h = await start();
+  try {
+    const { page } = h;
+    await openTitle(page, 'Alien');
+    const text = page.locator('#detail-overview'), more = page.getByRole('button', { name: 'More', exact: true });
+    await expect(more).toBeVisible();
+    await expect(more).toHaveAttribute('aria-expanded', 'false');
+    const short = (await text.boundingBox()).height;
+    expect(short).toBeLessThan(120);
+    await more.focus(); await page.keyboard.press('Enter');
+    const less = page.getByRole('button', { name: 'Less', exact: true });
+    await expect(less).toHaveAttribute('aria-expanded', 'true');
+    await expect.poll(async () => (await text.boundingBox()).height).toBeGreaterThan(short + 40);
+    await page.keyboard.press('Enter');
+    await expect.poll(async () => (await text.boundingBox()).height).toBeLessThan(120);
+    await page.keyboard.press('Escape');
+    await openTitle(page, 'Primer');
+    await expect(page.locator('[data-more-toggle]')).toBeHidden();
   } finally { await h.close(); }
 });

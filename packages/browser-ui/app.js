@@ -256,8 +256,7 @@ function markTargets(button) {
   const items = selected ? orderedEpisodes(selected) : [];
   if (button.dataset.markSeason) return items.filter(i => String(seasonKey(i)) === button.dataset.markSeason);
   if (button.dataset.markShow !== undefined) return items;
-  const at = items.findIndex(i => i.id === button.dataset.markBefore);
-  return items.slice(0, Math.max(0, at)).filter(i => sameRun(i, items[at]));
+  return [];
 }
 function applyProgress(patch, local = false) {
   Object.assign(library.progress, patch);
@@ -809,6 +808,21 @@ const openTitlePage = site => { const m = selected && meta(selected); if (m) voi
 // Opening and closing a title hands focus to the Back button or the card so the keyboard keeps its place, without the
 // focus ring: nobody pointed at it, so it only looks like a stray selection. Tab still shows the ring as usual.
 function restoreFocus(element) { element?.focus({ preventScroll: true, focusVisible: false }); }
+// One compact line: TMDB's score and yours (when Mnemo is linked), which opens in place to the full controls.
+const ratingsLine = (m, kind, name, seasons) => {
+  const tmdb = m?.rating ? `<span class="rating-tmdb" title="${m.votes.toLocaleString()} votes"><span class="rating-name">TMDB</span><strong class="mono">${m.rating.toFixed(1)}</strong><small class="mono">/ 10</small></span>` : '';
+  return mnemoUi.panel(m, kind, name, seasons, tmdb) || (tmdb ? `<div class="ratings">${tmdb}</div>` : '');
+};
+// The description shows as many lines as keep the heading section compact; "More" grows it to the full text. Measured, so no toggle when it fits.
+const OVERVIEW_LINES = 4;
+function fitOverview(scope) {
+  const text = scope.querySelector('.detail-overview'), toggle = scope.querySelector('[data-more-toggle]'); if (!text || !toggle) return;
+  const open = toggle.getAttribute('aria-expanded') === 'true', line = parseFloat(getComputedStyle(text).lineHeight) || 24, collapsed = line * OVERVIEW_LINES;
+  const long = text.scrollHeight > collapsed + line / 2;
+  toggle.hidden = !long; text.classList.toggle('clamped', long && !open);
+  text.style.maxHeight = long ? `${open ? text.scrollHeight : collapsed}px` : '';
+}
+addEventListener('resize', () => { const scope = $('#detail-overlay'); if (scope) fitOverview(scope); });
 function detail(id, focus = true) {
   selected = library.items.find(i => i.id === id); if (!selected) return;
   const items = selected.kind === 'show' ? orderedEpisodes(selected)
@@ -824,23 +838,20 @@ function detail(id, focus = true) {
       ${m?.tagline ? `<p class="detail-tagline">${esc(m.tagline)}</p>` : ''}
       ${m?.people?.length ? `<p class="detail-sub">${esc(m.peopleLabel)} <strong>${esc(m.people.slice(0, 3).join(', '))}</strong></p>` : ''}
       <p class="detail-sub">${[...facts, selected.kind === 'show' ? 'Series' : selected.kind === 'audio' ? 'Audio' : 'Movie', selected.format].map(esc).join(' <span aria-hidden="true">·</span> ')}</p>
-      ${m?.overview ? `<p class="detail-overview">${esc(m.overview)}</p>` : ''}
+      ${m?.overview ? `<div class="detail-about"><p class="detail-overview" id="detail-overview">${esc(m.overview)}</p><button class="text-button more-toggle" data-more-toggle aria-expanded="false" aria-controls="detail-overview" hidden>More</button></div>` : ''}
       <div class="detail-actions"><button class="pill primary" data-play="${target.id}">${icon('play')}${resume ? `${resumeLabel(target.kind === 'show' ? code(target) : '', fmt(p.position))}${playedLength(target, p) ? `<span class="resume-bar" aria-hidden="true"><span data-progress="${Math.min(100, p.position / playedLength(target, p) * 100)}"></span></span>` : ''}` : 'Play now'}</button>
-      ${api.remote ? `<button class="pill remote-device-button" data-remote-title="${target.id}">Play on device</button>` : ''}${resume ? `<button class="pill" data-restart="${resume.id}">${icon('restart')}Play from start</button>` : ''}${titleActions.save(items, target)}${titleActions.mark(target)}${selected.kind === 'movie' ? titleActions.subtitleButton(target) : ''}${api.offlineRemove ? `<button class="pill" data-offline-remove="${esc(items.map(item => item.id).join(','))}" hidden>Remove from this device</button>` : ''}</div>
-      ${mnemoUi.panel(m, selected.kind, name, showSeasons(items, m))}
-      ${m?.rating ? `<div class="ratings"><div><p class="rating-label">TMDB</p><strong>${m.rating.toFixed(1)}</strong><small>/10 · ${m.votes.toLocaleString()} votes</small></div></div>` : ''}</div>
-    <div class="detail-panels">${selected.kind === 'show' ? episodesPanel(selected, items, resume, openSeason) : ''}
+      ${api.remote && selected.kind === 'show' ? `<button class="pill remote-device-button" data-remote-title="${target.id}">Play on device</button>` : ''}${resume ? `<button class="pill" data-restart="${resume.id}">${icon('restart')}Play from start</button>` : ''}${selected.kind === 'show' ? '' : titleActions.save(items, target)}${selected.kind === 'movie' ? titleActions.subtitleButton(target) : ''}${api.offlineRemove ? `<button class="pill" data-offline-remove="${esc(items.map(item => item.id).join(','))}" hidden>Remove from this device</button>` : ''}</div>
+      ${ratingsLine(m, selected.kind, name, showSeasons(items, m))}</div>
+    <div class="detail-panels">${selected.kind === 'show' ? episodesPanel(selected, items, resume, openSeason, target) : ''}
       ${selected.editionGroup && items.length > 1 ? editionsPanel(items) : ''}
       ${castPanel(m)}${productionPanel(m)}${filePanel(selected, m)}</div></div>`;
   $('#title-links').hidden = !m?.tmdbId; $('#imdb-link').hidden = !m?.imdbId;
   document.querySelectorAll('.detail').forEach(old => old.remove()); root.append(overlay); applyStyles(overlay); titleActions.paint(overlay);
-  mnemoUi.paint(overlay); mnemoUi.syncLink(m, selected.kind); void mnemoUi.refresh(m, selected.kind, showSeasons(items, m));
+  fitOverview(overlay); mnemoUi.paint(overlay); mnemoUi.syncLink(m, selected.kind); void mnemoUi.refresh(m, selected.kind, showSeasons(items, m));
   if (focus) restoreFocus($('.dock-back'));
 }
-// A phone action menu: the toggle shows on phones only, and on wider screens the buttons inside sit in the row as plain buttons (the CSS decides).
-const menu = (toggle, items, cls = '') => `<span class="menu ${cls}">${toggle}<span class="menu-items">${items}</span></span>`;
 const menuToggle = (cls, label, content) => `<button class="${cls} menu-toggle" data-menu aria-haspopup="true" aria-expanded="false" aria-label="${esc(label)}">${content}</button>`;
-const titleActions = createTitleActions({ api, $, esc, icon, code, episodeName, completed, menu, menuToggle, toast });
+const titleActions = createTitleActions({ api, $, esc, icon, code, menuToggle, toast });
 api.onOfflineChange?.(() => titleActions.paint());
 // Cast and production come from TMDB; a missing portrait gets the generated cover, like missing posters do.
 const castPanel = m => m?.cast?.length ? `<section class="panel flat cast-panel" aria-labelledby="cast-h"><div class="panel-head"><h3 id="cast-h">Cast</h3></div><div class="cast-grid">${m.cast.map(c => `<div class="cast-member"><span class="cast-photo art" data-hue="${coverSeed(c.name).hue}">${c.photo ? `<img src="${esc(c.photo)}" alt="" loading="lazy" draggable="false">` : icon('person')}</span><strong>${esc(c.name)}</strong>${c.role ? `<small>${esc(c.role)}</small>` : ''}</div>`).join('')}</div></section>` : '';
@@ -867,19 +878,20 @@ function editionsPanel(items) {
 // Episodes: one season at a time behind season tabs, each episode a card with its TMDB still, summary and progress.
 let detailSeason = null;
 const episodeInfo = item => hideEpisodeSpoilers(item) ? null : listedEpisode(item);
-function episodeCard(i, resume, firstUnwatched) {
+function episodeCard(i, resume) {
   const e = episodeInfo(i), p = library.progress[i.id], done = completed(i.id), now = resume?.id === i.id, pct = playedLength(i, p) ? Math.min(100, p.position / playedLength(i, p) * 100) : 0;
   const facts = [runtimeText(e?.runtime), i.format, episodeState(p, fmt)].filter(Boolean);
-  return `<div class="episode-entry ${now ? 'current' : ''}"><button class="episode-row" data-play="${i.id}"><span class="episode-still ${artFor(i)}">${e?.still ? `<img src="${esc(e.still)}" alt="" loading="lazy" draggable="false">` : ''}<span class="episode-code">${code(i)}</span>${done ? `<span class="status-badge" aria-label="Watched">${icon('check')}</span>` : ''}${pct && !done ? `<span class="progress-track"><span class="progress-fill" data-progress="${pct}"></span></span>` : ''}<span class="episode-play">${icon('play')}</span></span><span class="episode-text min"><strong>${i.prelude ? '' : `${i.episode}. `}${esc(episodeName(i))}</strong><small>${facts.map(esc).join(' · ')}</small>${e?.overview ? `<span class="episode-overview">${esc(e.overview)}</span>` : ''}</span></button>${titleActions.episodeMenu(i)}${firstUnwatched && compareEpisodes(firstUnwatched, i) < 0 ? `<button class="mark-before" data-mark-before="${i.id}" aria-label="Mark episodes before ${esc(code(i))} watched">Mark earlier watched</button>` : ''}</div>`;
+  const label = markLabel(done);
+  return `<div class="episode-entry ${now ? 'current' : ''}"><button class="episode-row" data-play="${i.id}"><span class="episode-still ${artFor(i)}">${e?.still ? `<img src="${esc(e.still)}" alt="" loading="lazy" draggable="false">` : ''}<span class="episode-code">${code(i)}</span>${pct && !done ? `<span class="progress-track"><span class="progress-fill" data-progress="${pct}"></span></span>` : ''}<span class="episode-play">${icon('play')}</span></span><span class="episode-text min"><strong>${esc(episodeName(i))}</strong><small>${facts.map(esc).join(' · ')}</small>${e?.overview ? `<span class="episode-overview">${esc(e.overview)}</span>` : ''}</span></button><button class="episode-watched" data-complete="${esc(i.id)}" aria-pressed="${done}" aria-label="${label}: ${esc(episodeName(i))}" title="${label}">${icon('check')}</button></div>`;
 }
 function shownSeason(items, target) {
   return seasonKeys(items).find(s => detailSeason?.key === titleKey(target) && String(s) === detailSeason.season) ?? seasonKey(target);
 }
-function episodesPanel(selected, items, resume, open) {
+// Three flat areas, no panel behind them: season pills (left), show actions (right), then the episodes, each its own bordered row.
+function episodesPanel(selected, items, resume, open, target) {
   const seasons = seasonKeys(items);
-  const firstUnwatched = s => items.find(i => !completed(i.id) && sameRun(i, { seasonGroup: typeof s === 'string' ? s : '' }));
   const stats = s => { const eps = items.filter(i => seasonKey(i) === s); return { eps, watched: eps.filter(i => completed(i.id)).length }; };
-  return `<section class="panel wide episodes" aria-labelledby="episodes-h"><div class="panel-head"><h3 id="episodes-h">Episodes</h3>${seasons.length > 1 ? `<div class="chip-row season-tabs" role="tablist" aria-label="Seasons">${seasons.map(s => { const { eps, watched } = stats(s); return `<button class="chip" role="tab" data-season-tab="${esc(s)}" aria-selected="${s === open}" aria-pressed="${s === open}">${esc(seasonLabel(s))}<span class="season-count">${watched}/${eps.length}</span></button>`; }).join('')}</div>` : ''}<span class="panel-actions">${preludeActions(items)}<button class="text-button" data-mark-show>${markShowLabel(items.every(i => completed(i.id)))}</button></span></div>${seasons.map(s => { const { eps, watched } = stats(s); return `<section class="season" data-season-panel="${esc(s)}" ${s === open ? '' : 'hidden'}><div class="season-bar"><h3 class="season-heading">${esc(seasonLabel(s))} · ${eps.length} ${eps.length === 1 ? 'episode' : 'episodes'} · ${watched} watched</h3><button class="text-button" data-mark-season="${esc(s)}">${markSeasonLabel(watched === eps.length)}</button></div><div class="episode-grid">${eps.map(i => episodeCard(i, resume, firstUnwatched(s))).join('')}</div></section>`; }).join('')}</section>`;
+  return `<section class="episodes" aria-labelledby="episodes-h"><h3 id="episodes-h" class="sr-only">Episodes</h3><div class="episodes-bar">${seasons.length > 1 ? `<div class="chip-row season-tabs" role="tablist" aria-label="Seasons">${seasons.map(s => { const { eps, watched } = stats(s); return `<button class="chip" role="tab" data-season-tab="${esc(s)}" aria-selected="${s === open}" aria-pressed="${s === open}">${esc(seasonLabel(s))}<span class="season-count">${watched}/${eps.length}</span></button>`; }).join('')}</div>` : ''}<div class="episodes-actions">${titleActions.save(items, target)}<button class="text-button" data-mark-show>${markShowLabel(items.every(i => completed(i.id)))}</button>${preludeActions(items)}</div></div>${seasons.map(s => { const { eps, watched } = stats(s); return `<section class="season" data-season-panel="${esc(s)}" ${s === open ? '' : 'hidden'}><div class="season-bar"><h3 class="season-heading">${esc(seasonLabel(s))} · ${eps.length} ${eps.length === 1 ? 'episode' : 'episodes'} · ${watched} watched</h3><button class="text-button" data-mark-season="${esc(s)}">${markSeasonLabel(watched === eps.length)}</button></div><div class="episode-grid">${eps.map(i => episodeCard(i, resume)).join('')}</div></section>`; }).join('')}</section>`;
 }
 // Any file can be the prelude, whatever it is called: the picker opens in the show's folder.
 const preludeActions = items => api.canEditPrelude === false ? '' : items.some(i => i.prelude) ? `<button class="text-button" data-action="pick-prelude">Change prelude…</button><button class="text-button" data-action="clear-prelude">Remove prelude</button>` : '<button class="text-button" data-action="pick-prelude">Add prelude…</button>';
@@ -889,6 +901,12 @@ async function setPrelude(clear) {
   library = updated; if (updated.metadata) metadata = updated.metadata; toast(clear ? 'Prelude removed.' : 'Prelude set. It plays before episode 1.');
   const reopen = library.items.find(i => i.groupId === key && i.kind === 'show' && !i.prelude) || library.items.find(i => i.groupId === key);
   selected = reopen || null; rerender();
+}
+function toggleOverview(button) {
+  const open = button.getAttribute('aria-expanded') !== 'true', text = $('#detail-overview'); if (!text) return;
+  button.setAttribute('aria-expanded', String(open)); button.textContent = open ? 'Less' : 'More';
+  text.classList.toggle('clamped', !open);
+  text.style.maxHeight = `${open ? text.scrollHeight : parseFloat(getComputedStyle(text).lineHeight) * OVERVIEW_LINES}px`;
 }
 function showSeason(season) {
   if (!selected) return;
@@ -2005,9 +2023,9 @@ document.addEventListener('matro:saved-title', event => {
 });
 document.addEventListener('click', event => {
   const btn = event.target.closest('button'); if (!btn || btn.disabled) return;
-  if (btn.dataset.markSeason || btn.dataset.markShow !== undefined || btn.dataset.markBefore) {
+  if (btn.dataset.markSeason || btn.dataset.markShow !== undefined) {
     const targets = markTargets(btn);
-    return void attempt(() => markMany(targets, btn.dataset.markBefore ? true : !targets.every(i => completed(i.id))));
+    return void attempt(() => markMany(targets, !targets.every(i => completed(i.id))));
   }
   void attempt(async () => {
     if (btn.dataset.offlineRemove) return titleActions.remove(btn.dataset.offlineRemove, displayName(selected));
@@ -2049,6 +2067,7 @@ document.addEventListener('click', event => {
     if (btn.dataset.window) { btn.blur(); return api.window(btn.dataset.window); }
     if (btn.dataset.slot !== undefined) return reelPick(Number(btn.dataset.slot));
     if (btn.dataset.seasonTab) return showSeason(btn.dataset.seasonTab);
+    if (btn.dataset.moreToggle !== undefined) return toggleOverview(btn);
     if (btn.dataset.matchPick) return assignMatch(Number(btn.dataset.matchPick));
     if (btn.dataset.matchNone !== undefined) return assignMatch(null);
     if (btn.dataset.remoteTitle) return openDevices(btn.dataset.remoteTitle);
@@ -2101,7 +2120,7 @@ document.addEventListener('click', event => {
 });
 document.addEventListener('matro:refresh', () => void attempt(refreshLibrary));
 document.addEventListener('matro:devices', () => { openDevices(); });
-// Menus (the Save split pill, per-episode ⋯ on phones): a tap on the toggle opens or closes it; a tap anywhere else, choosing an item or Escape closes it.
+// Menus (the Save split pill): a tap on the toggle opens or closes it; a tap anywhere else, choosing an item or Escape closes it.
 const closeMenus = keep => document.querySelectorAll('.menu.open').forEach(open => { if (open !== keep) { open.classList.remove('open'); open.querySelector('[data-menu]').setAttribute('aria-expanded', 'false'); } });
 const setMenu = (owner, open) => { closeMenus(open ? owner : null); owner.querySelector('[data-menu]').setAttribute('aria-expanded', String(open)); owner.classList.toggle('open', open); };
 document.addEventListener('click', event => {

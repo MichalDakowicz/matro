@@ -319,7 +319,10 @@ test('browser and desktop receiver control playback and hand it back through the
     await expect(receiverBox).toHaveCount(0);
 
     await button(page, 'Open Northbound').press('Enter');
-    const playOnDevice = button(page, 'Play on device');
+    // A film's page has no Play on device; the player's Devices button hands playback over.
+    await expect(button(page, 'Play on device')).toHaveCount(0);
+    await button(page, 'Play now').press('Enter');
+    const playOnDevice = button(page, 'Devices');
     await playOnDevice.press('Enter');
     const box = devices(page);
     await expect(button(box, 'Enable remote playback')).toBeVisible();
@@ -331,7 +334,7 @@ test('browser and desktop receiver control playback and hand it back through the
     await page.keyboard.press('Enter');
     await button(box, 'Enable remote playback').press('Enter');
     await expect(box.getByRole('option', { name: 'Desktop receiver' })).toHaveCount(1);
-    await useControl(box, 'Play on selected device');
+    await useControl(box, 'Continue on selected device');
     await expect.poll(() => position(receiver)).toBeGreaterThan(.2);
     await useControl(box, 'Pause');
     await expect.poll(() => paused(receiver)).toBe(true);
@@ -362,7 +365,8 @@ test('browser and desktop receiver control playback and hand it back through the
 
     await page.reload();
     await button(page, 'Open Northbound').press('Enter');
-    await button(page, 'Play on device').press('Enter');
+    await page.locator('.detail-actions').getByRole('button', { name: /^(Play now|Resume)/ }).press('Enter');
+    await button(page, 'Devices').press('Enter');
     await expect(button(box, 'Enable remote playback')).toBeVisible();
   } finally {
     await desktop?.close();

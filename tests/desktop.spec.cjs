@@ -781,10 +781,10 @@ test('show continuation crosses seasons, finds a skipped episode and preserves d
     await expect(continuePlay).toHaveCount(0);
     await title.click();
     await markSkipped.click();
-    await expect(markSkipped).toHaveText('Mark unwatched');
+    await expect(markSkipped).toHaveAttribute('aria-pressed', 'true');
     await expect.poll(async () => (await state()).progress[skipped.id]).toMatchObject({ completed: true, hidden: true });
     await markSkipped.click();
-    await expect(markSkipped).toHaveText('Mark watched');
+    await expect(markSkipped).toHaveAttribute('aria-pressed', 'false');
     await expect.poll(async () => (await state()).progress[skipped.id]).toMatchObject({ completed: false, hidden: true });
     await expect(continuePlay).toHaveCount(0);
 
@@ -1252,11 +1252,7 @@ test('a season, the earlier episodes or a whole show are marked watched in one s
   const done = async () => Object.entries((await page.evaluate(() => window.matro.load())).progress).filter(([, p]) => p.completed).map(([id]) => id).sort();
   try {
     await page.getByRole('button', { name: 'Open Batchwatch', exact: true }).press('Enter');
-    // The first episode has nothing before it, so it offers no "earlier" action.
-    await expect(page.locator(`[data-mark-before="${one.id}"]`)).toHaveCount(0);
-    await page.getByRole('tab', { name: /Season 2/ }).click();
-    await page.locator(`[data-mark-before="${three.id}"]`).click();
-    await expect.poll(done).toEqual([one.id, two.id].sort());
+    // "Mark earlier watched" is gone from the rows; the show and season buttons remain.
     await expect(page.locator('[data-mark-before]')).toHaveCount(0);
     await page.getByRole('button', { name: 'Mark show watched' }).click();
     await expect.poll(done).toEqual([one.id, two.id, three.id].sort());
