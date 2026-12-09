@@ -632,7 +632,7 @@ export function createAdapter(session, remote = null) {
         mount: (node, search) => { const prefill = requestPrefill; requestPrefill = null; return mountMovieRequests(node, { admin, search, prefill }); },
       };
     },
-    hiddenTabs: session.user.role === 'admin' && !session.offline ? [] : ['folders', 'downloads'],
+    hiddenTabs: ['folders'], // Folders lives in Settings -> Library, for the head account
     canCompareEditions: false,
     canEditMetadata: session.user.role === 'admin' && !session.offline,
     get canEditPrelude() { return session.user?.role === 'admin' && !session.offline; },

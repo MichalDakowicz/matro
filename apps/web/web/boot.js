@@ -1,9 +1,9 @@
 // Sign in first, then hand the page to the desktop renderer (app.js) with window.matro backed by this server.
 import { signIn, signOut } from './auth.js';
 import { createAdapter } from './adapter.js';
-import { profileButton, openProfile } from './profile.js';
+import { profileButton, accountSettings } from './profile.js';
 import { installDesktopChrome } from './desktop.js';
-import { savedDownloads } from './saved-downloads.js';
+import { mountSavedDownloads } from './saved-downloads.js';
 import { migrateLegacyScope } from './offline.js';
 import { createRemoteUi } from './remote.js';
 import './touch.js';
@@ -27,9 +27,10 @@ const leave = async () => {
   adapter.offline.shutdown();
   await signOut();
 };
-const openSaved = () => savedDownloads({ ...adapter, onOpenTitle: id => document.dispatchEvent(new CustomEvent('matro:saved-title', { detail: id })) });
-profileButton(session, () => openProfile({ session, getState: adapter.state, forgetTracks: () => adapter.matro.savePreferences({ tracks: null }), signOut: leave, openSaved,
-  openDevices: adapter.matro.remote ? () => document.dispatchEvent(new Event("matro:devices")) : undefined, }), adapter.offline);
+adapter.matro.settings = accountSettings({ session, getState: adapter.state, signOut: leave });
+adapter.matro.savedDownloads = { mount: node => mountSavedDownloads(node, { ...adapter, onOpenTitle: id => document.dispatchEvent(new CustomEvent('matro:saved-title', { detail: id })) }) };
+// The avatar opens the settings page with the account first; app.js, loaded below, provides window.matroSettings.
+profileButton(session, () => window.matroSettings.open('you'), adapter.offline);
 if (offline) {
   const note = document.createElement('button');
   note.className = 'pill small offline-indicator'; note.textContent = 'Offline · showing saved titles · Reconnect';

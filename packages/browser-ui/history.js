@@ -1,4 +1,4 @@
-// In-app browser history: mirrors tab, collection, folder, title detail, player and footer state into real history
+// In-app browser history: mirrors tab, collection, folder, title detail, player and settings state into real history
 // entries so browser Back/Forward and mouse side buttons step cleanly through the app on both web and desktop.
 const KEY = 'matroNav';
 
@@ -8,7 +8,7 @@ const same = (a, b) => !!a && !!b
   && a.folder === b.folder
   && a.detail === b.detail
   && a.player === b.player
-  && a.footer === b.footer;
+  && a.settings === b.settings;
 
 export function createHistory({ capture, apply, getScroll }) {
   let ready = false;
