@@ -97,11 +97,11 @@ test('window chrome: drag band, hidden controls strip and a dock that survives b
     const page = await app.firstWindow();
     await expect(page.locator('.dock-wrap')).toBeVisible();
     const region = selector => page.locator(selector).first().evaluate(el => getComputedStyle(el).getPropertyValue('-webkit-app-region'));
+    // The full-width band is only the 18px above the dock; the dock glass and the brand zone drag, their buttons do not.
     expect(await region('.titlebar')).toBe('drag');
-    expect(await region('.window-zone')).not.toBe('no-drag');
+    expect(await page.locator('.titlebar').evaluate(el => el.getBoundingClientRect().height)).toBeLessThanOrEqual(18);
+    for (const selector of ['.dock-wrap', '.window-zone']) expect(await region(selector)).toBe('drag');
     for (const selector of ['.dock-item', '.brand', '.corner-hot', '.win-strip']) expect(await region(selector)).toBe('no-drag');
-    const band = await page.evaluate(() => { const dock = document.querySelector('.dock').getBoundingClientRect(), bar = document.querySelector('.titlebar').getBoundingClientRect(); return { dockBottom: Math.ceil(dock.bottom), bar: bar.height }; });
-    expect(band.bar).toBeGreaterThanOrEqual(band.dockBottom);
     // The strip waits hidden, comes out of the top-right corner, and goes again once the pointer leaves.
     const strip = page.locator('.win-strip');
     await expect(strip).toHaveCSS('opacity', '0');
@@ -110,6 +110,22 @@ test('window chrome: drag band, hidden controls strip and a dock that survives b
     await page.mouse.move(width - 40, 300); await page.mouse.move(width - 40, 1); await page.mouse.move(width - 41, 0);
     await expect(strip).toHaveCSS('opacity', '1', { timeout: 3000 });
     await page.mouse.move(width / 2, 400); await expect(strip).toHaveCSS('opacity', '0', { timeout: 3000 });
+    // Leaving the window while the strip is open hides it.
+    await page.mouse.move(width - 40, 300); await page.mouse.move(width - 40, 0); await expect(strip).toHaveCSS('opacity', '1', { timeout: 3000 });
+    await page.evaluate(() => document.documentElement.dispatchEvent(new PointerEvent('pointerleave')));
+    await expect(strip).toHaveCSS('opacity', '0', { timeout: 3000 });
+    // Walking down the right edge into the top zone keeps the meter filling instead of restarting it.
+    await page.mouse.move(width - 2, 70); await page.waitForTimeout(450); await page.mouse.move(width - 2, 2); await page.mouse.move(width - 60, 1);
+    const fill = await page.locator('.edge-meter').evaluate(el => Number(/scaleX\(([\d.e-]+)\)/.exec(el.style.transform)?.[1] ?? 0));
+    expect(fill === 0 || fill > .5).toBe(true);
+    await expect(strip).toHaveCSS('opacity', '1', { timeout: 3000 });
+    await page.mouse.move(width / 2, 400); await expect(strip).toHaveCSS('opacity', '0', { timeout: 3000 });
+    // Fullscreen: no hot zone, no meter, no strip.
+    await page.evaluate(() => document.body.classList.add('fullscreen'));
+    await expect(page.locator('.corner-hot').first()).toBeHidden();
+    await page.mouse.move(width - 40, 300); await page.mouse.move(width - 40, 0); await page.waitForTimeout(900);
+    await page.evaluate(() => document.body.classList.remove('fullscreen'));
+    await expect(strip).toHaveCSS('opacity', '0');
     // Keyboard: focus inside the strip reveals it.
     await strip.getByRole('button', { name: 'Minimize' }).focus();
     await expect(strip).toHaveCSS('opacity', '1');

@@ -467,10 +467,10 @@ function renderLibrary() {
   if (tab === 'movie-requests' && !movieRequests) tab = 'home';
   const page = tab === 'movie-requests' ? '<div id="movie-requests"></div>' : tab === 'downloads' ? downloads.markup() : tab === 'search' ? searchPage() : tab === 'folders' ? foldersPage() : ['movie', 'show', 'audio'].includes(tab) ? browsePage(tab) : landingPage();
   // Background polls re-render the page; an unchanged dock stays mounted so its backdrop blur and view transition do not flash.
-  const oldDock = $('.dock-wrap');
+  const oldDock = $('.dock-wrap'), focused = oldDock?.contains(document.activeElement) ? document.activeElement : null, focusVisible = focused?.matches(':focus-visible');
   root.innerHTML = `<div class="shell">${dock()}<main class="page">${page}</main>${footer()}</div>`;
   const newDock = $('.dock-wrap');
-  if (oldDock && oldDock.outerHTML === newDock.outerHTML) newDock.replaceWith(oldDock);
+  if (oldDock && oldDock.outerHTML === newDock.outerHTML) { newDock.replaceWith(oldDock); focused?.focus({ preventScroll: true, focusVisible }); }
   if (api.configureSubtitleSearch) $('#library-footer').insertAdjacentHTML('beforeend', '<button class="text-button" data-action="subtitle-search-settings">OpenSubtitles settings</button>');
   applyStyles(root);
   if (tab === 'search') search.wire($('.page'), { search: updateSearch });
