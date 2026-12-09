@@ -8,10 +8,13 @@ const audioName = track => [languageName(track.language), track.title].filter(Bo
 // A chip says the language; the track's own title joins it only when two tracks share a language.
 const chipName = (track, all) => [languageName(track.language), all.filter(other => other.language === track.language).length > 1 && track.title].filter(Boolean).join(' · ') || track.title || `Track ${track.index}`;
 const MORE_AFTER = 8;
+// An episode already on the device or on its way there cannot be picked again.
+const locked = episode => episode.saved || episode.saving;
 
 /**
  * @param {{ title: string, info: { audio: any[], subtitles: any[], video?: any }, start: { audio: number|null, burn: number|null }, wanted: number|null,
- *   ids: string[], episodes: { id: string, season: string|number, seasonName: string, code: string, name: string, saved: boolean }[]|null }} options
+ *   ids: string[], episodes: { id: string, season: string|number, seasonName: string, code: string, name: string, saved: boolean, saving?: boolean }[]|null,
+ *   lookup?: (id: string) => { size?: number, duration?: number } | undefined }} options
  * @returns {Promise<null | { ids: string[], audio: number|null, extraAudio: number[], burn: number|null, quality: string, subtitles: number[]|undefined }>}
  */
 export function saveDialog({ title, info, start, wanted, ids, episodes, lookup }) {
@@ -22,35 +25,48 @@ export function saveDialog({ title, info, start, wanted, ids, episodes, lookup }
   // Few tracks: keep them all. Many: the language the player would open with, so the choice is short.
   const home = text.find(track => track.index === wanted)?.language ?? text[0]?.language;
   const subtitles = new Set((text.length <= 3 ? text : text.filter(track => track.language === home)).map(track => track.index));
-  const picked = new Set(episodes ? ids.filter(id => episodes.some(episode => episode.id === id && !episode.saved)) : ids);
+  const byId = episodes && new Map(episodes.map(episode => [episode.id, episode]));
+  const picked = new Set(episodes ? ids.filter(id => byId.has(id) && !locked(byId.get(id))) : ids);
   const group = (heading, ...children) => h('section', { class: 'save-group' }, h('h3', {}, heading), ...children);
   const start$ = h('button', { class: 'pill primary', type: 'submit' }, 'Start download');
-  const refresh = [];
-  const changed = () => { start$.disabled = !picked.size; refresh.forEach(run => run()); };
+  // Two things depend on what is picked: the episode boxes and the resolution sizes. Subtitles and audio touch only their own group (and the sizes, for audio).
+  const refreshEpisodes = [], refreshSizes = [];
+  const changed = () => { start$.disabled = !picked.size; refreshEpisodes.forEach(run => run()); refreshSizes.forEach(run => run()); };
 
   const episodeGroup = () => {
-    const seasons = [...new Map(episodes.map(episode => [episode.season, episode.seasonName]))];
-    const count = h('small', {}), all = episodes.filter(episode => !episode.saved);
+    // One pass: seasons in order, each with its episodes.
+    const seasons = new Map();
+    for (const episode of episodes) { if (!seasons.has(episode.season)) seasons.set(episode.season, { name: episode.seasonName, list: [] }); seasons.get(episode.season).list.push(episode); }
+    const count = h('small', {}), all = episodes.filter(episode => !locked(episode));
     const set = (list, on) => { for (const episode of list) on ? picked.add(episode.id) : picked.delete(episode.id); changed(); };
-    refresh.push(() => { count.textContent = `${picked.size} selected`; });
+    refreshEpisodes.push(() => { count.textContent = `${picked.size} selected`; });
     return group([h('span', {}, 'Episodes'), count],
       h('button', { class: 'text-button', type: 'button', onclick: () => set(all, true) }, 'All'),
       h('button', { class: 'text-button', type: 'button', onclick: () => set(all, false) }, 'None'),
-      h('div', { class: 'save-seasons' }, seasons.map(([key, name]) => {
-        const list = episodes.filter(episode => episode.season === key), free = list.filter(episode => !episode.saved);
+      h('div', { class: 'save-seasons' }, [...seasons].map(([key, { name, list }]) => {
+        const free = list.filter(episode => !locked(episode));
         const box = h('input', { type: 'checkbox', 'aria-label': name, disabled: !free.length, onchange: () => set(free, box.checked) });
         const tally = h('small', {});
-        const toggle = h('button', { class: 'save-season-toggle', type: 'button', 'aria-expanded': String(seasons.length === 1 || (free.some(episode => picked.has(episode.id)) && !free.every(episode => picked.has(episode.id)))),
-          onclick: () => { const open = toggle.getAttribute('aria-expanded') !== 'true'; toggle.setAttribute('aria-expanded', String(open)); body.hidden = !open; } },
+        // A season opens when it is the only one or holds a ticked episode; the rest build their rows when first opened.
+        const open = seasons.size === 1 || free.some(episode => picked.has(episode.id));
+        let built = false;
+        const body = h('div', { class: 'save-episodes', hidden: !open });
+        const build = () => {
+          if (built) return; built = true;
+          body.append(...list.map(episode => {
+            const row = h('input', { type: 'checkbox', checked: picked.has(episode.id), disabled: locked(episode), onchange: () => set([episode], row.checked) });
+            refreshEpisodes.push(() => { row.checked = picked.has(episode.id); });
+            return h('label', { class: 'save-episode' }, row, h('span', { class: 'save-code' }, episode.code), h('span', { class: 'save-name' }, episode.name), locked(episode) ? h('small', {}, episode.saved ? 'Saved' : 'Saving…') : null);
+          }));
+        };
+        if (open) build();
+        const toggle = h('button', { class: 'save-season-toggle', type: 'button', 'aria-expanded': String(open),
+          onclick: () => { const now = toggle.getAttribute('aria-expanded') !== 'true'; toggle.setAttribute('aria-expanded', String(now)); if (now) build(); body.hidden = !now; } },
         h('span', {}, name), tally);
-        const body = h('div', { class: 'save-episodes', hidden: toggle.getAttribute('aria-expanded') !== 'true' }, list.map(episode => {
-          const row = h('input', { type: 'checkbox', checked: picked.has(episode.id), disabled: episode.saved, onchange: () => set([episode], row.checked) });
-          refresh.push(() => { row.checked = picked.has(episode.id); });
-          return h('label', { class: 'save-episode' }, row, h('span', { class: 'save-code' }, episode.code), h('span', { class: 'save-name' }, episode.name), episode.saved ? h('small', {}, 'Saved') : null);
-        }));
-        refresh.push(() => {
+        refreshEpisodes.push(() => {
           const have = free.filter(episode => picked.has(episode.id)).length;
-          box.checked = !!free.length && have === free.length; box.indeterminate = have > 0 && have < free.length; tally.textContent = `${have} of ${free.length}`;
+          box.checked = !!free.length && have === free.length; box.indeterminate = have > 0 && have < free.length;
+          tally.textContent = free.length ? `${have} of ${free.length}` : list.every(episode => episode.saved) ? 'Saved' : 'Saving…';
         });
         return h('div', { class: 'save-season' }, h('div', { class: 'save-season-head' }, box, toggle), body);
       })));
@@ -58,27 +74,32 @@ export function saveDialog({ title, info, start, wanted, ids, episodes, lookup }
 
   const audioGroup = () => {
     const count = h('small', {}), chips = info.audio.map(track => h('button', { class: 'chip', type: 'button', 'aria-pressed': String(audio.has(track.index)),
-      onclick: () => { if (audio.has(track.index)) { if (audio.size > 1) audio.delete(track.index); } else audio.add(track.index); refresh.forEach(run => run()); } }, audioName(track)));
-    refresh.push(() => { count.textContent = `${audio.size} selected`; chips.forEach((chip, i) => chip.setAttribute('aria-pressed', String(audio.has(info.audio[i].index)))); });
+      onclick: () => { if (audio.has(track.index)) { if (audio.size > 1) audio.delete(track.index); } else audio.add(track.index); paint(); refreshSizes.forEach(run => run()); } }, audioName(track)));
+    const paint = () => { count.textContent = `${audio.size} selected`; chips.forEach((chip, i) => chip.setAttribute('aria-pressed', String(audio.has(info.audio[i].index)))); };
+    paint();
     return group([h('span', {}, 'Audio'), count], h('div', { class: 'chip-row', role: 'group', 'aria-label': 'Audio tracks to save' }, chips));
   };
 
   const subtitleGroup = () => {
-    const count = h('small', {}), chips = text.map(track => h('button', { class: 'chip', type: 'button', 'aria-pressed': String(subtitles.has(track.index)),
-      onclick: () => { subtitles.has(track.index) ? subtitles.delete(track.index) : subtitles.add(track.index); refresh.forEach(run => run()); } }, chipName(track, text)));
-    refresh.push(() => { count.textContent = subtitles.size ? `${subtitles.size} selected` : 'None'; chips.forEach((chip, i) => chip.setAttribute('aria-pressed', String(subtitles.has(text[i].index)))); });
-    const more = chips.length > MORE_AFTER && h('button', { class: 'chip', type: 'button', 'aria-expanded': 'false', onclick: () => {
-      const open = more.getAttribute('aria-expanded') !== 'true'; more.setAttribute('aria-expanded', String(open)); more.textContent = open ? 'Fewer' : `+${chips.length - MORE_AFTER} more`;
-      chips.slice(MORE_AFTER).forEach(chip => { chip.hidden = !open; });
-    } }, `+${chips.length - MORE_AFTER} more`);
-    if (more) chips.slice(MORE_AFTER).forEach(chip => { chip.hidden = true; });
+    // Picked chips come first, so none of them is ever behind "+N more".
+    const order = [...text.filter(track => subtitles.has(track.index)), ...text.filter(track => !subtitles.has(track.index))];
+    const count = h('small', {}), chips = order.map(track => h('button', { class: 'chip', type: 'button', 'aria-pressed': String(subtitles.has(track.index)),
+      onclick: () => { subtitles.has(track.index) ? subtitles.delete(track.index) : subtitles.add(track.index); paint(); } }, chipName(track, text)));
+    let open = false;
+    const more = chips.length > MORE_AFTER && h('button', { class: 'chip', type: 'button', 'aria-expanded': 'false', onclick: () => { open = !open; paint(); } }, '');
+    const paint = () => {
+      count.textContent = subtitles.size ? `${subtitles.size} selected` : 'None';
+      chips.forEach((chip, i) => { chip.setAttribute('aria-pressed', String(subtitles.has(order[i].index))); chip.hidden = !!more && i >= MORE_AFTER && !open && !subtitles.has(order[i].index); });
+      if (more) { const hidden = chips.length - MORE_AFTER - chips.slice(MORE_AFTER).filter((_, i) => subtitles.has(order[i + MORE_AFTER].index)).length; more.setAttribute('aria-expanded', String(open)); more.textContent = open ? 'Fewer' : `+${hidden} more`; more.hidden = !open && hidden < 1; }
+    };
+    paint();
     return group([h('span', {}, 'Subtitles'), count], h('div', { class: 'chip-row', role: 'group', 'aria-label': 'Subtitles to save' }, chips, more || null));
   };
 
   const burn = bitmaps.length && h('select', { 'aria-label': 'Burn in image subtitles' }, h('option', { value: '' }, 'None'), bitmaps.map(track => h('option', { value: track.index, selected: track.index === start.burn }, audioName(track))));
   // Resolution, with what the picked episodes would take together at each one (an estimate from file size, length and the tier's bitrate cap).
   const quality = info.video && h('select', { 'aria-label': 'Resolution' }, qualityOptions(info.video).map(tier => h('option', { value: tier.id }, tier.label)));
-  if (quality) refresh.push(() => {
+  if (quality) refreshSizes.push(() => {
     const dropped = info.audio.filter(track => !audio.has(track.index));
     for (const option of quality.options) {
       const bytes = [...picked].reduce((sum, id) => sum + estimateSaveBytes(lookup?.(id), option.value, dropped, audio.size - 1), 0);

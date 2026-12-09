@@ -59,7 +59,7 @@ body.in-player .offline-indicator,body.fullscreen .offline-indicator{display:non
 .web-login .search-field{height:56px}.web-login .search-field input{font-size:17px}.web-login .pill{height:52px;font-size:15px}
 .web-login .show-hint{margin-top:6px}.web-login .web-error{color:var(--warn)}
 .web-picker{display:flex;flex-direction:column;gap:12px}.web-picker .picker{display:flex;flex-direction:column;max-height:46vh;overflow:auto}
-dialog.web-dialog{width:min(520px,calc(100vw - 32px));max-height:calc(100vh - 48px);overflow:auto}
+dialog.web-dialog{--dialog-pad:28px;padding:var(--dialog-pad);width:min(520px,calc(100vw - 32px));max-height:calc(100vh - 48px);overflow:auto}
 dialog.web-dialog .muted{margin:10px 0}
 .remote-device{display:grid;gap:12px}
 .remote-device>.pill{justify-self:start}
@@ -140,7 +140,7 @@ body.no-fullscreen [data-action="fullscreen"]{display:none!important}
   .search-field{height:54px;padding:0 8px 0 18px}.search-field input{font-size:17px}.search-field kbd{display:none}.search-hero{margin-bottom:28px}
   .source-row{grid-template-columns:40px minmax(0,1fr) auto;gap:12px;padding:14px}.source-icon{width:40px;height:40px}.source-count{display:none}
   .web-row{grid-template-columns:40px minmax(0,1fr) auto}
-  dialog{padding:22px;max-width:calc(100vw - 24px)}.match-dialog,#ssh-dialog{width:calc(100vw - 24px)}
+  dialog{padding:22px;max-width:calc(100vw - 24px)}dialog.web-dialog{--dialog-pad:22px}.match-dialog,#ssh-dialog{width:calc(100vw - 24px)}
   .web-stats{grid-template-columns:1fr 1fr;gap:18px 16px}.web-stats strong{font-size:26px}.web-page{padding-top:76px}.web-page .page-head{gap:14px}.web-page .page-head>.pill{width:100%}
   /* Player: transport on one row, utilities on another, nothing hover-only. */
   /* The receiver's drag strip would otherwise lie over the player's Back. */
@@ -218,10 +218,9 @@ body.no-fullscreen [data-action="fullscreen"]{display:none!important}
 .save-episodes{padding:0 0 8px 30px}
 .save-episode{display:flex;align-items:center;gap:12px;min-height:40px;font-size:13.5px;cursor:pointer}.save-episode:has(:disabled){cursor:default;color:var(--dim)}
 .save-code{flex:none;min-width:3.8em;font-family:'Geist Mono',ui-monospace,monospace;font-size:12px;color:var(--dim)}.save-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.save-episode small{font-size:12px;color:var(--dim)}
-.save-dialog .chip{display:inline-flex;align-items:center;height:36px;transition:background-color .35s cubic-bezier(.2,.75,.15,1),color .35s cubic-bezier(.2,.75,.15,1),border-color .35s cubic-bezier(.2,.75,.15,1)}.save-dialog .chip[aria-checked=true]{background:var(--white);color:var(--on-primary);border-color:var(--white)}
+.save-dialog .chip{display:inline-flex;align-items:center;height:36px;transition:background-color .35s cubic-bezier(.2,.75,.15,1),color .35s cubic-bezier(.2,.75,.15,1),border-color .35s cubic-bezier(.2,.75,.15,1)}.save-dialog .chip[aria-pressed=true]{background:var(--white);color:var(--on-primary);border-color:var(--white)}
 .save-group:has(>.save-field){display:flex;flex-direction:column;gap:2px}.save-field{display:flex;align-items:center;justify-content:space-between;gap:16px;min-height:48px;font-size:14px}.save-field .dd{flex:0 1 220px}
-.save-note{font-size:12px;line-height:1.5;color:var(--dim)}.save-dialog .show-actions{position:sticky;bottom:-28px;margin:0 -28px -28px;padding:14px 28px 28px;background:var(--panel);border-radius:0 0 20px 20px}
+.save-note{font-size:12px;line-height:1.5;color:var(--dim)}.save-dialog .show-actions{position:sticky;bottom:calc(-1 * var(--dialog-pad));margin:0 calc(-1 * var(--dialog-pad)) calc(-1 * var(--dialog-pad));padding:14px var(--dialog-pad) var(--dialog-pad);background:var(--panel);border-radius:0 0 20px 20px}
 @media(pointer:coarse){.save-dialog .chip{height:44px}.save-episode{min-height:44px}.save-dialog input[type=checkbox]{width:22px;height:22px}}
 body.reduce-motion .save-dialog .chip{transition:none}
 /* Sign-in, invite and first-run setup: the column sits in the middle of the page, not against its left edge. */
-.show-hint kbd{margin-right:6px}

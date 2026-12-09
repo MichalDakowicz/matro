@@ -2162,7 +2162,7 @@ async function saveEpisodes(ids) {
   const shows = (detailContext?.items || []).filter(item => item.kind === 'show');
   if (shows.length < 2 || !ids.every(id => shows.some(item => item.id === id))) return null;
   const unsaved = new Set(await api.offlineUnsaved(shows.map(item => item.id)));
-  return [...shows].sort(compareEpisodes).map(item => ({ id: item.id, season: seasonKey(item), seasonName: seasonLabel(seasonKey(item)), code: code(item), name: episodeName(item), saved: !unsaved.has(item.id) }));
+  return [...shows].sort(compareEpisodes).map(item => ({ id: item.id, season: seasonKey(item), seasonName: seasonLabel(seasonKey(item)), code: code(item), name: episodeName(item), saved: !unsaved.has(item.id), saving: unsaved.has(item.id) && api.offlineState?.(item.id) === 'saving' }));
 }
 document.addEventListener('click', event => {
   const btn = event.target.closest('button'); if (!btn || btn.disabled) return;
@@ -2293,7 +2293,8 @@ document.addEventListener('keydown', event => {
 }, true);
 document.addEventListener('keydown', event => {
   if (document.querySelector('dialog[open] .remote-device, #watch-dialog[open]')) return;
-  const typing = /INPUT|TEXTAREA|SELECT/.test(event.target.tagName) && (event.target.type !== 'range' || event.target.dataset.subPositionAxis);
+  // A dropdown trigger or its list takes the arrow keys and typed letters itself.
+  const typing = event.target.closest?.('.dd-trigger, .dd-list') || /INPUT|TEXTAREA|SELECT/.test(event.target.tagName) && (event.target.type !== 'range' || event.target.dataset.subPositionAxis);
   if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'o') { event.preventDefault(); void attempt(actions.files); return; }
   if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k' && view === 'library' && stateLoaded) {
     if ($('dialog[open]')) return;

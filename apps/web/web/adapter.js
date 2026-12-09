@@ -396,11 +396,17 @@ export function createAdapter(session, remote = null) {
     const unique = [...new Set(ids)], first = items.get(unique[0]);
     const batch = unique.length > 1 ? newRequestId() : undefined;
     const batchLabel = batch && (data.metadata[first?.groupId || first?.group]?.title || first?.group || 'Offline batch');
-    await offline.enqueue(await Promise.all(unique.map(async id => {
-      const item = items.get(id);
-      if (!item) throw new Error('That title is no longer in the library.');
-      return { id, title: item.kind === 'show' ? item.title : data.metadata[id]?.title || item.title, choice: await choices?.forTitle(id), batch, batchLabel };
-    })));
+    // Each episode's own tracks come from its /inspect: a few at a time, so a whole show does not fire hundreds at once.
+    const entries = new Array(unique.length);
+    let next = 0;
+    await Promise.all(Array.from({ length: Math.min(4, unique.length) }, async () => {
+      while (next < unique.length) {
+        const at = next++, id = unique[at], item = items.get(id);
+        if (!item) throw new Error('That title is no longer in the library.');
+        entries[at] = { id, title: item.kind === 'show' ? item.title : data.metadata[id]?.title || item.title, choice: await choices?.forTitle(id), batch, batchLabel };
+      }
+    }));
+    await offline.enqueue(entries);
   }
 
   async function updateOfflineSmart(change) {
@@ -460,7 +466,8 @@ export function createAdapter(session, remote = null) {
     const key = selected?.groupId || selected?.group, tracks = latest.preferences?.tracks?.[key];
     const start = offlineStart(first, tracks, latest.preferences), wanted = initialTracks(first, tracks, latest.preferences).subtitle;
     const bitmaps = first.subtitles.filter(track => track.bitmap), text = first.subtitles.filter(track => track.text && !track.bitmap);
-    const picked = await saveDialog({ title: 'Save offline', info: first, start, wanted, ids, episodes, lookup: itemId => latest.items.find(item => item.id === itemId) });
+    const library = new Map(latest.items.map(item => [item.id, item])); // the size estimate looks episodes up on every tick
+    const picked = await saveDialog({ title: 'Save offline', info: first, start, wanted, ids, episodes, lookup: itemId => library.get(itemId) });
     if (!picked) return null;
     const { ids: chosen, ...choice } = picked;
     // Tracks picked for the save become the title's choice, so streaming it later plays the same audio and subtitles.

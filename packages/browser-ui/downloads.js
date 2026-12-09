@@ -1,3 +1,4 @@
+import { enhanceIn } from './select.js';
 import { createSettingsDialog } from './downloads-settings.js';
 import { esc, icons, paint, movieCard, showCard, discoveryCard, transferCard, jobCard, movieDetail, seriesDetail, discoveryDetail, setCardPreview, setDetailPreview, upgradePanel } from './downloads-view.js';
 import { groupReleases, kinds, previewTitle } from './downloads-discovery.js';
@@ -73,12 +74,15 @@ export function createDownloadBrowser(api, { play = () => {} } = {}) {
   }
   function drawDetail({ preserveDrafts = false } = {}) {
     if (!detailSource() || !detail) return;
-    const active = detail.contains(document.activeElement) ? document.activeElement : null;
+    // A focused dropdown trigger stands for its select, which is what the redrawn markup will have.
+    const focus = detail.contains(document.activeElement) ? document.activeElement : null;
+    const active = focus?.matches('.dd-trigger') ? focus.closest('.dd').querySelector('select') : focus;
     const form = preserveDrafts && detail.querySelector('#series-filter-form');
     const filters = form ? { ...seriesFilters, ...Object.fromEntries(new FormData(form)) } : seriesFilters;
     const releaseFilters = open === 'discovery' && detail.open ? [...detail.querySelectorAll('[data-release-filter]')].map(input => [input.dataset.releaseFilter, input.value]) : [];
     const markup = open === 'movie' ? movieDetail(movieSelected, context()) : open === 'show' ? seriesDetail(seriesSelected, seriesData, filters, context()) : discoveryDetail(groupSelected, context());
     detail.innerHTML = `${markup}<p class="sr-only" data-detail-status role="status"></p>`;
+    enhanceIn(detail);
     applyDetailPreview(); detail.setAttribute('aria-busy', String(loadingSeries));
     for (const [key, value] of releaseFilters) detail.querySelector(`[data-release-filter="${key}"]`).value = value;
     if (releaseFilters.length) filterDiscovery();

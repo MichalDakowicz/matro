@@ -333,7 +333,7 @@ test('browser and desktop receiver control playback and hand it back through the
     await expect(playOnDevice).toBeFocused();
     await page.keyboard.press('Enter');
     await button(box, 'Enable remote playback').press('Enter');
-    await expect(box.locator('select option', { hasText: 'Desktop receiver' })).toHaveCount(1); // the dropdown lists it too once opened
+    await expect(box.locator('.dd-trigger', { hasText: 'Desktop receiver' })).toHaveCount(1); // the visible control shows the device it will use
     await useControl(box, 'Continue on selected device');
     await expect.poll(() => position(receiver)).toBeGreaterThan(.2);
     await useControl(box, 'Pause');

@@ -7,7 +7,7 @@ const { createApp } = require('../packages/core/server');
 const { ffmpeg, run } = require('../packages/core/desktop/media.cjs');
 
 // A show with three episodes in two seasons. S01E01 has two audio tracks and a subtitle; the others are plain, one with a single audio track.
-async function start(name) {
+async function start(name, prepare) {
   const f = await fixtures(), root = await fs.mkdtemp(path.join(f.dir, `${name}-`)), media = path.join(root, 'media');
   await fs.mkdir(media);
   const plain = path.join(root, 'plain.mkv');
@@ -16,6 +16,7 @@ async function start(name) {
   await fs.copyFile(plain, path.join(media, 'Northbound.S01E02.mkv'));
   await fs.copyFile(plain, path.join(media, 'Northbound.S02E01.mkv'));
   await fs.copyFile(plain, path.join(media, 'Quiet.Isle.S01E01.mkv'));
+  await prepare?.(media, f, root);
   const { app, server, db, library } = createApp({ dataDir: path.join(root, 'data'), tmdb: { env: {} } });
   await app.createUser('head', 'save-offline-test', 'admin'); await library.addFolder(media);
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
@@ -255,5 +256,97 @@ test('Save offline leaves out the audio choice when the file has one track, and 
     expect(box.x).toBeGreaterThanOrEqual(0); expect(box.x + box.width).toBeLessThanOrEqual(375);
     await expect(all.getByRole('button', { name: 'Start download' })).toBeInViewport();
     await page.keyboard.press('Escape');
+  } finally { await close(); }
+});
+
+// A show whose episodes carry exactly two text subtitles, to save one of two, none of two, and to come back after a partial save.
+const twoSubtitles = async (media, f, root) => {
+  for (const [lang, n] of [['eng', 1], ['pol', 2]]) await fs.writeFile(path.join(root, `${lang}.srt`), `1\n00:00:00,100 --> 00:00:02,000\nLine ${n}\n`);
+  for (const n of [1, 2, 3]) await run(ffmpeg, ['-y', '-v', 'error', '-i', f.mkv, '-i', path.join(root, 'eng.srt'), '-i', path.join(root, 'pol.srt'), '-map', '0:v', '-map', '0:a:0', '-map', '1', '-map', '2',
+    '-c', 'copy', '-c:s', 'srt', '-metadata:s:s:0', 'language=eng', '-metadata:s:s:1', 'language=pol', path.join(media, `Pair.S01E0${n}.mkv`)]);
+};
+const savedOf = (page, name) => () => page.evaluate(async pattern => {
+  const items = (await window.matro.load()).items.filter(item => new RegExp(pattern).test(item.path));
+  const out = {};
+  for (const item of items) { const copy = await window.matro.savedPlayback(item.id); if (copy) out[item.path.match(/E\d+/)[0]] = { subtitles: copy.info.subtitles.length, quality: copy.info.offlineQuality }; }
+  return out;
+}, name);
+
+test('Save offline keeps the picked subtitles on every episode, none when none are picked, and reopens after a partial save', async () => {
+  const { page, close } = await start('save-pairs', twoSubtitles);
+  try {
+    await page.evaluate(() => window.matroTheme.set('dark'));
+    await page.getByRole('button', { name: 'Shows', exact: true }).click();
+    await page.getByRole('button', { name: 'Open Pair', exact: true }).click();
+    await page.getByRole('button', { name: 'Save episode offline', exact: true }).click();
+    let dialog = page.getByRole('dialog', { name: 'Save offline' });
+    // Both subtitles start picked; the season holding the ticked episode is open.
+    const captions = () => dialog.getByRole('group', { name: 'Subtitles to save' });
+    await expect(captions().getByRole('button', { pressed: true })).toHaveCount(2);
+    await expect(dialog.getByRole('checkbox', { name: /S1 E1/ })).toBeVisible();
+    await dialog.getByRole('checkbox', { name: /S1 E2/ }).check();
+    await captions().getByRole('button', { name: 'Polish' }).click();
+    await expect(dialog.getByRole('heading', { name: /^Subtitles/ })).toContainText('1 selected');
+    await dropdown(dialog.locator('select[aria-label="Resolution"]')).pickValue('480p');
+    await dialog.getByRole('button', { name: 'Start download' }).click();
+    await expect(dialog).toHaveCount(0);
+    await expect.poll(savedOf(page, 'Pair'), { timeout: 60000 }).toEqual({ E01: { subtitles: 1, quality: '480p' }, E02: { subtitles: 1, quality: '480p' } });
+
+    // Back again at phone width: the saved episodes are marked, the third is the only one left, and nothing overflows.
+    await page.setViewportSize({ width: 375, height: 700 });
+    await page.getByRole('button', { name: 'More save options' }).click();
+    await page.getByRole('menuitem', { name: /^Save/ }).first().click();
+    dialog = page.getByRole('dialog', { name: 'Save offline' });
+    await expect(dialog.getByText('Saved', { exact: true }).first()).toBeVisible();
+    await expect(dialog.getByRole('checkbox', { name: /S1 E1/ })).toBeDisabled();
+    await expect(dialog.getByRole('heading', { name: /Episodes/ })).toContainText('1 selected');
+    expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+    await captions().getByRole('button', { name: 'English' }).click();
+    await captions().getByRole('button', { name: 'Polish' }).click();
+    await expect(dialog.getByRole('heading', { name: /^Subtitles/ })).toContainText('None');
+    await expect(dialog.getByRole('button', { name: 'Start download' })).toBeInViewport();
+    await dialog.getByRole('button', { name: 'Start download' }).click();
+    await expect.poll(savedOf(page, 'Pair'), { timeout: 60000 }).toEqual({ E01: { subtitles: 1, quality: '480p' }, E02: { subtitles: 1, quality: '480p' }, E03: { subtitles: 0, quality: 'original' } });
+  } finally { await close(); }
+});
+
+test('a dropdown is named by its label, follows its select, skips disabled options and closes with its page', async () => {
+  const { page, close } = await start('dropdown-sync');
+  try {
+    await page.evaluate(() => {
+      document.body.insertAdjacentHTML('beforeend', `<div id="lab" style="position:fixed;top:120px;left:40px;z-index:5;background:var(--panel);padding:16px">
+        <label>Wrapped <select id="w"><option>One</option><option disabled>Two</option><optgroup label="Group"><option>Three</option></optgroup></select></label>
+        <label for="f">Linked</label><select id="f"><option value="a">Alpha</option><option value="b">Beta</option></select>
+        <button id="stub">stub</button></div>`);
+    });
+    const wrapped = dropdown(page.locator('#w')), linked = dropdown(page.locator('#f'));
+    await expect(wrapped.trigger).toHaveAccessibleName('Wrapped: One');
+    await expect(linked.trigger).toHaveAccessibleName('Linked: Alpha');
+    // A click on a label tied by `for` reaches the visible control, and a second one closes it again.
+    await page.getByText('Linked', { exact: true }).click();
+    await expect(linked.list).toBeVisible();
+    await expect(linked.list).toHaveAccessibleName('Linked');
+    await page.getByText('Linked', { exact: true }).click();
+    await expect(linked.list).toBeHidden();
+    // Arrows never land on a disabled option, and groups are labelled.
+    await wrapped.trigger.focus(); await page.keyboard.press('ArrowDown');
+    await expect(wrapped.list.getByRole('group', { name: 'Group' })).toBeVisible();
+    await page.keyboard.press('ArrowDown');
+    await expect(wrapped.option('Three')).toHaveClass(/active/);
+    await page.keyboard.press('ArrowUp');
+    await expect(wrapped.option('One')).toHaveClass(/active/);
+    // The select changes under it while open: the list and the trigger follow.
+    await page.evaluate(() => { const select = document.querySelector('#w'); select.insertAdjacentHTML('afterbegin', '<option>Zero</option>'); select.value = 'Three'; });
+    await expect(wrapped.option('Zero')).toBeVisible();
+    await expect(wrapped.trigger).toHaveText('Three');
+    await expect(wrapped.option('Three')).toHaveAttribute('aria-selected', 'true');
+    await page.evaluate(() => { document.querySelector('#w').disabled = true; });
+    await expect(wrapped.list).toBeHidden();
+    // Its markup being replaced while open leaves nothing open and nothing listening.
+    await linked.trigger.click(); await expect(linked.list).toBeVisible();
+    await page.evaluate(() => document.querySelector('#lab').remove());
+    await expect(page.locator('.dd-list:popover-open')).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await expect(page.locator('dialog[open]')).toHaveCount(0);
   } finally { await close(); }
 });
