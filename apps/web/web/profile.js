@@ -67,7 +67,7 @@ export function accountSettings({ session, getState, signOut }) {
       session.offline ? row({ label: 'Reconnect', hint: 'Go back online to see the whole library and keep your progress in step.', control: pill('Reconnect', () => { ctx.close(); document.dispatchEvent(new CustomEvent('matro:refresh')); }) })
         : row({ label: 'Activity', block: true, control: stats }),
       mnemo && row({ label: 'Mnemo', block: true, control: mnemo }),
-      !session.offline && panelRow({ label: 'Password', hint: 'Other devices are signed out when you change it.', push: ctx.push, build: passwordForm }),
+      !session.offline && panelRow({ label: 'Password', hint: 'Other devices are signed out when you change it.', push: ctx.push, build: passwordForm, terms: ['Current password', 'New password', 'Change password'] }),
       // Leaving sits apart from the settings above it.
       h('div', { class: 'set-row set-own set-leave' }, h('div', { class: 'set-text' }, h('b', { class: 'set-label' }, 'Sign out'), h('span', { class: 'set-hint' }, 'Titles saved on this device stay here.')), h('div', { class: 'set-control' }, signOutButton))
     ];
@@ -102,7 +102,7 @@ export function accountSettings({ session, getState, signOut }) {
     load().catch(fail);
     return added;
   }
-  const playback = ctx => session.offline ? null : panelRow({ label: 'Subtitles you added', hint: 'Rename or remove the subtitle files you added from the player.', push: ctx.push, build: subtitlesAdded });
+  const playback = ctx => session.offline ? null : panelRow({ label: 'Subtitles you added', hint: 'Rename or remove the subtitle files you added from the player.', push: ctx.push, build: subtitlesAdded, terms: ['Edit subtitle label', 'Delete'] });
 
   // The head account's half: who is watching, the subtitle search key, the people and their invites.
   function people() {
@@ -162,7 +162,7 @@ export function accountSettings({ session, getState, signOut }) {
     return row({ label: 'OpenSubtitles', hint: 'Lets viewers search subtitles from the player.', block: true, control: h('form', { class: 'set-stack wide', onsubmit: event => { event.preventDefault(); void configure(key.value); } },
       status, h('label', { class: 'search-field small' }, key), h('div', { class: 'show-actions' }, h('button', { class: 'pill primary', type: 'submit' }, 'Save API key'), off)) });
   }
-  const host = ctx => !isAdmin() ? [] : wrap(nowPlaying(), openSubtitles(), ctx.downloadsRow(), panelRow({ label: 'People and invites', hint: 'Accounts, password resets and one-time invite codes.', push: ctx.push, build: people }));
+  const host = ctx => !isAdmin() ? [] : wrap(nowPlaying(), openSubtitles(), ctx.downloadsRow(), panelRow({ label: 'People and invites', hint: 'Accounts, password resets and one-time invite codes.', push: ctx.push, build: people, terms: ['Invites', 'Create invite code', 'Reset password', 'Revoke', 'Remove'] }));
 
   return { get admin() { return isAdmin(); }, you, playback, host };
 }

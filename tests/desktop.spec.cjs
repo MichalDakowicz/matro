@@ -1437,3 +1437,53 @@ test('desktop mouse back and forward step through title details and tabs', async
     await expect(page.locator('.dock-item[data-tab="search"]')).toHaveAttribute('aria-current', 'page');
   } finally { await app.close(); }
 });
+
+test('settings search filters rows, says when nothing matches and works from the keyboard', async ({}, testInfo) => {
+  const profile = testInfo.outputPath('profile'); await fs.mkdir(profile, { recursive: true });
+  const app = await electron.launch(launchOptions(profile));
+  try {
+    const page = await app.firstWindow();
+    await page.getByRole('button', { name: 'Settings', exact: true }).click();
+    const settings = page.getByRole('dialog', { name: 'Settings' }), search = settings.getByRole('searchbox', { name: 'Search settings' });
+    const sections = settings.locator('.set-section:visible'), tabs = settings.locator('.set-tab:visible');
+    await expect(sections).toHaveCount(4);
+    // "/" focuses the search; matching ignores case and accents and marks the matched letters.
+    await page.keyboard.press('/');
+    await expect(search).toBeFocused();
+    await page.keyboard.type('THÈME');
+    await expect(sections).toHaveCount(1);
+    await expect(tabs).toHaveText(['Appearance']);
+    await expect(settings.locator('mark')).toHaveText(['Theme']);
+    await expect(settings.getByText('Poster motion')).toBeHidden();
+    // Enter lands on the first match's control.
+    await page.keyboard.press('Enter');
+    await expect(settings.getByRole('button', { name: 'System', exact: true })).toBeFocused();
+    // A section name keeps the whole section.
+    await search.fill('playback');
+    await expect(settings.getByText('Poster motion')).toBeVisible();
+    await expect(settings.getByText('Hide episode spoilers')).toBeVisible();
+    // Nothing found says so and hides every section.
+    await search.fill('zzqx');
+    await expect(settings.getByRole('status').filter({ hasText: 'No settings match "zzqx"' })).toBeVisible();
+    await expect(sections).toHaveCount(0);
+    // What lives inside a sub-panel surfaces as the row that opens it.
+    await search.fill('add folder');
+    const folders = settings.getByRole('button', { name: /^Folders/ });
+    await expect(folders).toContainText('Add folder');
+    await page.keyboard.press('Enter');
+    await expect(folders).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(settings.getByRole('heading', { name: 'Folders', level: 1 })).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(folders).toBeFocused();
+    // Ctrl+F comes back to the search; Esc clears it first, then closes settings.
+    await page.keyboard.press('Control+f');
+    await expect(search).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(search).toHaveValue('');
+    await expect(sections).toHaveCount(4);
+    await expect(settings).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(settings).toHaveCount(0);
+  } finally { await app.close(); }
+});

@@ -421,7 +421,7 @@ function libraryRows(ctx) {
     row({ label: 'Scan status', block: true, control: `<p class="set-status" ${status ? 'data-library-scan-status' : ''} role="status">${esc(status ? scanMessage(status) : 'Media library')}</p>${status ? `<ul class="scan-errors" data-library-scan-errors>${scanErrorsMarkup(status)}</ul>` : ''}<p id="scanner-status" class="set-status" role="status"></p>` }),
     row({ label: 'Refresh library', hint: api.settings ? 'Read the library from the server again.' : 'Look for new and removed files in your folders.', control: el('button', { class: 'pill small', type: 'button', 'data-action': 'refresh' }, api.isOffline ? 'Reconnect' : 'Refresh library') }),
     historyRow(),
-    canFolders() && panelRow({ label: 'Folders', hint: `${count(library.folders.length, 'sources')} · ${count(library.items.length, 'items')}`, push: ctx.push, wide: false,
+    canFolders() && panelRow({ label: 'Folders', hint: `${count(library.folders.length, 'sources')} · ${count(library.items.length, 'items')}`, push: ctx.push, wide: false, terms: ['Add folder', 'Open files', 'Rescan folders', ...library.folders.map(base)],
       build: () => { foldersPanel = el('div', { class: 'set-folders', html: foldersPage(true) }); applyStyles(foldersPanel); return foldersPanel; }, onLeave: () => { foldersPanel = null; } })
   ];
 }
@@ -433,7 +433,7 @@ function settingsSections() {
     { id: 'appearance', label: 'Appearance', build: () => row({ label: 'Theme', hint: 'Follows your system unless you pick one here.', control: chips([['system', 'System'], ['light', 'Light'], ['dark', 'Dark']], 'data-theme-mode', id => window.matroTheme?.get() === id) }) },
     // Offline there is no library to scan, but watch history still opens.
     { id: 'library', label: 'Library', build: offline ? historyRow : libraryRows },
-    server?.host && { id: 'host', label: 'People and host', build: ctx => server.host({ ...ctx, downloadsRow: () => panelRow({ label: 'Download to the server', hint: 'Find films and series, add magnet links and watch transfers.', push: ctx.push, wide: true, build: mountHostDownloads, onLeave: leaveHostDownloads }) }) },
+    server?.host && { id: 'host', label: 'People and host', build: ctx => server.host({ ...ctx, downloadsRow: () => panelRow({ label: 'Download to the server', hint: 'Find films and series, add magnet links and watch transfers.', push: ctx.push, wide: true, terms: ['Download settings', 'qBittorrent', 'Add a magnet', 'Movies', 'Series', 'Anime'], build: mountHostDownloads, onLeave: leaveHostDownloads }) }) },
     { id: 'about', label: 'About', build: () => [
       api.setUpdateChecks && row({ label: 'Check for updates', hint: 'Look for a newer version of Matro.', control: switchControl(library.checkForUpdates === true, 'Check for updates', 'data-update-checks') }),
       row({ label: 'Keyboard shortcuts', hint: 'Every key Matro listens for.', control: el('button', { class: 'pill small', type: 'button', 'data-action': 'shortcuts', 'aria-label': 'Keyboard shortcuts' }, 'Shortcuts') }),

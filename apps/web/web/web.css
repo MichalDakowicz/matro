@@ -205,7 +205,7 @@ body.no-fullscreen [data-action="fullscreen"]{display:none!important}
 :root[data-theme=light] .help-button:not([aria-expanded=true]):hover,:root[data-theme=light] .web-back:hover{background:rgb(var(--ink) / .12)}
 @media(max-width:400px){.web-code{font-size:20px;letter-spacing:.06em}}
 /* The account at the head of the settings page. */
-.set-who{display:flex;flex-wrap:wrap;align-items:center;gap:14px 20px;padding:22px;min-width:0}.set-who .web-avatar.big{width:64px;height:64px;font-size:26px}
-.set-who-text{flex:1 1 200px;min-width:0}.set-who .set-name{margin:0;font-size:26px;font-weight:500;letter-spacing:-.03em;line-height:1.2}.set-who .set-hint{margin:4px 0 0}
+.set-who{display:flex;flex-wrap:wrap;align-items:center;gap:16px 24px;padding:4px 0 26px;min-width:0}.set-who .web-avatar.big{width:76px;height:76px;font-size:30px}
+.set-who-text{flex:1 1 200px;min-width:0}.set-who .set-name{margin:0;font-size:38px;font-weight:300;letter-spacing:-.045em;line-height:1.1}.set-who .set-hint{margin:4px 0 0}
 .set-stack.wide{width:100%;align-items:stretch}.set-stack.wide .search-field{height:48px}
 .set-server .mono{font-size:12px}
