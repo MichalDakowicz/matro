@@ -14,10 +14,8 @@ test('library states: loading skeleton, load error, letter jump, search and remo
   const { app, server, db, library } = createApp({ dataDir: path.join(root, 'data'), tmdb: { env: {} } });
   let browser;
   try {
-    const user = await app.createUser('head', 'library-pass', 'admin');
+    await app.createUser('head', 'library-pass', 'admin');
     await library.addFolder(media);
-    const id = db.prepare('SELECT id FROM items WHERE path LIKE ?').get('%Meridian%').id;
-    app.titleLists.update(user, { action: 'set', listId: 'watch-later', titleId: id, present: true });
     await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
     const env = { ...process.env, MATRO_USER_DATA: path.join(root, 'profile'), MATRO_WEB_URL: `http://127.0.0.1:${server.address().port}` };
     delete env.ELECTRON_RUN_AS_NODE;
@@ -51,10 +49,6 @@ test('library states: loading skeleton, load error, letter jump, search and remo
     await expect(retry).toBeFocused();
     await page.unroute('**/api/library', failure);
     await page.keyboard.press('Enter');
-
-    // Watch Later renders inline on the landing page with no separate list page.
-    await expect(page.getByRole('heading', { name: 'Watch Later', exact: true })).toBeVisible();
-    await expect(page.locator('[data-open-list]')).toHaveCount(0);
 
     await page.locator('.dock [data-tab="movie"]').click();
     const rail = page.getByRole('navigation', { name: 'Jump to a letter' });

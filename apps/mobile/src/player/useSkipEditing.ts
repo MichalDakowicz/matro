@@ -6,7 +6,7 @@ import { failure } from '../lib/network-errors';
 type Draft = { type: MarkerType; start: number };
 
 /** Marking, saving, removing and copying skip ranges through the same routes the web player uses. */
-export function useSkipEditing({ base, item, queue, markers, position, duration, applyMarkers }: { base: string; item: Item; queue: Item[]; markers: Segment[]; position: number; duration: number; applyMarkers: (markers: Segment[]) => void }) {
+export function useSkipEditing({ base, item, episodes, markers, position, duration, applyMarkers }: { base: string; item: Item; episodes: Item[]; markers: Segment[]; position: number; duration: number; applyMarkers: (markers: Segment[]) => void }) {
   const [draft, setDraft] = useState<Draft | null>(null), [status, setStatus] = useState(''), [busy, setBusy] = useState(false);
   const guard = async (work: () => Promise<void>) => {
     setBusy(true); setStatus('');
@@ -28,9 +28,9 @@ export function useSkipEditing({ base, item, queue, markers, position, duration,
     }),
     applyToSeason: () => guard(async () => {
       const manual = markers.filter(marker => marker.source === 'manual');
-      const siblings = queue.filter(other => other.kind === 'show' && other.season === item.season && other.id !== item.id);
-      const episodes = await Promise.all(siblings.map(async other => ({ id: other.id, duration: (await inspect(base, other.id)).duration })));
-      const changes = seasonCopies(manual, duration, episodes).filter(change => change.markers.length);
+      const siblings = episodes.filter(other => other.kind === 'show' && other.season === item.season && other.id !== item.id);
+      const targets = await Promise.all(siblings.map(async other => ({ id: other.id, duration: (await inspect(base, other.id)).duration })));
+      const changes = seasonCopies(manual, duration, targets).filter(change => change.markers.length);
       if (!changes.length) { setStatus('No other episodes to mark.'); return; }
       await request(base, '/api/segments/manual', { method: 'POST', body: { changes, replaceType: true } }, 60000);
       setStatus(`Saved for ${changes.length + 1} episodes in this season.`);

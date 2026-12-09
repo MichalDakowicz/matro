@@ -3,8 +3,7 @@ import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import type { Item, Library } from '../lib/server';
 import { episodeCode, formatTime, metadataFor, nameFor, titleKey } from '../../../../packages/core/client/library';
 import { dayLabel, watchHistory } from '../../../../packages/core/client/watch-progress.js';
-import { queueKicker } from '../../../../packages/core/client/queue.js';
-import { stoppedAt } from '../../../../packages/core/client/title-text.js';
+import { itemKicker, stoppedAt } from '../../../../packages/core/client/title-text.js';
 import { plural } from '../lib/text';
 import { episodeArt, episodeTitle, hidesSpoilers } from '../lib/episodes';
 import { colors, fonts, radius, themed } from '../theme';
@@ -34,7 +33,7 @@ export default function HistoryScreen({ data, layout, onOpen, ...art }: Props) {
         <Pressable onPress={() => onOpen(item)} accessibilityRole="button" accessibilityLabel={`Open ${name}`} style={({ pressed }) => [s.row, pressed && { opacity: .7 }]}>
           <MediaArt {...art} quiet path={episodeArt(data, item)} artKey={titleKey(item)} title={name} style={{ width: 96, height: 54, borderRadius: radius.poster }} />
           <View style={{ flex: 1, gap: 2 }}>
-            <Text style={[t.dim, { fontFamily: fonts.medium }]} numberOfLines={1}>{queueKicker(item, { name, code: episodeCode(item), year: metadataFor(data, item).year })}</Text>
+            <Text style={[t.dim, { fontFamily: fonts.medium }]} numberOfLines={1}>{itemKicker(item, { name, code: episodeCode(item), year: metadataFor(data, item).year })}</Text>
             <Text style={[t.text, { fontSize: 15, fontFamily: fonts.semibold }]} numberOfLines={1}>{title}</Text>
             <Text style={t.dim}>{when} · {state}</Text>
           </View>

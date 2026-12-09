@@ -324,7 +324,7 @@ test('existing folder library migrates to two shows and one movie without losing
     await expect(page.locator('.episode-code').last()).toHaveText('S1 E11');
     await page.getByRole('button', { name: 'Close details', exact: true }).click();
     const state = await page.evaluate(() => window.matro.load());
-    expect(state.progress[watched].position).toBe(120); expect(state.queue).toEqual([watched]); expect(state.libraryVersion).toBe(2);
+    expect(state.progress[watched].position).toBe(120); expect(state.queue).toBeUndefined(); expect(state.libraryVersion).toBe(2);
     // Adding the encompassing Media root must not duplicate already scanned files.
     await app.evaluate(({ dialog }, folder) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [folder] }); }, media);
     await page.getByRole('button', { name: 'Folders', exact: true }).click();
@@ -337,7 +337,7 @@ test('existing folder library migrates to two shows and one movie without losing
   } finally { await app.close(); }
 });
 
-test('desktop library, MKV playback, tracks, seeking, queue and persistence', async () => {
+test('desktop library, MKV playback, tracks, seeking, Up next and persistence', async () => {
   const f = await fixtures();
   const profile = path.join(f.dir, `profile-${Date.now()}`); await fs.mkdir(profile, { recursive: true });
   const launch = launchOptions(profile);
@@ -408,12 +408,12 @@ test('desktop library, MKV playback, tracks, seeking, queue and persistence', as
     await page.locator('#volume').evaluate(el => { el.value = '.5'; el.dispatchEvent(new Event('input', { bubbles: true })); });
     await expect(page.locator('#volume-value')).toHaveText('50%');
     expect(await page.locator('video').evaluate(v => v.volume)).toBe(.5);
-    await page.getByRole('button', { name: 'Queue', exact: true }).click();
+    await page.getByRole('button', { name: 'Up next', exact: true }).click();
     await expect(page.locator('#queue')).toBeVisible();
-    await page.getByRole('button', { name: 'Queue', exact: true }).click();
+    await page.getByRole('button', { name: 'Up next', exact: true }).click();
     await expect(page.locator('#queue')).toBeHidden();
-    // A queue left open does not reopen the next time playback starts from the library.
-    await page.getByRole('button', { name: 'Queue', exact: true }).click();
+    // Up next left open does not reopen the next time playback starts from the library.
+    await page.getByRole('button', { name: 'Up next', exact: true }).click();
     await expect(page.locator('#queue')).toBeVisible();
     await page.getByRole('button', { name: 'Back to library (Esc)' }).click();
     await expect(page.getByRole('heading', { name: 'Continue watching' })).toBeVisible();
@@ -509,7 +509,7 @@ test('show tracking, early progress, completion, season groups, skip markers and
     await expect(page.locator('#position')).toHaveText('0:07');
     await page.getByRole('button', { name: 'Mark watched', exact: true }).click();
     await expect(page.getByRole('button', { name: 'Mark unwatched', exact: true })).toBeVisible();
-    await page.getByRole('button', { name: 'Next in queue' }).click();
+    await page.getByRole('button', { name: 'Next episode' }).click();
     await expect(page.locator('.player-heading h1')).toHaveText('Second');
     await expect(page.locator('.player-heading p')).toHaveText('Northbound · S1 E4');
     await expect.poll(() => page.locator('video').evaluate(v => v.currentTime)).toBeGreaterThan(.1);
@@ -520,7 +520,7 @@ test('show tracking, early progress, completion, season groups, skip markers and
     await expect(page.locator('[data-audio="3"] strong')).toHaveText('Polish');
     await expect(page.locator('[data-subtitle="1"]')).toHaveAttribute('aria-pressed', 'true');
     await page.getByRole('button', { name: 'Close audio and subtitles' }).click();
-    await expect(page.locator('#queue .season-heading')).toHaveCount(2);
+    await expect(page.locator('#queue .season-heading')).toHaveCount(1);
     await page.screenshot({ path: 'test-results/show-tracking.png' });
     await seekTo(3);
     await page.getByRole('button', { name: 'Back to library (Esc)' }).click();
@@ -553,45 +553,47 @@ test('show tracking, early progress, completion, season groups, skip markers and
   } finally { await app.close(); }
 });
 
-test('title playback keeps the mixed queue and autoplay continues from the show to other titles', async () => {
+test('show Up next lists remaining episodes by season, autoplays next episode, and stays hidden for movies', async () => {
   const f = await fixtures();
   const second = path.join(f.dir, 'Northbound.S01E04.Queue.mkv'), last = path.join(f.dir, 'Northbound.S02E01.Queue.mkv');
   const other = path.join(f.dir, 'Elsewhere.S01E01.Queue.mkv'), movie = path.join(f.dir, 'QueueMovie.mkv');
   for (const file of [second, last, other, movie]) await fs.copyFile(f.mkv, file);
   const items = [f.mkv, second, last, other, movie].map(file => describe(file));
-  const profile = path.join(f.dir, `queue-profile-${Date.now()}`); await fs.mkdir(profile, { recursive: true });
-  await fs.writeFile(path.join(profile, 'library.json'), JSON.stringify({ libraryVersion: 2, folders: [], items, queue: [items[3].id, items[2].id, items[4].id, items[0].id, items[1].id], progress: {}, preferences: { autoplay: true, volume: .3 } }));
+  const profile = path.join(f.dir, `up-next-profile-${Date.now()}`); await fs.mkdir(profile, { recursive: true });
+  await fs.writeFile(path.join(profile, 'library.json'), JSON.stringify({ libraryVersion: 2, folders: [], items, progress: {}, preferences: { autoplay: true, volume: .3 } }));
   const app = await electron.launch(launchOptions(profile)), page = await app.firstWindow();
   try {
     await page.getByRole('button', { name: 'Open Northbound', exact: true }).click();
+    await expect(page.locator('[data-enqueue], [data-enqueue-show], [data-action="title-lists"]')).toHaveCount(0);
     await page.getByRole('button', { name: 'Play now', exact: true }).click();
     await expect.poll(() => page.locator('video').evaluate(v => v.currentTime)).toBeGreaterThan(.1);
-    const queue = () => page.evaluate(() => window.matro.load()).then(state => state.queue);
-    await expect.poll(queue).toEqual(items.map(i => i.id));
-    await expect(page.locator('#queue .queue-row')).toHaveCount(5);
-    await page.getByRole('button', { name: 'Queue', exact: true }).click();
-    await expect(page.locator('#queue .current [data-complete]')).toHaveCount(0);
-    await page.getByRole('button', { name: 'Mark watched', exact: true }).click();
-    await expect(page.getByRole('button', { name: 'Mark unwatched', exact: true })).toBeVisible();
-    await page.locator(`#queue [data-remove-queue="${items[1].id}"]`).press('Enter');
-    await expect(page.locator(`#queue .qplay[data-play="${items[2].id}"]`)).toBeFocused();
-    await page.getByRole('button', { name: 'Next in queue', exact: true }).click();
-    await expect(page.locator('.player-heading p')).toHaveText('Northbound · S2 E1');
+    await page.getByRole('button', { name: 'Up next', exact: true }).click();
+    await expect(page.locator('#queue')).toBeVisible();
+    await expect(page.locator('#queue h2')).toHaveText('Up next');
+    await expect(page.locator('#queue .season-heading')).toHaveText(['Northbound · Season 1', 'Northbound · Season 2']);
+    await expect(page.locator('#queue .queue-row')).toHaveCount(2);
+    await expect(page.locator('#queue .qplay')).toHaveCount(2);
+    await expect(page.locator('#queue [data-remove-queue]')).toHaveCount(0);
+    await page.getByRole('button', { name: 'Next episode', exact: true }).click();
+    await expect(page.locator('.player-heading p')).toHaveText('Northbound · S1 E4');
+    await expect(page.locator('#queue .queue-row')).toHaveCount(1);
     await expect.poll(() => page.locator('video').evaluate(v => v.currentTime)).toBeGreaterThan(.1);
     await page.getByRole('button', { name: 'Pause', exact: true }).click();
     await page.locator('video').evaluate(v => {
       v.currentTime = v.duration - .02;
       v.dispatchEvent(new Event('ended'));
     });
-    await expect(page.locator('.player-heading p')).toHaveText('Elsewhere · S1 E1');
-    await expect.poll(queue).toEqual([items[0].id, items[2].id, items[3].id, items[4].id]);
-    await page.locator(`#queue [data-play="${items[4].id}"]`).click();
+    await expect(page.locator('.player-heading p')).toHaveText('Northbound · S2 E1');
+    await expect(page.locator('#queue .queue-row')).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Next episode', exact: true })).toBeDisabled();
+    await page.getByRole('button', { name: 'Back to library (Esc)' }).click();
+    await page.getByRole('button', { name: 'Open QueueMovie', exact: true }).click();
+    await page.getByRole('button', { name: 'Play now', exact: true }).click();
     await expect(page.locator('.player-heading h1')).toHaveText('QueueMovie');
-    await expect.poll(queue).toEqual([items[0].id, items[2].id, items[3].id, items[4].id]);
-    await page.locator('#queue').getByRole('button', { name: 'Clear all', exact: true }).press('Enter');
-    await page.getByRole('dialog', { name: 'Clear the queue?' }).getByRole('button', { name: 'Clear all', exact: true }).press('Enter');
-    await expect(page.locator(`#queue .qplay[data-play="${items[4].id}"]`)).toBeFocused();
-    await expect.poll(queue).toEqual([items[4].id]);
+    await expect(page.locator('[data-action="queue"]')).toHaveCount(0);
+    await expect(page.locator('#queue')).toBeHidden();
+    await expect(page.getByRole('button', { name: 'Previous episode', exact: true })).toBeDisabled();
+    await expect(page.getByRole('button', { name: 'Next episode', exact: true })).toBeDisabled();
   } finally { await app.close(); }
 });
 
@@ -718,7 +720,8 @@ test('leaving during an outro marks the episode watched and moves Continue watch
     await expect(page.locator('#seek-preview-section')).toBeHidden();
     await page.locator('#seek').evaluate(el => { el.value = '8'; el.dispatchEvent(new Event('change', { bubbles: true })); });
     await expect(page.locator('#position')).toHaveText('0:08');
-    await expect(page.getByRole('button', { name: 'Next episode', exact: true })).toBeVisible();
+    await expect(page.locator('#credits-next')).toBeVisible();
+    await expect(page.locator('#credits-next')).toHaveText('Next episode');
     await expect.poll(() => page.locator('video').evaluate(v => v.readyState)).toBeGreaterThanOrEqual(2);
     await page.getByRole('button', { name: 'Back to library (Esc)' }).click();
     expect((await page.evaluate(() => window.matro.load())).progress[items[0].id].completed).toBe(true);
@@ -1282,34 +1285,7 @@ test('watch history lists what was played with dates and opens the title', async
   } finally { await app.close(); }
 });
 
-test('standalone can add a title to Watch Later and a manual list and keeps both after restart', async () => {
-  const f = await fixtures();
-  const profile = await fs.mkdtemp(path.join(f.dir, 'title-lists-profile-'));
-  const item = describe(path.join(f.dir, 'Northbound.mkv'));
-  await fs.writeFile(path.join(profile, 'library.json'), JSON.stringify({ libraryVersion: 2, items: [item] }));
-  const launch = launchOptions(profile);
-  let app = await electron.launch(launch);
-  try {
-    const page = await app.firstWindow();
-    await page.getByRole('button', { name: 'Open Northbound', exact: true }).click();
-    await page.getByRole('button', { name: 'Add to list', exact: true }).press('Enter');
-    const dialog = page.getByRole('dialog', { name: 'Add to list' });
-    await dialog.getByRole('button', { name: 'Watch Later', exact: true }).press('Enter');
-    await expect(dialog.getByRole('button', { name: 'Watch Later Added · tap to remove', exact: true })).toHaveAttribute('aria-pressed', 'true');
-    await dialog.getByRole('textbox', { name: 'New list' }).fill('Weekend');
-    await dialog.getByRole('button', { name: 'Create and add' }).click();
-    await expect(dialog.getByRole('button', { name: 'Weekend Added · tap to remove', exact: true })).toHaveAttribute('aria-pressed', 'true');
-    await page.keyboard.press('Escape');
-    await expect(dialog).toBeHidden();
-    await app.close();
-    app = await electron.launch(launch);
-    const next = await app.firstWindow();
-    await expect(next.getByRole('heading', { name: 'Watch Later', exact: true })).toBeVisible();
-    await expect(next.getByRole('heading', { name: 'Weekend', exact: true })).toBeVisible();
-  } finally { await app.close(); }
-});
-
-test('player keeps the speed over a reload and stops at the ends of the queue', async () => {
+test('player keeps the speed over a reload and stops at the ends of a show', async () => {
   const f = await fixtures(), folder = path.join(f.dir, `player-parity-${Date.now()}`), profile = path.join(folder, 'profile'); await fs.mkdir(profile, { recursive: true });
   const chapters = path.join(folder, 'chapters.txt');
   await fs.writeFile(chapters, ';FFMETADATA1\n[CHAPTER]\nTIMEBASE=1/1000\nSTART=0\nEND=6000\n[CHAPTER]\nTIMEBASE=1/1000\nSTART=6000\nEND=12000\ntitle=The thaw\n');
@@ -1323,8 +1299,8 @@ test('player keeps the speed over a reload and stops at the ends of the queue', 
     await page.getByRole('button', { name: 'Play now', exact: true }).click();
     const video = page.locator('video');
     await expect.poll(() => video.evaluate(v => v.currentTime)).toBeGreaterThan(.2);
-    await expect(page.getByRole('button', { name: 'Previous in queue' })).toBeDisabled();
-    await expect(page.getByRole('button', { name: 'Next in queue' })).toBeEnabled();
+    await expect(page.getByRole('button', { name: 'Previous episode' })).toBeDisabled();
+    await expect(page.getByRole('button', { name: 'Next episode' })).toBeEnabled();
     await page.getByRole('button', { name: 'Change playback speed' }).press('Enter');
     await expect.poll(() => video.evaluate(v => v.playbackRate)).toBe(1.25);
 
@@ -1346,9 +1322,9 @@ test('player keeps the speed over a reload and stops at the ends of the queue', 
 
     await page.getByRole('button', { name: 'Close audio and subtitles' }).click();
     await page.getByRole('button', { name: 'Mark watched', exact: true }).click();
-    await page.getByRole('button', { name: 'Next in queue' }).click();
-    await expect(page.getByRole('button', { name: 'Next in queue' })).toBeDisabled();
-    await expect(page.getByRole('button', { name: 'Previous in queue' })).toBeEnabled();
+    await page.getByRole('button', { name: 'Next episode' }).click();
+    await expect(page.getByRole('button', { name: 'Next episode' })).toBeDisabled();
+    await expect(page.getByRole('button', { name: 'Previous episode' })).toBeEnabled();
   } finally { await app.close(); }
 });
 

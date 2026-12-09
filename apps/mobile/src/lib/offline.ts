@@ -289,7 +289,7 @@ export async function offlineLibrary(base: string): Promise<(Library & { catalog
   const ids = new Set((await savedTitles(base, data.user)).filter(isSaved).map(entry => entry.id));
   const items = data.items.filter(item => ids.has(item.id));
   const { progress } = await progressRecovery.snapshot(recoveryScope(base, data.user), data.items, data.progress);
-  return { ...data, items, progress, folders: [], queue: data.queue.filter(id => ids.has(id)), catalogIds: data.items.map(item => item.id) };
+  return { ...data, items, progress, folders: [], catalogIds: data.items.map(item => item.id) };
 }
 
 // Serialize queue edits and slot assignment. Transfer jobs write only their own records.

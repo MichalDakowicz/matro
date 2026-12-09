@@ -64,10 +64,10 @@ function register(app) {
       delete item.editionLabel;
       delete item.seasonGroup;
     }
-    const { progressTimes, queueEdited, ...state } = stateOf(ctx.user.id); scanner.refresh();
+    const { progressTimes, queue: _queue, queueEdited: _queueEdited, ...state } = stateOf(ctx.user.id); scanner.refresh();
     state.progress = reconcileProgress(state.progress, items);
     return { api: API_LEVEL, user: ctx.user, folders: [...new Set(q.folders.all().map(f => label(f.path)))], items, ...state, markers: scanner.markers(state.markers, state.markerDismissals),
-      lists: app.titleLists.read(ctx.user.id), scanStatus: library.scanStatus(admin), scanner: scanner.snapshot(), metadata: tmdb.snapshot(), metadataEnabled: tmdb.enabled, catalogRevision: library.state.revision, movieRequestsEnabled: true, mnemo: mnemo.status(ctx.user.id),
+      scanStatus: library.scanStatus(admin), scanner: scanner.snapshot(), metadata: tmdb.snapshot(), metadataEnabled: tmdb.enabled, catalogRevision: library.state.revision, movieRequestsEnabled: true, mnemo: mnemo.status(ctx.user.id),
       movieRequestPushEnabled: app.movieRequests.push.enabled, requestUpdates: app.movieRequests.updates(ctx.user), whatToWatchEnabled: true };
   });
   router.add('GET', '/api/library/revision', ctx => ({ catalogRevision: library.state.revision, scanStatus: library.scanStatus(ctx.user.role === 'admin'), requestUpdates: app.movieRequests.updates(ctx.user) }));
@@ -220,19 +220,6 @@ function register(app) {
       if (!isObject(body.progress)) throw new HttpError(400, 'Bad progress.');
       progress = mergeProgress(state, body.progress, now, legacyRequest(ctx), completed);
     }
-    if (body.queue !== undefined && !validQueue(body.queue)) throw new HttpError(400, 'Bad queue.');
-    if (body.queueChange !== undefined) {
-      const { add, remove } = body.queueChange || {};
-      if (!validQueue(add) || !validQueue(remove)) throw new HttpError(400, 'Bad queue change.');
-      const removed = new Set(remove);
-      const queue = [...new Set([...state.queue.filter(id => !removed.has(id)), ...add])];
-      if (!validQueue(queue)) throw new HttpError(400, 'The queue is full.');
-      state.queue = queue;
-      state.queueEdited = true;
-    } else if (body.queue !== undefined && (!state.queueEdited || body.progress === undefined)) {
-      // Older explicit queue requests still work. An older playback snapshot cannot replace an edited queue.
-      state.queue = body.queue;
-    }
     if (body.preferences !== undefined) {
       if (!isObject(body.preferences)) throw new HttpError(400, 'Bad preferences.');
       state.preferences = mergePreferences(state.preferences, body.preferences);
@@ -255,5 +242,4 @@ function register(app) {
     return progress ? { ok: true, progress } : undefined;
   });
 }
-const validQueue = queue => Array.isArray(queue) && queue.length <= 1000 && queue.every(id => typeof id === 'string');
 module.exports = { register };

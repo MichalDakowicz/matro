@@ -494,7 +494,7 @@ test('the Play MKV directly switch on ServerPage is shown only on Android', () =
     const context = { exports: {} as any, React: { createElement }, require: (name: string) => { assert.ok(modules[name], name); return modules[name]; } };
     vm.runInNewContext(pageCode, context);
     const tree = context.exports.default({
-      base: 'http://server', data: { user: { id: 1, username: 'sam', role: 'viewer' }, items: [], progress: {}, queue: [], preferences: {}, metadata: {} },
+      base: 'http://server', data: { user: { id: 1, username: 'sam', role: 'viewer' }, items: [], progress: {}, preferences: {}, metadata: {} },
       offline: false, layout: { top: 0, bottom: 0 }, onGo: () => {}, onBrowseFolder: () => {}, onRefresh: () => {}, onChangeServer: () => {}, onSwitchServer: async () => {}, notify: () => {},
     });
     const hasSwitch = (node: any): boolean => {

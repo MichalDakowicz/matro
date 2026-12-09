@@ -20,7 +20,7 @@ import { captionLift, movieFacts, remainingTime, timePair } from '../player/play
 import { useGlide } from '../player/useMotion';
 import { DOUBLE_TAP_SECONDS, showCreditsNext } from '../player/playerTools';
 import { hidesSpoilers } from '../lib/episodes';
-import { nextInQueue, nextLabel, previousInQueue } from '../../../../packages/core/client/queue.js';
+import { nextEpisode, previousEpisode, showRun, upNext } from '../../../../packages/core/client/up-next.js';
 import { parseSubtitleStyle, subtitleTextStyle } from '../player/subtitleStyle';
 import { useBackgroundAudio } from '../player/useBackgroundAudio';
 import { orientation } from '../player/nativeOrientation';
@@ -36,17 +36,19 @@ import type { SavedMedia } from '../lib/offline';
 import type { RemoteCommand, RemotePlayback } from '../../../../packages/core/client/remote';
 
 export type RemotePlayer = { playback: () => RemotePlayback | null; receive: (command: RemoteCommand) => void; pause: () => Promise<void> };
-type Props = ArtProps & { item: Item; data: Library; initialPosition?: number; saved?: SavedMedia; offline?: boolean; queue: Item[]; onBack: () => void; onSelect: (item: Item) => void; onNext: () => void; onPreferences: (patch: Partial<Preferences>) => void; onQueue: (queue: Item[], removed: string[]) => Promise<string>; onComplete: (item: Item) => void | Promise<void | boolean>;
+type Props = ArtProps & { item: Item; data: Library; initialPosition?: number; saved?: SavedMedia; offline?: boolean; onBack: () => void; onSelect: (item: Item) => void; onNext: () => void; onPreferences: (patch: Partial<Preferences>) => void; onComplete: (item: Item) => void | Promise<void | boolean>;
   onDevices?: () => void; registerRemote?: (player: RemotePlayer | null) => void; confirmRemoteStart?: (ok: boolean) => void };
 
-export default function NativePlayer({ base, headers, item, data, initialPosition, saved, offline, queue, onBack, onSelect, onNext, onPreferences, onQueue, onComplete, onDevices, registerRemote, confirmRemoteStart }: Props) {
+export default function NativePlayer({ base, headers, item, data, initialPosition, saved, offline, onBack, onSelect, onNext, onPreferences, onComplete, onDevices, registerRemote, confirmRemoteStart }: Props) {
   // The timer ends playback at the end of the episode or after a set time. It reads the player lazily because the player is created after it.
   const sleep = useSleepTimer(() => { if (p.playing) p.toggle(); setControls(true); });
   const [background, setBackground] = useBackgroundAudio();
   const [supportsPiP] = useState(() => Platform.OS === 'android' && isPictureInPictureSupported());
   const videoView = useRef<VideoView>(null);
-  const previous = previousInQueue(queue, item);
-  const next = nextInQueue(queue, item, entry => !!data.progress[entry.id]?.completed);
+  const episodes = showRun(data.items, item.id);
+  const upcoming = upNext(data.items, item.id);
+  const previous = previousEpisode(data.items, item.id);
+  const next = nextEpisode(data.items, item.id);
   const hasPrevious = !!previous, hasNext = !!next;
   const p = usePlayback({ base, data, item, initialPosition, saved, offline, background, supportsPiP, onEnd: () => {
     if (sleep.stopAtEnd()) return;
@@ -130,7 +132,7 @@ export default function NativePlayer({ base, headers, item, data, initialPositio
   const gestures = usePlayerGestures({ stage: stageTouches, width, height, onTap: () => setControls(visible => !visible), seekBy: delta => p.seek(p.position + delta), volume: () => playback.current.volume, setVolume: value => { playback.current.setVolume(value); }, maxVolume: p.maxVolume, brightnessAllowed: !floating && !p.error });
   tapRef.current = gestures.tap;
   useEffect(() => { sleep.check(); }, [p.position, sleep.check]);
-  const editing = useSkipEditing({ base, item, queue, markers: p.markers, position: p.position, duration: p.info?.duration || 0, applyMarkers: p.applyMarkers });
+  const editing = useSkipEditing({ base, item, episodes, markers: p.markers, position: p.position, duration: p.info?.duration || 0, applyMarkers: p.applyMarkers });
   const creditsNext = showCreditsNext(p.markers, p.position, p.info?.duration || 0, hasNext && item.kind === 'show');
   const subStyle = parseSubtitleStyle(p.settings.subtitles), styled = p.settings.subtitles ? subtitleTextStyle(subStyle) : null;
   const changeSubtitleStyle = (change: Partial<typeof subStyle>) => setPreference({ subtitles: { ...(typeof p.settings.subtitles === 'object' ? p.settings.subtitles : {}), ...subStyle, ...change } });
@@ -187,7 +189,7 @@ export default function NativePlayer({ base, headers, item, data, initialPositio
           <Pill label={`+${DOUBLE_TAP_SECONDS} s`} compact disabled={!duration} onPress={() => skip(DOUBLE_TAP_SECONDS)} />
         </View> : <SeekBar duration={duration} position={p.position} buffered={p.buffered} scrub={scrub} chapters={p.info?.chapters} markers={p.markers} hideDuration={spoilerSafe} frames={!spoilerSafe && !offline && p.info?.video ? { base, headers, id: item.id } : null}
           onScrubStart={() => setControls(true)} onScrub={setScrub} onSeek={p.seek} />}
-        <UtilityRow rate={p.rate} panel={sheet} landscape={landscape} onPanel={open} onPiP={p.allowPiP ? enterPictureInPicture : undefined} pipDisabled={p.busy || !!p.error} />
+        <UtilityRow rate={p.rate} panel={sheet} landscape={landscape} showUpNext={item.kind === 'show'} onPanel={open} onPiP={p.allowPiP ? enterPictureInPicture : undefined} pipDisabled={p.busy || !!p.error} />
       </View>
     </Animated.View>}
     <PlayerStatus busy={p.busy} error={p.error} notice={p.notice} onRetry={p.retry} onCancel={() => void leave()} />
@@ -195,13 +197,13 @@ export default function NativePlayer({ base, headers, item, data, initialPositio
       <Text accessibilityLiveRegion="polite" style={s.indicatorLabel}>{indicator || gestures.label}</Text>
     </View> : null}
     {pills ? <View style={{ position: 'absolute', right: Math.max(18, insets.right), bottom: skipBottom, gap: 8, alignItems: 'flex-end' }}>
-      {creditsNext && next ? <Pill label={nextLabel(next)} primary onPress={() => void select(next)} /> : null}
+      {creditsNext && next ? <Pill label="Next episode" primary onPress={() => void select(next)} /> : null}
       {segment ? <Pill label={`Skip ${segment.type}`} onPress={() => { setControls(true); p.seek(segment.end); }} /> : null}
     </View> : null}
     <PlayerSheets base={base} headers={headers} panel={sheet} close={() => setSheet(null)} landscape={landscape} height={height}
-      data={data} item={item} queue={queue} p={p} offline={offline} bitmap={bitmap} subtitlePosition={subtitlePosition} setSubtitlePosition={setSubtitlePosition}
+      data={data} item={item} episodes={upcoming} p={p} offline={offline} bitmap={bitmap} subtitlePosition={subtitlePosition} setSubtitlePosition={setSubtitlePosition}
       subStyle={subStyle} changeSubtitleStyle={changeSubtitleStyle} editing={editing} sleep={sleep} background={background} setBackground={setBackground}
-      setPreference={setPreference} onSelect={entry => void select(entry)} onComplete={onComplete} onQueue={onQueue} />
+      setPreference={setPreference} onSelect={entry => void select(entry)} onComplete={onComplete} />
   </View>;
 }
 const s = StyleSheet.create({

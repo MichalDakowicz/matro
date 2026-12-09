@@ -145,15 +145,6 @@ test('the Android client works against a Matro 0.7.12 server', { skip }, async t
     assert.equal(library.progress[alien.id].completed, true);
   });
 
-  await t.test('changes the queue', async () => {
-    await client.writeWatchState(base, user.id, { queueChange: { add: [alien.id], remove: [] } });
-    assert.deepEqual((await reload()).queue, [], '0.7.12 ignores a queue change on its own');
-    await mobile.updateWatchOptions(base, library, { queueChange: { add: [alien.id, heat.id], remove: [] }, queue: [alien.id, heat.id] });
-    assert.deepEqual((await reload()).queue, [alien.id, heat.id]);
-    await mobile.updateWatchOptions(base, library, { queueChange: { add: [], remove: [alien.id] }, queue: [heat.id] });
-    assert.deepEqual((await reload()).queue, [heat.id]);
-  });
-
   await t.test('changes preferences without wiping the others', async () => {
     await client.writeWatchState(base, user.id, { preferences: { autoplay: false, volume: 0.5, tracks: { heat: { delay: 1 } } } });
     library = await reload();
@@ -187,9 +178,6 @@ test('the Android client works against a Matro 0.7.12 server', { skip }, async t
   });
 
   await t.test('features 0.7.12 lacks answer 404 and are hidden by the api level', async () => {
-    for (const route of ['/api/remote/join', '/api/lists']) {
-      await assert.rejects(client.request(base, route, { method: 'POST', body: {} }), (error: client.ServerError) => error.status === 404, route);
-    }
-    assert.equal(library.lists, undefined);
+    await assert.rejects(client.request(base, '/api/remote/join', { method: 'POST', body: {} }), (error: client.ServerError) => error.status === 404, '/api/remote/join');
   });
 });

@@ -23,8 +23,7 @@ const previews = createPreviews();
 protocol.registerSchemesAsPrivileged([{ scheme: 'matro', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true } }]);
 let win, streams, storage, segments, scanner, metadata, torrents, upgrades, embeddedSubtitles;
 if (!app.isPackaged && process.env.MATRO_USER_DATA) app.setPath('userData', path.resolve(process.env.MATRO_USER_DATA));
-const { editTitleLists } = require('../title-lists.cjs');
-let state = { folders: [], items: [], progress: {}, queue: [], preferences: { autoplay: true, volume: 0.72 }, checkForUpdates: false };
+let state = { folders: [], items: [], progress: {}, preferences: { autoplay: true, volume: 0.72 }, checkForUpdates: false };
 let writeQueue = Promise.resolve();
 let scanQueue = Promise.resolve();
 let durationQueue = Promise.resolve();
@@ -237,7 +236,7 @@ app.whenReady().then(async () => {
   streams = await createStreamServer({ dir: path.join(app.getPath('userData'), 'playback') });
   protocol.handle('matro', request => {
     const url = new URL(request.url);
-    const files = { '/': 'index.html', '/index.html': 'index.html', '/app.js': 'app.js', '/playback-buffer.js': 'playback-buffer.js', '/recovery.js': 'recovery.js', '/mnemo-ui.js': 'mnemo-ui.js', '/watch-sheet.js': 'watch-sheet.js', '/player-status.js': 'player-status.js', '/library-states.js': 'library-states.js', '/search-page.js': 'search-page.js', '/letter-rail.js': 'letter-rail.js', '/history.js': 'history.js', '/window-strip.js': 'window-strip.js', '/core/client/playback-status.js': '../core/client/playback-status.js', '/core/client/watch-progress.js': '../core/client/watch-progress.js', '/core/client/reel-start.js': '../core/client/reel-start.js', '/core/client/scan-status.js': '../core/client/scan-status.js', '/core/client/subtitle-index.js': '../core/client/subtitle-index.js', '/core/client/track-preferences.js': '../core/client/track-preferences.js', '/core/client/playback-info.js': '../core/client/playback-info.js', '/core/client/quality.js': '../core/client/quality.js', '/core/client/library-browse.js': '../core/client/library-browse.js', '/core/client/media-text.js': '../core/client/media-text.js', '/core/client/cover-seed.js': '../core/client/cover-seed.js', '/core/client/download-text.js': '../core/client/download-text.js', '/core/client/download-rules.js': '../core/client/download-rules.js', '/core/client/auto-skip.js': '../core/client/auto-skip.js', '/core/client/title-shelves.js': '../core/client/title-shelves.js', '/core/client/offline-copy.js': '../core/client/offline-copy.js', '/icons.json': 'icons.json', '/styles.css': 'styles.css', '/theme.js': 'theme.js', '/downloads.js': 'downloads.js', '/downloads-view.js': 'downloads-view.js', '/downloads-discovery.js': 'downloads-discovery.js', '/downloads-settings.js': 'downloads-settings.js', '/downloads.css': 'downloads.css', '/assets/logo.svg': 'assets/logo.svg', '/assets/tmdb.svg': 'assets/tmdb.svg', '/assets/imdb.svg': 'assets/imdb.svg', '/assets/fonts/Geist-Variable.woff2': 'assets/fonts/Geist-Variable.woff2', '/assets/fonts/GeistMono-Variable.woff2': 'assets/fonts/GeistMono-Variable.woff2', '/queue-view.js': 'queue-view.js', '/title-actions.js': 'title-actions.js', '/history-view.js': 'history-view.js', '/core/client/queue.js': '../core/client/queue.js', '/core/client/title-text.js': '../core/client/title-text.js', '/core/client/title-facts.js': '../core/client/title-facts.js' };
+    const files = { '/': 'index.html', '/index.html': 'index.html', '/app.js': 'app.js', '/playback-buffer.js': 'playback-buffer.js', '/recovery.js': 'recovery.js', '/mnemo-ui.js': 'mnemo-ui.js', '/watch-sheet.js': 'watch-sheet.js', '/player-status.js': 'player-status.js', '/library-states.js': 'library-states.js', '/search-page.js': 'search-page.js', '/letter-rail.js': 'letter-rail.js', '/history.js': 'history.js', '/window-strip.js': 'window-strip.js', '/core/client/playback-status.js': '../core/client/playback-status.js', '/core/client/watch-progress.js': '../core/client/watch-progress.js', '/core/client/reel-start.js': '../core/client/reel-start.js', '/core/client/scan-status.js': '../core/client/scan-status.js', '/core/client/subtitle-index.js': '../core/client/subtitle-index.js', '/core/client/track-preferences.js': '../core/client/track-preferences.js', '/core/client/playback-info.js': '../core/client/playback-info.js', '/core/client/quality.js': '../core/client/quality.js', '/core/client/library-browse.js': '../core/client/library-browse.js', '/core/client/media-text.js': '../core/client/media-text.js', '/core/client/cover-seed.js': '../core/client/cover-seed.js', '/core/client/download-text.js': '../core/client/download-text.js', '/core/client/download-rules.js': '../core/client/download-rules.js', '/core/client/auto-skip.js': '../core/client/auto-skip.js', '/core/client/title-shelves.js': '../core/client/title-shelves.js', '/core/client/offline-copy.js': '../core/client/offline-copy.js', '/icons.json': 'icons.json', '/styles.css': 'styles.css', '/theme.js': 'theme.js', '/downloads.js': 'downloads.js', '/downloads-view.js': 'downloads-view.js', '/downloads-discovery.js': 'downloads-discovery.js', '/downloads-settings.js': 'downloads-settings.js', '/downloads.css': 'downloads.css', '/assets/logo.svg': 'assets/logo.svg', '/assets/tmdb.svg': 'assets/tmdb.svg', '/assets/imdb.svg': 'assets/imdb.svg', '/assets/fonts/Geist-Variable.woff2': 'assets/fonts/Geist-Variable.woff2', '/assets/fonts/GeistMono-Variable.woff2': 'assets/fonts/GeistMono-Variable.woff2', '/queue-view.js': 'queue-view.js', '/title-actions.js': 'title-actions.js', '/history-view.js': 'history-view.js', '/core/client/up-next.js': '../core/client/up-next.js', '/core/client/title-text.js': '../core/client/title-text.js', '/core/client/title-facts.js': '../core/client/title-facts.js' };
     const artwork = url.hostname === 'app' && url.pathname.startsWith('/artwork/') && metadata.artworkFile(url.pathname.slice('/artwork/'.length));
     if (artwork) return net.fetch(pathToFileURL(artwork).href);
     const file = url.hostname === 'app' && files[url.pathname];
@@ -318,14 +317,7 @@ app.whenReady().then(async () => {
     });
     return downloadArtwork(items);
   });
-  handle('library:edit-lists', async change => {
-    const old = state.lists;
-    const lists = editTitleLists(old || [], change, key => state.items.some(item => (item.kind === 'show' ? item.groupId || item.group : item.id) === key));
-    state.lists = lists;
-    try { await persist(); } catch (error) { if (state.lists === lists) state.lists = old; throw error; }
-    return lists;
-  });
-  handle('library:load', async () => { await metadata.loaded; void refreshMetadata(); state.progress = reconcileProgress(state.progress, state.items); refreshDurations(); return { ...state, appVersion: app.getVersion(), scanner: scanner.snapshot(), metadata: metadata.snapshot(), metadataEnabled: metadata.enabled }; });
+  handle('library:load', async () => { await metadata.loaded; void refreshMetadata(); state.progress = reconcileProgress(state.progress, state.items); refreshDurations(); const { queue: _queue, lists: _lists, ...snapshot } = state; return { ...snapshot, appVersion: app.getVersion(), scanner: scanner.snapshot(), metadata: metadata.snapshot(), metadataEnabled: metadata.enabled }; });
   handle('library:ssh', async options => {
     const root = remote.register(options);
     const wasSaved = state.folders.includes(root);
@@ -395,7 +387,6 @@ app.whenReady().then(async () => {
         state.markers[id] = mergeMarkers(manual, (state.markers[id] || []).filter(s => s.source === 'automatic'), state.markerDismissals?.[id]);
       }
     }
-    if (Array.isArray(data.queue)) state.queue = [...new Set(data.queue.filter(id => ids.has(id)))];
     if (data.preferences) state.preferences = { autoplay: !!data.preferences.autoplay, autoSkip: data.preferences.autoSkip === true, volume: Math.max(0, Math.min(1.5, Number(data.preferences.volume) || 0)), tracks: data.preferences.tracks && typeof data.preferences.tracks === 'object' ? data.preferences.tracks : {}, motion: ['on', 'off'].includes(data.preferences.motion) ? data.preferences.motion : 'system', subtitles: subtitleStyle(data.preferences.subtitles), trackDefaults: trackDefaults(data.preferences.trackDefaults), spoilerSafe: data.preferences.spoilerSafe === true };
     await persist(); scanner.refresh();
   });

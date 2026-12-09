@@ -629,17 +629,17 @@ for (const kind of ['movie', 'episode']) test(`leaving playback keeps the latest
 
 test('the latest playback selection wins and a stale receiver cannot write into a new account', async () => {
   const f = await fixtures(), root = await fs.mkdtemp(path.join(f.dir, 'watch-sync-'));
-  const media = path.join(root, 'media');
-  for (const name of ['Alpha', 'Beta', 'Gamma']) {
-    await fs.mkdir(path.join(media, name), { recursive: true });
-    await fs.copyFile(f.mkv, path.join(media, name, name + '.mkv'));
+  const media = path.join(root, 'media', 'SyncShow');
+  await fs.mkdir(media, { recursive: true });
+  for (const [ep, name] of [['S01E01', 'Alpha'], ['S01E02', 'Beta'], ['S01E03', 'Gamma']]) {
+    await fs.copyFile(f.mkv, path.join(media, `SyncShow.${ep}.${name}.mkv`));
   }
   const { app, server, db, library } = createApp({ dataDir: path.join(root, 'data'), tmdb: { env: {} } });
   let browser;
   try {
     const head = await app.createUser('head', 'watch-sync-test', 'admin');
     const viewer = await app.createUser('viewer', 'watch-sync-test', 'viewer');
-    await library.addFolder(media);
+    await library.addFolder(path.join(root, 'media'));
     await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
     const base = `http://127.0.0.1:${server.address().port}`;
     const env = { ...process.env, MATRO_USER_DATA: path.join(root, 'profile'), MATRO_WEB_URL: base, MATRO_METADATA: 'off' };
@@ -653,13 +653,11 @@ test('the latest playback selection wins and a stale receiver cannot write into 
     await page.getByRole('button', { name: 'Profile: head' }).waitFor();
     const ids = await page.evaluate(async () => {
       const { items } = await fetch('/api/library').then(res => res.json());
-      await fetch('/api/state', { method: 'PUT', headers: { 'x-matro': '1', 'content-type': 'application/json' }, body: JSON.stringify({ queue: items.map(item => item.id) }) });
-      return Object.fromEntries(items.map(item => [item.title, item.id]));
+      return Object.fromEntries(items.map(item => [item.title.split(' ').at(-1), item.id]));
     });
-    await page.reload();
-    await page.getByRole('button', { name: 'Open Alpha', exact: true }).click();
+    await page.getByRole('button', { name: 'Open SyncShow', exact: true }).click();
     await playAndPauseAfterAdvance(page);
-    await page.getByRole('button', { name: 'Queue', exact: true }).click();
+    await page.getByRole('button', { name: 'Up next', exact: true }).click();
     await page.evaluate(({ Beta, Gamma }) => {
       const original = window.matro.save;
       window.matro.save = (...args) => {
@@ -815,7 +813,7 @@ test('web marks a season watched with one server request and keeps it after a re
   }
 });
 
-test('web shows a show folder such as Director\'s Cut as its own season tab with its own marks and queue', async () => {
+test('web shows a show folder such as Director\'s Cut as its own season tab with its own marks and Up next run', async () => {
   const f = await fixtures(), root = await fs.mkdtemp(path.join(f.dir, 'web-folder-group-'));
   const show = path.join(root, 'media', 'Groupweb');
   await fs.mkdir(path.join(show, 'Season 1'), { recursive: true }); await fs.mkdir(path.join(show, "Director's Cut"));
@@ -851,7 +849,10 @@ test('web shows a show folder such as Director\'s Cut as its own season tab with
     await expect(page.locator('[data-season-panel="1"] [data-mark-season]')).toContainText('Mark season watched');
     await tabs.nth(1).click();
     await panel.locator(`[data-play="${cut.id}"]`).click();
-    await expect.poll(async () => page.evaluate(async () => (await (await fetch('/api/library')).json()).queue)).toEqual([cut.id]);
+    await expect(page.getByRole('button', { name: 'Next episode', exact: true })).toBeDisabled();
+    await expect(page.getByRole('button', { name: 'Previous episode', exact: true })).toBeDisabled();
+    await page.getByRole('button', { name: 'Up next', exact: true }).click();
+    await expect(page.locator('#queue .queue-row')).toHaveCount(0);
   } finally {
     await browser?.close(); app.downloads.close(); app.closePlayback();
     server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); db.close();
@@ -1048,9 +1049,7 @@ test('a receiver plays saved media during an outage and syncs offline changes af
     page = await browser.firstWindow();
     await expect(page.getByRole('button', { name: 'Offline · showing saved titles · Reconnect' })).toBeVisible();
     await page.getByRole('button', { name: 'Open Northbound', exact: true }).click();
-    await page.locator('.detail-actions [data-enqueue]').click();
-    await expect(page.locator('#toast')).toHaveText('Reconnect to change the queue.');
-    expect(await page.evaluate(async () => (await window.matro.load()).queue)).toEqual([]);
+    await expect(page.locator('[data-enqueue], [data-action="title-lists"]')).toHaveCount(0);
     await page.locator('.detail-actions').getByRole('button', { name: /^(Play now|Resume .+)$/ }).click();
     await page.getByRole('button', { name: 'Audio and subtitles', exact: true }).click();
     await expect(page.locator('.track-option[data-audio] strong')).toHaveText('Polish');
@@ -1060,7 +1059,6 @@ test('a receiver plays saved media during an outage and syncs offline changes af
     expect(await page.locator('video').evaluate(v => v.src.startsWith('blob:'))).toBe(true);
     await expect(page.locator('#duration')).toHaveText('0:12');
     await page.getByRole('button', { name: 'Back to library (Esc)' }).click();
-    expect(await page.evaluate(async () => (await window.matro.load()).queue), 'playing offline queues nothing').toEqual([]);
     await page.getByRole('button', { name: 'Open Northbound', exact: true }).click();
     await page.getByRole('button', { name: 'Mark watched', exact: true }).click();
     await expect(page.getByRole('button', { name: 'Mark unwatched', exact: true })).toBeVisible();
@@ -1290,30 +1288,14 @@ test('on a phone the show page keeps every action labelled and reachable, with m
     await page.setViewportSize({ width: 1200, height: 800 });
     await expect(more).toBeHidden();
     await expect(page.locator('.dock [data-tab="queue"]')).toHaveCount(0);
-    await page.locator('.detail-actions [data-enqueue]').click();
-    await expect(page.getByRole('status').filter({ hasText: 'Added “Arrival” to the queue.' })).toBeVisible();
-    await page.getByRole('button', { name: 'Queue all', exact: true }).click();
-    await expect(page.getByRole('status').filter({ hasText: 'Added “The Long Night” to the queue.' })).toBeVisible();
+    await expect(page.locator('[data-enqueue], [data-enqueue-show], [data-action="title-lists"]')).toHaveCount(0);
     await page.locator('.detail-actions').getByRole('button', { name: 'Play now', exact: true }).click();
-    await page.getByRole('button', { name: 'Queue', exact: true }).click();
+    await page.getByRole('button', { name: 'Up next', exact: true }).click();
     const panel = page.locator('#queue');
-    await expect(panel.locator('.queue-row')).toHaveCount(2);
-    // The server stops answering before the app knows it is offline: the removal is undone and says why.
-    await page.route('**/api/state', route => route.abort('connectionrefused'));
-    await panel.locator('[data-remove-queue]').press('Enter');
-    await expect(page.locator('#toast')).toHaveText('Reconnect to change the queue.');
-    await expect(panel.locator('.queue-row')).toHaveCount(2);
-    await page.unroute('**/api/state');
-    const clear = panel.getByRole('button', { name: 'Clear all', exact: true });
-    const confirm = page.getByRole('dialog', { name: 'Clear the queue?' });
-    await clear.click();
-    await expect(confirm.getByText('Everything waiting in the queue is removed. Your library and watch progress are not touched.')).toBeVisible();
-    await confirm.getByRole('button', { name: 'Cancel' }).click();
-    await expect(panel.locator('.queue-row')).toHaveCount(2);
-    await clear.click();
-    await confirm.getByRole('button', { name: 'Clear all' }).click();
+    await expect(panel.locator('h2')).toHaveText('Up next');
     await expect(panel.locator('.queue-row')).toHaveCount(1);
-    await expect(panel.locator('.qplay').first()).toBeFocused();
+    await expect(panel.locator('.queue-row')).toContainText('The Long Night');
+    await expect(panel.locator('[data-remove-queue]')).toHaveCount(0);
   } finally {
     await browser?.close();
     server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); db.close();
@@ -1682,10 +1664,10 @@ test('the head account sets and removes a show prelude on web while viewers only
   }
 });
 
-test('web at phone size: status taps leave the queue alone, the player Back is reachable and error buttons stay in view', async () => {
+test('web at phone size: status taps leave Up next alone, the player Back is reachable and error buttons stay in view', async () => {
   const f = await fixtures(), root = await fs.mkdtemp(path.join(f.dir, 'web-status-'));
   const media = path.join(root, 'media'); await fs.mkdir(media);
-  await fs.copyFile(f.mkv, path.join(media, 'Northbound.mkv'));
+  await fs.copyFile(f.mkv, path.join(media, 'Northbound.S01E01.mkv'));
   const { app, server, db, library } = createApp({ dataDir: path.join(root, 'data'), tmdb: { env: {} } });
   let browser;
   try {

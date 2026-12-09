@@ -1,6 +1,5 @@
 ﻿import { useEffect, useRef, useState } from 'react';
 import { File } from 'expo-file-system';
-import { clearQueue, clearWatched } from '../../../../packages/core/client/queue.js';
 import { subtitleTracks } from '../../../../packages/core/client/library';
 import { uploadSubtitleIndex } from '../../../../packages/core/client/subtitle-index.js';
 import { SubtitleSheet } from '../components/TitleSheets';
@@ -22,18 +21,18 @@ import type { usePlayback } from './usePlayback';
 import type { useSkipEditing } from './useSkipEditing';
 import type { useSleepTimer } from './useSleepTimer';
 
-export type PlayerPanel = 'tracks' | 'queue' | 'more' | 'speed';
-const panelTitles = { tracks: 'Audio and subtitles', queue: 'Queue', more: 'Playback', speed: 'Playback speed' };
+export type PlayerPanel = 'tracks' | 'upNext' | 'more' | 'speed';
+const panelTitles = { tracks: 'Audio and subtitles', upNext: 'Up next', more: 'Playback', speed: 'Playback speed' };
 type Props = ArtProps & {
-  panel: PlayerPanel | null; close: () => void; landscape: boolean; height: number; data: Library; item: Item; queue: Item[];
+  panel: PlayerPanel | null; close: () => void; landscape: boolean; height: number; data: Library; item: Item; episodes: Item[];
   p: ReturnType<typeof usePlayback>; offline?: boolean; bitmap: boolean; subtitlePosition: SubtitlePosition;
   setSubtitlePosition: (position: SubtitlePosition) => void; subStyle: SubtitleStyle; changeSubtitleStyle: (change: Partial<SubtitleStyle>) => void;
   editing: ReturnType<typeof useSkipEditing>; sleep: ReturnType<typeof useSleepTimer>; background: boolean; setBackground: (value: boolean) => void;
-  setPreference: (patch: Partial<Preferences>) => void; onSelect: (item: Item) => void; onQueue: (queue: Item[], removed: string[]) => Promise<string>; onComplete: (item: Item) => void | Promise<void | boolean>;
+  setPreference: (patch: Partial<Preferences>) => void; onSelect: (item: Item) => void; onComplete: (item: Item) => void | Promise<void | boolean>;
 };
 
-export function PlayerSheets({ base, headers, panel, close, landscape, height, data, item, queue, p, offline, bitmap,
-  subtitlePosition, setSubtitlePosition, subStyle, changeSubtitleStyle, editing, sleep, background, setBackground, setPreference, onSelect, onQueue, onComplete }: Props) {
+export function PlayerSheets({ base, headers, panel, close, landscape, height, data, item, episodes, p, offline, bitmap,
+  subtitlePosition, setSubtitlePosition, subStyle, changeSubtitleStyle, editing, sleep, background, setBackground, setPreference, onSelect, onComplete }: Props) {
   const [finding, setFinding] = useState(false), [returnToSubs, setReturnToSubs] = useState(false), [canSearch, setCanSearch] = useState(false);
   const [picked, setPicked] = useState<{ item: Item; file: File } | null>(null), [marking, setMarking] = useState(false);
   const picker = useRef(false), alive = useRef(true);
@@ -76,10 +75,6 @@ export function PlayerSheets({ base, headers, panel, close, landscape, height, d
     try { await p.reloadSubtitles(uploadSubtitleIndex(id)); }
     catch (error) { if (alive.current) p.showNotice(error instanceof Error ? error.message : 'Could not load the saved subtitles.'); }
   };
-  const changeQueue = (remaining: Item[]) => {
-    const kept = new Set(remaining.map(entry => entry.id));
-    void onQueue(remaining, queue.filter(entry => !kept.has(entry.id)).map(entry => entry.id)).then(message => { if (message && alive.current) p.showNotice(message); });
-  };
   const subtitles = p.info ? subtitleTracks(p.info) : [];
   const title = finding ? 'Find subtitles' : panel ? panelTitles[panel] : '';
   return <>
@@ -104,10 +99,8 @@ export function PlayerSheets({ base, headers, panel, close, landscape, height, d
           } }}
           autoSkip={p.settings.autoSkip === true} onAutoSkip={value => setPreference({ autoSkip: value })} sleep={sleep.mode} onSleep={sleep.choose}
           background={background} onBackground={setBackground} onSeek={time => { close(); p.seek(time); }} />
-        : panel === 'queue' ? <UpNextSheet base={base} headers={headers} data={data} item={item} queue={queue} autoplay={p.settings.autoplay !== false} canEdit={!offline}
-          onAutoplay={value => setPreference({ autoplay: value })} onPlay={onSelect} onComplete={onComplete}
-          onRemove={entry => changeQueue(queue.filter(i => i.id !== entry.id))}
-          onClearWatched={() => changeQueue(clearWatched(queue, entry => !!data.progress[entry.id]?.completed, item))} onClearAll={() => changeQueue(clearQueue(queue, item))} /> : null}
+        : panel === 'upNext' && item.kind === 'show' ? <UpNextSheet base={base} headers={headers} data={data} episodes={episodes} autoplay={p.settings.autoplay !== false} canEdit={!offline}
+          onAutoplay={value => setPreference({ autoplay: value })} onPlay={onSelect} onComplete={onComplete} /> : null}
     </PlayerSheet>
     {online && picked && <SubtitleSheet send={async (target, file, label) => ({ result: 'sent', id: (await uploadSubtitle(base, target.id, file, label))?.subtitle?.id })} picked={picked} onClose={() => setPicked(null)}
       onDone={(_, id) => { if (typeof id === 'number') void selectUploaded(id); }} />}
