@@ -28,6 +28,7 @@ import { createSearch } from './search-page.js';
 import { letterRail, wireLetterRail } from './letter-rail.js';
 import { createHistory } from './history.js';
 import { wireWindowStrip } from './window-strip.js';
+import { el, note, openSettingsPage, panelRow, pill, row } from './settings-page.js';
 const api = window.matro;
 if (api?.chooseSource && !document.querySelector('.desktop-source-button')) {
   const button = document.createElement('button'); button.className = 'pill desktop-source-button'; button.textContent = 'Server'; button.setAttribute('aria-label', 'Change server');
@@ -371,29 +372,104 @@ async function loadFrames() {
   }
 }
 function dock() {
-  const items = [['movie', 'Movies', 'movies'], ['show', 'Shows', 'shows'], ...(library.items.some(i => i.kind === 'audio') ? [['audio', 'Music', 'music']] : []), ['search', 'Search', 'search'], ['folders', 'Folders', 'folder'], ['downloads', 'Downloads', 'download']];
+  const items = [['movie', 'Movies', 'movies'], ['show', 'Shows', 'shows'], ...(library.items.some(i => i.kind === 'audio') ? [['audio', 'Music', 'music']] : []), ['search', 'Search', 'search'], ...(api.settings ? [] : [['folders', 'Folders', 'folder']]), ['downloads', 'Downloads', 'download']];
   if (api.movieRequests || api.openMovieRequests) items.push(['movie-requests', api.movieRequests?.label || 'Movie requests', 'requests']);
   return `<div class="dock-wrap"><button class="dock-back" data-action="close-detail" aria-label="Close details" title="Back (Esc)">${icon('back')}</button><nav class="dock" aria-label="Library">${items.filter(([id]) => !api.hiddenTabs?.includes(id)).map(([id, label, glyph]) => `<button class="dock-item" data-tab="${id}" ${['downloads', 'movie-requests'].includes(id) ? `aria-label="${esc(label)}"` : ''} ${tab === id && !folderFilter && !collectionFilter ? `aria-current="page" title="Back to the landing page"` : ''}>${icon(glyph)}<span class="dock-label">${esc(label)}</span>${['movie', 'show', 'audio'].includes(id) ? `<span class="sr-only"> ${groups(id).length}</span>` : ''}</button>`).join('')}</nav></div>`;
 }
-let footerOpen = false, savingUpdateChecks = false, appVersion = api?.version || '';
+let savingUpdateChecks = false, appVersion = api?.version || '';
+let settingsPage = null, foldersPanel = null, hostDownloadsOpen = false, savedPage = null;
 const SUBTITLE_MODE_LABELS = { off: 'Off', forced: 'Forced only', always: 'Always' };
 const languageLabel = code => { try { return new Intl.DisplayNames(undefined, { type: 'language' }).of(code) || code; } catch { return code; } };
 const languageOptions = (value, blank) => `<option value="">${blank}</option>${LANGUAGES.map(code => `<option value="${code}"${code === value ? ' selected' : ''}>${esc(languageLabel(code))}</option>`).join('')}`;
 // Where a title nothing was chosen for starts: the account's audio language and subtitle mode. Choices made per show still win.
-function trackDefaultsSetting() {
+function trackDefaultsControl() {
   const d = trackDefaults(library.preferences);
-  return `<span class="theme-setting track-defaults" role="group" aria-label="Dub and subtitles for new titles"><span class="track-lead">Dub and subtitles for new titles</span><span>Audio</span><select data-track-default="audio" aria-label="Preferred audio language">${languageOptions(d.audio, 'Original audio')}</select><span>Subtitles</span>${SUBTITLE_MODES.map(mode => `<button class="chip" data-subtitle-mode="${mode}" aria-pressed="${d.subtitles === mode}">${SUBTITLE_MODE_LABELS[mode]}</button>`).join('')}<select id="subtitle-language" data-track-default="subtitleLanguage" aria-label="Preferred subtitle language" ${d.subtitles === 'always' ? '' : 'hidden'}>${languageOptions(d.subtitleLanguage, 'Choose…')}</select></span>`;
+  return `<div class="set-stack" role="group" aria-label="Dub and subtitles for new titles"><label class="set-field"><span>Audio</span><select data-track-default="audio" aria-label="Preferred audio language">${languageOptions(d.audio, 'Original audio')}</select></label><div class="set-field"><span>Subtitles</span><span class="chip-row">${SUBTITLE_MODES.map(mode => `<button class="chip" data-subtitle-mode="${mode}" aria-pressed="${d.subtitles === mode}">${SUBTITLE_MODE_LABELS[mode]}</button>`).join('')}</span></div><select id="subtitle-language" data-track-default="subtitleLanguage" aria-label="Preferred subtitle language" ${d.subtitles === 'always' ? '' : 'hidden'}>${languageOptions(d.subtitleLanguage, 'Choose…')}</select></div>`;
 }
 function setTrackDefaults(change) {
   library.preferences.trackDefaults = { ...trackDefaults(library.preferences), ...change };
   discardPrepared(); void attempt(() => savePreferences({ trackDefaults: library.preferences.trackDefaults }));
 }
 
-function footer() {
-  const updatesEnabled = library.checkForUpdates === true;
-  const updates = api.setUpdateChecks ? `<span class="theme-setting"><span>Check for updates</span><button type="button" class="switch ${updatesEnabled ? 'on' : ''}" data-update-checks role="switch" aria-label="Check for updates" aria-checked="${updatesEnabled}"></button></span>` : '';
-  return `<button class="help-button" data-action="about" aria-label="About Matro and this library" aria-controls="library-footer" aria-expanded="${footerOpen}">?</button><footer id="library-footer" class="library-footer ${footerOpen ? 'open' : ''}"><span class="local-status"><span class="status-dot"></span>Media library</span>${api.downloadHostOnly ? '' : '<span class="dim">Local files and SSH media. No account, no uploads.</span>'}${library.scanStatus ? `<span data-library-scan-status role="status">${esc(scanMessage(library.scanStatus))}</span>` : ''}<span id="scanner-status" class="scanner-status" role="status"></span>${metadataEnabled ? '<span class="dim">Metadata and artwork from TMDB. This product uses the TMDB API but is not endorsed or certified by TMDB.</span>' : ''}<span class="motion-setting" role="group" aria-label="Poster motion"><span>Motion</span>${[['system', `Match Windows${reduceMotion.matches ? ' (off)' : ' (on)'}`], ['on', 'On'], ['off', 'Off']].map(([id, label]) => `<button class="chip" data-motion="${id}" aria-pressed="${(library.preferences.motion || 'system') === id}">${label}</button>`).join('')}</span><span class="theme-setting" role="group" aria-label="Theme"><span>Theme</span>${[['system', 'System'], ['light', 'Light'], ['dark', 'Dark']].map(([id, label]) => `<button class="chip" data-theme-mode="${id}" aria-pressed="${window.matroTheme?.get() === id}">${label}</button>`).join('')}</span>${trackDefaultsSetting()}${updates}<button class="chip spoiler-setting" data-action="spoiler-safe" aria-pressed="${library.preferences.spoilerSafe === true}">Hide episode spoilers</button><button class="text-button" data-action="history">Watch history</button><button class="text-button" data-action="refresh">${api.isOffline ? 'Reconnect' : 'Refresh library'}</button><button class="text-button" data-action="shortcuts" aria-label="Keyboard shortcuts">Shortcuts</button>${appVersion ? `<span class="mono dim">Matro ${esc(appVersion)}</span>` : ''}</footer>`;
+// Settings: one page for every setting there is. This file owns the shared ones (playback, theme, library, about); on a
+// server the web layer adds the account (`api.settings.you`), the person's own subtitles and, for the head account, the host.
+const GEAR = icon('settings');
+const switchControl = (on, label, attrs) => `<button type="button" class="switch ${on ? 'on' : ''}" role="switch" aria-label="${label}" aria-checked="${on}" ${attrs}></button>`;
+const chips = (items, attr, pressed) => `<span class="chip-row">${items.map(([id, label]) => `<button class="chip" ${attr}="${id}" aria-pressed="${pressed(id)}">${label}</button>`).join('')}</span>`;
+const canFolders = () => !api.isOffline && (api.settings ? api.settings.admin : true);
+function playbackRows(ctx) {
+  const remembered = Object.keys(library.preferences.tracks || {}).length;
+  const forget = pill('Forget them', async () => {
+    if (!await confirmDialog({ title: 'Forget remembered dub and subtitles?', body: 'Matro remembers the dub and subtitle choices you make for each show and film. They are picked up again as you watch.', action: 'Forget them' })) return;
+    await savePreferences({ tracks: null }); delete library.preferences.tracks; forget.disabled = true; toast('Forgot remembered tracks.');
+  });
+  forget.disabled = !remembered;
+  return [
+    row({ label: 'Poster motion', hint: 'Posters lift and tilt as you move over them.', control: chips([['system', `Match system${reduceMotion.matches ? ' (off)' : ' (on)'}`], ['on', 'On'], ['off', 'Off']], 'data-motion', id => (library.preferences.motion || 'system') === id) }),
+    row({ label: 'Dub and subtitles for new titles', hint: 'Where a show or film you have not chosen for starts. Choices made per title still win.', control: trackDefaultsControl(), block: true }),
+    row({ label: 'Hide episode spoilers', hint: 'Keeps the names and stills of episodes you have not watched out of sight.', control: switchControl(library.preferences.spoilerSafe === true, 'Hide episode spoilers', 'data-action="spoiler-safe"') }),
+    row({ label: 'Remembered dub and subtitles', hint: remembered ? `Remembered for ${count(remembered, 'titles')}.` : 'Nothing remembered yet.', control: forget }),
+    api.settings?.playback?.(ctx),
+    api.remote && row({ label: 'Connected devices', hint: 'Play on another screen, or pick up where it left off.', control: pill('Connected devices', () => { ctx.close(); openDevices(); }) }),
+    !api.settings && api.configureSubtitleSearch && row({ label: 'OpenSubtitles', hint: 'Search subtitles from the player with your own API key.', control: el('button', { class: 'pill small', type: 'button', 'data-action': 'subtitle-search-settings' }, 'OpenSubtitles settings') })
+  ];
 }
+function libraryRows(ctx) {
+  const status = library.scanStatus;
+  return [
+    row({ label: 'Scan status', block: true, control: `<p class="set-status" ${status ? 'data-library-scan-status' : ''} role="status">${esc(status ? scanMessage(status) : 'Media library')}</p>${status ? `<ul class="scan-errors" data-library-scan-errors>${scanErrorsMarkup(status)}</ul>` : ''}<p id="scanner-status" class="set-status" role="status"></p>` }),
+    row({ label: 'Refresh library', hint: api.settings ? 'Read the library from the server again.' : 'Look for new and removed files in your folders.', control: el('button', { class: 'pill small', type: 'button', 'data-action': 'refresh' }, api.isOffline ? 'Reconnect' : 'Refresh library') }),
+    el('button', { type: 'button', class: 'set-row set-link', onclick: () => document.dispatchEvent(new CustomEvent('matro:history')) }, el('div', { class: 'set-text' }, el('b', { class: 'set-label' }, 'Watch history'), el('span', { class: 'set-hint' }, 'What you played, and when')), el('span', { class: 'set-chevron', 'aria-hidden': 'true', html: icon('chevron') })),
+    canFolders() && panelRow({ label: 'Folders', hint: `${count(library.folders.length, 'sources')} · ${count(library.items.length, 'items')}`, push: ctx.push, wide: false,
+      build: () => { foldersPanel = el('div', { class: 'set-folders', html: foldersPage(true) }); applyStyles(foldersPanel); return foldersPanel; }, onLeave: () => { foldersPanel = null; } })
+  ];
+}
+function settingsSections() {
+  const server = api.settings, offline = !!api.isOffline;
+  return [
+    server?.you && { id: 'you', label: 'You', build: ctx => server.you(ctx) },
+    !offline && { id: 'playback', label: 'Playback', build: playbackRows },
+    { id: 'appearance', label: 'Appearance', build: () => row({ label: 'Theme', hint: 'Follows your system unless you pick one here.', control: chips([['system', 'System'], ['light', 'Light'], ['dark', 'Dark']], 'data-theme-mode', id => window.matroTheme?.get() === id) }) },
+    !offline && { id: 'library', label: 'Library', build: libraryRows },
+    server?.host && { id: 'host', label: 'People and host', build: ctx => server.host({ ...ctx, downloadsRow: () => panelRow({ label: 'Download to the server', hint: 'Find films and series, add magnet links and watch transfers.', push: ctx.push, wide: true, build: mountHostDownloads, onLeave: leaveHostDownloads }) }) },
+    { id: 'about', label: 'About', build: () => [
+      api.setUpdateChecks && row({ label: 'Check for updates', hint: 'Look for a newer version of Matro.', control: switchControl(library.checkForUpdates === true, 'Check for updates', 'data-update-checks') }),
+      row({ label: 'Keyboard shortcuts', hint: 'Every key Matro listens for.', control: el('button', { class: 'pill small', type: 'button', 'data-action': 'shortcuts', 'aria-label': 'Keyboard shortcuts' }, 'Shortcuts') }),
+      appVersion && row({ label: 'Version', control: `<span class="mono">Matro ${esc(appVersion)}</span>` }),
+      metadataEnabled && note('Metadata and artwork from TMDB. This product uses the TMDB API but is not endorsed or certified by TMDB.'),
+      !api.settings && note('Local files and SSH media. No account, no uploads.')
+    ] }
+  ];
+}
+function mountHostDownloads() {
+  hostDownloadsOpen = true;
+  const node = el('div', { id: 'download-browser', 'aria-label': 'Movie, series, and anime downloads' });
+  queueMicrotask(() => { if (node.isConnected) void downloads.mount(node, { embedded: true }); });
+  return node;
+}
+function leaveHostDownloads() { hostDownloadsOpen = false; downloads.unmount(); }
+function openSettings(start) {
+  if (settingsPage?.layer.isConnected) return settingsPage;
+  const gear = $('.help-button');
+  gear?.setAttribute('aria-expanded', 'true'); gear?.classList.add('turned');
+  settingsPage = openSettingsPage({ sections: settingsSections(), start, label: api.settings ? 'Profile and settings' : 'Settings',
+    sub: api.settings ? library.user?.username || '' : '',
+    onClose: () => {
+      settingsPage = null; foldersPanel = null;
+      const trigger = $('.help-button') || $('.web-profile');
+      $('.help-button')?.classList.remove('turned'); $('.help-button')?.setAttribute('aria-expanded', 'false'); trigger?.focus({ preventScroll: true }); navHistory.push();
+    } });
+  applyStyles(settingsPage.layer); renderScannerStatus(); navHistory.push();
+  return settingsPage;
+}
+function openHostDownloads() {
+  if (!api.settings) return goTab('downloads');
+  if (!api.settings.admin) return;
+  openSettings('host').push('Download to the server', mountHostDownloads, { wide: true, onLeave: leaveHostDownloads });
+}
+window.matroSettings = { open: start => void openSettings(start) };
+// A server has no gear: the profile avatar opens the same page. Without one, the gear sits where the old footer button did.
+const settingsButton = () => api.settings ? '' : `<button class="help-button ${settingsPage ? 'turned' : ''}" data-action="settings" aria-label="Settings" aria-haspopup="dialog" aria-expanded="${!!settingsPage}">${GEAR}</button>`;
 const sectionGrid = (title, items, count, more) => items.length ? `<section class="section"><div class="section-heading"><h2>${esc(title)}</h2><span>${count}${more ? ` · <button class="text-button" data-tab="${more}">See all</button>` : ''}</span></div><div class="grid">${items.map(poster).join('')}</div></section>` : '';
 const kinds = [['show', 'Shows', 'shows'], ['movie', 'Movies', 'titles'], ['audio', 'Music & audio', 'files']];
 function landingPage() {
@@ -449,9 +525,9 @@ function renderLibraryScanStatus(status) {
   document.querySelectorAll('[data-library-scan-status]').forEach(node => { node.textContent = scanMessage(status); });
   document.querySelectorAll('[data-library-scan-errors]').forEach(node => { node.innerHTML = scanErrorsMarkup(status); });
 }
-function foldersPage() {
+function foldersPage(inPanel = false) {
   const loose = library.items.filter(i => !library.folders.includes(i.root)).length;
-  return `<div class="page-head"><div><h1 class="page-title">Folders</h1><p class="page-sub">${count(library.folders.length, 'sources')} · ${count(library.items.length, 'items')}</p></div><div class="show-actions"><button class="pill" data-action="files">${icon('plus')}Open files</button><button class="pill" data-action="rescan" aria-label="Rescan folders">${icon('refresh')}Rescan</button><button class="pill" data-action="ssh">${icon('network')}Connect SSH</button><button class="pill primary" data-action="folder">${icon('plus')}Add folder</button></div></div>
+  return `<div class="page-head"><div>${inPanel ? '' : '<h1 class="page-title">Folders</h1>'}<p class="page-sub">${count(library.folders.length, 'sources')} · ${count(library.items.length, 'items')}</p></div><div class="show-actions"><button class="pill" data-action="files">${icon('plus')}Open files</button><button class="pill" data-action="rescan" aria-label="Rescan folders">${icon('refresh')}Rescan</button><button class="pill" data-action="ssh">${icon('network')}Connect SSH</button><button class="pill primary" data-action="folder">${icon('plus')}Add folder</button></div></div>
     ${library.scanStatus ? `<div class="section"><p class="muted" data-library-scan-status role="status">${esc(scanMessage(library.scanStatus))}</p><ul class="scan-errors" data-library-scan-errors>${scanErrorsMarkup(library.scanStatus)}</ul></div>` : ''}
     <ul class="sources">${library.folders.map((f, index) => `<li class="source-row"><span class="source-icon">${icon(/^\\\\|^\/\//.test(f) ? 'network' : 'folder')}</span><span class="min"><span class="source-name">${esc(base(f))}</span><span class="source-path mono" title="${esc(sourcePath(f))}">${esc(sourcePath(f))}</span></span><span class="source-count">${count(library.items.filter(i => i.root === f).length, 'items')}</span><span class="source-actions"><button class="pill small" data-folder="${index}" aria-label="Browse ${esc(base(f))}">Browse</button><button class="icon-button" data-remove-folder="${index}" aria-label="Remove ${esc(base(f))} from library">${icon('trash')}</button></span></li>`).join('')}
     ${loose ? `<li class="source-row"><span class="source-icon">${icon('file')}</span><span><span class="source-name">Opened files</span><span class="source-path">Added one by one or dropped into the window</span></span><span class="source-count">${count(loose, 'items')}</span><span></span></li>` : ''}</ul>
@@ -461,24 +537,25 @@ function foldersPage() {
 }
 function renderLibrary() {
   if (!stateLoaded) return;
-  downloads.unmount();
+  if (!hostDownloadsOpen) downloads.unmount();
+  savedPage?.(); savedPage = null;
   view = 'library'; document.body.classList.remove('in-player');
   const movieRequests = api.movieRequests;
   if (tab === 'movie-requests' && !movieRequests) tab = 'home';
-  const page = tab === 'movie-requests' ? '<div id="movie-requests"></div>' : tab === 'downloads' ? downloads.markup() : tab === 'search' ? searchPage() : tab === 'folders' ? foldersPage() : ['movie', 'show', 'audio'].includes(tab) ? browsePage(tab) : landingPage();
+  const page = tab === 'movie-requests' ? '<div id="movie-requests"></div>' : tab === 'downloads' ? (api.savedDownloads ? '<div id="saved-downloads"></div>' : downloads.markup()) : tab === 'search' ? searchPage() : tab === 'folders' ? foldersPage() : ['movie', 'show', 'audio'].includes(tab) ? browsePage(tab) : landingPage();
   // Background polls re-render the page; an unchanged dock stays mounted so its backdrop blur and view transition do not flash.
   const oldDock = $('.dock-wrap'), focused = oldDock?.contains(document.activeElement) ? document.activeElement : null, focusVisible = focused?.matches(':focus-visible');
-  root.innerHTML = `<div class="shell">${dock()}<main class="page">${page}</main>${footer()}</div>`;
+  root.innerHTML = `<div class="shell">${dock()}<main class="page">${page}</main>${settingsButton()}</div>`;
   const newDock = $('.dock-wrap');
   if (oldDock && oldDock.outerHTML === newDock.outerHTML) { newDock.replaceWith(oldDock); focused?.focus({ preventScroll: true, focusVisible }); }
-  if (api.configureSubtitleSearch) $('#library-footer').insertAdjacentHTML('beforeend', '<button class="text-button" data-action="subtitle-search-settings">OpenSubtitles settings</button>');
   applyStyles(root);
   if (tab === 'search') search.wire($('.page'), { search: updateSearch });
   wireLetterRail($('.page'));
-  if (tab === 'downloads') void downloads.mount($('#download-browser'));
+  if (tab === 'downloads') { if (api.savedDownloads) savedPage = api.savedDownloads.mount($('#saved-downloads')); else void downloads.mount($('#download-browser')); }
+  if (foldersPanel?.isConnected) { foldersPanel.innerHTML = foldersPage(true); applyStyles(foldersPanel); }
   if (tab === 'movie-requests') movieRequests.mount($('#movie-requests'), request => {
     downloads.openMovieSearch(request.title, request.year);
-    goTab('downloads');
+    openHostDownloads();
   });
   root.querySelectorAll('[data-browse-option]').forEach(control => control.addEventListener('change', () => {
     const key = control.dataset.browseOption;
@@ -794,7 +871,7 @@ function showSeasons(items, m) {
 const textCover = (key, title) => `<span class="cover ${artForKey(key)}"><span class="cover-title">${esc(title)}</span></span>`;
 const watchSheet = createWatchSheet({ api, getLibrary: () => library, esc, cover, textCover, displayName, applyStyles,
   onOpen: id => void attempt(async () => openDetail(id)), onPlay: id => void attempt(() => play(id)),
-  onSearch: pick => { downloads.openTitleSearch(pick.title, pick.year ? String(pick.year) : '', pick.key.startsWith('tv:')); goTab('downloads'); },
+  onSearch: pick => { downloads.openTitleSearch(pick.title, pick.year ? String(pick.year) : '', pick.key.startsWith('tv:')); openHostDownloads(); },
   onRequest: pick => { api.movieRequests.prefill?.({ title: pick.title, year: pick.year ? String(pick.year) : '', kind: pick.key.startsWith('tv:') ? 'series' : 'movie', tmdbId: Number(pick.key.split(':')[1]) }); goTab('movie-requests'); } });
 const openTitlePage = site => { const m = selected && meta(selected); if (m) void api.openTitlePage({ site, type: m.type || (selected.kind === 'show' ? 'tv' : 'movie'), tmdbId: m.tmdbId, imdbId: m.imdbId }); };
 // Opening and closing a title hands focus to the Back button or the card so the keyboard keeps its place, without the
@@ -1868,13 +1945,14 @@ const actions = {
   rescan: async () => { toast('Refreshing your folders…'); library = await api.rescan(); renderLibrary(); toast(library.warnings?.join('\n') || 'Library is up to date.'); },
   refresh: refreshLibrary,
   'all-folders': () => { if (folderFilter && navHistory.backIf(s => s.folder === folderFilter)) return; const prevScroll = $('.shell')?.scrollTop || 0; folderFilter = null; renderLibrary(); navHistory.push(prevScroll); }, 'all-movies': () => { if (collectionFilter && navHistory.backIf(s => s.collection === collectionFilter)) return; const prevScroll = $('.shell')?.scrollTop || 0, id = collectionFilter; collectionFilter = null; renderLibrary(); root.querySelector(`[data-collection="${CSS.escape(id)}"]`)?.focus(); navHistory.push(prevScroll); }, 'close-detail': () => closeDetail(),
-  about: () => { if (footerOpen && navHistory.backIf(s => s.footer)) return; footerOpen = !footerOpen; $('#library-footer')?.classList.toggle('open', footerOpen); $('.help-button')?.setAttribute('aria-expanded', String(footerOpen)); if (!footerOpen && navHistory.stateMatches(s => s.footer)) navHistory.replace(); else navHistory.push(); },
+  settings: () => { if (settingsPage?.layer.isConnected) settingsPage.close(); else openSettings(); },
   'fix-match': () => openMatch(selected), 'open-tmdb': () => openTitlePage('tmdb'), 'open-imdb': () => openTitlePage('imdb'), 'open-mnemo': () => mnemoUi.open(selected && meta(selected), selected?.kind), 'what-to-watch': () => watchSheet.open(), 'pick-prelude': () => setPrelude(false), 'clear-prelude': () => setPrelude(true), 'close-match': () => { $('#match-dialog')?.close(); matchItem = null; },
   'spoiler-safe': async () => {
     library.preferences.spoilerSafe = library.preferences.spoilerSafe !== true;
     rerender();
     await savePreferences({ spoilerSafe: library.preferences.spoilerSafe });
-    root.querySelector('[data-action=spoiler-safe]')?.focus();
+    const control = document.querySelector('[data-action=spoiler-safe]');
+    control?.classList.toggle('on', library.preferences.spoilerSafe); control?.setAttribute('aria-checked', String(library.preferences.spoilerSafe)); control?.focus();
   },
   history: historyView.open, 'close-history': () => $('#history-dialog')?.close(),
   shortcuts: () => $('#shortcuts').showModal(), library: () => backToLibrary(),
@@ -1994,7 +2072,7 @@ document.addEventListener('click', event => {
       return;
     }
     if (btn.dataset.historyDays) return historyView.setDays(Number(btn.dataset.historyDays));
-    if (btn.dataset.historyItem) { $('#history-dialog')?.close(); return openDetail(btn.dataset.historyItem); }
+    if (btn.dataset.historyItem) { $('#history-dialog')?.close(); settingsPage?.close(); return openDetail(btn.dataset.historyItem); }
     if (btn.dataset.complete) return markComplete(btn.dataset.complete);
     if (btn.dataset.removeContinue) return removeContinue(btn.dataset.removeContinue);
     if (btn.dataset.markerStart) { markerDraft = { type: btn.dataset.markerStart, start: offset + video.currentTime }; renderTracks(); return; }
@@ -2079,7 +2157,7 @@ document.addEventListener('keydown', event => {
   const typing = /INPUT|TEXTAREA|SELECT/.test(event.target.tagName) && (event.target.type !== 'range' || event.target.dataset.subPositionAxis);
   if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'o') { event.preventDefault(); void attempt(actions.files); return; }
   if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k' && view === 'library' && stateLoaded) { event.preventDefault(); if (tab !== 'search') goTab('search'); $('#search')?.focus(); return; }
-  if (event.key === 'Escape') { if ($('dialog[open]')) return; if (footerOpen && view === 'library') { actions.about(); return; } if (fullscreenActive) { void api.window('fullscreen'); return; } if (selected) closeDetail(); else if (collectionFilter && view === 'library') actions['all-movies'](); else if (sidePanel) { sidePanel = null; renderTracks(); } else if (view === 'player') void attempt(backToLibrary); return; }
+  if (event.key === 'Escape') { if ($('dialog[open]')) return; if (fullscreenActive) { void api.window('fullscreen'); return; } if (selected) closeDetail(); else if (collectionFilter && view === 'library') actions['all-movies'](); else if (sidePanel) { sidePanel = null; renderTracks(); } else if (view === 'player') void attempt(backToLibrary); return; }
   if (typing || $('dialog[open]') || view !== 'player') return;
   // Enter takes a visible skip (intro, recap, outro) unless a control has focus and Enter belongs to it.
   if (event.key === 'Enter' && !$('#skip-segment')?.hidden && !event.target.closest('button, a, input, select, textarea')) { event.preventDefault(); void attempt(actions['skip-segment']); return; }
@@ -2141,25 +2219,23 @@ async function applyHistory(state, withoutPush) {
     const nextCollection = nextTab === 'movie' && state.collection && collectionShelves(groups('movie'), meta).some(shelf => shelf.id === state.collection) ? state.collection : null;
     folderFilter = prevFolder;
     const nextQuery = nextTab === 'search' && typeof state.query === 'string' ? state.query : query;
-    const nextFooter = !!state.footer;
+    const nextSettings = !!state.settings;
     const prevCollection = collectionFilter;
     const viewChanged = fromPlayer || nextTab !== tab || nextCollection !== collectionFilter || nextFolder !== folderFilter || (nextTab === 'search' && nextQuery !== query);
     if (viewChanged) {
       if (nextTab !== tab) statusFilter = 'all';
-      tab = nextTab; collectionFilter = nextCollection; folderFilter = nextFolder; footerOpen = nextFooter;
+      tab = nextTab; collectionFilter = nextCollection; folderFilter = nextFolder;
       if (nextTab === 'search') query = nextQuery;
       if (selected) { $('#detail-overlay')?.remove(); selected = null; }
       renderLibrary();
       if ($('.shell')) $('.shell').scrollTop = state.scroll || 0;
       if (prevCollection && !nextCollection && nextTab === 'movie') root.querySelector(`[data-collection="${CSS.escape(prevCollection)}"]`)?.focus({ preventScroll: true });
     } else {
-      if (footerOpen !== nextFooter) {
-        footerOpen = nextFooter;
-        $('#library-footer')?.classList.toggle('open', footerOpen);
-        $('.help-button')?.setAttribute('aria-expanded', String(footerOpen));
-      }
       if (typeof state.scroll === 'number' && $('.shell') && !state.detail && !selected) $('.shell').scrollTop = state.scroll;
     }
+    // Back closes the settings page, Forward opens it again.
+    if (nextSettings && !settingsPage?.layer.isConnected) openSettings();
+    else if (!nextSettings && settingsPage?.layer.isConnected) settingsPage.close();
     const detailItem = state.detail ? library.items.find(item => item.id === state.detail) : null;
     if (detailItem) {
       const season = state.season !== null && state.season !== undefined ? String(state.season) : null;
@@ -2175,7 +2251,7 @@ const navHistory = createHistory({
   capture: () => ({
     tab, collection: collectionFilter, folder: folderFilter,
     detail: selected?.id || null, player: view === 'player' ? current?.id || null : null,
-    footer: footerOpen, query: tab === 'search' ? query : '',
+    settings: !!settingsPage?.layer.isConnected, query: tab === 'search' ? query : '',
     season: selected?.kind === 'show' && detailSeason?.key === titleKey(selected) ? detailSeason.season : null
   }),
   apply: applyHistory,

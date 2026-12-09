@@ -1,4 +1,4 @@
-// In-app browser history: mirrors tab, collection, folder, search query, title detail, season, player and footer state
+// In-app browser history: mirrors tab, collection, folder, search query, title detail, season, player and settings state
 // into real history entries so browser Back/Forward and mouse side buttons step cleanly through the app.
 const KEY = 'matroNav';
 const SCROLL_DEBOUNCE_MS = 120;
@@ -9,13 +9,13 @@ const same = (a, b) => !!a && !!b
   && a.folder === b.folder
   && a.detail === b.detail
   && a.player === b.player
-  && a.footer === b.footer
+  && a.settings === b.settings
   && a.query === b.query
   && a.season === b.season;
 
 const baseState = () => ({
   [KEY]: 1, idx: 0, tab: 'home', collection: null, folder: null,
-  detail: null, player: null, footer: false, query: '', season: null, scroll: 0
+  detail: null, player: null, settings: false, query: '', season: null, scroll: 0
 });
 
 export function createHistory({ capture, apply, getScroll }) {
@@ -62,7 +62,7 @@ export function createHistory({ capture, apply, getScroll }) {
     const saved = history.state;
     if (restoreSaved && saved?.[KEY]) {
       // Restore library view (tab, collection, folder, query, scroll) on reload; never auto-restart playback or reopen transient overlays.
-      const target = { ...saved, player: null, detail: null, footer: false };
+      const target = { ...saved, player: null, detail: null, settings: false };
       try { await apply(target, withoutPush); }
       finally { history.replaceState(entry(saved.idx ?? 0), ''); }
     } else {

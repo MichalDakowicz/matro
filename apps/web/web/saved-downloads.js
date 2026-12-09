@@ -1,4 +1,4 @@
-import { ask, h, dialog } from './dom.js';
+import { ask, h } from './dom.js';
 import { resumable } from './offline-store.js';
 import { act, button, row, savedRows } from './saved-rows.js';
 import { alertControl } from './alerts.js';
@@ -9,11 +9,12 @@ import { SAVED_COPY, SUBTITLE_UPLOAD_COPY, capReached, smartSummary, subtitleUpl
 
 const group = (title, children) => children.length ? h('section', {}, h('h3', { class: 'web-sub' }, title), ...children) : null;
 
-export function savedDownloads({ offline, matro, state, onOpenTitle }) {
+// The Downloads tab on a server: what is saved on this device. Returns a function that stops it updating.
+export function mountSavedDownloads(node, { offline, matro, state, onOpenTitle }) {
   const body = h('div', { class: 'saved-downloads' });
-  const box = dialog(SAVED_COPY.title, body, { wide: true });
+  node.replaceChildren(h('div', { class: 'page-head' }, h('div', {}, h('h1', { class: 'page-title' }, 'Downloads'), h('p', { class: 'page-sub' }, SAVED_COPY.title))), body);
   let run = 0;
-  const { jobRow, recordRow, unavailableRow } = savedRows({ offline, matro, onOpenTitle: id => { box.close(); onOpenTitle(id); } });
+  const { jobRow, recordRow, unavailableRow } = savedRows({ offline, matro, onOpenTitle });
   const cap = h('select', { onchange: act(async () => {
     try { await matro.setOfflineCap(CAP_CHOICES[Number(cap.value)][1]); }
     finally { await draw(); }
@@ -40,7 +41,7 @@ export function savedDownloads({ offline, matro, state, onOpenTitle }) {
     const current = ++run;
     const [records, usage, uploads, settings, estimate] = await Promise.all([offline.store.list(), offline.store.usage(), offline.subtitleUploads(), offline.store.smartSettings(),
       navigator.storage?.estimate?.().catch(() => null)]);
-    if (current !== run || !box.el.open) return;
+    if (current !== run || !node.isConnected) return;
     cap.value = String(Math.max(0, CAP_CHOICES.findIndex(([, bytes]) => bytes === settings.capBytes)));
     drawMeter(usage, estimate);
     const library = state();
@@ -94,6 +95,6 @@ export function savedDownloads({ offline, matro, state, onOpenTitle }) {
     }
   }
   const refresh = act(draw), unsubscribe = offline.onChange(refresh);
-  void box.done.then(unsubscribe);
   refresh();
+  return () => { run++; unsubscribe(); };
 }

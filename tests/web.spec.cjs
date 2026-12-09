@@ -75,6 +75,7 @@ test('the invite QR carries the fragment link and both link forms open the join 
     await page.getByLabel('Password', { exact: true }).fill('invite-ui-password');
     await page.getByRole('button', { name: 'Sign in', exact: true }).click();
     await page.getByRole('button', { name: 'Profile: head' }).click();
+    await page.getByRole('button', { name: /^People and invites/ }).click();
     await page.getByRole('button', { name: 'Create invite code' }).click();
     const dialog = page.getByRole('dialog', { name: 'Invite code' });
     const code = (await dialog.locator('.web-code').textContent()).trim();
@@ -236,11 +237,22 @@ test('viewers request a movie and the owner searches for a release without start
     await signIn('viewer');
     await page.evaluate(() => window.matroTheme.set('light'));
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
-    await page.getByRole('button', { name: 'About Matro and this library' }).press('Enter');
-    await expect(page.locator('#library-footer')).toHaveClass(/\bopen\b/);
-    await expect(page.getByRole('switch', { name: 'Check for updates' })).toHaveCount(0);
+    // A viewer's settings page: the account, playback, appearance, library and about. No host, no folders, and no gear on a server.
+    await expect(page.getByRole('button', { name: 'Settings', exact: true })).toHaveCount(0);
+    await page.getByRole('button', { name: 'Profile: viewer' }).press('Enter');
+    const viewerSettings = page.getByRole('dialog', { name: 'Profile and settings' });
+    await expect(viewerSettings).toBeVisible();
+    await expect(viewerSettings.getByRole('navigation').getByRole('button')).toHaveText(['You', 'Playback', 'Appearance', 'Library', 'About']);
+    await expect(viewerSettings.getByRole('switch', { name: 'Check for updates' })).toHaveCount(0);
+    await expect(viewerSettings.getByRole('button', { name: /^Folders/ })).toHaveCount(0);
+    await expect(viewerSettings.getByRole('button', { name: /^Download to the server/ })).toHaveCount(0);
     await page.keyboard.press('Escape');
-    await expect(page.getByRole('button', { name: 'Downloads', exact: true })).toHaveCount(0);
+    await expect(viewerSettings).toHaveCount(0);
+    // Saved titles are for everyone: the viewer has the Downloads tab, and it is the offline page.
+    await page.getByRole('button', { name: 'Downloads', exact: true }).click();
+    await expect(page.getByRole('heading', { name: 'Downloads', exact: true })).toBeVisible();
+    await expect(page.locator('#saved-downloads')).toBeVisible();
+    await page.getByRole('button', { name: 'Downloads', exact: true }).click();
     const requestTab = page.getByRole('button', { name: 'Request a movie', exact: true });
     await requestTab.focus();
     await page.keyboard.press('Enter');
@@ -283,12 +295,13 @@ test('viewers request a movie and the owner searches for a release without start
     await expect(page.getByText(/^viewer · /).first()).toBeVisible();
     await page.getByRole('button', { name: 'Search releases for The Example (2024)' }).click();
     await expect(page.getByRole('searchbox', { name: 'Search movie torrents' })).toHaveValue('The Example');
-    await expect(page.getByText('Requested movie · The Example (2024)', { exact: true })).toBeVisible();
     await expect(page.getByRole('button', { name: /The Example/ }).first()).toBeVisible();
-    expect(queries).toContain('The Example');
+    await expect.poll(() => queries).toContain('The Example');
     expect((await app.downloads.jobs('server')).length).toBe(0);
-
-    await page.getByRole('button', { name: 'Movie requests', exact: true }).click();
+    // The host's downloads live in Settings; back out of the panel and the page.
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('Escape');
+    // Still on the requests page behind it.
     await page.getByRole('button', { name: 'Decline Another Show' }).click();
     await expect(page.getByText('Another Show declined.', { exact: true })).toBeVisible();
     await page.getByRole('button', { name: 'Mark The Example (2024) handled' }).click();
@@ -346,7 +359,8 @@ test('an open web library picks up a catalog change without a reload', async () 
     await expect(northbound).toBeFocused();
     expect(await page.evaluate(() => performance.timeOrigin)).toBe(timeOrigin);
 
-    await page.getByRole('button', { name: 'Folders', exact: true }).press('Enter');
+    await page.getByRole('button', { name: 'Profile: head' }).press('Enter');
+    await page.getByRole('button', { name: /^Folders/ }).press('Enter');
     const note = page.getByText(/uploaded subtitles are kept/);
     await page.evaluate(() => window.matroTheme.set('dark'));
     await expect(note).toBeVisible();
@@ -372,6 +386,8 @@ test('an open web library picks up a catalog change without a reload', async () 
     await page.evaluate(() => window.matroTheme.set('light'));
     await page.emulateMedia({ reducedMotion: 'reduce' });
     const featured = page.locator('.show-title');
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('Escape');
     await page.getByRole('button', { name: 'Matro, back to landing', exact: true }).click();
     await expect(featured).toHaveText(/^(Northbound|New Arrival)$/);
     const start = await featured.textContent(), other = start === 'Northbound' ? 'New Arrival' : 'Northbound';
@@ -722,10 +738,20 @@ test('Vite production UI signs in, plays through the HTTP adapter and saves prog
     await page.getByLabel('Password', { exact: true }).fill('native-and-web-test');
     await page.getByRole('button', { name: 'Sign in', exact: true }).click();
     await expect(page.getByRole('button', { name: 'Open Northbound', exact: true })).toBeVisible();
-    await page.getByRole('button', { name: 'About Matro and this library' }).click();
-    await expect(page.locator('#library-footer')).toContainText(`Matro ${require('../package.json').version}`);
-    await expect(page.locator('#library-footer')).not.toContainText('No account, no uploads.');
+    await page.getByRole('button', { name: 'Profile: head' }).click();
+    const headSettings = page.getByRole('dialog', { name: 'Profile and settings' });
+    await expect(headSettings).toContainText(`Matro ${require('../package.json').version}`);
+    await expect(headSettings).not.toContainText('No account, no uploads.');
+    await expect(headSettings.getByRole('navigation').getByRole('button')).toHaveText(['You', 'Playback', 'Appearance', 'Library', 'People and host', 'About']);
+    await headSettings.getByRole('button', { name: /^Folders/ }).click();
+    await expect(headSettings.getByRole('heading', { name: 'Folders' })).toBeVisible();
+    await headSettings.getByRole('button', { name: '‹ Settings' }).click();
+    await headSettings.getByRole('button', { name: /^Download to the server/ }).click();
+    await expect(headSettings.locator('#download-browser')).toBeVisible();
     await page.keyboard.press('Escape');
+    await expect(headSettings.getByRole('heading', { name: 'Settings', exact: true })).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(headSettings).toHaveCount(0);
     await page.getByRole('button', { name: 'Open Northbound', exact: true }).click();
     await page.locator('.detail-actions').getByRole('button', { name: /^(Play now|Resume .+)$/ }).click();
     await expect.poll(() => page.locator('video').evaluate(v => v.currentTime)).toBeGreaterThan(.2);
@@ -891,7 +917,7 @@ test('the profile page opens the watch history of the signed-in account', async 
       await expect.poll(() => page.evaluate(() => innerWidth)).toBe(width);
       await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
       await page.getByRole('button', { name: 'Profile: head' }).press('Enter');
-      await page.getByRole('button', { name: 'View watch history' }).press('Enter');
+      await page.getByRole('dialog', { name: 'Profile and settings' }).getByRole('button', { name: /^Watch history/ }).press('Enter');
       const dialog = page.getByRole('dialog', { name: 'Watch history' });
       await expect(dialog).toContainText('Northbound');
       await expect(dialog).toContainText('Stopped at 0:04 of 0:12');
@@ -1086,9 +1112,8 @@ test('a receiver plays saved media during an outage and syncs offline changes af
       await subtitle.getByRole('button', { name: 'Add subtitles' }).click();
       expect((await queued).text).toContain('Offline line');
     }
-    await page.getByRole('button', { name: 'Profile: head' }).click();
-    await page.getByRole('button', { name: 'Open Saved' }).click();
-    const saved = page.getByRole('dialog', { name: 'Saved for offline' });
+    await page.getByRole('button', { name: 'Downloads', exact: true }).click();
+    const saved = page.locator('#saved-downloads');
     await expect(saved.getByText('Northbound', { exact: true })).toBeVisible();
     await expect(saved.getByRole('status')).toContainText('2 subtitle uploads');
     await saved.getByRole('button', { name: 'Remove', exact: true }).click();
@@ -1096,7 +1121,7 @@ test('a receiver plays saved media during an outage and syncs offline changes af
     await expect(removal).toContainText('Northbound will be deleted from this device. You can save it again later.');
     await removal.getByRole('button', { name: 'Cancel' }).click();
     await expect(saved.getByText('Northbound', { exact: true })).toBeVisible();
-    await saved.getByRole('button', { name: 'Close', exact: true }).click();
+    await page.locator('.brand[data-tab="home"]').click();
     disconnected = false;
     await page.getByRole('button', { name: 'Offline · showing saved titles · Reconnect' }).click();
     await expect(page.getByRole('button', { name: 'Open Northbound', exact: true })).toBeVisible();
@@ -1105,15 +1130,14 @@ test('a receiver plays saved media during an outage and syncs offline changes af
     expect(progress).toMatchObject({ completed: false, hidden: true, manual: true });
     await page.setViewportSize({ width: 375, height: 800 });
     await page.evaluate(() => window.matroTheme.set('light'));
-    await page.getByRole('button', { name: 'Profile: head' }).click();
-    await page.getByRole('button', { name: 'Open Saved' }).click();
+    await page.getByRole('button', { name: 'Downloads', exact: true }).click();
     await expect(saved.getByText('Subtitle rejected by the server.')).toBeVisible();
     expect(await saved.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
     await saved.getByRole('button', { name: 'Retry upload' }).press('Enter');
     await expect.poll(() => rejectedUploads).toBe(2);
     await saved.getByRole('button', { name: 'Discard upload' }).press('Enter');
     await expect(saved.getByText('rejected.srt')).toHaveCount(0);
-    await saved.getByRole('button', { name: 'Close', exact: true }).click();
+    await page.locator('.brand[data-tab="home"]').click();
     await page.getByRole('button', { name: 'Open Northbound', exact: true }).click();
     const remove = page.getByRole('button', { name: 'Remove from this device', exact: true });
     await remove.click();
@@ -1334,10 +1358,9 @@ test('smart offline settings and batch controls work from the keyboard and survi
     await smart.getByRole('button', { name: 'Save settings' }).press('Enter');
     await expect.poll(() => preparing.size).toBe(2);
     await page.keyboard.press('Escape');
-    const saved = page.getByRole('dialog', { name: 'Saved for offline' });
+    const saved = page.locator('#saved-downloads');
     const openSaved = async () => {
-      await page.getByRole('button', { name: 'Profile: head' }).press('Enter');
-      await page.getByRole('button', { name: 'Open Saved' }).press('Enter');
+      await page.getByRole('button', { name: 'Downloads', exact: true }).press('Enter');
       await expect(saved.getByText('Keep next 3 unwatched · Removes watched episodes')).toBeVisible();
     };
     await openSaved();
@@ -1362,7 +1385,7 @@ test('smart offline settings and batch controls work from the keyboard and survi
     await stopping.getByRole('button', { name: 'Cancel batch', exact: true }).press('Enter');
     await expect(saved.getByRole('button', { name: /^Cancel batch/ })).toHaveCount(0);
     await expect(saved.getByText('0 saved · 0 B on this device')).toBeVisible();
-    await saved.getByRole('button', { name: 'Close', exact: true }).press('Enter');
+    await page.locator('.brand[data-tab="home"]').press('Enter');
     await page.getByRole('button', { name: 'Open Lighthouse Keepers' }).press('Enter');
     await page.getByRole('button', { name: 'More save options', exact: true }).press('Enter');
     await page.getByRole('menuitem', { name: 'Keep next episodes saved', exact: true }).press('Enter');
@@ -1750,7 +1773,7 @@ test('web at phone size: status taps leave Up next alone, the player Back is rea
   }
 });
 
-test('browser back and forward step through tabs, title details, footer and player', async () => {
+test('browser back and forward step through tabs, title details, settings and player', async () => {
   const f = await fixtures(), root = await fs.mkdtemp(path.join(f.dir, 'web-history-'));
   const media = path.join(root, 'media'); await fs.mkdir(media);
   await fs.copyFile(f.mkv, path.join(media, 'Northbound.mkv'));
@@ -1794,14 +1817,16 @@ test('browser back and forward step through tabs, title details, footer and play
     await page.goForward();
     await expect(page.locator('.dock-item[data-tab="search"]')).toHaveAttribute('aria-current', 'page');
 
-    // Footer/settings panel opens and closes via back/forward.
-    await page.locator('[data-action="about"]').click();
-    await expect(page.locator('#library-footer')).toHaveClass(/\bopen\b/);
+    // The settings page opens from the avatar and closes and reopens via back/forward.
+    const settings = page.getByRole('dialog', { name: 'Profile and settings' });
+    await page.getByRole('button', { name: 'Profile: head' }).click();
+    await expect(settings).toBeVisible();
     await page.goBack();
-    await expect(page.locator('#library-footer')).not.toHaveClass(/\bopen\b/);
+    await expect(settings).toHaveCount(0);
     await page.goForward();
-    await expect(page.locator('#library-footer')).toHaveClass(/\bopen\b/);
+    await expect(settings).toBeVisible();
     await page.goBack();
+    await expect(settings).toHaveCount(0);
 
     // Player -> back returns to detail; mouse app-command works in the receiver window too.
     await page.locator('.brand[data-tab="home"]').click();

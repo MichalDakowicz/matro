@@ -74,9 +74,8 @@ body.reduce-motion .reel-lines path{animation:none!important;stroke-dashoffset:0
 .welcome{min-height:calc(100vh - 220px);display:flex;flex-direction:column;justify-content:center;max-width:640px}.welcome .show-kicker{margin-bottom:16px}.welcome h1{font-size:56px;line-height:1.02;font-weight:600;letter-spacing:-.045em}.welcome p{margin-top:16px;font-size:15px;line-height:1.7;color:var(--muted);max-width:520px}.welcome .show-actions{margin-top:30px}
 .formats{display:flex;gap:6px;flex-wrap:wrap;margin-top:36px}.formats span{border:1px solid rgb(var(--ink) / 0.09);border-radius:6px;padding:5px 7px;font-size:10px;letter-spacing:.07em;color:var(--dim)}
 /* Footer */
-.help-button{position:fixed;right:24px;bottom:24px;z-index:87;width:44px;height:44px;border-radius:50%;background:rgb(var(--glass) / .55);border:1px solid rgb(var(--ink) / 0.12);backdrop-filter:blur(18px);color:var(--text);font-size:17px;font-weight:600;box-shadow:0 10px 30px #0006}.help-button:hover{background:rgb(var(--glass-hi) / .8)}.help-button[aria-expanded=true]{background:var(--white);color:var(--on-primary);border-color:var(--white)}
-/* Footer lives off-screen and slides up from the bottom when the ? button is pressed. */
-.library-footer{position:fixed;left:0;right:0;bottom:0;z-index:86;display:flex;flex-wrap:wrap;align-items:center;gap:10px 18px;padding:22px 92px 24px 28px;background:rgb(var(--glass-solid) / .92);backdrop-filter:blur(24px);border-top:1px solid var(--line);font-size:12px;color:var(--dim);transform:translateY(105%);visibility:hidden;transition:transform .45s cubic-bezier(.2,.75,.15,1),visibility 0s .45s}.library-footer.open{transform:none;visibility:visible;transition:transform .45s cubic-bezier(.2,.75,.15,1)}.local-status{display:flex;align-items:center;gap:8px;color:var(--muted)}.status-dot{width:7px;height:7px;background:var(--good);border-radius:50%;flex:none}.scanner-status{flex:1;min-width:240px;line-height:1.5;overflow-wrap:anywhere}.library-footer .text-button{font-size:12px}
+.help-button{position:fixed;right:24px;bottom:24px;z-index:87;width:44px;height:44px;border-radius:50%;background:rgb(var(--glass) / .55);border:1px solid rgb(var(--ink) / 0.12);backdrop-filter:blur(18px);color:var(--text);display:grid;place-items:center;box-shadow:0 10px 30px #0006}.help-button svg{width:20px;height:20px;transition:transform .45s cubic-bezier(.2,.75,.15,1)}.help-button.turned svg{transform:rotate(60deg)}body.reduce-motion .help-button svg{transition:none}.help-button:hover{background:rgb(var(--glass-hi) / .8)}.help-button[aria-expanded=true]{background:var(--white);color:var(--on-primary);border-color:var(--white)}
+.status-dot{width:7px;height:7px;background:var(--good);border-radius:50%;flex:none}
 /* Search */
 .search-hero{max-width:760px;margin:0 auto 40px}.search-hero label{display:block;font-size:13px;color:var(--dim);margin-bottom:10px}.search-field{display:flex;align-items:center;gap:14px;height:64px;padding:0 12px 0 22px;border-radius:999px;background:rgb(var(--glass) / .7);border:1px solid rgb(var(--ink) / 0.22);box-shadow:0 20px 50px #0007}.search-field:focus-within{border-color:rgb(var(--ink) / 0.45)}.search-field input{flex:1;min-width:0;height:100%;border:0;background:none;color:var(--text);font-size:20px;font-weight:500;letter-spacing:-.02em;outline:none}.search-field input::placeholder{color:var(--faint)}.search-field kbd{font-size:11px;color:var(--dim);padding:3px 7px;border:1px solid rgb(var(--ink) / 0.18);border-radius:6px;font-family:inherit}.search-summary{text-align:center;margin-top:14px;font-size:13px;color:var(--dim)}
 .file-row{display:flex;align-items:center;gap:12px;width:100%;padding:10px 12px;border-radius:10px;text-align:left}.file-row:hover{background:rgb(var(--ink) / 0.05)}.file-row .mono{flex:1;min-width:0;font-size:12px;color:var(--soft);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.file-row small{color:var(--dim);white-space:nowrap}.file-row svg{width:16px;height:16px;color:var(--dim)}
@@ -169,7 +168,7 @@ button,input,a,[tabindex]{-webkit-app-region:no-drag}
 
 /* Ambient glow behind the centre poster, painted from eight averaged regions of its artwork. */
 .reel-glow{position:absolute;left:var(--cx,50%);top:50%;width:1600px;height:1700px;z-index:0;pointer-events:none;transform:translate(-50%,-50%)}.reel-glow span{position:absolute;inset:0;filter:blur(56px);opacity:0;transition:opacity 1s ease;will-change:opacity}.reel-glow span.on{opacity:.36}.reel-glow.hot span.on{opacity:.44}
-.motion-setting{display:flex;align-items:center;gap:6px}.motion-setting>span{margin-right:4px}.motion-setting .chip{height:28px;padding:0 11px;font-size:12px}
+
 /* Episodes: season tabs and still cards */
 .panel.episodes{flex-basis:100%}.season-tabs{margin-left:auto;margin-right:6px}.season-tabs .chip{height:32px;display:inline-flex;align-items:center}.season-count{margin-left:8px;font-size:11px;opacity:.65;font-variant-numeric:tabular-nums}
 .episodes .season-heading{padding:2px 2px 12px}.episode-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(440px,1fr));gap:4px 14px}
@@ -242,7 +241,7 @@ body.in-player .desktop-source-button{display:none}
 :root[data-theme=light] .reel-poster{box-shadow:0 50px 90px #0004,0 0 0 1px #0000000f}
 :root[data-theme=light] .dock,:root[data-theme=light] .dock-back,:root[data-theme=light] .help-button,:root[data-theme=light] .web-back{box-shadow:0 10px 30px #0002;background:rgb(var(--glass) / .96)}
 :root[data-theme=light] .search-field{box-shadow:0 20px 50px #0002}
-:root[data-theme=light] .library-footer{box-shadow:0 -10px 40px #0001}
+
 :root[data-theme=light] dialog{box-shadow:0 30px 100px #0004}:root[data-theme=light] dialog::backdrop{background:#0004}
 :root[data-theme=light] .win-strip button:hover{color:var(--text)}
 :root[data-theme=light] .detail-hero .cover-title{color:#fff}
@@ -251,8 +250,8 @@ body.in-player .desktop-source-button{display:none}
 /* Dark again while a title plays */
 :root[data-theme=light] body.in-player,:root[data-theme=light] .player-layout,:root[data-theme=light] .xfer{color-scheme:dark;--ink:255 255 255;--ink-inv:10 10 11;--bg-rgb:10 10 11;--panel-rgb:22 22 24;--glass:26 26 28;--glass-hi:42 42 45;--glass-solid:18 18 20;--bg:#0a0a0b;--panel:#161618;--text:#ece9e4;--muted:#a9a59d;--dim:#8f8c87;--soft:#bebab3;--faint:#6f6c68;--line:#ffffff14;--white:#f3f1ec;--primary:#f3f1ec;--primary-hi:#fff;--on-primary:#0a0a0b;--good:#9fd6b0;--warn:#e3a58b;color:var(--text)}
 /* Theme setting beside Motion in the footer */
-.theme-setting{display:flex;align-items:center;gap:6px}.theme-setting>span{margin-right:4px}.theme-setting .chip{height:28px;padding:0 11px;font-size:12px}
-.track-defaults{flex-wrap:wrap}.track-defaults select{height:28px;max-width:150px;padding:0 8px;border:1px solid var(--line);border-radius:8px;color:var(--text);background:var(--panel);font-size:12px}.track-defaults select[hidden]{display:none}
+
+
 
 :root[data-theme=light] .brand-mark{filter:invert(1)}:root[data-theme=light] body.in-player .brand-mark{filter:none}
 /* Continue-watching cards: the fade under the text follows the page, not black. */
@@ -293,11 +292,11 @@ body.reduce-motion .segment,body.reduce-motion .toggle-pill,body.reduce-motion .
 .collection-card{position:relative;isolation:isolate;--sheet:rgb(var(--ink) / .26)}:root[data-theme=light] .collection-card{--sheet:rgb(var(--ink) / .16)}.collection-card:before,.collection-card:after{content:'';position:absolute;top:0;left:0;right:0;aspect-ratio:2/3;z-index:-1;border-radius:6px;background:var(--sheet);transform:translate(7px,-7px) scale(.95);transition:transform .45s cubic-bezier(.2,.75,.15,1)}.collection-card:after{z-index:-2;opacity:.5;transform:translate(14px,-14px) scale(.9)}
 @media(hover:hover){.collection-card:hover:before{transform:translate(10px,-10px) rotate(2deg) scale(.95)}.collection-card:hover:after{transform:translate(19px,-19px) rotate(4deg) scale(.9)}}
 body.reduce-motion .collection-card:before,body.reduce-motion .collection-card:after{transition:none}
-.library-footer .spoiler-setting{min-height:44px}
+
 
 .player-setting{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:44px;margin-top:8px;padding:4px 0;border-top:1px solid var(--line);color:var(--text)}.player-setting select{min-height:44px;padding:0 12px;border:1px solid var(--line);border-radius:999px;background:var(--panel);color:inherit;font:inherit}.player-setting input{width:20px;height:20px;accent-color:var(--white)}
 
-#history-dialog .chip,#history-dialog .icon-button{min-height:44px}#history-dialog .icon-button{min-width:44px}#library-footer [data-action=history]{min-height:44px}
+#history-dialog .chip,#history-dialog .icon-button{min-height:44px}#history-dialog .icon-button{min-width:44px}
 
 /* Mnemo: your rating, the link out, and What to watch. Tokens only; the curve is the one used everywhere. */
 .title-links .mnemo-mark{display:flex;align-items:baseline;gap:7px;font-size:13px;font-weight:600;letter-spacing:-.01em;line-height:17px}

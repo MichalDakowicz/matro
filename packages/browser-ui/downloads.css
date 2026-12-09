@@ -2,17 +2,12 @@
    Shared pieces (.pill, .chip, .card, .cover, .grid, .search-field, .cw-row) come from styles.css. */
 #download-message{min-height:24px;margin-bottom:14px;color:var(--muted);overflow-wrap:anywhere}
 .download-connect{display:grid;justify-items:start;gap:10px;max-width:520px;margin:0 0 22px;padding:18px;border:1px solid var(--line);border-radius:14px;background:var(--panel)}.download-connect h2{font-size:16px}.download-connect p{line-height:1.6}
-#download-browser>.note,#download-browser .note{line-height:1.6;max-width:760px}
 .download-destination{display:flex;flex-wrap:wrap;align-items:center;gap:10px 16px;margin-bottom:24px}
-.download-destination .path{display:flex;align-items:center;gap:8px;min-width:0;overflow-wrap:anywhere;font-size:12px}
 .status-dot.off{background:var(--warn)}
 .search-hero .search-field{padding-right:10px}
-.download-catalog-controls{max-width:760px;margin:0 auto 14px;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px}
-.download-catalog-controls .chip-row{margin:0}
-#download-browse[aria-pressed=true]{border-color:var(--text);color:var(--text)}
+.download-catalog-controls{margin:0 0 14px;display:flex;flex-wrap:wrap;align-items:center;gap:10px}
 #torrent-search-form{margin-bottom:0}
 #torrent-search-form .pill{flex:none}
-#download-browser>.note{margin:12px 0 36px}
 .download-error{color:var(--warn)}
 .pager{margin-top:36px}
 .series-credit{margin-top:24px;font-size:12.5px;line-height:1.6}
@@ -144,3 +139,12 @@ body.reduce-motion .st-panel,body.reduce-motion .xfer,body.reduce-motion .seg-th
 :root[data-theme=light] .xfer,:root[data-theme=light] .xfer:hover{box-shadow:none}
 #download-activity .cw-row{scrollbar-color:rgb(var(--ink) / .25) transparent}
 @media(pointer:coarse){#download-activity .cw-row{scrollbar-width:none}}
+/* Host downloads: one left-aligned column. Status, catalog, transfers, results, then the quiet extras. */
+#download-browser{max-width:1040px;text-align:left}
+.dl-status{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px 16px;margin-bottom:22px;padding:14px 0;border-block:1px solid var(--line)}
+.dl-line{display:flex;align-items:center;gap:10px;min-width:0;margin:0;font-size:14px;color:var(--muted)}.dl-path{font-size:12px;color:var(--dim);overflow-wrap:anywhere}
+#download-browser .search-hero{max-width:none;margin:0 0 12px}
+.dl-chips{margin:0 0 30px}#download-browse[aria-pressed=true]{background:var(--white);color:var(--on-primary);border-color:var(--white)}
+.dl-add{margin:8px 0 0}.dl-credit{max-width:760px;margin:30px 0 0;font-size:12px;line-height:1.6;color:var(--dim)}
+#download-magnet-dialog .download-fields{margin-top:16px}
+@media(max-width:720px){#download-activity .cw-row{display:grid;grid-template-columns:minmax(0,1fr);overflow:visible}#download-activity .xfer{width:100%}.dl-status .pill{width:100%}}

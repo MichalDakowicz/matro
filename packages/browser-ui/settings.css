@@ -1,0 +1,58 @@
+/* Settings: one column of sections, a pill rail beside it (a scrolling strip on phones) and sub-panels that push over it.
+   Rows are flat with hairlines; the only motion is the rail thumb, the page arriving and the gear turning. */
+.set-layer{animation:set-in .4s cubic-bezier(.2,.75,.15,1)}
+@keyframes set-in{from{opacity:0;transform:translateY(14px)}}
+.set-wrap{display:grid;grid-template-columns:184px minmax(0,720px);gap:56px;justify-content:center;align-items:start;padding:0 28px}
+.set-wrap[hidden]{display:none}
+.set-wrap>.page,.set-sub{margin:0;min-height:0;padding:98px 0 120px}
+.set-page .page-title{font-weight:300}
+.set-rail{position:sticky;top:112px;margin-top:112px;display:flex;flex-direction:column;padding:4px;border-radius:26px;background:rgb(var(--glass) / .55);border:1px solid rgb(var(--ink) / .08)}
+.set-thumb{position:absolute;left:0;top:0;width:var(--w,0);height:var(--h,0);border-radius:999px;background:var(--primary);transform:translate(var(--x,0),var(--y,0));opacity:0;pointer-events:none}
+.set-thumb.on{opacity:1;transition:transform .45s cubic-bezier(.2,.75,.15,1),width .45s cubic-bezier(.2,.75,.15,1),height .45s cubic-bezier(.2,.75,.15,1)}
+.set-tab{position:relative;z-index:1;height:44px;padding:0 18px;border-radius:999px;text-align:left;font-size:14px;font-weight:500;color:var(--soft);white-space:nowrap;transition:color .25s}
+.set-tab:hover{color:var(--text)}.set-tab[aria-current=true]{color:var(--on-primary)}
+.set-section{margin-top:56px;scroll-margin-top:112px}.set-section:first-of-type{margin-top:0}
+.set-heading{margin:0 0 8px;font-size:22px;font-weight:500;letter-spacing:-.035em}
+.set-row{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px 24px;width:100%;min-width:0;padding:18px 0;border-top:1px solid var(--line);text-align:left}
+.set-row.block{flex-direction:column;align-items:stretch}
+.set-text{flex:1 1 220px;min-width:0;display:flex;flex-direction:column;gap:3px}
+.set-label{font-size:15px;font-weight:500;overflow-wrap:anywhere}
+.set-hint{font-size:13px;line-height:1.5;color:var(--dim);overflow-wrap:anywhere}
+.set-control{flex:0 1 auto;max-width:100%;min-width:0;display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:8px}
+.set-row.block .set-control{justify-content:flex-start}
+.set-inline{display:contents}
+.set-link{cursor:pointer;flex-wrap:nowrap}.set-link:hover .set-label{color:var(--white)}
+.set-chevron{flex:none;display:grid;place-items:center;color:var(--dim);transition:transform .35s cubic-bezier(.2,.75,.15,1)}.set-chevron svg{width:18px;height:18px}.set-link:hover .set-chevron{transform:translateX(3px)}
+.set-stack{display:flex;flex-direction:column;align-items:flex-start;gap:12px;min-width:0}
+.set-field{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;font-size:13px}.set-field>span:first-child{min-width:72px;color:var(--dim)}
+.set-row select{height:36px;max-width:100%;padding:0 14px;border:1px solid rgb(var(--ink) / .16);border-radius:999px;background:var(--panel);color:var(--text);font-size:13px}.set-row select[hidden]{display:none}
+.set-row .switch{width:46px;height:28px;border-radius:999px;transition:background-color .35s cubic-bezier(.2,.75,.15,1)}
+.set-row .switch:before{content:'';position:absolute;inset:-9px -4px}
+.set-row .switch:after{top:4px;left:4px;width:20px;height:20px;transition:transform .35s cubic-bezier(.2,.75,.15,1),background-color .35s}
+.set-row .switch.on:after{left:4px;transform:translateX(18px)}
+.set-status{margin:0;font-size:13px;line-height:1.5;color:var(--muted);overflow-wrap:anywhere}.set-status:empty{display:none}
+.set-note{margin:0;padding:16px 0;border-top:1px solid var(--line);font-size:13px;line-height:1.6;color:var(--dim)}
+.set-row .mono,.set-hint .mono,.set-note .mono{overflow-wrap:anywhere}
+.set-sub{max-width:720px;margin:0 auto;padding-left:28px;padding-right:28px}.set-sub.wide{max-width:1040px}
+.set-back{margin-bottom:22px}
+.set-sub .page-head{margin-bottom:16px}
+.set-sub .sources,.set-sub .source-row{background:none}
+.set-sub .source-row{padding:14px 0;border-radius:0;border-top:1px solid var(--line)}.set-sub .sources{gap:0}
+.set-actions{display:flex;flex-wrap:wrap;gap:8px}
+.set-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+body.reduce-motion .set-layer{animation:none}body.reduce-motion .set-thumb.on,body.reduce-motion .set-tab,body.reduce-motion .set-chevron,body.reduce-motion .set-row .switch,body.reduce-motion .set-row .switch:after{transition:none}
+@media(prefers-reduced-motion:reduce){.set-layer{animation:none}.set-thumb.on,.set-tab,.set-chevron,.set-row .switch,.set-row .switch:after{transition:none}}
+@media(pointer:coarse){.set-row .chip{min-height:44px}.set-row select{min-height:44px}}
+@media(max-width:720px),(pointer:coarse) and (max-height:480px){
+  .set-wrap{display:block;padding:0 16px}
+  .set-rail{top:0;margin:0 -16px;z-index:5;flex-direction:row;overflow-x:auto;gap:0;padding:18px 16px 6px 72px;border:0;border-radius:0;border-bottom:1px solid var(--line);background:var(--bg);scrollbar-width:none}
+  .set-rail::-webkit-scrollbar{display:none}
+  .set-thumb{top:18px}
+  .set-wrap>.page{padding:24px 0 120px}.set-section{scroll-margin-top:84px}
+  .set-page .page-title{font-size:36px}
+  .set-sub{padding:76px 16px 120px}
+  .set-control{justify-content:flex-start}
+}
+/* On desktop the page sits under the drag band: it is no-drag itself, and the window strip stays reachable above it. */
+.set-layer{-webkit-app-region:no-drag}
+body.web-layer-open .corner-hot,body.web-layer-open .edge-meter{z-index:125}body.web-layer-open .win-strip{z-index:126}
