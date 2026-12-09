@@ -8,15 +8,19 @@ Updated 2026-12-09. Goal: `goal.md` (visual audit, items in `audit-2026-12-09.md
 - #23, #24, #61 queue and lists removed everywhere; show-only Up next (`packages/core/client/up-next.js`). Server still returns empty `queue`/`lists` for ≤0.9.4 phones. Stored rows untouched.
 - #2, #3, #7, #8, #9, #10, #13, #31, #40, #56, #60 home, reel ratings, collections unstack/fold in place (user approved prototype).
 
+- #15–18, #27, #35, #62, #63, #66 settings page web/desktop: typography over cards, settings search (user approved v3).
+
 ## In flight
-- Settings page (#15–18, #27, #35, #62, #63, #66), web/desktop: second redesign on `t3/settings-page-visual-redesign` (typography over cards, settings search). User reviews it in the browser on port 8591.
-- Title page + episodes (#20–22, #25, #28, #29, #33, #41, #42, #44): prototype on port 5299.
+- Android Settings/shell (#37, #38, #39, #43): prototype `t3/mobile-profile-settings-prototype` (18ea242) tried on the phone; user asked to name it Settings and make it look like web settings v3. Rework on branch `m1b`.
+- Title page + episodes (#20–22, #25, #28, #29, #33, #41, #42, #44, #67): prototype on port 5299.
+- Browse/search (#11, #12, #14, #64, #65): prototype on port 5399.
 
 ## Still to do (one prototype at a time, user approves each in the browser)
-- Android Profile/shell (#37, #38, #39, #43), browse/search (#11, #12, #14, #64, #65), save offline + custom dropdowns + inputs (#26, #30, #59), What to watch page (#4, #5, #6), player (#46–55, #57 + Up next look), web history (#45), edition chooser (#32).
+- Save offline + custom dropdowns + inputs (#26, #30, #59), What to watch page (#4, #5, #6), player (#46–55, #57 + Up next look), web history (#45), edition chooser (#32).
+- Phone test APKs use versionCode 25 (the phone has 25 installed). The next real release needs versionCode ≥ 26; app.json still says 24.
 - Phone pass for all Android items (phone allowed this run), then PR.
 
 ## Working rules learned this run
 - Prototypes in the real app, opened in the browser, one screen at a time. No mockups, no radial backgrounds.
 - Typography and positioning, not card-per-group.
-- Codex is out until 2026-12-10 09:50. agy Claude ran out around 15:00 and resets roughly 4h later.
+- Codex is out until 2026-12-10 09:50. agy Claude ran out around 14:20 and was back by evening; native Claude hit its 5h limit once (reset 17:50).
