@@ -1,15 +1,36 @@
-# Downloads discovery and series progress
+# Visual audit and fixes
 
-Approved 2026-11-18. The 0.7.9 release includes this work and the ports of the desktop receiver and offline playback.
+Approved 2026-12-09. Source: the user's 66-item audit list (items 1–67, no 36). The list is
+kept verbatim in `docs/orchestrator/audit-2026-12-09.md`.
 
-Find movies, shows, and anime in Matro Downloads, preview the title with TMDB, compare available releases, and continue shows across episodes and seasons.
+Desktop and web are one UI (`packages/browser-ui`). Web adds the server-mode extras
+(profile, Mnemo, offline saves, requests). `[D]` items are desktop-only window chrome.
+`[W]` items apply to desktop as well unless they concern a server-mode extra. Mobile
+(`apps/mobile`) follows web/desktop. The one exception is the watch history (#45), where
+web copies the mobile design.
 
-Downloads applies to standalone desktop and admin web, including desktop receiver mode. Continue Watching applies to desktop, web, and native.
+Decisions:
+- The movie queue and lists are removed completely: UI, client code and server routes.
+  Shows still play the next episode. The player shows an **Up next** panel for shows,
+  with the season, built from episode order rather than a stored queue. Stored rows are
+  left in the database. Nothing is dropped.
+- Phone testing over USB is allowed for this run (user, 2026-12-09).
+- Every new or reworked screen plan goes to the user before it is built.
 
 ## Done when
 
-- [x] **Works.** Movies, Series, and Anime offer search and release selection. Anime accepts alternate titles and season or absolute numbering where available, with audio and subtitle hints. A browse view ranks releases by reported seeds. TMDB previews show poster, year, summary, and relevant title details. Continue Watching resumes a started episode or offers the next unfinished episode, including across seasons and after reload. Verified on `d903cef` with 39 passing Electron and web fixtures, 86 core tests, 25 server tests, and 13 native tests.
-- [x] **Looks.** Downloads follows the existing poster grid and release dialog at desktop and narrow widths in both themes. Loading, empty, error, and missing-art states are legible. The independent Downloads fixture captured and checked dark desktop and 375 px light previews without horizontal overflow.
-- [x] **Feels.** Search, previews, filters, and release selection are keyboard usable. Loading and provider errors preserve context and give the user a way to retry. The independent Downloads run checked keyboard focus, provider failures, and reload. The progress run verified keyboard activation of continuation and detail controls.
-- [x] **Holds up.** Deduplicate mirrored releases and keep credentials host-side. Preserve access checks, download confirmation, managed-file preparation, watch history, and dismissals. Verified using mock download services, an authenticated admin and viewer run in the receiver UI, cross-device progress fixtures, and independent re-audits.
-- [x] **Shipped.** The discovery and progress changes are installed and deployed in 0.7.8. The combined source, including the per-movie language setting and offline playback, is in the [0.7.9 release pull request](https://github.com/MichalDakowicz/matro/pull/19).
+- [ ] **Works.** Every item behaves as described on the platforms it applies to. Removed
+  features (the movie queue, lists, the watched tick, Play on device on the title page,
+  the duplicate Mnemo button) are gone from every UI. Shows get Up next. Director's cuts
+  ask which version to play. Browser and mouse back/forward move through the web app's
+  history.
+- [ ] **Looks.** New and reworked screens follow Matro's look (design/*.dc.html,
+  styles.css, the cache prototype for window controls), each one from a plan the user
+  approved. Checked by screenshot at desktop and 375px in both themes, and on the phone.
+- [ ] **Feels.** Keyboard paths work. The collection unstack/restack, the ratings reveal,
+  the slot spinner and the lazy letter rail animate on `cubic-bezier(.2,.75,.15,1)` and
+  respect reduced motion. The mobile carousel turns smoothly.
+- [ ] **Holds up.** Core, server, mobile, mobile typecheck and Playwright suites pass, with
+  tests for the new logic (edition choice, routing, Up next). No stored data is destroyed.
+- [ ] **Shipped.** All of it is on `feat/visual-audit`, in one PR into `main`. Release and
+  deploy happen only when the user says so.
