@@ -1,10 +1,10 @@
 import { browseIdentity } from '../lib/browse-identity';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { FlatList, LayoutAnimation, RefreshControl, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import { FlatList, LayoutAnimation, RefreshControl, StyleSheet, type NativeScrollEvent, type NativeSyntheticEvent, Text, View, useWindowDimensions } from 'react-native';
 import { isAndroidTv } from '../components/TvFocus';
 import { request, type Item, type Library, type ScannerStatus } from '../lib/server';
 import { plural } from '../lib/text';
-import { jumpIndex, letterStarts } from '../lib/letters';
+import { centreLetter, jumpIndex, letterStarts } from '../lib/letters';
 import { browseTitles } from '../../../../packages/core/client/library-browse.js';
 import { packCollections } from '../../../../packages/core/client/title-shelves.js';
 import { metadataFor, nameFor, statusOf, titleKey } from '../../../../packages/core/client/library';
@@ -54,16 +54,21 @@ export function BrowseView({ data, groups, kind, title, layout, chips, refreshin
   const touched = useRef(false);
   useEffect(() => { touched.current = false; }, [columns, filter, sort, genre, short]);
   useEffect(() => { if (!slot) { clearTimeout(lapse.current); setScrolling(false); } }, [slot]);
-  const onScroll = () => { if (!slot || !touched.current) return; setScrolling(true); clearTimeout(lapse.current); lapse.current = setTimeout(() => setScrolling(false), 1500); };
+  // The letter at the middle of the screen; a jump holds its letter until the finger scrolls on.
+  const [here, setHere] = useState<string | undefined>(), pinned = useRef<string | null>(null);
+  const onScroll = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
+    if (!slot) return;
+    if (!pinned.current) setHere(centreLetter(letters, event.nativeEvent.contentOffset.y, height, top + header, rowHeight, columns, cells.length));
+    if (!touched.current) return; setScrolling(true); clearTimeout(lapse.current); lapse.current = setTimeout(() => setScrolling(false), 1500); };
   useEffect(() => () => clearTimeout(lapse.current), []);
   const { jumpTo, ...anchor } = useGridAnchor(cells, columns, keyOf, { start: top + header, height: rowHeight }, `${filter}:${sort}:${genre}:${short}`);
   // Reads the current letters and titles, so a jump never aims at a title a filter or refresh removed. It anchors the
   // letter's first title, not its row's first tile, which can belong to the previous letter.
   const jump = (letter: string) => {
     const index = jumpIndex(letters, letter, cells.length);
-    if (index !== null) { touched.current = true; jumpTo(index, top); }
+    if (index !== null) { touched.current = true; pinned.current = letter; setHere(letter); jumpTo(index, top); }
   };
-  return <View style={{ flex: 1 }} onLayout={event => setHeight(event.nativeEvent.layout.height)}><FlatList {...anchor} onScrollBeginDrag={() => { touched.current = true; anchor.onScrollBeginDrag(); }} onScroll={onScroll} scrollEventThrottle={64} removeClippedSubviews={isAndroidTv ? false : undefined} key={browseIdentity(String(columns), filter, sort, genre, short)} data={cells} numColumns={columns} keyExtractor={keyOf} contentContainerStyle={content(layout)} columnWrapperStyle={{ gap: 12, paddingRight: gutter }} showsVerticalScrollIndicator={false}
+  return <View style={{ flex: 1 }} onLayout={event => setHeight(event.nativeEvent.layout.height)}><FlatList {...anchor} onScrollBeginDrag={() => { touched.current = true; pinned.current = null; anchor.onScrollBeginDrag(); }} onScroll={onScroll} scrollEventThrottle={64} removeClippedSubviews={isAndroidTv ? false : undefined} key={browseIdentity(String(columns), filter, sort, genre, short)} data={cells} numColumns={columns} keyExtractor={keyOf} contentContainerStyle={content(layout)} columnWrapperStyle={{ gap: 12, paddingRight: gutter }} showsVerticalScrollIndicator={false}
     refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.text} progressViewOffset={layout.top + 70} />}
     ListHeaderComponent={<View style={{ marginBottom: 18 }} onLayout={event => setHeader(event.nativeEvent.layout.height + 18)}>
       {chips}
@@ -81,7 +86,7 @@ export function BrowseView({ data, groups, kind, title, layout, chips, refreshin
     ListEmptyComponent={<View style={{ gap: 6 }}>{empty.heading ? <Text accessibilityRole="header" style={t.subTitle}>{empty.heading}</Text> : null}<Text style={t.muted}>{empty.body}</Text></View>} renderItem={({ item: entry }) => Array.isArray(entry) ? <PosterCard {...art} data={data} items={entry} width={cardWidth} onPress={() => onOpen(entry)} />
       : 'fold' in entry ? <FoldCard name={entry.fold.name} count={entry.fold.groups.length} width={cardWidth} onPress={() => toggle(null)} />
       : <CollectionCard {...art} data={data} name={entry.name} groups={entry.groups} width={cardWidth} onToggle={() => toggle(entry.id)} />} />
-    {slot > 0 && <LetterScrubber letters={letters.map(entry => entry.letter)} top={top} bottom={scrubBottom} slot={slot} scrolling={scrolling} onPick={jump} />}
+    {slot > 0 && <LetterScrubber letters={letters.map(entry => entry.letter)} top={top} bottom={scrubBottom} slot={slot} scrolling={scrolling} here={here ?? letters[0]?.letter} onPick={jump} />}
   </View>;
 }
 

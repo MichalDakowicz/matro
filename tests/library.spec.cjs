@@ -165,7 +165,7 @@ test('search takes the browse filters and focus, and the letter rail shows only 
     await expect.poll(() => scaleOf('Jump to H')).toBeGreaterThan(1.7);
     expect(await scaleOf('Jump to M')).toBeLessThan(await scaleOf('Jump to H'));
     await page.mouse.move(400, 400);
-    await expect.poll(() => scaleOf('Jump to H')).toBeLessThan(1.05);
+    await expect.poll(() => scaleOf('Jump to H')).toBeLessThan(1.3); // only the "here" swell is left
     await rail.hover();
     await page.waitForTimeout(2200);
     await expect(rail).toHaveClass(/shown/); // hovered, so it stays
@@ -178,6 +178,18 @@ test('search takes the browse filters and focus, and the letter rail shows only 
     await expect(rail).toHaveCSS('opacity', '1');
     await rail.getByRole('button', { name: 'Jump to M' }).click(); // focus keeps it clickable while it is not shown
     await expect(page.getByRole('button', { name: 'Open Meridian', exact: true })).toBeInViewport();
+    // A click jumps, marks that letter as the one you are at, lets the pull relax once the pointer leaves, and the rail fades out as usual.
+    await expect(rail.locator('.here')).toHaveText('M');
+    // Aim at H's own slot: a swollen M overlaps it, as a real pointer would find too.
+    const [x, y] = await rail.getByRole('button', { name: 'Jump to H' }).evaluate(el => { const box = el.parentElement.getBoundingClientRect(); return [box.right - 11, box.top + el.offsetTop + el.offsetHeight / 2]; });
+    await page.mouse.move(x, y);
+    await page.mouse.down(); await page.mouse.up();
+    await expect(page.getByRole('button', { name: 'Open Harbor 01', exact: true })).toBeInViewport();
+    await expect(rail.locator('.here')).toHaveText('H');
+    await page.mouse.move(400, 400);
+    await expect.poll(() => rail.getByRole('button').evaluateAll(all => Math.max(...all.filter(b => !b.classList.contains('here')).map(b => new DOMMatrix(getComputedStyle(b).transform).a)))).toBeLessThan(1.05);
+    await expect(rail).not.toHaveClass(/shown/, { timeout: 4000 });
+    await expect(rail).toHaveCSS('opacity', '0');
 
     // Entering Search puts the caret in the field: tab click, Ctrl+K and history.
     await page.locator('.dock [data-tab="search"]').click();
