@@ -473,7 +473,7 @@ function openHostDownloads() {
   openSettings('host').push('Download to the server', mountHostDownloads, { wide: true, onLeave: leaveHostDownloads });
 }
 // Leaving settings for somewhere else: the caller records the next history step, so closing adds none of its own.
-function closeSettingsQuietly() { if (settingsPage?.layer.isConnected) navHistory.withoutPush(() => settingsPage.close()); }
+function closeSettingsQuietly() { navHistory.withoutPush(() => { historyView.close(true); if (settingsPage?.layer.isConnected) settingsPage.close(); }); }
 window.matroSettings = { open: start => void openSettings(start) };
 // A server has no gear: the profile avatar opens the same page. Without one, the gear sits where the old footer button did.
 const settingsButton = () => api.settings ? '' : `<button class="help-button ${settingsPage ? 'turned' : ''}" data-action="settings" aria-label="Settings" aria-haspopup="dialog" aria-expanded="${!!settingsPage}">${GEAR}</button>`;
@@ -1033,7 +1033,10 @@ function showSeason(season) {
   if (slot && detailContext) { slot.innerHTML = titleActions.save(detailContext.items, saveTarget(detailContext.items, detailContext.target, season)); titleActions.paint($('#detail-overlay')); }
   navHistory.replace();
 }
-const historyView = createHistoryView({ $, getLibrary: () => library, esc, displayName, episodeName, code, fmt });
+// A show's still, then the title's backdrop, then its poster; none while spoilers are hidden, so the generated cover shows.
+const historyView = createHistoryView({ el, getLibrary: () => library, displayName, episodeName, code, fmt, artKey: metaKey, hidden: hideEpisodeSpoilers, year: item => meta(item)?.year,
+  image: item => hideEpisodeSpoilers(item) ? '' : listedEpisode(item)?.still || meta(item)?.backdrop || meta(item)?.poster || '',
+  openTitle: id => { closeSettingsQuietly(); openDetail(id); }, nav: () => navHistory });
 // Manual TMDB matching: search, then pin a result (or none) to the title.
 let matchItem = null, matchTimer, matchRun = 0;
 const cleanName = text => String(text).replace(/[._]+/g, ' ').replace(/\s*[[(]?\b(?:19|20)\d{2}\b[\])]?.*$/, '').trim() || String(text);
@@ -2065,7 +2068,7 @@ const actions = {
     const control = document.querySelector('[data-action=spoiler-safe]');
     control?.classList.toggle('on', library.preferences.spoilerSafe); control?.setAttribute('aria-checked', String(library.preferences.spoilerSafe)); control?.focus();
   },
-  history: historyView.open, 'close-history': () => $('#history-dialog')?.close(),
+  history: historyView.open,
   shortcuts: () => $('#shortcuts').showModal(), library: () => backToLibrary(),
   devices: () => openDevices(),
   toggle, backward: () => seek(offset + video.currentTime - SKIP), forward: () => seek(offset + video.currentTime + SKIP),
@@ -2182,8 +2185,6 @@ document.addEventListener('click', event => {
       catch (error) { if (error.name !== 'AbortError') throw error; }
       return;
     }
-    if (btn.dataset.historyDays) return historyView.setDays(Number(btn.dataset.historyDays));
-    if (btn.dataset.historyItem) { $('#history-dialog')?.close(); settingsPage?.close(); return openDetail(btn.dataset.historyItem); }
     if (btn.dataset.complete) return markComplete(btn.dataset.complete);
     if (btn.dataset.removeContinue) return removeContinue(btn.dataset.removeContinue);
     if (btn.dataset.markerStart) { markerDraft = { type: btn.dataset.markerStart, start: offset + video.currentTime }; renderTracks(); return; }
@@ -2371,6 +2372,9 @@ async function applyHistory(state, withoutPush) {
     // Back closes the settings page, Forward opens it again.
     if (nextSettings && !settingsPage?.layer.isConnected) openSettings();
     else if (!nextSettings && settingsPage?.layer.isConnected) settingsPage.close();
+    // Back closes the watch history page above it, Forward opens it again.
+    if (state.history && !historyView.isOpen()) historyView.open();
+    else if (!state.history && historyView.isOpen()) historyView.close(true);
     const detailItem = state.detail ? library.items.find(item => item.id === state.detail) : null;
     if (detailItem) {
       const season = state.season !== null && state.season !== undefined ? String(state.season) : null;
@@ -2386,7 +2390,7 @@ const navHistory = createHistory({
   capture: () => ({
     tab, collection: openCollection, folder: folderFilter,
     detail: selected?.id || null, player: view === 'player' ? current?.id || null : null,
-    settings: !!settingsPage?.layer.isConnected, query: tab === 'search' ? query : '', filters: ['movie', 'show', 'audio', 'search'].includes(tab) ? filtersOf(tab) : null,
+    settings: !!settingsPage?.layer.isConnected, history: historyView.isOpen(), query: tab === 'search' ? query : '', filters: ['movie', 'show', 'audio', 'search'].includes(tab) ? filtersOf(tab) : null,
     season: selected?.kind === 'show' && detailSeason?.key === titleKey(selected) ? detailSeason.season : null
   }),
   apply: applyHistory,

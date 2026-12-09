@@ -182,7 +182,7 @@ export function openSettingsPage({ sections, title = 'Settings', sub = '', start
   const typing = node => node instanceof Element && node.matches('input, textarea, select, [contenteditable]');
   // Esc steps back one level: out of a sub-panel, then out of a search, then out of settings. "/" and Ctrl/Cmd+F search.
   const onKey = event => {
-    if (document.querySelector('dialog[open]')) return;
+    if (document.querySelector('dialog[open]') || [...document.querySelectorAll('.web-layer')].at(-1) !== layer) return;
     if (event.key === 'Escape') { event.stopPropagation(); if (sub1) pop(); else if (search.value) { search.value = ''; find(''); search.focus(); } else close(); return; }
     if ((event.key === '/' && !typing(event.target) && !event.ctrlKey && !event.metaKey && !event.altKey) || ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === 'f')) {
       event.preventDefault(); event.stopPropagation(); pop(); search.focus(); search.select();
@@ -191,7 +191,8 @@ export function openSettingsPage({ sections, title = 'Settings', sub = '', start
   function close() {
     if (closed) return; closed = true;
     leave?.(); closers.forEach(fn => fn()); layer.remove(); document.removeEventListener('keydown', onKey, true); removeEventListener('resize', remark);
-    document.body.classList.remove('web-layer-open'); onClose?.();
+    if (!document.querySelector('.web-layer')) document.body.classList.remove('web-layer-open');
+    onClose?.();
   }
   find('');
   document.addEventListener('keydown', onKey, true);

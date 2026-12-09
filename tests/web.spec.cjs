@@ -919,8 +919,13 @@ test('the profile page opens the watch history of the signed-in account', async 
       await page.getByRole('button', { name: 'Profile: head' }).press('Enter');
       await page.getByRole('dialog', { name: 'Profile and settings' }).getByRole('button', { name: /^Watch history/ }).press('Enter');
       const dialog = page.getByRole('dialog', { name: 'Watch history' });
+      await expect(dialog.getByRole('heading', { name: 'Watch history', level: 1 })).toBeVisible();
+      await expect(dialog.getByRole('heading', { name: 'Today', level: 2 })).toBeVisible();
       await expect(dialog).toContainText('Northbound');
       await expect(dialog).toContainText('Stopped at 0:04 of 0:12');
+      await expect(dialog.getByText('1 item played', { exact: true })).toBeVisible();
+      // The page fits the window: no sideways scroll at the narrow width.
+      expect(await dialog.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
       const period = dialog.getByRole('button', { name: 'Last 30 days' });
       await period.press('Enter');
       await expect(period).toBeFocused();
