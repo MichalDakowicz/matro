@@ -488,6 +488,7 @@ test('the Play MKV directly switch on ServerPage is shown only on Android', () =
       '../lib/text': { plural: (n: number, w: string) => `${n} ${w}` },
       '../theme': { colors: {}, fonts: {}, radius: {}, themed: (fn: any) => fn() },
       '../components/Matro': { Chip: stub, Icon: stub, Pill: stub, Row: stub, SectionLabel: stub, styles: {} },
+      '../components/BackRow': { BackRow: stub },
       '../components/ServerParts': { QualityPicker: stub, SavedServers: stub, StorageMeter: stub },
       '../player/sheetParts': { SwitchRow },
     };

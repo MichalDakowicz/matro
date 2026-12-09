@@ -1,3 +1,4 @@
+import { BackRow } from '../components/BackRow';
 import { useEffect, useRef, useState } from 'react';
 import { Alert, KeyboardAvoidingView, Pressable, SectionList, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -83,6 +84,7 @@ export default function MovieRequestsScreen({ admin, legacy = false, alerts, onS
   const [alertsOpen, setAlertsOpen] = useState(false);
   const heading = admin ? 'Movie requests' : 'Request a movie';
   const header = <View style={s.header}>
+    <BackRow />
     <View style={s.titleRow}>
       <Text accessibilityRole="header" style={[t.heading, { flex: 1 }]}>{heading}</Text>
       <IconButton name="refresh" label="Refresh requests" disabled={busy} onPress={() => void run(load)} />

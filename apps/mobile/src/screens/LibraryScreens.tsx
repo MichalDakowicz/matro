@@ -14,9 +14,9 @@ import { emptyState, welcomeBody } from '../lib/browse';
 
 const kindNames = { show: ['Shows', 'show'], movie: ['Movies', 'title'] } as const;
 
-/** Library / Movies / Shows / Folders: the artboard's chips, one level above the dock. */
-export function LibraryChips({ tab, admin, onPick }: { tab: string; admin: boolean; onPick: (tab: string) => void }) {
-  const chips = [['home', 'All'], ['movie', 'Movies'], ['show', 'Shows'], ...(admin ? [['folders', 'Folders']] : [])];
+/** Library / Movies / Shows: the artboard's chips, one level above the dock. */
+export function LibraryChips({ tab, onPick }: { tab: string; onPick: (tab: string) => void }) {
+  const chips = [['home', 'All'], ['movie', 'Movies'], ['show', 'Shows']];
   return <FadeRow style={{ marginHorizontal: -18 }} contentContainerStyle={{ paddingHorizontal: 18, gap: 8 }}>
     {chips.map(([id, label]) => <Chip key={id} label={label} selected={tab === id} onPress={() => onPick(id)} />)}
   </FadeRow>;
@@ -28,7 +28,7 @@ type HomeProps = ArtProps & { data: Library; groups: Item[][]; featured: Item[][
 export function HomeView({ data, groups, featured, continues, layout, chips, refreshing, onRefresh, onPlay, onOpen, onRemoveContinue, onSeeAll, onAddFolder, onWhatToWatch, ...art }: HomeProps) {
   const shelves = (['show', 'movie'] as const).map(kind => ({ kind, all: groups.filter(items => items[0].kind === kind) })).filter(shelf => shelf.all.length);
   const offlineEmpty = emptyState(0, false, true);
-  return <ScrollView contentContainerStyle={content(layout)} showsVerticalScrollIndicator={false} refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.text} progressViewOffset={layout.top + 70} />}>
+  return <ScrollView contentContainerStyle={content(layout)} showsVerticalScrollIndicator={false} refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.text} progressViewOffset={layout.top + 10} />}>
     <View style={{ marginBottom: 20 }}>{chips}</View>
     {!data.items.length && art.offline ? <View style={{ minHeight: 420, justifyContent: 'center', gap: 6 }}><Text accessibilityRole="header" style={t.subTitle}>{offlineEmpty.heading}</Text><Text style={t.muted}>{offlineEmpty.body}</Text></View>
     : !data.items.length ? <View style={{ minHeight: 420, justifyContent: 'center', gap: 18 }}><Text style={t.dim}>Matro · your library</Text><Text style={[t.display, { fontSize: 38, lineHeight: 40 }]}>Your collection.{'\n'}Your kind of player.</Text><Text style={t.muted}>{welcomeBody(data.user.role === 'admin')}</Text>{data.user.role === 'admin' && <Pill label="Add folder" icon="folder" onPress={onAddFolder} primary />}</View> : <>

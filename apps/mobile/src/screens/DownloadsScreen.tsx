@@ -1,3 +1,4 @@
+import { BackRow } from '../components/BackRow';
 import { useState } from 'react';
 import { Alert, FlatList, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -42,7 +43,8 @@ export default function DownloadsScreen({ base, headers, initialRequest }: ArtPr
   const count = !titles?.length ? '' : kind === 'movie' ? `${plural(catalog.total, 'movie')} · page ${catalog.page} · catalog: YTS` : `${titles.length} series · metadata: TVmaze`;
 
   const header = <>
-    <View style={[t.sectionHeading, { alignItems: 'flex-start' }]}><View style={{ flex: 1 }}><Text accessibilityRole="header" style={t.heading}>Downloads</Text><Text style={[t.dim, { marginTop: 8 }]}>Find movies, series, and anime.</Text></View>
+    <BackRow />
+    <View style={[t.sectionHeading, { alignItems: 'flex-start' }]}><View style={{ flex: 1 }}><Text accessibilityRole="header" style={t.heading}>Download to the server</Text><Text style={[t.dim, { marginTop: 8 }]}>Find movies, series, and anime.</Text></View>
       <View style={t.row}><IconButton name="plus" label={MAGNET_TITLES[kind]} onPress={() => setSheet('magnet')} /><IconButton name="wrench" label="Download settings" onPress={() => setSheet('settings')} /></View></View>
     {error || catalog.error ? <Text accessibilityRole="alert" style={[t.muted, { color: colors.warn, marginBottom: 12 }]}>{error || catalog.error}</Text> : null}
     {notice ? <Pressable accessibilityHint="Dismiss" accessibilityLiveRegion="polite" onPress={() => setNotice('')} style={{ minHeight: 44, justifyContent: 'center' }}><Text style={t.muted}>{notice}</Text></Pressable> : null}

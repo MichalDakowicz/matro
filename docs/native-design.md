@@ -4,8 +4,8 @@ The responsive web app is the visual reference. Native rendering changes the UI 
 
 | Web source | Native component | Phone layout |
 | --- | --- | --- |
-| `.window-zone`, `.web-avatar` | `Corner` | Brand mark (a back chevron on screens opened from another screen) at left, 44 px avatar at right, both on a top gradient fade; About Matro lives in the profile sheet |
-| `.dock` | `Dock` | Floating 64 px pill with the artboards' four items (Library, Search, Queue, Server); the active item shows its label. 14 px margins above the bottom safe area, hidden while the keyboard is up |
+| `.window-zone`, `.web-avatar` | none | No top row. Pages opened from another page start with a "‹ Parent" pill in their own heading row (`BackRow`), which scrolls with the page; hardware Back still works and tapping the active Library item returns home. A short top fade covers the status bar |
+| `.dock` | `Dock` | Floating 64 px pill with the artboards' four items (Library, Search, Downloads, Settings; Settings's glyph is the account's first letter); the active item shows its label. 14 px margins above the bottom safe area, hidden while the keyboard is up |
 | `.cw-row`, `.continue-card` | `ContinueRow` | Horizontal 240 × 138 cards with title, remaining time and progress |
 | `.showcase`, `.reel`, `.show-meta` | `FeaturedReel` | Animated tilted poster reel, wrapped scrolling, dots/count, then title, metadata and two actions |
 | `.grid`, `.card` | `PosterCard` | Two columns under 380 dp, three or more above; 2:3 artwork; two-line 13 px title, year or season count as metadata |
@@ -13,7 +13,7 @@ The responsive web app is the visual reference. Native rendering changes the UI 
 | `.stage`, `.player-top`, `.player-controls` | `NativePlayer` | Video fills the scene. Back, title and fullscreen at top; transport (previous, back 10 s, play, forward 10 s, next) centred over the picture; one 44 dp seek row with both times and one icon-only utility row (speed, audio and subtitles, queue, playback sheet) at the bottom |
 | `.tracks-panel`, `.queue-panel` | Native modal sheets | Audio and Subtitles tabs (delay, size, position and style under Subtitles), a speed sheet and a season-grouped queue |
 | `MobileQueue`, `MobileServer`, `MobileSearch` artboards | `QueueScreen`, `ServerPage`, `SearchView` | Up next with autoplay; the server connection, libraries and admin entry points; Search with Recent and filter chips |
-| Downloads / Folders / Profile | Native screens and sheets | Profile is a grouped sheet (Library, Server, Account) with confirmations; Folders sits under the Library chips for admins |
+| `openSettingsPage` | `SettingsScreen` | The web settings page as a screen: identity, Activity, Mnemo, Password, Server and Sign out (set apart, in the warn colour) under You, then Playback, Appearance, Library (Watch history, Folders and Movie requests), People and host (Download to the server and People and invites, head account) and About, in the web order. A search under the title filters rows by name, hint and section. Structure is type and space, not cards. Server, Password, Subtitles you added and People open as pages with a ‹ Settings Back pill. Library chips are All, Movies and Shows |
 
 Colors and Geist fonts follow `packages/browser-ui/styles.css`; SVG geometry is shared through `packages/browser-ui/icons.json`, also imported by the web renderer. The brand geometry comes from the existing SVG. Native primitives are centralized in `apps/mobile/src/components/Matro.tsx`.
 
@@ -27,4 +27,4 @@ Glass (`components/Glass.tsx`) is the web's `backdrop-filter: blur(18px)` on And
 
 Native screen-reader labels remain attached to icon-only controls. Controls have at least 44 px touch areas; the play target is 64 px in portrait. Lists and poster shelves are virtualized. Poster animation runs on the native animation driver. The web design's reduced-density phone rules are the reference for spacing, not a screenshot scaled as one bitmap.
 
-Theme: Your profile has System / Light / Dark like the browser app footer, stored on the device. The light palette is `[data-theme=light]` from `packages/browser-ui/styles.css` (a test keeps them equal), the player and artwork overlays stay dark. Palettes live in `apps/mobile/src/palette.ts`; read `colors.*` while rendering and build style sheets with `themed(() => StyleSheet.create(...))`. A new token goes into both palettes. Changing the theme remounts the app tree.
+Theme: Settings → Appearance has System / Light / Dark like the browser app, stored on the device. The light palette is `[data-theme=light]` from `packages/browser-ui/styles.css` (a test keeps them equal), the player and artwork overlays stay dark. Palettes live in `apps/mobile/src/palette.ts`; read `colors.*` while rendering and build style sheets with `themed(() => StyleSheet.create(...))`. A new token goes into both palettes. Changing the theme remounts the app tree.

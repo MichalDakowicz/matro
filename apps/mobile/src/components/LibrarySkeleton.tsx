@@ -30,7 +30,7 @@ export function LibrarySkeleton({ layout }: { layout: Layout }) {
   const columns = gridColumns(width);
   const cardWidth = Math.floor(gridCardWidth(width, columns));
   const posterHeight = Math.round(cardWidth * 1.5);
-  const count = skeletonCount(columns, gridRowHeight(cardWidth, fontScale), height - layout.top - 76);
+  const count = skeletonCount(columns, gridRowHeight(cardWidth, fontScale), height - layout.top - 16);
 
   return (
     <View
