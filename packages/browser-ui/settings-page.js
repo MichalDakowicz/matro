@@ -57,6 +57,11 @@ export const panelRow = ({ label, hint, push, build, wide, onLeave, terms }) => 
 export const pill = (label, onclick, props = {}) => el('button', { type: 'button', class: `pill small ${props.primary ? 'primary' : ''}`.trim(), onclick, ...props.attrs }, label);
 export const note = text => el('p', { class: 'set-note' }, text);
 
+// While a full-page layer is up, the app beneath it and every layer below the top one are inert: the keyboard and screen readers stay on the page in front.
+export function syncLayers() {
+  const top = [...document.querySelectorAll('.web-layer')].at(-1);
+  for (const node of document.querySelectorAll('#app, .web-layer')) node.inert = !!top && node !== top;
+}
 export function openSettingsPage({ sections, title = 'Settings', sub = '', start, label = 'Settings', onClose, closeLabel = 'Close settings' }) {
   const reduced = () => document.body.classList.contains('reduce-motion') || matchMedia('(prefers-reduced-motion: reduce)').matches;
   const layer = el('div', { class: 'web-layer set-layer', role: 'dialog', 'aria-modal': 'true', 'aria-label': label });
@@ -192,11 +197,11 @@ export function openSettingsPage({ sections, title = 'Settings', sub = '', start
     if (closed) return; closed = true;
     leave?.(); closers.forEach(fn => fn()); layer.remove(); document.removeEventListener('keydown', onKey, true); removeEventListener('resize', remark);
     if (!document.querySelector('.web-layer')) document.body.classList.remove('web-layer-open');
-    onClose?.();
+    syncLayers(); onClose?.();
   }
   find('');
   document.addEventListener('keydown', onKey, true);
-  document.body.append(layer); document.body.classList.add('web-layer-open');
+  document.body.append(layer); document.body.classList.add('web-layer-open'); syncLayers();
   mark(start && list.some(section => section.id === start) ? start : list[0].id);
   if (start && start !== list[0].id && list.some(section => section.id === start)) requestAnimationFrame(() => jump(start));
   addEventListener('resize', remark, { passive: true });

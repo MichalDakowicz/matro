@@ -1317,29 +1317,39 @@ test('watch history lists what was played with dates and opens the title', async
     await page.goBack();
     await expect(dialog).toBeVisible();
     await expect(page.locator('#detail-overlay')).toHaveCount(0);
+    await expect(dialog.getByRole('heading', { name: 'Watch history', level: 1 })).toBeFocused();
+    // A second Esc in the same breath, before the browser's Back step lands, must not pop Settings as well.
+    await page.evaluate(() => { for (let i = 0; i < 2; i++) document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); });
+    await expect(dialog).toBeHidden();
+    await expect(settings).toBeVisible();
   } finally { await app.close(); }
 });
 
-test('watch history says so when it is empty and keeps lengths out of spoiler-safe rows', async () => {
-  const f = await fixtures(), file = path.join(f.dir, 'Quiet.S01E01.Pilot.mkv');
+test('watch history says so when it is empty and keeps stills and lengths out of spoiler-safe rows', async () => {
+  const f = await fixtures(), folder = await fs.mkdtemp(path.join(f.dir, 'history-quiet-')), file = path.join(folder, 'Quiet.S01E01.Pilot.mkv');
   await fs.copyFile(f.mkv, file);
-  const episode = describe(file);
-  for (const [progress, preferences] of [[{}, {}], [{ [episode.id]: { position: 5, duration: 12, completed: false, updated: Date.now() } }, { spoilerSafe: true }]]) {
+  // Local artwork next to the show gives it a backdrop for the history row to use.
+  await run(ffmpeg, ['-y', '-i', f.mkv, '-frames:v', '1', path.join(folder, 'fanart.jpg')]);
+  const episode = describe(file), played = { [episode.id]: { position: 5, duration: 12, completed: false, updated: Date.now() } };
+  for (const [name, progress, preferences] of [['empty', {}, {}], ['art', played, {}], ['spoiler-safe', played, { spoilerSafe: true }]]) {
     const profile = await fs.mkdtemp(path.join(f.dir, 'history-states-'));
-    await fs.writeFile(path.join(profile, 'library.json'), JSON.stringify({ libraryVersion: 2, folders: [], items: [episode], queue: [], progress, preferences: { autoplay: false, volume: .3, motion: 'off', ...preferences } }));
-    const app = await electron.launch(launchOptions(profile)), page = await app.firstWindow();
+    await fs.writeFile(path.join(profile, 'library.json'), JSON.stringify({ libraryVersion: 2, folders: [folder], items: [episode], queue: [], progress, preferences: { autoplay: false, volume: .3, motion: 'off', ...preferences } }));
+    const launch = launchOptions(profile); launch.env.MATRO_METADATA = '';
+    const app = await electron.launch(launch), page = await app.firstWindow();
     try {
       await page.getByRole('button', { name: 'Settings', exact: true }).click();
       await page.getByRole('dialog', { name: 'Settings' }).getByRole('button', { name: /^Watch history/ }).click();
       const dialog = page.getByRole('dialog', { name: 'Watch history' });
-      if (preferences.spoilerSafe) {
-        await expect(dialog.locator('.hist-state')).toHaveText(/Stopped at 0:05$/);
-        await expect(dialog.locator('.hist-art img')).toHaveCount(0);
-      } else {
+      if (name === 'empty') {
         await expect(dialog.getByText('Nothing played in this period.', { exact: true })).toBeVisible();
         await expect(dialog.locator('[data-history-item]')).toHaveCount(0);
         await dialog.getByRole('button', { name: 'All time' }).click();
         await expect(dialog.getByText('Your watch history is empty.', { exact: true })).toBeVisible();
+      } else {
+        await expect(dialog.locator('[data-history-item]')).toHaveCount(1);
+        // The same episode: its backdrop and length show, until spoiler-safe hides both.
+        await expect(dialog.locator('.hist-art img')).toHaveCount(name === 'art' ? 1 : 0);
+        await expect(dialog.locator('.hist-state')).toHaveText(name === 'art' ? /Stopped at 0:05 of 0:12$/ : /Stopped at 0:05$/);
       }
     } finally { await app.close(); }
   }

@@ -916,9 +916,12 @@ test('the profile page opens the watch history of the signed-in account', async 
       await page.evaluate(mode => window.matroTheme.set(mode), theme);
       await expect.poll(() => page.evaluate(() => innerWidth)).toBe(width);
       await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
+      const settings = page.getByRole('dialog', { name: 'Profile and settings' });
+      await expect(settings).toBeHidden();
       await page.getByRole('button', { name: 'Profile: head' }).press('Enter');
-      await page.getByRole('dialog', { name: 'Profile and settings' }).getByRole('button', { name: /^Watch history/ }).press('Enter');
+      await settings.getByRole('button', { name: /^Watch history/ }).press('Enter');
       const dialog = page.getByRole('dialog', { name: 'Watch history' });
+      await expect(dialog.getByRole('button', { name: 'Last 7 days' })).toHaveAttribute('aria-pressed', 'true');
       await expect(dialog.getByRole('heading', { name: 'Watch history', level: 1 })).toBeVisible();
       await expect(dialog.getByRole('heading', { name: 'Today', level: 2 })).toBeVisible();
       await expect(dialog).toContainText('Northbound');
@@ -930,8 +933,14 @@ test('the profile page opens the watch history of the signed-in account', async 
       await period.press('Enter');
       await expect(period).toBeFocused();
       await expect(period).toHaveAttribute('aria-pressed', 'true');
+      await expect(dialog.getByRole('button', { name: 'Last 7 days' })).toHaveAttribute('aria-pressed', 'false');
+      // Esc closes the history only; a second one closes Settings. Both iterations start from the home page.
+      await dialog.getByRole('button', { name: 'Last 7 days' }).click();
       await page.keyboard.press('Escape');
       await expect(dialog).toBeHidden();
+      await expect(settings).toBeVisible();
+      await page.keyboard.press('Escape');
+      await expect(settings).toBeHidden();
     }
   } finally {
     await browser?.close(); app.downloads.close(); app.closePlayback();
