@@ -18,7 +18,7 @@
 .set-tab{position:relative;z-index:1;height:38px;padding:0 16px;border-radius:999px;text-align:left;font-size:14px;font-weight:500;color:var(--dim);white-space:nowrap;transition:color .25s}
 .set-tab:hover{color:var(--text)}.set-tab[aria-current=true]{color:var(--on-primary)}
 .set-page>.page-head{margin-bottom:28px}
-.set-search{max-width:520px;margin-bottom:8px;background:none;box-shadow:none;border-color:rgb(var(--ink) / .16)}.set-search svg{width:18px;height:18px;color:var(--dim);display:block}
+.set-search,.set-layer .search-field.set-search,:root[data-theme=light] .set-layer .search-field.set-search{max-width:520px;margin-bottom:8px;background:none;box-shadow:none;border-color:rgb(var(--ink) / .16)}.set-search svg{width:18px;height:18px;color:var(--dim);display:block}
 .set-search input::-webkit-search-cancel-button{display:none}
 .set-empty{margin:48px 0 0;font-size:22px;font-weight:300;letter-spacing:-.03em;color:var(--muted)}
 .set-layer mark{background:none;color:var(--text);text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:3px}
