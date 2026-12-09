@@ -36,7 +36,7 @@ if (api?.chooseSource && !document.querySelector('.desktop-source-button')) {
   document.querySelector('.window-zone .brand')?.before(button);
 }
 const recovery = createRecovery(() => localStorage, api?.recoveryScope || 'desktop', message => toast(message));
-const downloads = createDownloadBrowser(api, { play: id => { void attempt(() => play(id)); } });
+const downloads = createDownloadBrowser(api, { play: id => { void attempt(() => play(id, true)); } });
 const $ = selector => document.querySelector(selector);
 const root = $('#app');
 const icon = name => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${icons[name] || icons.file}</svg>`;
