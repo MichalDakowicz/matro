@@ -53,3 +53,6 @@ body.reduce-motion .set-layer{animation:none}body.reduce-motion .set-thumb.on,bo
   .set-sub{padding:76px 16px 120px}
   .set-control{justify-content:flex-start}
 }
+/* On desktop the page sits under the drag band: it is no-drag itself, and the window strip stays reachable above it. */
+.set-layer{-webkit-app-region:no-drag}
+body.web-layer-open .corner-hot,body.web-layer-open .edge-meter{z-index:125}body.web-layer-open .win-strip{z-index:126}
