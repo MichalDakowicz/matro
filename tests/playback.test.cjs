@@ -9,7 +9,7 @@ const { execFile } = require('node:child_process');
 const { PassThrough } = require('node:stream');
 const { createPlaybackCache } = require('../packages/core/playback/cache.cjs');
 const { copiesVideo, describePlayback } = require('../packages/core/client/playback-info.js');
-const { playbackQualities, qualityOptions, qualityPreference, streamQuality } = require('../packages/core/client/quality.js');
+const { estimateSaveBytes, playbackQualities, qualityOptions, qualityPreference, streamQuality } = require('../packages/core/client/quality.js');
 const { argumentsFor, SOFTWARE } = require('../packages/core/playback/encoding.cjs');
 const { fixtures } = require('./fixtures.cjs');
 const { ffmpeg, probe, run } = require('../packages/core/desktop/media.cjs');
@@ -515,4 +515,15 @@ test('browser code avoids APIs missing on plain-http servers', async () => {
       assert.doesNotMatch(source, /crypto\.randomUUID/, `${dir}/${name}`);
     }
   }
+});
+
+test('the size estimate follows the tier cap and the audio tracks left out', () => {
+  const hour = { size: 4e9, duration: 3600 };
+  assert.equal(estimateSaveBytes(hour, '720p'), 3600 * 4 * 125000); // capped by the 4 Mbit/s tier, 1.8 GB
+  assert.equal(estimateSaveBytes(hour, '480p'), 3600 * 1.5 * 125000);
+  assert.equal(estimateSaveBytes({ size: 1e8, duration: 3600 }, '480p'), 1e8); // never above the file
+  assert.equal(estimateSaveBytes(hour, 'original'), 4e9);
+  assert.equal(estimateSaveBytes(hour, 'original', [{ channels: 6 }, { channels: 2 }]), 4e9 - 8 * 8000 * 3600);
+  assert.equal(estimateSaveBytes({ size: 100, duration: 3600 }, 'original', [{ channels: 6 }]), 50); // never below half
+  assert.equal(estimateSaveBytes(undefined, '720p'), 0);
 });

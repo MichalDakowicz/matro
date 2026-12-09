@@ -1,3 +1,4 @@
+import './select.js';
 import { createQueueView } from './queue-view.js';
 import { createTitleActions } from './title-actions.js';
 import { createHistoryView } from './history-view.js';
@@ -2143,6 +2144,13 @@ document.addEventListener('matro:saved-title', event => {
   if (!library.items.some(item => item.id === event.detail)) { toast('That title is no longer in this library.'); return; }
   void attempt(async () => { if (view === 'player') await backToLibrary(true); openDetail(event.detail); });
 });
+// The whole show for the Save offline picker, with the episodes already on this device marked. Null for a film.
+async function saveEpisodes(ids) {
+  const shows = (detailContext?.items || []).filter(item => item.kind === 'show');
+  if (shows.length < 2 || !ids.every(id => shows.some(item => item.id === id))) return null;
+  const unsaved = new Set(await api.offlineUnsaved(shows.map(item => item.id)));
+  return [...shows].sort(compareEpisodes).map(item => ({ id: item.id, season: seasonKey(item), seasonName: seasonLabel(seasonKey(item)), code: code(item), name: episodeName(item), saved: !unsaved.has(item.id) }));
+}
 document.addEventListener('click', event => {
   const btn = event.target.closest('button'); if (!btn || btn.disabled) return;
   if (btn.dataset.markSeason || btn.dataset.markShow !== undefined) {
@@ -2160,20 +2168,25 @@ document.addEventListener('click', event => {
     if (btn.dataset.offlineMany && api.offlineSaveMany) {
       const ids = await api.offlineUnsaved(btn.dataset.offlineMany.split(','));
       if (!ids.length) return toast('These episodes are already saved on this device.');
-      const choices = await api.offlineSaveOptions(ids);
+      const choices = await api.offlineSaveOptions(ids, await saveEpisodes(ids));
       if (!choices) return;
-      toast(savingMany(ids.length));
-      try { await api.offlineSaveMany(ids, choices); }
+      toast(savingMany(choices.ids.length));
+      try { await api.offlineSaveMany(choices.ids, choices); }
       catch (error) { if (error.name !== 'AbortError') throw error; }
       return;
     }
     if (btn.dataset.offlineSave && api.offlineSave) {
       const id = btn.dataset.offlineSave;
       if (!(await api.offlineUnsaved([id])).length) return toast('This title is already saved on this device.');
-      const choices = await api.offlineSaveOptions([id]);
+      const choices = await api.offlineSaveOptions([id], await saveEpisodes([id]));
       if (!choices) return;
       const saving = library.items.find(item => item.id === id);
       const name = saving.kind === 'show' ? saving.title : meta(saving)?.title || saving.title;
+      if (choices.ids.length !== 1 || choices.ids[0] !== id) {
+        toast(savingMany(choices.ids.length));
+        try { await api.offlineSaveMany(choices.ids, choices); } catch (error) { if (error.name !== 'AbortError') throw error; }
+        return;
+      }
       toast(savingOne(name));
       try { await api.offlineSave(id, choices); toast(readyTitle(name)); }
       catch (error) { if (error.name !== 'AbortError') throw error; }

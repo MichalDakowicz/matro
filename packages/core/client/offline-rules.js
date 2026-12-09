@@ -15,7 +15,7 @@ export const offlinePath = id => `/api/items/${encodeURIComponent(id)}/offline`;
 /** @param {{text?: boolean, bitmap?: boolean}} track */
 export const isTextCaption = track => track.text && !track.bitmap;
 
-/** @typedef {{ audio?: number|null, burn?: number|null, quality?: string }} OfflineChoice */
+/** `subtitles`: the text tracks to keep; left out, a save keeps them all. @typedef {{ audio?: number|null, burn?: number|null, quality?: string, subtitles?: number[] }} OfflineChoice */
 /** Query for the chosen audio, burned captions and size; empty when the choice is the default. @param {OfflineChoice} [choice] */
 export function offlineParams(choice) {
   const query = new URLSearchParams();

@@ -42,7 +42,7 @@
 .set-chevron{flex:none;display:grid;place-items:center;color:var(--dim);transition:transform .35s cubic-bezier(.2,.75,.15,1)}.set-chevron svg{width:18px;height:18px}.set-link:hover .set-chevron{transform:translateX(3px);color:var(--text)}
 .set-stack{display:flex;flex-direction:column;align-items:flex-start;gap:12px;min-width:0}
 .set-field{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;font-size:13px}.set-field>span:first-child{min-width:72px;color:var(--dim)}
-.set-row select{height:36px;min-width:180px;max-width:100%;padding:0 14px;border:1px solid rgb(var(--ink) / .16);border-radius:999px;background:var(--panel);color:var(--text);font-size:13px}
+.set-row .dd{min-width:180px}.set-row .dd-trigger{height:36px;min-height:0;font-size:13px}
 .set-row .switch{width:46px;height:28px;border-radius:999px;transition:background-color .35s cubic-bezier(.2,.75,.15,1)}
 .set-row .switch:before{content:'';position:absolute;inset:-9px -4px}
 .set-row .switch:after{top:4px;left:4px;width:20px;height:20px;transition:transform .35s cubic-bezier(.2,.75,.15,1),background-color .35s}
@@ -68,7 +68,7 @@
 .set-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 body.reduce-motion .set-layer{animation:none}body.reduce-motion .set-thumb.on,body.reduce-motion .set-tab,body.reduce-motion .set-chevron,body.reduce-motion .set-link .set-label,body.reduce-motion .set-row .chip,body.reduce-motion .set-row .switch,body.reduce-motion .set-row .switch:after{transition:none}
 @media(prefers-reduced-motion:reduce){.set-layer{animation:none}.set-thumb.on,.set-tab,.set-chevron,.set-link .set-label,.set-row .chip,.set-row .switch,.set-row .switch:after{transition:none}}
-@media(pointer:coarse){.set-row .chip{min-height:38px}.set-row select{min-height:44px}}
+@media(pointer:coarse){.set-row .chip{min-height:38px}.set-row .dd-trigger{height:44px}}
 @media(max-width:1100px){.set-section{grid-template-columns:minmax(0,1fr)}.set-heading{padding:0 0 4px}}
 @media(max-width:720px),(pointer:coarse) and (max-height:480px){
   .web-back{left:12px}

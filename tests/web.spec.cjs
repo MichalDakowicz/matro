@@ -2,6 +2,7 @@ const { test, expect, _electron: electron } = require('@playwright/test');
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const { fixtures } = require('./fixtures.cjs');
+const { dropdown } = require('./dropdown.cjs');
 const { createApp } = require('../packages/core/server');
 const { ffmpeg, run } = require('../packages/core/desktop/media.cjs');
 
@@ -1032,9 +1033,9 @@ test('a receiver plays saved media during an outage and syncs offline changes af
     await page.getByRole('button', { name: 'Open Northbound', exact: true }).click();
     await page.getByRole('button', { name: 'Save offline', exact: true }).click();
     const optionsDialog = page.getByRole('dialog', { name: 'Save offline' });
-    await expect(optionsDialog.getByText(/Selectable text subtitles · English/)).toBeVisible();
-    await optionsDialog.getByLabel('Audio track').selectOption({ label: 'Polish · Dub' });
-    await optionsDialog.getByLabel('Size preset').selectOption('480p');
+    await expect(optionsDialog.getByRole('group', { name: 'Subtitles to save' }).getByRole('button', { name: 'English' })).toHaveAttribute('aria-pressed', 'true');
+    await optionsDialog.getByRole('radio', { name: 'Polish · Dub' }).click();
+    await dropdown(optionsDialog.locator('select[aria-label="Resolution"]')).pickValue('480p');
     await optionsDialog.getByRole('button', { name: 'Start download' }).click();
     await expect(page.getByRole('status').filter({ hasText: 'Northbound is ready offline' })).toBeVisible();
     const source = await page.evaluate(async () => {
@@ -1355,7 +1356,8 @@ test('smart offline settings and batch controls work from the keyboard and survi
     await page.getByRole('button', { name: 'More save options', exact: true }).press('Enter');
     await page.getByRole('menuitem', { name: 'Keep next episodes saved', exact: true }).press('Enter');
     const smart = page.getByRole('dialog', { name: 'Keep next episodes saved' });
-    await smart.getByLabel('Keep next unwatched episodes').selectOption('3');
+    const keep = dropdown(smart.locator('select'));
+    await keep.trigger.focus(); await page.keyboard.press('Enter'); await page.keyboard.press('3'); await page.keyboard.press('Enter');
     await smart.getByRole('checkbox', { name: 'Remove watched episodes' }).press('Space');
     await smart.getByRole('button', { name: 'Save settings' }).press('Enter');
     await expect.poll(() => preparing.size).toBe(2);
@@ -1366,7 +1368,7 @@ test('smart offline settings and batch controls work from the keyboard and survi
       await expect(saved.getByText('Keep next 3 unwatched · Removes watched episodes')).toBeVisible();
     };
     await openSaved();
-    await saved.getByLabel('Storage cap').selectOption({ label: '5 GB' });
+    await dropdown(saved.locator('select').first()).pick('5 GB');
     await saved.getByRole('button', { name: /^Pause batch/ }).press('Enter');
     await expect(saved.getByText('3 paused')).toBeVisible();
     await expect(saved.getByRole('button', { name: /^Resume batch/ })).toBeFocused();
@@ -1376,7 +1378,7 @@ test('smart offline settings and batch controls work from the keyboard and survi
     await page.evaluate(() => window.matroTheme.set('light'));
     // A reload keeps the open tab, so the Downloads page is already showing.
     await expect(saved.getByText('Keep next 3 unwatched · Removes watched episodes')).toBeVisible();
-    await expect(saved.getByLabel('Storage cap')).toHaveValue('1');
+    await expect(saved.locator('select').first()).toHaveValue('1');
     expect(await saved.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
     await expect(saved.getByText('3 paused')).toBeVisible();
     await saved.getByRole('button', { name: /^Resume batch/ }).press('Enter');
@@ -1392,9 +1394,9 @@ test('smart offline settings and batch controls work from the keyboard and survi
     await page.getByRole('button', { name: 'Open Lighthouse Keepers' }).press('Enter');
     await page.getByRole('button', { name: 'More save options', exact: true }).press('Enter');
     await page.getByRole('menuitem', { name: 'Keep next episodes saved', exact: true }).press('Enter');
-    await expect(smart.getByLabel('Keep next unwatched episodes')).toHaveValue('3');
+    await expect(keep.select).toHaveValue('3');
     expect(await smart.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
-    await smart.getByLabel('Keep next unwatched episodes').selectOption('0');
+    await keep.pick('Off');
     await smart.getByRole('button', { name: 'Save settings' }).press('Enter');
     await expect(page.getByRole('button', { name: 'More save options', exact: true })).toBeFocused();
   } finally {
@@ -1505,7 +1507,7 @@ test('TMDB collections pack into one tile that unstacks in place', async () => {
     await expect(tile).toBeVisible({ timeout: 20000 });
     await expect(page.locator('.grid .card-name')).toHaveText(['Harbor Lights', 'Saga Collection']);
     // Filters run before packing: one matching member shows as a plain poster.
-    await page.getByLabel('Sort by').selectOption('year');
+    await dropdown(page.locator('select[data-browse-option="sort"]')).pickValue('year');
     await expect(page.locator('.grid .card-name')).toHaveText(['Harbor Lights', 'Saga Collection']);
     await page.getByRole('button', { name: 'Watched', exact: true }).click();
     await expect(page.locator('.grid')).toHaveCount(0);
@@ -1606,7 +1608,7 @@ test('the head account turns on OpenSubtitles search and a viewer saves a result
     await page.locator('.detail-actions').getByRole('button', { name: /^(Play now|Resume .+)$/ }).click();
     await page.getByRole('button', { name: 'Audio and subtitles' }).click();
     await page.getByRole('button', { name: 'Find subtitles…' }).click();
-    await page.getByLabel('Subtitle language').selectOption('pl');
+    await dropdown(page.getByRole('dialog', { name: 'Find subtitles' }).locator('select')).pickValue('pl');
     await page.getByRole('button', { name: 'Search OpenSubtitles' }).click();
     await page.getByRole('button', { name: 'Northbound.2020.WEB' }).click();
     await expect(page.getByRole('button', { name: /Northbound\.2020\.WEB/ })).toHaveCount(1);

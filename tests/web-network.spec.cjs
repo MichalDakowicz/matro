@@ -9,7 +9,7 @@ const { ffmpeg, run } = require('../packages/core/desktop/media.cjs');
 
 async function withWebPage(respond, run, hostname = '127.0.0.1') {
   const server = http.createServer(async (req, res) => {
-    if (['/adapter.js', '/alerts.js', '/http.js', '/dom.js', '/offline.js', '/offline-store.js', '/movie-requests.js'].includes(req.url)) {
+    if (['/adapter.js', '/alerts.js', '/http.js', '/dom.js', '/offline.js', '/offline-store.js', '/movie-requests.js', '/save-dialog.js'].includes(req.url)) {
       res.writeHead(200, { 'Content-Type': 'text/javascript' }).end(await fs.readFile(path.join(__dirname, '../apps/web/web', req.url.slice(1))));
     } else if (['/packages/browser-ui/recovery.js', '/packages/core/client/library-browse.js', '/packages/core/client/media-text.js', '/packages/core/client/offline-copy.js', '/packages/core/client/download-text.js', '/packages/core/client/watch-progress.js', '/packages/core/client/quality.js', '/packages/core/client/playback-info.js', '/packages/core/client/offline-rules.js', '/packages/core/client/smart-plan.js', '/packages/core/client/subtitle-index.js', '/packages/core/client/subtitle-vtt.js', '/packages/core/client/track-preferences.js', '/packages/browser-ui/queue-view.js', '/packages/browser-ui/title-actions.js', '/packages/browser-ui/history-view.js', '/packages/browser-ui/library-states.js', '/packages/browser-ui/search-page.js', '/packages/browser-ui/letter-rail.js', '/packages/core/client/up-next.js', '/packages/core/client/title-text.js', '/packages/core/client/title-facts.js', '/packages/core/client/playback-status.js'].includes(req.url)) {
       res.writeHead(200, { 'Content-Type': 'text/javascript' }).end(await fs.readFile(path.join(__dirname, '..', req.url.slice(1))));
@@ -333,7 +333,7 @@ test('browser and desktop receiver control playback and hand it back through the
     await expect(playOnDevice).toBeFocused();
     await page.keyboard.press('Enter');
     await button(box, 'Enable remote playback').press('Enter');
-    await expect(box.getByRole('option', { name: 'Desktop receiver' })).toHaveCount(1);
+    await expect(box.locator('select option', { hasText: 'Desktop receiver' })).toHaveCount(1); // the dropdown lists it too once opened
     await useControl(box, 'Continue on selected device');
     await expect.poll(() => position(receiver)).toBeGreaterThan(.2);
     await useControl(box, 'Pause');

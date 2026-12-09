@@ -52,7 +52,7 @@
 .download-preview+[data-preview-aliases]{margin-top:12px}
 .download-episode-picker,.download-release-kind{display:flex;align-items:center;gap:8px;color:var(--muted);font-size:13px;margin:10px 0}
 .download-episode-picker[hidden]{display:none}
-.download-episode-picker select,.download-release-kind select,.anime-release-filters select,.download-fields select{min-height:38px;border:1px solid var(--line);border-radius:8px;background:var(--surface);color:var(--text);padding:4px 8px}
+.download-episode-picker .dd-trigger,.download-release-kind .dd-trigger,.anime-release-filters .dd-trigger{min-height:38px;padding-right:10px}.download-fields .dd{display:flex;width:100%}
 .download-release-kind{flex-wrap:wrap}
 .anime-release-filters{display:flex;flex-wrap:wrap;gap:10px;margin:12px 0}
 .anime-release-filters label{display:grid;gap:4px;color:var(--muted);font-size:12px}

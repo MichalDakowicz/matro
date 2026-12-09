@@ -3,6 +3,7 @@ const fs = require('node:fs/promises');
 const http = require('node:http');
 const path = require('node:path');
 const { fixtures, bitmapFixture } = require('./fixtures.cjs');
+const { dropdown } = require('./dropdown.cjs');
 const { describe, ffmpeg, probe, run } = require('../packages/core/desktop/media.cjs');
 
 function launchOptions(profile) {
@@ -283,7 +284,7 @@ test('the selected movie metadata language updates the grid title and poster', a
     await card('Day of the Wacko').click();
     await page.getByRole('button', { name: 'Fix metadata' }).click();
     const dialog = page.getByRole('dialog', { name: 'Fix metadata' });
-    await dialog.getByLabel('Metadata language').selectOption({ label: 'Polski' });
+    await dropdown(dialog.locator('#match-language')).pick('Polski');
     await dialog.getByRole('button', { name: 'Apply', exact: true }).click();
     await expect(page.getByRole('heading', { name: 'Dzień świra', exact: true })).toBeVisible();
     await expect(page.getByText('Polski opis')).toBeVisible();
@@ -1149,9 +1150,9 @@ test('default audio language and subtitle mode apply to a title with no remember
   const launch = launchOptions(profile); let app = await electron.launch(launch), page = await app.firstWindow();
   try {
     await page.getByRole('button', { name: 'Settings', exact: true }).click();
-    await page.getByLabel('Preferred audio language').selectOption('pl');
+    await dropdown(page.locator('select[aria-label="Preferred audio language"]')).pickValue('pl');
     await page.getByRole('button', { name: 'Always', exact: true }).click();
-    await page.getByLabel('Preferred subtitle language').selectOption('en');
+    await dropdown(page.locator('select[aria-label="Preferred subtitle language"]')).pickValue('en');
     await expect.poll(async () => (await page.evaluate(() => window.matro.load())).preferences.trackDefaults).toEqual({ audio: 'pl', subtitles: 'always', subtitleLanguage: 'en' });
     await app.close(); app = await electron.launch(launch); page = await app.firstWindow();
     await page.getByRole('button', { name: 'Open Northbound', exact: true }).click();
@@ -1181,10 +1182,12 @@ test('movie browsing combines sorting, watch status and runtime with keyboard fo
     await page.locator('.dock [data-tab="movie"]').click();
     const names = page.locator('.grid .card-name');
     await expect(names).toHaveText(['Alpha', 'Bravo', 'Charlie']);
-    const sort = page.getByLabel('Sort by');
-    await sort.focus();
-    await sort.press('ArrowDown');
-    await expect(sort).toBeFocused();
+    const sort = dropdown(page.locator('select[data-browse-option="sort"]'));
+    await sort.trigger.focus();
+    await page.keyboard.press('ArrowDown'); // opens on Title
+    await page.keyboard.press('ArrowDown'); // Date added
+    await page.keyboard.press('Enter');
+    await expect(sort.trigger).toBeFocused();
     await expect(names).toHaveText(['Charlie', 'Bravo', 'Alpha']);
     const short = page.getByLabel('Under 40 minutes');
     await short.focus();
@@ -1218,21 +1221,21 @@ test('the sleep timer stops autoplay and Media Session controls the full timelin
     await dispatch('pause');
     await expect(page.getByRole('button', { name: 'Play', exact: true })).toBeVisible();
     await page.getByRole('button', { name: 'Audio and subtitles', exact: true }).click();
-    const timer = page.getByLabel('Sleep timer');
-    await timer.selectOption('episode');
+    const timer = dropdown(page.locator('#sleep-timer'));
+    await timer.pickValue('episode');
     await dispatch('seekto', { seekTime: 10 });
     await expect(page.locator('#position')).toHaveText('0:10');
     await dispatch('play');
-    await expect(timer).toHaveValue('off');
+    await expect(timer.select).toHaveValue('off');
     await expect(page.locator('.player-heading p')).toHaveText('Northbound · S1 E1');
     await dispatch('nexttrack');
     await expect(page.locator('.player-heading p')).toHaveText('Northbound · S1 E2');
     await expect.poll(() => page.locator('video').evaluate(v => v.currentTime)).toBeGreaterThan(.1);
     await page.getByRole('button', { name: 'Audio and subtitles', exact: true }).click();
     await page.clock.install();
-    await timer.selectOption('15');
+    await timer.pickValue('15');
     await page.clock.fastForward(15 * 60_000);
-    await expect(timer).toHaveValue('off');
+    await expect(timer.select).toHaveValue('off');
     await expect(page.getByRole('button', { name: 'Play', exact: true })).toBeVisible();
     await page.getByRole('button', { name: 'Back to library (Esc)' }).click();
     expect(await page.evaluate(() => [navigator.mediaSession.metadata, window.testMediaActions.nexttrack])).toEqual([null, null]);

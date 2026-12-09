@@ -32,8 +32,8 @@ body.in-player .offline-indicator,body.fullscreen .offline-indicator{display:non
 .web-row{grid-template-columns:44px minmax(0,1fr) auto auto}
 .web-row .source-icon{font-size:11px}
 .web-fields{margin:18px 0 8px;grid-template-columns:1fr 1fr}
-.web-fields select,.ssh-fields.web-fields input{width:100%;box-sizing:border-box;padding:12px;border:1px solid rgb(var(--ink) / 0.19);border-radius:8px;background:rgb(var(--ink) / 0.03);color:var(--text);font:inherit}
-.web-fields select option{background:var(--panel)}
+.web-fields .dd{display:flex;width:100%}.ssh-fields.web-fields input{width:100%;box-sizing:border-box;padding:12px;border:1px solid rgb(var(--ink) / 0.19);border-radius:8px;background:rgb(var(--ink) / 0.03);color:var(--text);font:inherit}
+
 .web-fields input[type=file]{padding:9px 12px}
 .web-form,.web-inline{display:flex;flex-direction:column;gap:6px}
 .web-inline{flex-direction:row;flex-wrap:wrap;gap:10px;margin-top:16px}.web-inline input{flex:1;min-width:160px;height:44px;padding:0 14px;border:1px solid rgb(var(--ink) / 0.19);border-radius:8px;background:rgb(var(--ink) / 0.03);color:var(--text);font:inherit}
@@ -64,7 +64,7 @@ dialog.web-dialog .muted{margin:10px 0}
 .remote-device{display:grid;gap:12px}
 .remote-device>.pill{justify-self:start}
 .remote-device-field label{display:grid;gap:6px;color:var(--muted);font-size:13px}
-.remote-device-field input,.remote-device-field select{font:inherit;color:var(--text);background:var(--panel);border:1px solid rgb(var(--ink) / .22);border-radius:999px;min-height:44px;padding:0 14px;width:100%}
+.remote-device-field .dd{display:flex;width:100%}.remote-device-field input{font:inherit;color:var(--text);background:var(--panel);border:1px solid rgb(var(--ink) / .22);border-radius:999px;min-height:44px;padding:0 14px;width:100%}
 .remote-device .pill,.remote-device-button{min-height:44px;min-width:44px}
 .player-device-button{pointer-events:auto;background:rgb(26 26 28 / .65);backdrop-filter:blur(18px);border-color:rgb(var(--ink) / .16);color:#f3f1ec;padding-inline:14px}
 .remote-device-actions{flex-wrap:wrap;gap:8px;margin:0}
@@ -207,3 +207,22 @@ body.no-fullscreen [data-action="fullscreen"]{display:none!important}
 .set-who-text{flex:1 1 200px;min-width:0}.set-who .set-name{margin:0;font-size:38px;font-weight:300;letter-spacing:-.045em;line-height:1.1}.set-who .set-hint{margin:4px 0 0}
 .set-stack.wide{width:100%;align-items:stretch}.set-stack.wide .search-field{height:48px}
 .set-server .mono{font-size:12px}
+/* Save offline: groups set apart by space and a quiet heading, no boxes. */
+.save-dialog{display:flex;flex-direction:column;gap:26px;margin-top:18px}
+.save-group h3{display:flex;align-items:baseline;gap:10px;margin-bottom:12px}.save-group h3 small{font-size:12px;font-weight:400;color:var(--dim);font-variant-numeric:tabular-nums}
+.save-group:has(>.text-button){display:grid;grid-template-columns:1fr auto auto;column-gap:4px;align-items:baseline}.save-group:has(>.text-button)>h3{grid-column:1}.save-group:has(>.text-button)>:not(h3,.text-button){grid-column:1/-1}
+.save-dialog input[type=checkbox]{flex:none;width:18px;height:18px;margin:0;accent-color:var(--white)}
+.save-seasons{display:flex;flex-direction:column;max-height:min(230px,30vh);margin:0 -10px;padding:0 10px;overflow-y:auto;overscroll-behavior:contain}
+.save-season-head{display:flex;align-items:center;gap:12px;min-height:46px;border-top:1px solid var(--line)}.save-season:first-child .save-season-head{border-top:0}
+.save-season-toggle{flex:1;display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:46px;text-align:left;font-size:14px;font-weight:600}.save-season-toggle small{font-size:12px;font-weight:400;color:var(--dim);font-variant-numeric:tabular-nums}
+.save-episodes{padding:0 0 8px 30px}
+.save-episode{display:flex;align-items:center;gap:12px;min-height:40px;font-size:13.5px;cursor:pointer}.save-episode:has(:disabled){cursor:default;color:var(--dim)}
+.save-code{flex:none;min-width:3.8em;font-family:'Geist Mono',ui-monospace,monospace;font-size:12px;color:var(--dim)}.save-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.save-episode small{font-size:12px;color:var(--dim)}
+.save-dialog .chip{display:inline-flex;align-items:center;height:36px;transition:background-color .35s cubic-bezier(.2,.75,.15,1),color .35s cubic-bezier(.2,.75,.15,1),border-color .35s cubic-bezier(.2,.75,.15,1)}.save-dialog .chip[aria-checked=true]{background:var(--white);color:var(--on-primary);border-color:var(--white)}
+.save-group:has(>.save-field){display:flex;flex-direction:column;gap:2px}.save-field{display:flex;align-items:center;justify-content:space-between;gap:16px;min-height:48px;font-size:14px}.save-field .dd{flex:0 1 220px}
+.save-note{font-size:12px;line-height:1.5;color:var(--dim)}.save-dialog .show-actions{position:sticky;bottom:-28px;margin:0 -28px -28px;padding:14px 28px 28px;background:var(--panel);border-radius:0 0 20px 20px}
+@media(pointer:coarse){.save-dialog .chip{height:44px}.save-episode{min-height:44px}.save-dialog input[type=checkbox]{width:22px;height:22px}}
+body.reduce-motion .save-dialog .chip{transition:none}
+/* Sign-in, invite and first-run setup: the column sits in the middle of the page, not against its left edge. */
+.welcome.auth{margin-inline:auto;align-items:center;text-align:center}.welcome.auth p{margin-inline:auto}.welcome.auth .web-login{width:100%;text-align:left}.welcome.auth .show-hint,.welcome.auth .web-login>.text-button{align-self:center;text-align:center}
+.show-hint kbd{margin-right:6px}
