@@ -35,4 +35,17 @@ async function bitmapFixture() {
   const dvd = path.join(dir, 'bitmap-dvd.mkv'); await run(ffmpeg, ['-y', '-v', 'error', '-fix_sub_duration', '-i', pgs, '-map', '0', '-c:v', 'copy', '-c:s', 'dvdsub', dvd]);
   return { pgs, dvd };
 }
-module.exports = { fixtures, bitmapFixture, dir };
+// An MKV like many remuxes: two audio tracks and 24 subtitle tracks, with repeats, forced, SDH and unnamed ones.
+const MANY_SUBTITLES = [['eng', 'English', 'default'], ['eng', 'English (SDH)', 'hearing_impaired'], ['eng', 'English Forced', 'forced'], ['eng', 'English'],
+  ['pol', 'Polski'], ['pol', 'Polski (wymuszone)', 'forced'], ['ger', 'Deutsch'], ['fre', 'Français'], ['spa', 'Español'], ['ita', ''], ['por', ''], ['rus', ''],
+  ['ukr', ''], ['cze', ''], ['hun', ''], ['dut', ''], ['swe', ''], ['fin', ''], ['tur', ''], ['chi', 'Simplified'], ['chi', 'Traditional'], ['kor', ''], ['jpn', ''], ['und', '']];
+async function manySubtitles() {
+  const { sub } = await fixtures(), file = path.join(dir, 'Babel.Archive.2021.mkv');
+  const inputs = MANY_SUBTITLES.flatMap(() => ['-i', sub]), maps = MANY_SUBTITLES.flatMap((_, i) => ['-map', `${3 + i}:s`]);
+  const meta = MANY_SUBTITLES.flatMap(([language, title, disposition], i) => [`-metadata:s:s:${i}`, `language=${language}`, ...(title ? [`-metadata:s:s:${i}`, `title=${title}`] : []), `-disposition:s:${i}`, disposition || '0']);
+  await run(ffmpeg, ['-y', '-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=640x360:rate=24', '-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=48000', '-f', 'lavfi', '-i', 'sine=frequency=660:sample_rate=48000', ...inputs,
+    '-map', '0:v', '-map', '1:a', '-map', '2:a', ...maps, '-metadata:s:a:0', 'language=eng', '-metadata:s:a:1', 'language=pol', '-metadata:s:a:1', 'title=Lektor', ...meta,
+    '-t', '12', '-c:v', 'libx264', '-preset', 'ultrafast', '-c:a', 'aac', '-c:s', 'srt', file]);
+  return { file, count: MANY_SUBTITLES.length };
+}
+module.exports = { fixtures, bitmapFixture, manySubtitles, dir };

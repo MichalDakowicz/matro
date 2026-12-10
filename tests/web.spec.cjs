@@ -762,9 +762,14 @@ test('Vite production UI signs in, plays through the HTTP adapter and saves prog
     expect(await page.locator('video').evaluate(v => v.src.startsWith('blob:'))).toBe(true);
     await page.setViewportSize({ width: 375, height: 800 });
     await page.evaluate(() => window.matroTheme.set('light'));
+    // The chrome names the picture size only; quality and playback info live in the settings menu.
+    await expect(page.locator('.player-heading')).not.toContainText(/MKV|MP4|AAC|H264/i);
+    await page.getByRole('button', { name: 'Playback settings', exact: true }).click();
+    await expect(page.getByRole('button', { name: /^Playback info Remux/ })).toBeVisible();
+    await page.getByRole('button', { name: /^Quality/ }).click();
+    await expect(page.getByRole('button', { name: /^Auto/ })).toHaveAttribute('aria-pressed', 'true');
+    await page.getByRole('button', { name: 'Close playback settings' }).click();
     await page.getByRole('button', { name: 'Audio and subtitles', exact: true }).click();
-    await expect(page.getByText('Playback info · Remux', { exact: true })).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Auto', exact: true })).toHaveAttribute('aria-pressed', 'true');
     const subtitle = page.locator('[data-subtitle="3"]');
     await subtitle.click();
     await expect(subtitle).toHaveAttribute('aria-pressed', 'true');
@@ -772,6 +777,7 @@ test('Vite production UI signs in, plays through the HTTP adapter and saves prog
     await expect(page.locator('#subtitle-caption')).toHaveText('Subtitles after a seek.');
     await expect.poll(() => page.locator('video').evaluate(v => v.paused)).toBe(true);
     const at = await page.locator('#position').textContent();
+    await page.getByRole('button', { name: /^Timing & style/ }).click();
     const y = page.getByRole('slider', { name: 'Vertical subtitle position' });
     await y.press('Home');
     await y.press('ArrowRight');
@@ -779,14 +785,17 @@ test('Vite production UI signs in, plays through the HTTP adapter and saves prog
     await expect(page.locator('#position')).toHaveText(at);
     await expect(page.locator('#subtitle-caption')).toHaveText('Subtitles after a seek.');
 
-    const tier = page.getByRole('button', { name: '480p', exact: true });
+    await page.getByRole('button', { name: 'Close audio and subtitles' }).click();
+    await page.getByRole('button', { name: 'Playback settings', exact: true }).click();
+    await page.getByRole('button', { name: /^Quality/ }).click();
+    const tier = page.getByRole('button', { name: /^480p/ });
     const switched = page.waitForResponse(response => response.url().includes('/transcode?') && new URL(response.url()).searchParams.get('quality') === '480p');
     await tier.press('Enter');
     expect((await switched).ok()).toBe(true);
     await expect(tier).toHaveAttribute('aria-pressed', 'true');
     await expect(page.locator('#position')).toHaveText('0:06');
     await expect(page.getByRole('button', { name: 'Play', exact: true })).toBeVisible();
-    await page.getByRole('button', { name: 'Close audio and subtitles' }).click();
+    await page.getByRole('button', { name: 'Close playback settings' }).click();
     await page.keyboard.press('Escape');
     await expect(page.locator('video')).toHaveCount(0);
     const saved = await page.evaluate(async () => (await (await fetch('/api/library')).json()).progress);
@@ -794,8 +803,12 @@ test('Vite production UI signs in, plays through the HTTP adapter and saves prog
     await page.reload();
     await page.getByRole('button', { name: 'Resume watching', exact: true }).first().click();
     await page.getByRole('button', { name: 'Audio and subtitles', exact: true }).click();
-    await expect(tier).toHaveAttribute('aria-pressed', 'true');
+    await page.getByRole('button', { name: /^Timing & style/ }).click();
     await expect(y).toHaveValue('1');
+    await page.getByRole('button', { name: 'Close audio and subtitles' }).click();
+    await page.getByRole('button', { name: 'Playback settings', exact: true }).click();
+    await page.getByRole('button', { name: /^Quality 480p/ }).click();
+    await expect(tier).toHaveAttribute('aria-pressed', 'true');
     expect(errors).toEqual([]);
   } finally {
     await browser?.close(); app.downloads.close(); app.closePlayback();
@@ -1659,7 +1672,7 @@ test('the head account turns on OpenSubtitles search and a viewer saves a result
     await page.locator('.detail-actions').getByRole('button', { name: /^(Play now|Resume .+)$/ }).click();
     await page.getByRole('button', { name: 'Audio and subtitles' }).click();
     await expect(page.getByRole('button', { name: 'Load subtitle file…' })).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Find subtitles…' })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Find subtitles online…' })).toHaveCount(0);
     expect(requests).toEqual([]);
     await page.getByRole('button', { name: 'Back to library (Esc)' }).click();
 
@@ -1674,7 +1687,7 @@ test('the head account turns on OpenSubtitles search and a viewer saves a result
     await page.getByRole('button', { name: 'Open Northbound', exact: true }).click();
     await page.locator('.detail-actions').getByRole('button', { name: /^(Play now|Resume .+)$/ }).click();
     await page.getByRole('button', { name: 'Audio and subtitles' }).click();
-    await page.getByRole('button', { name: 'Find subtitles…' }).click();
+    await page.getByRole('button', { name: 'Find subtitles online…' }).click();
     await dropdown(page.getByRole('dialog', { name: 'Find subtitles' }).locator('select')).pickValue('pl');
     await page.getByRole('button', { name: 'Search OpenSubtitles' }).click();
     await page.getByRole('button', { name: 'Northbound.2020.WEB' }).click();

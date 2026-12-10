@@ -26,7 +26,7 @@ function parseProbe(data) {
     video: video ? { codec: video.codec_name, width: video.width, height: video.height, pixelFormat: video.pix_fmt, ...(hdr ? { hdr } : {}), ...(dovi ? { dovi: true } : {}) } : null,
     audio: streams.filter(s => s.codec_type === 'audio').map(s => ({ index: s.index, language: s.tags?.language || 'und', title: s.tags?.title || '', codec: s.codec_name, channels: s.channels, default: !!s.disposition?.default })),
     subtitles: streams.filter(s => s.codec_type === 'subtitle').map(s => ({ index: s.index, language: s.tags?.language || 'und', title: s.tags?.title || '', codec: s.codec_name,
-      forced: !!s.disposition?.forced, text: TEXT_SUBS.includes(s.codec_name), bitmap: BITMAP_SUBS.includes(s.codec_name) })),
+      forced: !!s.disposition?.forced, default: !!s.disposition?.default, sdh: !!s.disposition?.hearing_impaired, text: TEXT_SUBS.includes(s.codec_name), bitmap: BITMAP_SUBS.includes(s.codec_name) })),
     chapters: (data.chapters || []).map(c => ({ start: Number(c.start_time), title: c.tags?.title || 'Chapter' }))
   };
 }

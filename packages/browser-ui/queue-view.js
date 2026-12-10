@@ -24,7 +24,7 @@ export function createQueueView({ getLibrary, getCurrent, completed, displayName
           ${pct && !hideEpisodeSpoilers(item) ? `<span class="progress-track"><span class="progress-fill" data-progress="${pct}"></span></span>` : ''}
         </span>
         <span class="queue-info"><small class="kicker">${esc(kicker)}</small>
-          <strong>${esc(episodeName(item))}</strong><small>${esc([duration, item.format].filter(Boolean).join(' · '))}</small>
+          <strong>${esc(episodeName(item))}</strong><small>${esc(duration || '')}</small>
         </span>
       </button>
       <span class="queue-actions"><button class="icon-button" data-complete="${esc(id)}" aria-label="${label} ${esc(item.title)}" title="${label}">${icon('check')}</button></span>

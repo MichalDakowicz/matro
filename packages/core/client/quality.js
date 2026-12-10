@@ -36,3 +36,9 @@ export function streamQuality(preference, info, hostname, downlink) {
   if (!info.bitrate || info.bitrate <= budget * 1e6) return 'original';
   return QUALITIES.find(q => q.mbps && !q.saveOnly && q.mbps <= budget)?.id ?? '480p';
 }
+// The usual name for a picture's size, judged by its 16:9 height so a 1920×800 scope film still reads 1080p.
+const RESOLUTIONS = [[2000, '4K'], [1400, '1440p'], [1000, '1080p'], [700, '720p'], [540, '576p'], [440, '480p']];
+export function resolutionLabel(width, height) {
+  const tall = Math.max(height || 0, Math.round((width || 0) * 9 / 16));
+  return tall ? RESOLUTIONS.find(([min]) => tall >= min)?.[1] || 'SD' : '';
+}
