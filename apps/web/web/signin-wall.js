@@ -1,5 +1,5 @@
 // The sign-in page's library wall: tilted poster columns drifting slowly upward beyond a soft diagonal edge.
-// It is decoration only (hidden from assistive tech, never focusable); pointing at a poster pauses the wall and shows the title.
+// The wall is decorative; its title details are available by pointer and through a separate browse control.
 // An older server without /api/public/catalogue, or one with the setting off, leaves the plain sign-in page.
 import { h } from './dom.js';
 import icons from '../../../packages/browser-ui/icons.json' with { type: 'json' };
@@ -16,14 +16,15 @@ function facts(title) {
     show && title.episodes && plural(title.episodes, 'episode')].filter(Boolean).join(' · ');
 }
 
-export async function catalogueWall(page) {
+export async function catalogueWall(page, signal) {
   let titles;
   try {
-    const response = await fetch('/api/public/catalogue', { credentials: 'omit', signal: AbortSignal.timeout(8000) });
+    const response = await fetch('/api/public/catalogue', { credentials: 'omit', signal: AbortSignal.any([signal, AbortSignal.timeout(8000)]) });
     titles = response.ok ? (await response.json()).titles : null;
   } catch { return; }
-  if (!Array.isArray(titles) || titles.length < 4 || !page.isConnected) return;
+  if (!Array.isArray(titles) || signal.aborted || !page.isConnected) return;
   titles = titles.filter(title => typeof title?.poster === 'string' && /^\/api\/public\/catalogue\/[a-f0-9]{16}\.jpg$/.test(title.poster));
+  if (titles.length < 4) return;
   for (let i = titles.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [titles[i], titles[j]] = [titles[j], titles[i]]; }
   const n = titles.length, base = Math.max(PER_COLUMN, Math.ceil(n / COLUMNS));
   // Where the loop joins, a column's last poster meets its first: keep them different.
@@ -41,22 +42,25 @@ export async function catalogueWall(page) {
   });
   const wall = h('div', { class: 'signin-wall', 'aria-hidden': 'true' }, h('div', { class: 'signin-tilt' }, columns));
 
-  // The card: pointer only. It stays while the pointer travels from the poster into it, so its links can be clicked.
-  const name = h('h2'), meta = h('p', { class: 'signin-meta mono' }), about = h('p', { class: 'signin-about' }), links = h('div', { class: 'signin-links' });
-  const detail = h('div', { class: 'signin-detail', 'aria-hidden': 'true', hidden: true }, meta, name, about, links);
-  const link = (href, label, mark, text) => h('a', { class: 'signin-link', href, target: '_blank', rel: 'noopener noreferrer', tabindex: '-1', 'aria-label': label },
+  const name = h('h2', { id: 'signin-title' }), meta = h('p', { class: 'signin-meta mono' }), about = h('p', { class: 'signin-about' }), links = h('div', { class: 'signin-links' });
+  const detail = h('section', { class: 'signin-detail', id: 'signin-detail', 'aria-labelledby': name.id, hidden: true }, meta, name, about, links);
+  const browse = h('button', { class: 'signin-browse', type: 'button', 'aria-controls': detail.id, 'aria-expanded': 'false' }, 'Browse posters');
+  const announcement = h('p', { class: 'sr-only', role: 'status' });
+  const link = (href, label, mark, text) => h('a', { class: 'signin-link', href, target: '_blank', rel: 'noopener noreferrer', 'aria-label': label },
     h('span', { class: `mark ${mark}` }), text ? h('span', { class: 'mono' }, text) : null);
-  let lit = null, pending;
+  let lit = null, pending, candidate, previousPoint, browsing = false, index = -1;
   const later = (fn, ms) => { clearTimeout(pending); pending = setTimeout(fn, ms); };
-  function rest() {
+  function rest(restoreFocus = false) {
     clearTimeout(pending);
+    if (restoreFocus && detail.contains(document.activeElement)) browse.focus();
+    browsing = false; candidate = undefined; previousPoint = null;
     wall.classList.remove('paused'); lit?.classList.remove('lit'); lit = null; detail.hidden = true;
+    browse.setAttribute('aria-expanded', 'false');
+    announcement.textContent = '';
   }
-  function show(target) {
-    clearTimeout(pending);
-    if (target === lit) return;
-    lit?.classList.remove('lit'); lit = target; lit.classList.add('lit'); wall.classList.add('paused');
-    const title = titles[Number(target.dataset.index)];
+  function show(title, target = null) {
+    clearTimeout(pending); candidate = undefined;
+    lit?.classList.remove('lit'); lit = target; lit?.classList.add('lit'); wall.classList.add('paused');
     name.textContent = title.title; meta.textContent = facts(title); about.textContent = title.overview || ''; about.hidden = !title.overview;
     const type = title.kind === 'show' ? 'tv' : 'movie';
     links.replaceChildren(...[
@@ -65,23 +69,55 @@ export async function catalogueWall(page) {
       /^tt\d{5,12}$/.test(title.imdb || '') && link(`https://www.imdb.com/title/${title.imdb}/`, 'Open on IMDb', 'imdb')
     ].filter(Boolean));
     links.hidden = !links.childElementCount;
+    detail.classList.toggle('browsing', browsing);
     detail.hidden = false;
+    browse.setAttribute('aria-expanded', 'true');
+    if (browsing) {
+      detail.style.removeProperty('left'); detail.style.removeProperty('top');
+      announcement.textContent = title.title;
+      return;
+    }
     const box = target.getBoundingClientRect(), width = detail.offsetWidth, height = detail.offsetHeight, gap = 20;
     // Beside the poster, never across the soft edge into the form.
     const left = box.left - width - gap > wall.getBoundingClientRect().left + innerWidth * .14 + innerHeight * .2 ? box.left - width - gap : Math.min(box.right + gap, innerWidth - width - 16);
     detail.style.left = `${left}px`;
     detail.style.top = `${Math.max(16, Math.min(box.top + box.height / 2 - height / 2, innerHeight - height - 16))}px`;
   }
-  wall.addEventListener('pointerover', event => {
-    if (event.pointerType !== 'mouse') return;
-    const target = event.target.closest?.('.signin-poster');
-    // A first poster opens at once; moving to another waits a moment, so crossing a neighbour on the way to the card keeps it.
-    if (target) { if (!lit) show(target); else if (target !== lit) later(() => show(target), 160); else clearTimeout(pending); }
-    else if (lit) later(rest, 300);
+  const showPoster = target => show(titles[Number(target.dataset.index)], target);
+  browse.addEventListener('click', () => {
+    browsing = true;
+    index = (index + 1) % n;
+    show(titles[index]);
   });
-  wall.addEventListener('pointerleave', () => { if (lit) later(rest, 300); });
-  detail.addEventListener('pointerenter', () => clearTimeout(pending));
-  detail.addEventListener('pointerleave', () => later(rest, 300));
+  const wide = matchMedia('(min-width: 981px)');
+  page.addEventListener('pointermove', event => {
+    if (event.pointerType !== 'mouse' || browsing || !wide.matches || detail.contains(document.activeElement)) return;
+    const target = event.target.closest?.('.signin-poster');
+    const point = [event.clientX, event.clientY], previous = previousPoint;
+    previousPoint = point;
+    if (!lit) { if (target) showPoster(target); return; }
+    if (target === lit || detail.contains(event.target)) { clearTimeout(pending); candidate = undefined; return; }
+    // Keep the card stable while the pointer closes the distance, including across neighbouring posters and gaps.
+    const { left, right, top, bottom } = detail.getBoundingClientRect();
+    const distance = ([x, y]) => Math.hypot(Math.max(left - x, x - right, 0), Math.max(top - y, y - bottom, 0));
+    const approaching = previous && distance(point) < distance(previous);
+    if (approaching || target !== candidate) {
+      candidate = target;
+      later(() => { if (target) showPoster(target); else rest(); }, approaching || !target ? 350 : 160);
+    }
+  });
+  page.addEventListener('pointerleave', () => {
+    if (lit && !detail.contains(document.activeElement)) later(rest, 350);
+  });
+  detail.addEventListener('focusin', () => clearTimeout(pending));
+  detail.addEventListener('focusout', event => {
+    if (!browsing && !detail.contains(event.relatedTarget) && !detail.matches(':hover')) later(rest, 350);
+  });
+  document.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && !detail.hidden) rest(true);
+  }, { signal });
+  window.addEventListener('blur', () => rest(true), { signal });
+  signal.addEventListener('abort', () => rest(), { once: true });
 
   // Moving content needs a way to stop it that does not depend on a mouse (WCAG 2.2.2).
   const hold = h('button', { class: 'signin-hold', type: 'button', 'aria-label': 'Pause posters' });
@@ -89,6 +125,6 @@ export async function catalogueWall(page) {
   hold.addEventListener('click', () => paint(wall.classList.toggle('held')));
   paint(false);
   page.classList.add('signin');
-  page.append(wall, detail, hold);
+  page.append(wall, hold, browse, announcement, detail);
 }
 

@@ -272,10 +272,23 @@ test('the sign-in page shows the library wall from the server and still signs in
     await expect(tmdbLink).toHaveAttribute('target', '_blank');
     await expect(tmdbLink).toHaveAttribute('rel', 'noopener noreferrer');
     const card = await detail.boundingBox();
-    await page.mouse.move(card.x + card.width / 2, card.y + card.height / 2, { steps: 12 });
+    const hoveredTitle = await detail.locator('h2').textContent();
+    for (let step = 1; step <= 20; step++) {
+      await page.mouse.move(spot.x + (card.x + card.width / 2 - spot.x) * step / 20, spot.y + (card.y + card.height / 2 - spot.y) * step / 20);
+      await page.waitForTimeout(30);
+      await expect(detail.locator('h2')).toHaveText(hoveredTitle);
+    }
     await page.waitForTimeout(500);
     await expect(detail).toBeVisible();
     await expect(wall).toHaveClass(/paused/);
+    await page.keyboard.press('Escape');
+    await expect(detail).toBeHidden();
+    await page.mouse.move(spot.x, spot.y);
+    await expect(detail).toBeVisible();
+    await page.evaluate(() => window.dispatchEvent(new Event('blur')));
+    await expect(detail).toBeHidden();
+    await page.mouse.move(spot.x + 1, spot.y);
+    await expect(detail).toBeVisible();
     await page.mouse.move(40, 760);
     await expect(detail).toBeHidden();
     await expect(wall).not.toHaveClass(/paused/);
@@ -289,12 +302,32 @@ test('the sign-in page shows the library wall from the server and still signs in
     await expect(hold.or(page.getByRole('button', { name: 'Play posters', exact: true }))).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
     await page.getByRole('button', { name: 'Play posters', exact: true }).press('Enter');
     await expect(wall).not.toHaveClass(/held/);
+    const browse = page.getByRole('button', { name: 'Browse posters', exact: true });
+    await page.keyboard.press('Tab');
+    await expect(browse).toBeFocused();
+    await page.keyboard.press('Enter');
+    const firstTitle = await detail.locator('h2').textContent();
+    await expect(browse).toHaveAttribute('aria-expanded', 'true');
+    await expect(page.getByRole('region', { name: firstTitle })).toBeVisible();
+    await expect(page.getByRole('status')).toHaveText(firstTitle);
+    await page.keyboard.press('Enter');
+    await expect(detail.locator('h2')).not.toHaveText(firstTitle);
+    await page.keyboard.press('Tab');
+    await expect(page.getByRole('link', { name: 'Open on TMDB' })).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(browse).toBeFocused();
+    await expect(browse).toHaveAttribute('aria-expanded', 'false');
+    await expect(detail).toBeHidden();
     await page.evaluate(() => window.matroTheme.set('light'));
     await page.setViewportSize({ width: 390, height: 800 });
     await expect(wall).toBeVisible();
     await page.screenshot({ path: path.join(f.dir, 'signin-wall-light-narrow.png') });
     expect(await wallHoles(page)).toEqual([]);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    await browse.press('Enter');
+    await expect(detail).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(detail).toBeHidden();
     // A landscape phone: no band, and the page scrolls so both forms can be finished.
     await page.setViewportSize({ width: 667, height: 375 });
     await expect(wall).toBeHidden();

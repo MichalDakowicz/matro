@@ -4,7 +4,8 @@ const { DatabaseSync } = require('node:sqlite');
 const { lockData } = require('./db');
 
 // Uploaded subtitle text and manual markers are stored in matro.db.
-const SIDE_FILES = ['segments.json', 'downloads.json', 'downloads.key', 'download-jobs.json', '.env', 'opensubtitles.key', path.join('tmdb', 'metadata.json')];
+const SIGNIN_SETTINGS = path.join('signin', 'settings.json');
+const SIDE_FILES = ['segments.json', 'downloads.json', 'downloads.key', 'download-jobs.json', '.env', 'opensubtitles.key', path.join('tmdb', 'metadata.json'), SIGNIN_SETTINGS];
 // Every backup records the app version and the database's PRAGMA user_version. Restoring refuses anything newer than this server,
 // whose schema is still created in place (user_version 0): raise SCHEMA when a migration starts setting user_version.
 const MANIFEST = 'backup.json', SCHEMA = 0, VERSION = require('../../../package.json').version;
@@ -90,6 +91,8 @@ function replaceFiles(dataDir, staged) {
       const target = path.join(dataDir, file);
       const previous = path.join(staged, 'previous', file);
       const next = path.join(staged, file);
+      // Older backups have no sign-in setting. Keep the current preference in that case.
+      if (file === SIGNIN_SETTINGS && !fs.existsSync(next)) continue;
       if (fs.existsSync(target)) {
         if (!fs.statSync(target).isFile()) throw new Error(`Expected a file at ${target}.`);
         fs.mkdirSync(path.dirname(previous), { recursive: true, mode: 0o700 });
