@@ -120,7 +120,7 @@ function acquisitionFor({ release, magnet, proxies, bareHash }) {
   };
 }
 
-function createReleaseDiscovery(providers, { prowlarrEnabled }) {
+function createReleaseDiscovery(providers, { prowlarrEnabled, popularity, animeTitleIds }) {
   const selections = new Map(), recent = new Map(), pending = new Map();
 
   async function discover(kind, terms, additionalOnly) {
@@ -163,6 +163,11 @@ function createReleaseDiscovery(providers, { prowlarrEnabled }) {
       }
     }
     const ranked = [...found.values()].sort((a, b) => score(b.release) - score(a.release)).slice(0, 100);
+    if (popularity) {
+      const releases = ranked.map(entry => entry.release);
+      if (kind === 'anime' && query) await animeTitleIds?.(terms, releases);
+      await popularity.annotate(releases, kind === 'movie' ? 'movie' : 'show');
+    }
     const results = ranked.map(entry => {
       const { release } = entry;
       const selectionId = randomUUID();

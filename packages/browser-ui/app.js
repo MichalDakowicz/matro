@@ -476,7 +476,8 @@ function renderLibrary() {
   wireLetterRail($('.page'));
   if (tab === 'downloads') void downloads.mount($('#download-browser'));
   if (tab === 'movie-requests') movieRequests.mount($('#movie-requests'), request => {
-    downloads.openMovieSearch(request.title, request.year);
+    if (request.kind === 'series' || request.kind === 'season') downloads.openTitleSearch(request.title, request.year, true, request.season);
+    else downloads.openMovieSearch(request.title, request.year);
     goTab('downloads');
   });
   root.querySelectorAll('[data-browse-option]').forEach(control => control.addEventListener('change', () => {

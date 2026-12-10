@@ -41,20 +41,57 @@ function episodeOf(name, fallbackSeason = 1, { anime = false } = {}) {
   const episode = basename.match(/\b(?:e|ep|episode|chapter)[ ._-]*(\d{1,4})\b/i) || (anime ? animeAbsoluteEpisode(basename) : null);
   return episode ? { season: seasonOf(name, fallbackSeason), episode: +episode[1] } : null;
 }
+const playableVideo = file => VIDEO.test(file.name) && !EXTRA.test(file.name) && Number(file.size) > 0;
+
+function packEpisode(name, { season, absoluteEpisodes }) {
+  const basename = path.posix.basename(name).replace(VIDEO, '');
+  const code = /\b(?:S\d{1,2}[ ._-]*E\d{1,4}|\d{1,2}x\d{2,4}|(?:e|ep|episode|chapter)[ ._-]*\d{1,4})(?=\b|E\d)/i;
+  const match = basename.match(code);
+  if (match) {
+    const tail = basename.slice(match.index + match[0].length);
+    if (/^[ ._]*(?:E\d|[-~–][ ._]*(?:E)?\d+(?=$|[ ._[(]))/i.test(tail) || code.test(tail)) return null;
+    return episodeOf(name, season);
+  }
+  if (absoluteEpisodes) {
+    const absolute = animeAbsoluteEpisode(basename)?.[1];
+    if (absolute && Object.hasOwn(absoluteEpisodes, Number(absolute))) {
+      return { season, episode: absoluteEpisodes[Number(absolute)] };
+    }
+  }
+  return null;
+}
+
+function verifiedPackEpisodes(files, release) {
+  const expected = new Set(release.expectedEpisodes), found = new Map(), numbers = new Set();
+  for (const [index, file] of files.entries()) {
+    const name = safeRelative(file.name);
+    if (!playableVideo({ ...file, name })) continue;
+    const parsed = packEpisode(name, release);
+    if (!parsed || parsed.season !== release.season || !expected.has(parsed.episode) || numbers.has(parsed.episode)) {
+      throw new Error('The torrent file list does not match the selected season.');
+    }
+    found.set(file.index ?? index, parsed); numbers.add(parsed.episode);
+  }
+  if (!expected.size || numbers.size !== expected.size) throw new Error('The torrent is missing episodes from the selected season.');
+  return found;
+}
+
 function planDownload(files, release, storage) {
   if (!Array.isArray(files) || files.length > 10000) throw new Error('Invalid torrent file list.');
   const entries = files.map((file, position) => ({ ...file, index: file.index ?? position, name: safeRelative(file.name) }));
   if (entries.some(file => !Number.isInteger(file.index) || file.index < 0) || new Set(entries.map(file => file.index)).size !== entries.length) throw new Error('Invalid torrent file indexes.');
-  let videos = entries.filter(file => VIDEO.test(file.name) && !EXTRA.test(file.name) && Number(file.size) > 0);
+  let videos = entries.filter(playableVideo);
   if (!videos.length) throw new Error('No playable movie or episode found; torrent left stopped.');
   const videoCount = videos.length;
   const kind = release.kind === 'show' ? 'show' : 'movie';
-  const parseEpisode = name => episodeOf(name, release.season ?? 1, { anime: release.anime === true });
+  const parseEpisode = name => release.expectedEpisodes
+    ? packEpisode(name.replace(SUBTITLE, ''), release)
+    : episodeOf(name, release.season ?? 1, { anime: release.anime === true });
   if (release.seasonBatch && (videoCount !== 1 || typeof release.episode !== 'number' || release.episode < 1)) {
     throw new Error('Expected one episode in this season download transfer; it was left stopped.');
   }
-  const episodes = new Map();
-  if (kind === 'show') {
+  const episodes = release.expectedEpisodes ? verifiedPackEpisodes(entries, release) : new Map();
+  if (kind === 'show' && !release.expectedEpisodes) {
     const used = new Map();
     for (const video of videos) {
       const parsed = release.seasonBatch ? episodeOf(video.name, release.season ?? 1) : parseEpisode(video.name);
@@ -118,4 +155,4 @@ function planDownload(files, release, storage) {
   }
   return { root, kind, files: output, skip: entries.filter(file => !output.some(chosen => chosen.index === file.index)).map(file => file.index) };
 }
-module.exports = { defaultStorage, storageOptions, planDownload, clean, episodeOf, animeAbsoluteEpisode, join, absolute };
+module.exports = { defaultStorage, storageOptions, planDownload, clean, episodeOf, animeAbsoluteEpisode, verifiedPackEpisodes, join, absolute };

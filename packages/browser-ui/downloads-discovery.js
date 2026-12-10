@@ -22,11 +22,12 @@ export function groupReleases(releases, knownHashes) {
     }
     group.imdbId ||= release.imdbId;
     group.tmdbId ||= release.tmdbId;
+    group.imdbPopularity ??= release.imdbPopularity;
     group.releases.push(release);
     possible.add(group); byTitle.set(titleKey, possible);
     for (const key of idKeys) if (!ids.has(key)) ids.set(key, group);
   }
-  return groups;
+  return groups.sort((a, b) => (b.imdbPopularity ?? -Infinity) - (a.imdbPopularity ?? -Infinity));
 }
 
 export function previewTitle(source, kind) {

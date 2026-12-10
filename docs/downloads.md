@@ -1,10 +1,16 @@
 # Downloads, storage layouts and seeding
 
-Open Downloads in the dock. Search Movies, Series or Anime, browse by reported seed count, or add a magnet link you already have. Downloads is available in standalone Electron and to the head account on the web or in the desktop receiver.
+Open Downloads in the dock. Search Movies, Series or Anime, browse titles, or add a magnet link you already have. Downloads is available in standalone Electron and to the head account on the web, in the desktop receiver, and in the native mobile app.
 
 ## Catalogs and title previews
 
-Movies uses YTS. Series uses TVmaze for title search and EZTV for episodes. Anime uses Nyaa's published RSS results and supports alternate title searches. Browse ranking uses a bounded sample from each source and the highest reported seed count for each title. Seed counts can change. Anime releases may show season and episode numbers, absolute numbers, or a batch label according to the listing. Audio and subtitle hints come from release names. Matro displays the actual tracks after the file is available to probe.
+Movies uses YTS. Movie search ranks up to 250 YTS matches by IMDb popularity before dividing them into pages. Different releases of the same movie are ordered by seed count. Series uses TVmaze for titles and episode lists and EZTV for individual release searches. Anime uses Nyaa's published RSS results and supports alternate title searches. For Series and Anime, open a title to see season options first. Enter a season and select **Find season download** to change it. To see individual releases, enter a number and select **Search episode**. Anime accepts absolute episode numbers as well as season and episode numbers.
+
+Matro searches The RarBg by the show's IMDb ID and season. It checks each pack's published file list against TVmaze's episode list and orders matching packs by seed count. If no verified pack is available, the existing catalogs can provide a candidate pack or a matching set of individual releases for the season. qBittorrent checks torrent metadata before any pack starts transferring. [The RarBg developer guide](https://therarbg.com/developers/)
+
+Movies use the most recent week in a supplied MOVIEmeter export, and Series and Anime use TVmeter. Set `MATRO_IMDB_MOVIEMETER_PATH` or `MATRO_IMDB_TVMETER_PATH` to an NDJSON file or JSON array of IMDb meter records, optionally gzip-compressed. For Docker, mount each file inside the container and set its path there. Without a readable weekly export, personal non-commercial installations use IMDb's lifetime vote counts from `title.ratings.tsv.gz`, refreshed daily. Set `MATRO_IMDB_RATINGS=off` to disable the ratings fallback. Titles without a rank in the active dataset appear after ranked titles. [IMDb Meters data dictionary](https://data.imdb.com/documentation/bulk-data-documentation/data-dictionary/meters/) · [IMDb non-commercial datasets](https://data.imdb.com/non-commercial-datasets/)
+
+Audio and subtitle hints come from release names. Matro displays the actual tracks after the file is available to probe.
 
 When TMDB credentials are configured, result cards can show cached posters and title details. Open a result for the overview, rating, genres, runtime or season information when available. Release lookup and manual magnets still work if TMDB is unavailable.
 

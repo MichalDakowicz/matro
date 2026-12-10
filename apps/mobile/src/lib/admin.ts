@@ -53,7 +53,7 @@ export const revokeInvite = (base: string, id: number): Promise<unknown> => requ
 export type DiscoveryKind = 'movie' | 'show' | 'anime';
 export type Discovery = { results: DiscoveryRelease[]; warnings?: string[]; prowlarrEnabled?: boolean };
 const download = async (base: string, route: string, body: unknown, ms = 30000) => (await request(base, `/api/admin/downloads/${route}`, { method: 'POST', body }, ms)).result;
-/** Without a query this is the Most seeded view. */
+/** Without a query this is the browse view. */
 export const discover = (base: string, body: { kind: DiscoveryKind; query?: string; aliases?: string[]; additionalOnly?: boolean }): Promise<Discovery> => download(base, 'discover', body);
 export type TitlePreview = { key: string; metadata: (Metadata & { originalTitle?: string; aliases?: string[]; seasonCount?: number }) | null };
 export const previewTitles = (base: string, titles: { key: string; kind: string; title: string; year?: string | number | null; tmdbId?: string | number; imdbId?: string; type?: string }[], detail = false): Promise<{ enabled?: boolean; results?: TitlePreview[] }> =>

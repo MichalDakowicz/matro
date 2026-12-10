@@ -213,6 +213,9 @@ app.whenReady().then(async () => {
     dir: app.getPath('userData'), secure: safeStorage, catalogFetch: (url, options) => net.fetch(url, options), videos: app.getPath('videos'), prowlarr,
     catalog: dev.MATRO_TORRENT_API || undefined, seriesShowsURL: dev.MATRO_SERIES_METADATA_API || undefined,
     seriesReleasesURL: dev.MATRO_SERIES_RELEASES_API || undefined, animeCatalogURL: dev.MATRO_ANIME_API || undefined,
+    rarbgURL: dev.MATRO_RARBG_API || 'https://therarbg.com/',
+    imdb: { tvmeterPath: env.MATRO_IMDB_TVMETER_PATH, moviemeterPath: env.MATRO_IMDB_MOVIEMETER_PATH,
+      ratingsURL: env.MATRO_IMDB_RATINGS === 'off' ? false : undefined },
     validateUpgrade: (id, release) => upgrades.validate(id, release), onPrepared: (job, config) => upgrades.prepared(job, config),
     onComplete: async (job, config) => {
       if (job.release.kind === 'show') await importCompletedShow(job, config);

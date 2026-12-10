@@ -1,6 +1,6 @@
 import { StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { episodeLabel } from '../../../../packages/core/client/download-text.js';
-import { isSent, type Release, type SeasonDownload } from '../lib/download-state';
+import { isSent, type Release, type SeasonDownload, type SendBody } from '../lib/download-state';
 import { seedText } from '../lib/release-groups';
 import { plural } from '../lib/text';
 import type { Downloads } from '../lib/useDownloads';
@@ -48,20 +48,28 @@ export function ReleaseRows({ releases, type, downloads, notes, blocked, kinds, 
   })}</>;
 }
 
-type SeasonProps = { data: SeasonDownload | null; notice: string; downloads: Downloads; busy: boolean; onSend: (data: SeasonDownload) => void; onOlder: (page: number) => void };
+type SeasonProps = { data: SeasonDownload | null; notice: string; downloads: Downloads; busy: boolean; onSend: (body: SendBody) => void; onOlder: (page: number) => void };
 export function SeasonBlock({ data, notice, downloads, busy, onSend, onOlder }: SeasonProps) {
-  const item = data?.pack || data?.batch;
-  const code = data ? data.from ? `Season ${data.season} from episode ${data.from}` : `Season ${data.season}` : '';
-  const key = data?.batch?.id || data?.pack?.selectionId || data?.pack?.hash || '';
-  const pending = downloads.sending.has(key);
-  const added = !!data && (data.batch ? downloads.sent.has(data.batch.id) : !!data.pack && isSent(downloads.sent, data.pack));
+  const packs = data?.packs ?? (data?.pack ? [data.pack] : []);
+  const batch = data?.batch;
+  const code = data ? `Season ${data.season}${data.from ? ` from episode ${data.from}` : ''}` : '';
+  const render = (key: string, quality: string, lines: (string | undefined)[], body: SendBody, added: boolean) => {
+    const pending = downloads.sending.has(key);
+    return <Row key={key} title={`${code} · ${quality}`} lines={lines}
+      label={pending ? 'Sending…' : added ? body.seasonDownloadId ? 'Queued' : 'Added' : data?.from ? 'Download episodes to the server' : 'Download season to the server'}
+      disabled={!downloads.config?.server || busy || pending || added} onPress={() => onSend(body)} />;
+  };
   return <View style={{ gap: 10 }}>
     {notice ? <Text accessibilityLiveRegion="polite" style={t.muted}>{notice}</Text> : null}
-    {data && (item
-      ? <Row title={`${code} · ${item.quality}`} lines={[data.batch ? `${data.batch.count} episodes from ${data.batch.group} · up to two transfers at a time` : [data.pack?.title, data.pack?.size, seedText(data.pack?.seeds)].filter(Boolean).join(' · ')]}
-          label={pending ? 'Sending…' : added ? data.batch ? 'Queued' : 'Added' : data.from ? 'Download episodes to the server' : 'Download season to the server'}
-          disabled={!downloads.config?.server || busy || pending || added} onPress={() => onSend(data)} />
-      : <Text style={t.dim}>{data.expected ? `Found ${data.coverage} of ${data.expected} listed episodes from a matching release group for ${code}.` : `No numbered episodes are listed for ${code}.`}</Text>)}
+    {data && (packs.length ? packs.map(pack => render(
+      pack.packId || pack.selectionId || pack.hash || '', pack.quality,
+      [pack.title, [pack.provider, pack.size, seedText(pack.seeds), pack.verified && plural(data.expected, 'verified episode')].filter(Boolean).join(' · ')],
+      pack.packId ? { seasonPackId: pack.packId } : pack.selectionId ? { selectionId: pack.selectionId } : { hash: pack.hash },
+      isSent(downloads.sent, pack)
+    )) : batch ? render(batch.id, batch.quality, [`${batch.count} episodes from ${batch.group} · up to two transfers at a time`],
+      { seasonDownloadId: batch.id }, downloads.sent.has(batch.id))
+      : <Text style={t.dim}>{data.expected ? `No full-season pack found. Found ${data.coverage} of ${data.expected} episodes from a matching release group for ${code}.` : `No numbered episodes are listed for ${code}.`}</Text>)}
+    {data?.warning ? <Text style={t.dim}>{data.warning}</Text> : null}
     {data?.nextPage ? <Pill label="Search older releases for this season" compact disabled={busy} onPress={() => onOlder(data.nextPage!)} style={{ alignSelf: 'flex-start' }} /> : null}
   </View>;
 }

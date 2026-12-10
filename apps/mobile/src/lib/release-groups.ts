@@ -1,10 +1,10 @@
-// Groups discovery releases (Prowlarr, anime sources) into one entry per title, most seeded first.
+// Groups discovery releases by title, with IMDb popularity ordering when available.
 // Same rules as packages/browser-ui/downloads-discovery.js groupReleases, which is plain JavaScript the phone build does not type-check.
 export type DiscoveryRelease = {
   hash: string | null; selectionId?: string; title: string; year?: string | number | null; kind?: string; downloadKind?: string;
-  imdbId?: string; tmdbId?: string | number; seeds?: number | null; quality: string; size: string; [field: string]: unknown;
+  imdbId?: string; tmdbId?: string | number; seeds?: number | null; imdbPopularity?: number; quality: string; size: string; [field: string]: unknown;
 };
-export type ReleaseGroup = { key: string; title: string; year?: string | number | null; kind?: string; downloadKind?: string; imdbId?: string; tmdbId?: string | number; releases: DiscoveryRelease[] };
+export type ReleaseGroup = { key: string; title: string; year?: string | number | null; kind?: string; downloadKind?: string; imdbId?: string; tmdbId?: string | number; imdbPopularity?: number; releases: DiscoveryRelease[] };
 
 export const seedText = (seeds?: number | null) => seeds == null ? 'Seeds unknown' : `${seeds} ${seeds === 1 ? 'seed' : 'seeds'}`;
 const score = (release: DiscoveryRelease) => release.seeds ?? -1;
@@ -29,9 +29,10 @@ export function groupReleases(releases: DiscoveryRelease[], knownHashes: string[
     }
     group.imdbId ||= release.imdbId;
     group.tmdbId ||= release.tmdbId;
+    group.imdbPopularity ??= release.imdbPopularity;
     group.releases.push(release);
     possible.add(group); byTitle.set(titleKey, possible);
     for (const key of idKeys) if (!ids.has(key)) ids.set(key, group);
   }
-  return groups;
+  return groups.sort((a, b) => (b.imdbPopularity ?? -Infinity) - (a.imdbPopularity ?? -Infinity));
 }

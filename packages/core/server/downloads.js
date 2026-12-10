@@ -58,7 +58,9 @@ function createDownloads({ dataDir, library, tmdb, pathMap = JSON.parse(process.
     throw new HttpError(400, 'Add this destination under Folders first. Downloads must stay inside a shared library folder.');
   }
   const prowlarr = process.env.MATRO_PROWLARR_URL || process.env.MATRO_PROWLARR_API_KEY ? { url: process.env.MATRO_PROWLARR_URL, key: process.env.MATRO_PROWLARR_API_KEY } : undefined;
-  const torrents = createTorrents({ prowlarr, ...options, dir: dataDir, secure, videos: config.mediaDir,
+  const imdb = { tvmeterPath: process.env.MATRO_IMDB_TVMETER_PATH, moviemeterPath: process.env.MATRO_IMDB_MOVIEMETER_PATH,
+    ratingsURL: process.env.MATRO_IMDB_RATINGS === 'off' ? false : undefined };
+  const torrents = createTorrents({ prowlarr, imdb, rarbgURL: 'https://therarbg.com/', ...options, dir: dataDir, secure, videos: config.mediaDir,
     checkPaths: async (_target, _config, files) => {
       let exists = false;
       for (const file of files) {

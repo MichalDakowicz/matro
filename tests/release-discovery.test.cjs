@@ -4,6 +4,7 @@ const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
 const { createHash } = require('node:crypto');
+const { gzipSync } = require('node:zlib');
 const { createTorrents } = require('../packages/core/desktop/torrents.cjs');
 const { planDownload, defaultStorage } = require('../packages/core/desktop/download-layout.cjs');
 
@@ -45,11 +46,59 @@ async function fixture(t, options = {}) {
     }
     throw new Error('Unmocked request');
   };
-  const service = createTorrents({ dir, fetch, secure: { isEncryptionAvailable: () => true }, prowlarr: options.prowlarr });
+  const service = createTorrents({ dir, fetch, secure: { isEncryptionAvailable: () => true }, prowlarr: options.prowlarr, imdb: options.imdb });
   t.after(async () => { service.close(); await fs.rm(dir, { recursive: true, force: true }); });
   const configure = () => service.configure({ target: 'local', url: 'http://localhost:8080', seeding: 'no', storage: { movieRoot: path.join(dir, 'Movies'), showRoot: path.join(dir, 'Shows') } });
   return { calls, adds, service, dir, configure };
 }
+
+test('movie popularity is applied across provider pages before Matro paginates results', async t => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'matro-moviemeter-'));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  const moviemeterPath = path.join(dir, 'moviemeter.json');
+  await fs.writeFile(moviemeterPath, JSON.stringify([
+    { titleId: 'tt1234567', date: '2026-11-29', rank: 1 },
+    { titleId: 'tt1234568', date: '2026-12-06', rank: 5 },
+    { titleId: 'tt1234569', date: '2026-12-06', rank: 1 }
+  ]));
+  const obscure = { id: 1, title: 'Obscure', imdb_code: 'tt1234567', torrents: [{ hash, seeds: 500 }] };
+  const known = { id: 2, title: 'Known', imdb_code: 'tt1234568', torrents: [{ hash: otherHash, seeds: 15 }] };
+  const popular = { id: 3, title: 'Popular', imdb_code: 'tt1234569', torrents: [{ hash: thirdHash, seeds: 1 }, { hash: '4'.repeat(40), seeds: 8 }] };
+  const first = [obscure, known, ...Array.from({ length: 48 }, (_, index) => ({ id: index + 10, title: `Unranked ${index}` }))];
+  const handle = url => {
+    if (url.pathname === '/title.ratings.tsv.gz') return new Response(gzipSync('tconst\taverageRating\tnumVotes\ntt1234567\t7.0\t30\ntt1234568\t8.0\t15\ntt1234569\t6.0\t25'));
+    assert.equal(url.searchParams.get('limit'), '50');
+    const movies = url.searchParams.get('page') === '1' ? first : [popular];
+    return Response.json({ status: 'ok', data: { movie_count: 51, movies } });
+  };
+  const weekly = await fixture(t, { imdb: { moviemeterPath, ratingsURL: false }, handle });
+  const top = await weekly.service.search({ query: 'example' });
+  assert.equal(top.total, 51);
+  assert.deepEqual(top.movies.slice(0, 3).map(movie => movie.title), ['Popular', 'Known', 'Obscure']);
+  assert.deepEqual(top.movies[0].torrents.map(release => release.seeds), [8, 1]);
+  const second = await weekly.service.search({ query: 'example', page: 2 });
+  assert.equal(second.movies[0].title, 'Unranked 17');
+  await weekly.service.search({ query: 'example', page: 1, refresh: false });
+  assert.equal(weekly.calls.length, 2);
+  await weekly.service.search({ query: 'example' });
+  assert.equal(weekly.calls.length, 4);
+
+  const votes = await fixture(t, { imdb: { moviemeterPath: moviemeterPath + '.missing' }, handle });
+  const fallback = await votes.service.search({ query: 'example' });
+  assert.deepEqual(fallback.movies.slice(0, 3).map(movie => movie.title), ['Obscure', 'Popular', 'Known']);
+  const browse = await votes.service.discovery({ kind: 'movie' });
+  assert.equal(browse.results.find(release => release.hash === thirdHash).imdbPopularity, 25);
+  assert.equal(votes.calls.filter(call => call.url.pathname === '/title.ratings.tsv.gz').length, 1);
+});
+
+test('movie search stays available when the IMDb ratings download is corrupt', async t => {
+  const f = await fixture(t, { imdb: {}, handle(url) {
+    if (url.pathname === '/title.ratings.tsv.gz') return new Response('');
+    assert.equal(url.searchParams.get('limit'), '20');
+    return yts([{ id: 1, title: 'Available Movie', imdb_code: 'tt1234567', torrents: [{ hash, seeds: 3 }] }]);
+  } });
+  assert.equal((await f.service.search({ query: 'example' })).movies[0].title, 'Available Movie');
+});
 
 test('anime aliases are bounded, mirrored swarms dedupe and explicit title tags inform the hints', async t => {
   const f = await fixture(t, { prowlarr: config, handle(url) {
