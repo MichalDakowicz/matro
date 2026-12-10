@@ -303,8 +303,11 @@ test('the sign-in page shows the library wall from the server and still signs in
     await page.getByRole('button', { name: 'Play posters', exact: true }).press('Enter');
     await expect(wall).not.toHaveClass(/held/);
     const browse = page.getByRole('button', { name: 'Browse posters', exact: true });
+    await expect(browse).toHaveCSS('clip-path', 'inset(50%)');
     await page.keyboard.press('Tab');
     await expect(browse).toBeFocused();
+    await expect(browse).toHaveCSS('clip-path', 'none');
+    await expect(browse).toBeVisible();
     await page.keyboard.press('Enter');
     const firstTitle = await detail.locator('h2').textContent();
     await expect(browse).toHaveAttribute('aria-expanded', 'true');

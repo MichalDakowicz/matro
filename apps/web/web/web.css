@@ -235,8 +235,9 @@ body.no-fullscreen [data-action="fullscreen"]{display:none!important}
 /* Pause/play: a bare icon over the posters; a soft shadow, not a background, keeps it legible over bright art. */
 .signin-hold,.signin-browse{position:fixed;bottom:18px;z-index:21;height:36px;display:grid;place-items:center;color:#f3f1ec;opacity:.8;filter:drop-shadow(0 1px 2px #000c) drop-shadow(0 0 8px #0008)}
 .signin-hold{right:22px;width:36px;border-radius:50%}.signin-hold svg{width:18px;height:18px}
-.signin-browse{right:66px;padding:0 10px;border-radius:6px;font-size:12px}
-.signin-hold:hover,.signin-hold:focus-visible,.signin-browse:hover,.signin-browse:focus-visible{opacity:1}
+.signin-browse{right:66px;padding:0 10px;border-radius:6px;font-size:12px;clip-path:inset(50%)}
+.signin-hold:hover,.signin-hold:focus-visible,.signin-browse:focus-visible{opacity:1}
+.signin-browse:focus-visible{clip-path:none}
 .signin-wall.paused .signin-poster:not(.lit) img{opacity:.4}.signin-wall.paused .signin-poster:not(.lit)::before{opacity:.14}:root[data-theme=light] .signin-wall.paused .signin-poster:not(.lit)::before{opacity:.07}.signin-wall.paused .signin-poster.lit img{transform:scale(1.04)}
 .signin-detail{position:fixed;z-index:20;width:min(320px,calc(100vw - 32px));padding:18px 20px 20px;border-radius:18px;background:rgb(var(--glass) / .82);border:1px solid var(--line);backdrop-filter:blur(18px);box-shadow:0 24px 60px #0008}
 .signin-detail.browsing{right:22px;bottom:64px}
