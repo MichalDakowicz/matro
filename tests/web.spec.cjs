@@ -228,7 +228,7 @@ test('the sign-in page shows the library wall from the server and still signs in
     await fs.mkdir(media, { recursive: true });
     await fs.copyFile(f.mkv, path.join(media, `${name}.mkv`));
     await run(ffmpeg, ['-y', '-v', 'error', '-f', 'lavfi', '-i', `color=c=0x${(0x305070 + index * 0x201008).toString(16)}:s=500x750`, '-frames:v', '1', path.join(media, 'poster.jpg')]);
-    await fs.writeFile(path.join(media, 'movie.nfo'), `<movie><title>${name}</title><year>${2010 + index}</year><plot>A synopsis for ${name}.</plot></movie>`);
+    await fs.writeFile(path.join(media, 'movie.nfo'), `<movie><title>${name}</title><year>${2010 + index}</year><plot>A synopsis for ${name}.</plot><tmdbid>${9100 + index}</tmdbid></movie>`);
   }
   const { app, server, db, library } = createApp({ dataDir: path.join(root, 'data'), tmdb: { env: { MATRO_METADATA: 'off' } } });
   let browser;
@@ -263,8 +263,19 @@ test('the sign-in page shows the library wall from the server and still signs in
     await expect(detail).toBeVisible();
     await expect(detail.locator('h2')).toHaveText(new RegExp(`^(${names.join('|')})$`));
     await expect(detail.locator('.signin-meta')).toContainText(/^Movie · 20\d\d/);
+    // The card links to TMDB and stays open while the pointer moves from the poster into it.
+    const tmdbLink = detail.locator('a.signin-link');
+    await expect(tmdbLink).toHaveAttribute('href', /^https:\/\/www\.themoviedb\.org\/movie\/91\d\d$/);
+    await expect(tmdbLink).toHaveAttribute('target', '_blank');
+    await expect(tmdbLink).toHaveAttribute('rel', 'noopener noreferrer');
+    const card = await detail.boundingBox();
+    await page.mouse.move(card.x + card.width / 2, card.y + card.height / 2, { steps: 12 });
+    await page.waitForTimeout(500);
+    await expect(detail).toBeVisible();
+    await expect(wall).toHaveClass(/paused/);
     await page.mouse.move(40, 760);
     await expect(detail).toBeHidden();
+    await expect(wall).not.toHaveClass(/paused/);
     // Keyboard and touch users stop the wall with the pause control, which sits outside the hidden wall.
     const hold = page.getByRole('button', { name: 'Pause posters', exact: true });
     for (let i = 0; i < 8 && !await hold.evaluate(button => button === document.activeElement); i++) await page.keyboard.press('Tab');
@@ -272,6 +283,7 @@ test('the sign-in page shows the library wall from the server and still signs in
     await page.keyboard.press('Enter');
     await expect(wall).toHaveClass(/held/);
     expect(await wall.locator('.signin-track').first().evaluate(track => getComputedStyle(track).animationPlayState)).toBe('paused');
+    await expect(hold.or(page.getByRole('button', { name: 'Play posters', exact: true }))).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
     await page.getByRole('button', { name: 'Play posters', exact: true }).press('Enter');
     await expect(wall).not.toHaveClass(/held/);
     await page.evaluate(() => window.matroTheme.set('light'));

@@ -18,7 +18,7 @@ test('the sign-in catalogue is public, holds only snapshot facts and posters, an
   for (const dir of [film, path.join(show, 'Season 1'), bare]) await fs.mkdir(dir, { recursive: true });
   video(path.join(film, 'Harbour Lights.mp4'));
   poster(path.join(film, 'poster.jpg'), 'red');
-  await fs.writeFile(path.join(film, 'movie.nfo'), `<movie><title>Harbour Lights</title><year>2021</year><plot>${'A quiet port town keeps a secret. '.repeat(20)}</plot></movie>`);
+  await fs.writeFile(path.join(film, 'movie.nfo'), `<movie><title>Harbour Lights</title><year>2021</year><tmdbid>603</tmdbid><plot>${'A quiet port town keeps a secret. '.repeat(20)}</plot></movie>`);
   for (const n of [1, 2]) video(path.join(show, 'Season 1', `Northbound.S01E0${n}.mp4`));
   poster(path.join(show, 'poster.jpg'), 'blue');
   video(path.join(bare, 'No Art.mp4'));
@@ -57,13 +57,14 @@ test('the sign-in catalogue is public, holds only snapshot facts and posters, an
   // Titles without a poster are left out; every field is a public fact.
   assert.deepEqual(response.data.titles.map(title => title.title).sort(), ['Harbour Lights', 'Northbound']);
   for (const title of response.data.titles) {
-    assert.deepEqual(Object.keys(title).sort(), ['episodes', 'id', 'kind', 'overview', 'poster', 'rating', 'runtime', 'seasons', 'title', 'year']);
+    assert.deepEqual(Object.keys(title).sort(), ['episodes', 'id', 'imdb', 'kind', 'overview', 'poster', 'rating', 'runtime', 'seasons', 'title', 'tmdb', 'year']);
     assert.match(title.poster, /^\/api\/public\/catalogue\/[a-f0-9]{16}\.jpg$/);
   }
   const text = JSON.stringify(response.data);
   for (const secret of [root, media, 'head', 'viewer', '.mp4']) assert.equal(text.includes(secret), false, secret);
   const movie = response.data.titles.find(title => title.kind === 'movie'), series = response.data.titles.find(title => title.kind === 'show');
   assert.equal(movie.year, 2021);
+  assert.deepEqual([movie.tmdb, movie.imdb, series.tmdb, series.imdb], [603, null, null, null]);
   assert.ok(movie.overview.length <= 281 && movie.overview.endsWith('…'));
   assert.deepEqual([series.seasons, series.episodes], [1, 2]);
 

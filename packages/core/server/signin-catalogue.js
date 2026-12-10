@@ -79,7 +79,9 @@ function createSigninCatalogue({ dataDir, catalog, tmdb, delay = 5000, maxDelay 
       const show = first.kind === 'show', seasons = new Set(group.items.map(item => item.season).filter(season => season !== null && season !== undefined));
       picked.push({ id, title: String(meta.title || first.group || first.title).slice(0, 200), year: number(meta.year ?? first.year), kind: first.kind,
         runtime: show ? null : number(meta.runtime), seasons: show ? seasons.size || number(meta.seasonCount) : null, episodes: show ? group.items.length : null,
-        rating: number(meta.rating), overview: short(meta.overview), poster: `/api/public/catalogue/${id}.jpg` });
+        rating: number(meta.rating), overview: short(meta.overview), poster: `/api/public/catalogue/${id}.jpg`,
+        // Public ids for the card's links; the link's type follows the title's kind.
+        tmdb: Number.isSafeInteger(meta.tmdbId) && meta.tmdbId > 0 ? meta.tmdbId : null, imdb: /^tt\d{5,12}$/.test(meta.imdbId || '') ? meta.imdbId : null });
     }
     // The library changed while this ran: the pending rebuild publishes instead, so a stale list never overwrites a newer one.
     if (closed || started !== generation) return;
