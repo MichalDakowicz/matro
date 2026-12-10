@@ -350,13 +350,12 @@ function cover(item, extra = '') {
   const m = meta(item);
   return `<span class="cover ${artFor(item)}">${m?.poster ? `<img src="${esc(m.poster)}" alt="" loading="lazy">` : `<span class="cover-title">${esc(displayName(item))}</span>`}${extra}</span>`;
 }
-// `note` replaces the card's meta line with a sentence (why What to watch chose it), wrapped rather than cut.
-function poster(items, pack = '', note = '') {
+function poster(items, pack = '') {
   const item = items[0], status = groupStatus(items);
   // A show's bar is the episode that would resume, not a share of the whole show.
   const at = item.kind === 'show' ? resumeTarget(items, library.progress) : item, saved = library.progress[at.id], p = saved && !saved.completed ? saved : null;
   const length = playedLength(at, p), bar = status === 'progress' && length && p?.position ? `<span class="progress-track"><span class="progress-fill" data-progress="${Math.min(100, p.position / length * 100)}"></span></span>` : '';
-  return `<button class="card" data-detail="${item.id}"${pack ? ` data-pack="${esc(pack)}"` : ''} aria-label="Open ${esc(displayName(item))}"${note ? ` aria-describedby="why-${esc(item.id)}"` : ''}>${cover(item, bar)}<span class="card-name">${esc(displayName(item))}</span><span class="card-meta${note ? ' card-why' : ''}"${note ? ` id="why-${esc(item.id)}"` : ''}>${esc(note || groupMeta(items))}</span></button>`;
+  return `<button class="card" data-detail="${item.id}"${pack ? ` data-pack="${esc(pack)}"` : ''} aria-label="Open ${esc(displayName(item))}">${cover(item, bar)}<span class="card-name">${esc(displayName(item))}</span><span class="card-meta">${esc(groupMeta(items))}</span></button>`;
 }
 const hideEpisodeSpoilers = item => library.preferences.spoilerSafe === true && item.kind === 'show' && !completed(item.id);
 function continueCard(i) {
@@ -380,7 +379,7 @@ async function loadFrames() {
 function dock() {
   const items = [['movie', 'Movies', 'movies'], ['show', 'Shows', 'shows'], ...(library.items.some(i => i.kind === 'audio') ? [['audio', 'Music', 'music']] : []), ['search', 'Search', 'search'], ...(api.settings ? [] : [['folders', 'Folders', 'folder']]), ['downloads', 'Downloads', 'download']];
   if (api.movieRequests || api.openMovieRequests) items.push(['movie-requests', api.movieRequests?.label || 'Movie requests', 'requests']);
-  return `<div class="dock-wrap"><button class="dock-back" data-action="close-detail" aria-label="Close details" title="Back (Esc)">${icon('back')}</button><nav class="dock" aria-label="Library">${items.filter(([id]) => !api.hiddenTabs?.includes(id)).map(([id, label, glyph]) => `<button class="dock-item" data-tab="${id}" ${['downloads', 'movie-requests'].includes(id) ? `aria-label="${esc(label)}"` : ''} ${tab === id && !folderFilter ? `aria-current="page" title="Back to the landing page"` : ''}>${icon(glyph)}<span class="dock-label">${esc(label)}</span>${['movie', 'show', 'audio'].includes(id) ? `<span class="sr-only"> ${groups(id).length}</span>` : ''}</button>`).join('')}${api.mnemo && library.whatToWatchEnabled ? `<button class="dock-item dock-icon" data-action="what-to-watch" aria-label="What to watch" title="What to watch">${icon('dice')}</button>` : ''}</nav></div>`;
+  return `<div class="dock-wrap"><button class="dock-back" data-action="close-detail" aria-label="Close details" title="Back (Esc)">${icon('back')}</button><nav class="dock" aria-label="Library">${items.filter(([id]) => !api.hiddenTabs?.includes(id)).map(([id, label, glyph]) => `<button class="dock-item" data-tab="${id}" ${['downloads', 'movie-requests'].includes(id) ? `aria-label="${esc(label)}"` : ''} ${tab === id && !folderFilter ? `aria-current="page" title="Back to the landing page"` : ''}>${icon(glyph)}<span class="dock-label">${esc(label)}</span>${['movie', 'show', 'audio'].includes(id) ? `<span class="sr-only"> ${groups(id).length}</span>` : ''}</button>`).join('')}</nav></div>`;
 }
 let savingUpdateChecks = false, appVersion = api?.version || '';
 let settingsPage = null, foldersPanel = null, hostDownloadsOpen = false, savedPage = null;
@@ -746,7 +745,7 @@ function renderShowMeta() {
   const resume = library.progress[target.id]?.position > 0 && !completed(target.id);
   const rows = m ? [[m.peopleLabel, m.people?.slice(0, 2).join(', ')], ['Year', m.year], ['Genre', m.genres?.slice(0, 2).join(', ')]] : [];
   if (!rows.some(([, value]) => value)) rows.splice(0, rows.length, ['Type', item.kind === 'show' ? 'Series' : 'Movie'], ...(item.kind === 'show' ? [['Seasons', String(new Set(items.map(i => i.season)).size)], ['Episodes', String(items.length)]] : [['Format', item.format]]), ['Folder', item.root ? base(item.root) : 'Opened file']);
-  panel.innerHTML = `<p class="show-kicker">${resume ? 'Pick up where you left off' : 'Featured from your library'}</p><h2 class="show-title ${name.length > 22 ? 'longer' : name.length > 12 ? 'long' : name.length > 7 ? 'mid' : ''}">${esc(name)}</h2><dl class="meta-list">${rows.filter(([, value]) => value).map(([label, value]) => `<div><dt>${esc(label)}</dt><dd title="${esc(value)}">${esc(value)}</dd></div>`).join('')}</dl><div class="show-actions"><button class="pill primary" data-play="${target.id}">${icon('play')}${resume ? 'Resume watching' : 'Play'}</button><button class="pill" data-detail="${item.id}">Details</button></div>`;
+  panel.innerHTML = `<p class="show-kicker">${resume ? 'Pick up where you left off' : 'Featured from your library'}</p><h2 class="show-title ${name.length > 22 ? 'longer' : name.length > 12 ? 'long' : name.length > 7 ? 'mid' : ''}">${esc(name)}</h2><dl class="meta-list">${rows.filter(([, value]) => value).map(([label, value]) => `<div><dt>${esc(label)}</dt><dd title="${esc(value)}">${esc(value)}</dd></div>`).join('')}</dl><div class="show-actions"><button class="pill primary" data-play="${target.id}">${icon('play')}${resume ? 'Resume watching' : 'Play'}</button><button class="pill" data-detail="${item.id}">Details</button></div>${api.mnemo && library.whatToWatchEnabled ? `<button class="reel-spin" data-action="what-to-watch">${icon('dice')}What to watch</button>` : ''}`;
   // TMDB's score, then your own Mnemo overall when you have rated it; a missing one is left out, not shown as N/A.
   const mine = mnemoUi.ratingFor(m, item.kind);
   $('#reel-ratings').innerHTML = (m?.rating ? `<div><strong>${m.rating.toFixed(1)}</strong><img class="tmdb-logo" src="assets/tmdb.svg" alt="TMDB rating" draggable="false"></div>` : '') + (mine ? `<div aria-label="Your Mnemo rating, ${mine.toFixed(1)} out of 5"><strong>${mine.toFixed(1)}<small> / 5</small></strong><span>Mnemo</span></div>` : '');
@@ -914,10 +913,8 @@ function showSeasons(items, m) {
   return Array.from({ length: last }, (_, i) => i + 1);
 }
 const textCover = (key, title) => `<span class="cover ${artForKey(key)}"><span class="cover-title">${esc(title)}</span></span>`;
-const pickGroup = id => groupTitles(library.items).find(items => items.some(item => item.id === id));
-// The card stands for the whole title but opens the file that was picked, so an edition or episode is not swapped for another.
-const pickCard = (id, reason) => { const group = pickGroup(id); return group ? poster([group.find(item => item.id === id), ...group.filter(item => item.id !== id)], '', reason) : ''; };
-const watchPage = createWatchPage({ api, el, esc, icon, textCover, applyStyles, card: pickCard, pickCover: id => { const item = library.items.find(entry => entry.id === id); return item ? cover(item) : ''; }, reduced: motionReduced,
+// A pick opens the file that was picked, so an edition or episode is not swapped for another.
+const watchPage = createWatchPage({ api, el, esc, icon, textCover, applyStyles, palette: posterPalette, pickCover: id => { const item = library.items.find(entry => entry.id === id); return item ? cover(item) : ''; }, reduced: motionReduced,
   // Reels spin through the library's own covers, posters first.
   reelCovers: () => groupTitles(library.items).filter(items => items[0].kind !== 'audio').sort((a, b) => !!meta(b[0])?.poster - !!meta(a[0])?.poster).slice(0, 40).map(items => cover(items[0])),
   onOpen: id => void attempt(async () => openDetail(id)),
