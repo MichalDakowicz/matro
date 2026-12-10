@@ -381,3 +381,30 @@ test('against a server without api 3 the audio choice is single and only the lea
     expect(asked.every(value => /^\d+$/.test(value))).toBe(true); // never a comma list
   } finally { await close(); }
 });
+
+test('a 4K source offers 1440p between Original and 1080p, but not to a server below api 3', async () => {
+  // S01E01 becomes 3840x2160, keeping its audio and subtitle tracks.
+  const uhd = async (media, f, root) => {
+    const out = path.join(root, 'uhd.mkv');
+    await run(ffmpeg, ['-y', '-v', 'error', '-i', f.mkv, '-map', '0', '-vf', 'scale=3840:2160', '-c:v', 'libx264', '-preset', 'ultrafast', '-c:a', 'copy', '-c:s', 'copy', out]);
+    await fs.copyFile(out, path.join(media, 'Northbound.S01E01.mkv'));
+  };
+  for (const [apiLevel, expected] of [[undefined, ['Original', '1440p', '1080p', '720p', '480p']], [2, ['Original', '1080p', '720p', '480p']]]) {
+    const { page, close } = await start('save-uhd', uhd, apiLevel);
+    try {
+      await page.getByRole('button', { name: 'Shows', exact: true }).click();
+      await page.getByRole('button', { name: 'Open Northbound', exact: true }).click();
+      await page.getByRole('button', { name: 'Save episode offline', exact: true }).click();
+      const dialog = page.getByRole('dialog', { name: 'Save offline' });
+      const resolution = dropdown(dialog.getByLabel('Resolution'));
+      await resolution.trigger.click();
+      await expect(resolution.list.getByRole('option')).toHaveText(expected.map(label => new RegExp('^' + label)));
+      if (!apiLevel) { // the 1440p copy is asked for by name and arrives
+        const asked = page.waitForRequest(request => /\/offline(\/file)?\?/.test(request.url()) && new URL(request.url()).searchParams.get('quality') === '1440p');
+        await resolution.list.getByRole('option', { name: /^1440p/ }).click();
+        await dialog.getByRole('button', { name: 'Start download' }).click();
+        await asked;
+      }
+    } finally { await close(); }
+  }
+});

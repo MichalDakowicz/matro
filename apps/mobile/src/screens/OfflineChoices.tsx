@@ -48,7 +48,7 @@ export default function OfflineChoices({ base, items, preferences, legacy = fals
     const lead = start.audio != null && now.includes(start.audio) ? start.audio : order[0];
     setChoice({ ...choice, audio: lead, extraAudio: order.filter(kept => kept !== lead) });
   };
-  const tiers = first?.video ? qualityOptions(first.video) : [];
+  const tiers = first?.video ? qualityOptions(first.video, multiAudio) : []; // 1440p arrives with api 3, like several audio tracks
   const bitmaps = legacy ? [] : first?.embedded.filter(track => track.bitmap) ?? [];
   const text = first ? subtitleTracks(first).filter(isTextCaption).map(name) : [];
   async function confirm() {

@@ -544,6 +544,10 @@ test('offline media preparation is authenticated and serves versioned, seekable 
   const same = (await call('sam', 'GET', episode + '?audio=' + audio + '&quality=720p')).data;
   assert.equal(same.state, 'ready');
   assert.equal(same.version, ready.version);
+  // 1440p is a known tier too, and above this picture, so it is the original copy as well.
+  const tall = (await call('sam', 'GET', episode + '?audio=' + audio + '&quality=1440p')).data;
+  assert.equal(tall.state, 'ready');
+  assert.equal(tall.version, ready.version);
   let small;
   for (let i = 0; i < 100; i++) {
     small = (await call('sam', 'GET', episode + '?audio=' + audio + '&quality=480p')).data;

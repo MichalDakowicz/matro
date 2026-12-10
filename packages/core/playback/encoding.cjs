@@ -52,6 +52,7 @@ function selectEncoder(ffmpeg) {
 }
 // Fit inside each tier's frame size without upscaling, and cap its video bitrate.
 const QUALITIES = Object.assign(Object.create(null), {
+  '1440p': { width: 2560, height: 1440, maxrate: 12000, audio: 192 },
   '1080p': { width: 1920, height: 1080, maxrate: 8000, audio: 192 },
   '720p': { width: 1280, height: 720, maxrate: 4000, audio: 160 },
   '480p': { width: 854, height: 480, maxrate: 1500, audio: 128 }

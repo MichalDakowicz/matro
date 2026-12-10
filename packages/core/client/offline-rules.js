@@ -33,7 +33,7 @@ export const keptAudio = (audio, choice) => {
   return found[0] === kept[0] && found.length ? found : audio.slice(0, 1);
 };
 
-/** Whether a server keeps several audio tracks in one offline copy (api 3). Older ones take a single track, so the lead is all a client may ask for. @param {{ api?: number }|null|undefined} server */
+/** Whether a server keeps several audio tracks in one offline copy and knows the 1440p save tier (api 3). Older ones take a single track and answer 400 to 1440p, so a client asks for neither. @param {{ api?: number }|null|undefined} server */
 export const multiAudioServer = server => (server?.api ?? 0) >= 3;
 
 /** @typedef {{ language?: string, title?: string }} Reference */

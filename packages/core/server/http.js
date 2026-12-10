@@ -6,7 +6,7 @@ const { pipeline } = require('node:stream');
 
 // What this server's API can do, sent as `api` by /api/status and /api/library. Servers up to 0.7.12 send none: their
 // clients fall back to per-title progress writes, whole-preference saves and hide the features those servers lack.
-// 3: an offline copy can keep several audio tracks (`?audio=3,1`); older servers take one.
+// 3: an offline copy can keep several audio tracks (`?audio=3,1`) and be saved at 1440p; older servers take one track and no 1440p.
 const API_LEVEL = 3;
 class HttpError extends Error { constructor(status, message, code) { super(message); this.status = status; this.code = code; } }
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml',

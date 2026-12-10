@@ -102,7 +102,7 @@ export function saveDialog({ title, info, start, wanted, ids, episodes, lookup, 
   const burn = bitmaps.length && h('select', { 'aria-label': 'Burn in image subtitles' }, h('option', { value: '' }, 'None'), bitmaps.map(track => h('option', { value: track.index, selected: track.index === start.burn }, audioName(track))));
   // Resolution, with what the picked episodes would take together at each one (an estimate from file size, length and the tier's bitrate cap).
   // Tiers at or above the picture's height are not offered; when only Original is left there is nothing to choose, so it reads as text.
-  const tiers = info.video ? qualityOptions(info.video) : [];
+  const tiers = info.video ? qualityOptions(info.video, multiAudio) : []; // multiAudio is the api 3 gate, which is also where 1440p arrives
   const quality = tiers.length > 1 && h('select', { 'aria-label': 'Resolution' }, tiers.map(tier => h('option', { value: tier.id }, tier.label)));
   const only = tiers.length === 1 && h('span', { class: 'save-value' });
   if (quality || only) refreshSizes.push(() => {

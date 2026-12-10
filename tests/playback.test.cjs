@@ -39,7 +39,17 @@ test('a save offers Original and only the tiers below the picture, with a size f
   assert.deepEqual(ids(720), ['original', '480p']);
   assert.deepEqual(ids(480), ['original']);
   assert.deepEqual(ids(360), ['original']);
-  assert.deepEqual(ids(undefined), ['original', '1080p', '720p', '480p'], 'an unknown height keeps every tier');
+  assert.deepEqual(ids(undefined), ['original', '1440p', '1080p', '720p', '480p'], 'an unknown height keeps every tier');
+  // 1440p needs a source taller than 1440 and a server at api 3; an older one gets 1080p and below.
+  assert.deepEqual(ids(2160), ['original', '1440p', '1080p', '720p', '480p']);
+  assert.deepEqual(ids(1440), ['original', '1080p', '720p', '480p']);
+  assert.deepEqual(qualityOptions({ height: 2160 }, false).map(q => q.id), ['original', '1080p', '720p', '480p']);
+  assert.ok(!playbackQualities(true).some(q => q.id === '1440p') && !playbackQualities(false).some(q => q.id === '1440p'), 'playback never lists the save-only tier');
+  // A 2-hour 4K file of 38 GB: 1440p sits between Original and 1080p.
+  const uhd = { size: 38e9, duration: 7200 };
+  const tall = ['original', '1440p', '1080p'].map(id => estimateSaveBytes(uhd, id));
+  assert.ok(tall[0] > tall[1] && tall[1] > tall[2], tall.join());
+  assert.equal(tall[1], 7200 * 12 * 125000);
   // A 45-minute 1080p file of 3.2 GB (about 9.5 Mbit/s): Original is the file, each tier below it is smaller than the one above.
   const film = { size: 3.2e9, duration: 45 * 60 };
   const sizes = ids(1080).map(id => estimateSaveBytes(film, id));
@@ -52,6 +62,8 @@ test('a save offers Original and only the tiers below the picture, with a size f
 test('compatible H.264 is remuxed; precise seeks and bitmap subtitles require encoding with bounded CPU threads', () => {
   const options = { input: 'movie.mkv', info: { video: { codec: 'h264', pixelFormat: 'yuv420p' } } };
   assert.ok(argumentsFor(options).includes('copy'));
+  const tall = argumentsFor({ ...options, info: { video: { ...options.info.video, width: 3840, height: 2160 } }, quality: '1440p' });
+  assert.ok(tall.some(arg => String(arg).includes('min(iw,2560)')) && tall.includes('12000k'), tall.join(' '));
   const offline = argumentsFor({ ...options, audio: 2, copyAudio: true });
   assert.equal(offline[offline.indexOf('-c:v') + 1], 'copy');
   assert.equal(offline[offline.indexOf('-c:a') + 1], 'copy');
