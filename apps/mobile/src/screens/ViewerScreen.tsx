@@ -169,10 +169,10 @@ export default function ViewerScreen({ base, onSignedOut, onChangeServer, onSwit
   const continues = useMemo(() => data ? continueItems(data, allGroups) : [], [data, allGroups]);
   // Titles opened from the Saved tab show only the episodes that are on this device.
   const [savedIds, setSavedIds] = useState<Set<string>>(new Set()), [savingIds, setSavingIds] = useState<Set<string>>(new Set()), [savedOnly, setSavedOnly] = useState(false), [saving, setSaving] = useState(0);
-  const [unavailableIds, setUnavailableIds] = useState<Set<string>>(new Set());
+  const [unavailableIds, setUnavailableIds] = useState<Set<string>>(new Set()), [cappedIds, setCappedIds] = useState<Set<string>>(new Set());
   const offlineUser = data?.user;
   useEffect(() => {
-    setSavedIds(new Set());
+    setSavedIds(new Set()); setCappedIds(new Set());
     setSaving(0);
     setOfflineChoices(null);
     if (!offlineUser) return;
@@ -186,6 +186,8 @@ export default function ViewerScreen({ base, onSignedOut, onChangeServer, onSwit
         const jobs = activeDownloads(base, data.user);
         setSavingIds(new Set([...list.filter(record => !record.complete && !record.unreadable).map(record => record.id), ...jobs.map(job => job.id)]));
         setUnavailableIds(new Set(list.filter(record => record.unreadable).map(record => record.id)));
+        // Smart downloads held back by the storage cap are still "saving", but the save dialog lets the viewer take them over.
+        setCappedIds(new Set(list.filter(record => record.capped && !record.complete && !record.unreadable).map(record => record.id)));
         setSaving(savesNeedingAttention(list, jobs));
       }).catch(() => {});
     };
@@ -371,7 +373,8 @@ export default function ViewerScreen({ base, onSignedOut, onChangeServer, onSwit
   };
   // `list`: every file the dialog can offer; `wanted`: what starts ticked.
   const openOfflineChoices = (list: Item[], wanted = list) => {
-    if (list.some(item => !savedIds.has(item.id))) setOfflineChoices({ items: list, wanted });
+    // A show's dialog also holds Smart Keep, so it opens even when every episode is saved; a film that is saved has nothing to choose.
+    if (list[0].kind === 'show' || list.some(item => !savedIds.has(item.id))) setOfflineChoices({ items: list, wanted });
     else Alert.alert('Already saved', 'These titles are saved on this device.');
   };
   // Marks a season, a whole show or earlier episodes in one request (or one local change when offline).
@@ -543,11 +546,11 @@ export default function ViewerScreen({ base, onSignedOut, onChangeServer, onSwit
       {player && isAndroidTv ? null : kept.current}
     </View>
     {!player && <>
-      {!offline && data && offlineChoices && <OfflineChoices base={base} items={offlineChoices.items} wanted={offlineChoices.wanted} data={data} savedIds={savedIds} savingIds={savingIds} smart={offlineChoices.items[0].kind !== 'show' || savedOnly || !smartReady ? undefined : { rule: smart.rules[titleKey(offlineChoices.items[0])], onChange: rule => keepRule(offlineChoices.items, rule) }} legacy={legacyServer(data)} multiAudio={multiAudioServer(data)} close={() => setOfflineChoices(null)} onTracks={rememberSavedTracks}
+      {!offline && data && offlineChoices && <OfflineChoices base={base} items={offlineChoices.items} wanted={offlineChoices.wanted} data={data} savedIds={savedIds} savingIds={savingIds} cappedIds={cappedIds} smart={offlineChoices.items[0].kind !== 'show' || savedOnly || !smartReady ? undefined : { rule: smart.rules[titleKey(offlineChoices.items[0])], onChange: rule => keepRule(offlineChoices.items, rule) }} legacy={legacyServer(data)} multiAudio={multiAudioServer(data)} close={() => setOfflineChoices(null)} onTracks={rememberSavedTracks}
         save={async (picked, choices) => {
-          const skipped = (await saveOfflineBatch(base, data.user, picked, saveName, { choices })).length, started = picked.length - skipped;
-          setOfflineChoices(null);
-          notify([started ? savingMany(started) : '', skipped ? `${plural(skipped, 'title')} can’t be saved on this version.` : ''].filter(Boolean).join(' '), savedLink);
+          // `fresh` re-checks each pick inside the queue edit: one that Smart Keep or another save got to first is left alone.
+          const already: string[] = [], skipped = (await saveOfflineBatch(base, data.user, picked, saveName, { choices, fresh: true, skipped: already })).length, started = picked.length - skipped - already.length;
+          notify([started ? savingMany(started) : '', skipped ? `${plural(skipped, 'title')} can’t be saved on this version.` : '', already.length ? `${plural(already.length, 'title')} already saving or saved, left as ${already.length === 1 ? 'it is' : 'they are'}.` : ''].filter(Boolean).join(' '), savedLink);
         }} />}
       {data && !offline && <WatchSheet {...art} visible={watchOpen} onClose={() => setWatchOpen(false)} data={data} onOpen={id => { const group = allGroups.find(items => items.some(item => item.id === id)); if (group) showTitle(group); }}
         onPlay={id => { const item = data.items.find(item => item.id === id); if (item) play(item); }}

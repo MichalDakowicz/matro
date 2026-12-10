@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import type { Item } from '../../../../packages/core/client/server.ts';
 import { languageName } from '../../../../packages/core/client/library.ts';
 import { languageLabel } from '../../../../packages/core/client/language-names.js';
-import { initialPicked, saveSeasons, seasonState, setPicked, tierLabel } from './save-picker.ts';
+import { qualityOptions } from '../../../../packages/core/client/quality.js';
+import { initialPicked, referenceId, remapChoice, saveSeasons, seasonState, setPicked, tierLabel } from './save-picker.ts';
 
 const ep = (season: number, episode: number, over: Partial<Item> = {}): Item => ({ id: `s${season}e${episode}`, title: 'x', groupId: 'g', group: 'G', kind: 'show', season, episode, format: 'MKV', size: 4e9, duration: 3000, ...over });
 const items = [ep(2, 1), ep(1, 2), ep(1, 1), ep(0, 1)];
@@ -45,4 +46,25 @@ test('every language code reads as a name, the code in capitals otherwise', () =
   assert.equal(languageLabel('qqq'), 'QQQ');
   assert.equal(languageName('und'), 'Unknown language');
   assert.equal(languageName(''), 'Unknown language');
+});
+
+const track = (index: number, language: string, over = {}) => ({ index, language, title: '', ...over });
+
+test('the reference is the tallest read file, so one 4K pick keeps 1440p on offer', () => {
+  const list = [ep(1, 1), ep(1, 2), ep(1, 3)];
+  const infos = new Map([['s1e2', { video: { codec: 'h264', height: 1080, width: 1920 } }], ['s1e3', { video: { codec: 'hevc', height: 2160, width: 3840 } }]]);
+  assert.equal(referenceId(list, infos), 's1e3');
+  assert.equal(referenceId([list[0]], infos), null); // not read yet, or failed
+  assert.equal(referenceId(list.slice(0, 2), infos), 's1e2');
+  assert.ok(qualityOptions(infos.get('s1e3')!.video, true).some(tier => tier.id === '1440p'));
+  assert.ok(!qualityOptions(infos.get('s1e2')!.video, true).some(tier => tier.id === '1440p'));
+  assert.ok(!qualityOptions(infos.get('s1e3')!.video, false).some(tier => tier.id === '1440p')); // api below 3
+});
+
+test('audio and burned-subtitle picks follow a new reference by language, and a size it lacks falls back', () => {
+  const from = { audio: [track(1, 'eng'), track(2, 'pol')], embedded: [track(5, 'eng', { bitmap: true })] };
+  const to = { audio: [track(0, 'pol'), track(3, 'eng')], embedded: [track(7, 'eng', { bitmap: true })] };
+  const start = { audio: 0, burn: null };
+  assert.deepEqual(remapChoice(from, to, { audio: 2, extraAudio: [1], burn: 5, quality: '1440p' }, start, ['original', '1080p']), { audio: 0, extraAudio: [3], burn: 7, quality: 'original' });
+  assert.deepEqual(remapChoice(from, { audio: [track(9, 'fra')], embedded: [] }, { audio: 1, extraAudio: [], burn: 5, quality: '1080p' }, { audio: 9, burn: null }, ['original', '1080p']), { audio: 9, extraAudio: [], burn: null, quality: '1080p' });
 });
