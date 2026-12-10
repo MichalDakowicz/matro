@@ -138,8 +138,8 @@ test('Downloads browses seeded titles and previews anime releases before an expl
   await fs.mkdir(profile, { recursive: true });
   const hash = '1'.repeat(40), numberedHash = '2'.repeat(40), batchHash = '3'.repeat(40);
   const titles = [], details = [], seasons = [], added = [], errors = [];
-  let initialPoster;
-  const posterGate = new Promise(resolve => { initialPoster = resolve; });
+  let releasePoster, filmPosterRequested = false;
+  const posterGate = new Promise(resolve => { releasePoster = resolve; });
   const film = { id: 42, title: 'Fixture Film', release_date: '2024-01-03', overview: 'A TMDB fixture overview.', poster_path: '/film.png', runtime: 92, genres: [{ name: 'Adventure' }] };
   const anime = { id: 2, name: 'Star Sailor', original_name: '星の船人', first_air_date: '2023-01-01', overview: 'A sailor travels from star to star.', poster_path: '/anime.png', genre_ids: [16], genres: [{ id: 16, name: 'Animation' }], number_of_seasons: 2, episode_run_time: [24], vote_count: 12, vote_average: 8.6, alternative_titles: { results: [{ title: 'Hoshi no Funabito' }] } };
   const episode = (releaseTitle, id, seeds = 0) => `<item><title>${releaseTitle}</title><nyaa:infoHash>${id}</nyaa:infoHash><nyaa:size>1 GiB</nyaa:size><nyaa:seeders>${seeds}</nyaa:seeders><nyaa:leechers>2</nyaa:leechers><nyaa:categoryId>1_2</nyaa:categoryId></item>`;
@@ -165,7 +165,7 @@ test('Downloads browses seeded titles and previews anime releases before an expl
     }
     if (route === '/tmdb/tv/2/season/2') { seasons.push(route); return json({ episodes: [{ episode_number: 3, name: 'The bright pier' }] }); }
     if (route.startsWith('/images/')) {
-      if (route.endsWith('/film.png')) await posterGate;
+      if (route.endsWith('/film.png')) { filmPosterRequested = true; await posterGate; }
       res.setHeader('Content-Type', 'image/png'); return res.end(image);
     }
     if (route.endsWith('/auth/login')) { res.setHeader('Set-Cookie', 'SID=fixture; path=/'); return res.end('Ok.'); }
@@ -185,10 +185,17 @@ test('Downloads browses seeded titles and previews anime releases before an expl
     const page = await app.firstWindow(); page.on('pageerror', error => errors.push(error.message));
     await page.evaluate(value => window.matro.downloadConfigure(value), { target: 'local', url: base, storage: { movieRoot: path.join(profile, 'Movies'), showRoot: path.join(profile, 'Shows') } });
     await page.getByRole('button', { name: 'Downloads', exact: true }).click();
+    await expect(page.locator('.dl-line')).toContainText('Connected to qBittorrent');
     await page.evaluate(() => window.matroTheme.set('dark'));
     await page.getByRole('searchbox', { name: 'Search movie torrents' }).fill('Fixture');
     await page.getByRole('search').getByRole('button', { name: 'Search', exact: true }).click();
-    const filmCard = page.locator('.download-movie'); await filmCard.focus(); initialPoster();
+    const filmCard = page.locator('.download-movie');
+    await expect(filmCard).toBeVisible();
+    await expect(page.locator('#discovery-results')).toHaveAttribute('aria-busy', 'false');
+    await expect.poll(() => filmPosterRequested).toBe(true);
+    await filmCard.focus();
+    await expect(filmCard).toBeFocused();
+    releasePoster();
     await expect(filmCard.locator('img.download-poster')).toBeVisible();
     await expect(filmCard).toBeFocused(); expect(details).toEqual([]);
     await filmCard.press('Enter');
@@ -226,6 +233,7 @@ test('Downloads browses seeded titles and previews anime releases before an expl
     expect(added[0].get('urls')).toContain(hash); expect(added[0].get('savepath')).toContain('Shows');
     await dialog.getByRole('button', { name: 'Search with alternate titles', exact: true }).click();
     await expect.poll(() => titles.includes('Hoshi no Funabito')).toBe(true);
+    await expect(page.locator('#discovery-results')).toHaveAttribute('aria-busy', 'false');
     await expect(page.getByRole('searchbox', { name: 'Search anime torrents' })).toHaveValue('Star Sailor');
     await page.setViewportSize({ width: 375, height: 760 });
     await page.evaluate(() => window.matroTheme.set('light'));
@@ -236,5 +244,5 @@ test('Downloads browses seeded titles and previews anime releases before an expl
     expect(await dialog.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
     await page.screenshot({ path: testInfo.outputPath('downloads-anime-light-narrow.png') });
     expect(errors).toEqual([]);
-  } finally { initialPoster(); await app?.close(); server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); }
+  } finally { releasePoster(); await app?.close(); server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); }
 });
