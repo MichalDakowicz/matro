@@ -44,7 +44,8 @@ export async function catalogueWall(page) {
     name.textContent = title.title; meta.textContent = facts(title); about.textContent = title.overview || ''; about.hidden = !title.overview;
     detail.hidden = false;
     const box = target.getBoundingClientRect(), width = detail.offsetWidth, height = detail.offsetHeight, gap = 20;
-    const left = box.left - width - gap > 16 ? box.left - width - gap : Math.min(box.right + gap, innerWidth - width - 16);
+    // Beside the poster, never across the slit into the form (the edge sits at about two fifths of the width).
+    const left = box.left - width - gap > innerWidth * .4 ? box.left - width - gap : Math.min(box.right + gap, innerWidth - width - 16);
     detail.style.left = `${left}px`;
     detail.style.top = `${Math.max(16, Math.min(box.top + box.height / 2 - height / 2, innerHeight - height - 16))}px`;
   }
