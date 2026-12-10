@@ -10,9 +10,9 @@ import { WatchSheet } from '../components/WatchSheet';
 import type { RateProps } from '../components/TitleLinks';
 import { progressRecovery, recoveryScope, rememberProgress } from '../lib/storage';
 import { savesNeedingAttention } from '../lib/offline-storage';
-import { continueItems, editionServer, groupLibrary, rememberEdition, metadataFor, nameFor, savedServes, titleKey, trackKey } from '../../../../packages/core/client/library';
+import { chosenEdition, continueItems, editionKey, editionServer, episodeEditionServer, editionsOf, episodeWatched, groupLibrary, rememberEdition, metadataFor, nameFor, savedServes, titleKey, trackKey } from '../../../../packages/core/client/library';
 import { failure, plainNotice } from '../lib/network-errors';
-import { markedProgress, normalizeProgress, playedLength, seasonOf } from '../../../../packages/core/client/watch-progress.js';
+import { includeEpisodeEditions, markedProgress, normalizeProgress, playedLength, seasonOf } from '../../../../packages/core/client/watch-progress.js';
 import { nextEpisode } from '../../../../packages/core/client/up-next.js';
 import { multiAudioServer } from '../../../../packages/core/client/offline-rules.js';
 import { applyDismissals } from '../../../../packages/core/client/recovery';
@@ -161,7 +161,7 @@ export default function ViewerScreen({ base, onSignedOut, onChangeServer, onSwit
   // Errors raised after the library is on screen (progress, saves) become a short toast instead of a stuck banner.
   useEffect(() => { if (error && data) { notify(friendly(error)); setError(''); } }, [error, data]);
   // shortcut: the episode editions follow the remembered choice and the progress at load; a later watch changes them on the next reload.
-  const allGroups = useMemo(() => groupLibrary(data?.items || [], data && !offline && editionServer(data) ? data : undefined), [data?.items, data?.preferences.editions, offline]);
+  const allGroups = useMemo(() => groupLibrary(data?.items || [], data && !offline && episodeEditionServer(data) ? data : undefined), [data?.items, data?.preferences.editions, offline]);
   const folderGroups = useMemo(() => allGroups.filter(items => items[0].root === folder), [allGroups, folder]);
   const featured = useMemo(() => data ? [...allGroups].sort((a, b) => {
     const recent = (items: Item[]) => Math.max(0, ...items.map(i => data.progress[i.id]?.hidden ? 0 : data.progress[i.id]?.updated || 0));
@@ -278,6 +278,7 @@ export default function ViewerScreen({ base, onSignedOut, onChangeServer, onSwit
         }
         return;
       }
+      if (item.episodeEditionGroup && episodeWatched(data, item)) { await markMany([item], false, true); return true; }
       if (offline) {
         const duration = playedLength(item, checkpoint) || (await savedTitle(base, data.user, item.id))?.info.duration || 0;
         const entry = { ...checkpoint, position: checkpoint?.position || 0, duration, completed: !checkpoint?.completed, manual: true, updated: Math.max(Date.now(), (checkpoint?.updated || 0) + 1) };
@@ -314,14 +315,33 @@ export default function ViewerScreen({ base, onSignedOut, onChangeServer, onSwit
   };
   // The edition picked on purpose becomes the default for its title.
   const chooseEdition = (item: Item) => {
-    if (!data || !item.editionGroup) return;
-    const patch = rememberEdition(item);
+    const key = editionKey(item);
+    if (!data || !key) return;
+    const patch = rememberEdition(item), before = dataRef.current?.preferences.editions?.[key];
     setData(latest => latest?.user.id === data.user.id ? { ...latest, preferences: mergePreferences(latest.preferences, patch) } : latest);
-    void updateWatchOptions(base, data, { preferences: patch }).catch(error => { if (accountChanged(error)) onSignedOut(); });
+    // updateWatchOptions queues writes per account, so A then B reach the server in that order. A failed write puts the choice back, unless a later pick replaced it.
+    void updateWatchOptions(base, data, { preferences: patch }).catch(error => {
+      if (accountChanged(error)) return onSignedOut();
+      setData(latest => {
+        if (latest?.user.id !== data.user.id || latest.preferences.editions?.[key] !== item.id) return latest;
+        const { [key]: _, ...rest } = latest.preferences.editions ?? {};
+        return { ...latest, preferences: { ...latest.preferences, editions: before ? { ...rest, [key]: before } : rest } };
+      });
+      notify('Could not save the edition. Check the connection.');
+    });
   };
   const play = (item: Item, start?: number) => {
     if (!data) return;
     void startPlayback(item, start);
+  };
+  // Title-level Play (a title found by id): the edition the title plays, or its page when none is chosen yet. Exact files go through play().
+  const playTitle = (item: Item) => {
+    if (!data) return;
+    const on = !offline && (item.kind === 'show' ? episodeEditionServer(data) : editionServer(data));
+    const all = on && editionKey(item) ? editionsOf(data.items, item) : [];
+    if (all.length < 2) return play(item);
+    const choice = chosenEdition(all, data.preferences, data.progress);
+    if (choice.ask) setSelected(titleKey(item)); else play(choice.item);
   };
   async function continueHere({ itemId, position }: Pick<RemotePlayback, 'itemId' | 'position'>) {
     const current = dataRef.current, item = current?.items.find(item => item.id === itemId);
@@ -383,9 +403,11 @@ export default function ViewerScreen({ base, onSignedOut, onChangeServer, onSwit
     else Alert.alert('Already saved', 'These titles are saved on this device.');
   };
   // Marks a season, a whole show or earlier episodes in one request (or one local change when offline).
-  const markMany = async (list: Item[], done: boolean) => {
-    if (!done && list.some(item => dataRef.current?.progress[item.id]?.completed) && !await confirmUnwatched()) return;
-    const current = dataRef.current, todo = list.filter(item => !!current?.progress[item.id]?.completed !== done);
+  const markMany = async (list: Item[], done: boolean, confirmed = false) => {
+    // Unmarking clears every edition of an episode; marking is complete as soon as one edition is.
+    const pool = done || !dataRef.current ? list : includeEpisodeEditions(list, dataRef.current.items);
+    if (!done && !confirmed && pool.some(item => dataRef.current?.progress[item.id]?.completed) && !await confirmUnwatched()) return;
+    const current = dataRef.current, todo = pool.filter(item => done ? !!current && !episodeWatched(current, item) : !!current?.progress[item.id]?.completed);
     if (!current || !todo.length) return;
     try {
       const episodesOf = (item: Item) => allGroups.find(items => titleKey(items[0]) === titleKey(item)) || [item];
@@ -443,7 +465,7 @@ export default function ViewerScreen({ base, onSignedOut, onChangeServer, onSwit
   const player = playing && data ? <View style={StyleSheet.absoluteFill}><StatusBar style="light" /><NativePlayer key={`${playing.item.id}:${playing.start ?? 'resume'}:${playing.remoteStart?.run ?? 'local'}`} {...art} item={playing.item} data={data} initialPosition={playing.start}
     onDevices={openDevices ? () => openDevices() : undefined} registerRemote={remote ? registerRemote : undefined} confirmRemoteStart={playing.remoteStart?.confirm}
     saved={playing.saved} offline={offline} onComplete={item => updateProgress(item, false)} onPreferences={patch => setData(current => current && { ...current, preferences: { ...current.preferences, ...patch } })} onBack={() => { playRun.current++; setPlaying(null); void load(); }} onSelect={item => void startPlayback(item)} onNext={() => {
-      const next = nextEpisode(data.items, playing.item.id);
+      const next = nextEpisode(data.items, playing.item.id, { preferences: data.preferences, progress: data.progress });
       if (next && data.preferences.autoplay !== false) void startPlayback(next);
       else { setPlaying(null); void load(); }
     }} /></View> : null;
@@ -558,7 +580,7 @@ export default function ViewerScreen({ base, onSignedOut, onChangeServer, onSwit
           notify([started ? savingMany(started) : '', skipped ? `${plural(skipped, 'title')} can’t be saved on this version.` : ''].filter(Boolean).join(' '), savedLink);
         }} />}
       {data && !offline && <WatchSheet {...art} visible={watchOpen} onClose={() => setWatchOpen(false)} data={data} onOpen={id => { const group = allGroups.find(items => items.some(item => item.id === id)); if (group) showTitle(group); }}
-        onPlay={id => { const item = data.items.find(item => item.id === id); if (item) play(item); }}
+        onPlay={id => { const item = data.items.find(item => item.id === id); if (item) playTitle(item); }}
         onSearch={admin ? searchPick : undefined} onRequest={data.movieRequestsEnabled ? requestPick : undefined} />}
       {data && <Sheet visible={!!linkChoices} onClose={() => setLinkChoices(null)} title="Which one?">
         <Text style={[t.muted, { marginBottom: 8 }]}>Your library has more than one title for this.</Text>

@@ -1,6 +1,6 @@
 ﻿import { useCallback, useRef, type RefObject } from 'react';
 import { titleKey } from '../../../../packages/core/client/library';
-import { isContinueDismissed, nearEndSeconds, reachedCompletion } from '../../../../packages/core/client/watch-progress.js';
+import { episodeCompleted, isContinueDismissed, nearEndSeconds, reachedCompletion } from '../../../../packages/core/client/watch-progress.js';
 import { saveProgress, type Info, type Item, type Library, type Progress, type Segment } from '../lib/server';
 import { progressRecovery, recoveryScope } from '../lib/storage';
 import { checkpointDue } from './progressCadence';
@@ -64,7 +64,7 @@ export function usePlaybackProgress({ base, item, data, at, info, markers, sampl
 
   const markWatched = async (onComplete: (entry: Item) => void | Promise<void | boolean>) => {
     if (marking.current) return;
-    const completed = !data.current.progress[item.id]?.completed;
+    const completed = !episodeCompleted(item, data.current.items ?? [], data.current.progress);
     marking.current = true;
     try {
       await persist(false, true).catch(() => {});

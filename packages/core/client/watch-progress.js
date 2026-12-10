@@ -42,6 +42,48 @@ export function compareEditions(a, b) {
     || (a.path ?? '').localeCompare(b.path ?? '', 'en') || a.id.localeCompare(b.id);
 }
 
+/** @param {{ kind?: string, prelude?: boolean, episodeEditionGroup?: string, editionGroup?: string }} item */
+export const editionKey = item => item.prelude ? undefined : item.kind === 'show' ? item.episodeEditionGroup : item.editionGroup;
+
+/** @param {{ id: string, prelude?: boolean, episodeEditionGroup?: string }} item */
+export const episodeKey = item => !item.prelude && item.episodeEditionGroup ? 'episode:' + item.episodeEditionGroup : 'file:' + item.id;
+
+/** @template {{ id: string, prelude?: boolean, episodeEditionGroup?: string }} T @param {T[]} items */
+export function groupEpisodes(items) {
+  /** @type {Map<string, T[]>} */
+  const groups = new Map();
+  for (const item of items) {
+    const key = episodeKey(item), group = groups.get(key);
+    if (group) group.push(item);
+    else groups.set(key, [item]);
+  }
+  return [...groups.values()];
+}
+
+/** Include the other files for each listed episode without adding any other episodes. @param {Item[]} items @param {Item[]} catalog */
+export function includeEpisodeEditions(items, catalog) {
+  const keys = new Set(items.filter(item => item.episodeEditionGroup && !item.prelude).map(episodeKey));
+  if (!keys.size) return items;
+  const ids = new Set(items.map(item => item.id));
+  return [...items, ...catalog.filter(item => keys.has(episodeKey(item)) && !ids.has(item.id))];
+}
+
+/** @param {Item} item @param {Item[]} catalog @param {ProgressMap} progress */
+export function episodeCompleted(item, catalog, progress) {
+  return isCompleted(progress[item.id]) || Boolean(item.episodeEditionGroup && !item.prelude
+    && catalog.some(other => episodeKey(other) === episodeKey(item) && isCompleted(progress[other.id])));
+}
+
+/** @template {{ id: string, kind?: string, prelude?: boolean, editionGroup?: string, episodeEditionGroup?: string }} T @param {T[]} editions @param {any} preferences @param {Record<string, any>} progress */
+export function chosenEdition(editions, preferences, progress) {
+  const group = editions[0] && editionKey(editions[0]), remembered = group && preferences?.editions?.[group];
+  const kept = editions.find(item => item.id === remembered);
+  if (kept) return { item: kept, ask: false };
+  const watched = editions.filter(item => hasActivity(progress[item.id]))
+    .sort((a, b) => (progress[b.id].updated || 0) - (progress[a.id].updated || 0))[0];
+  return watched ? { item: watched, ask: false } : { item: editions[0], ask: editions.length > 1 };
+}
+
 /** @param {Item[]} items */
 export function groupTitles(items) {
   /** @type {Map<string, Item[]>} */
@@ -212,39 +254,50 @@ export function dayLabel(at, now = Date.now()) {
   return new Date(at).toLocaleDateString(undefined, { weekday: 'long', month: 'short', day: 'numeric', year: 'numeric' });
 }
 
-/** @param {Item[]} items @param {ProgressMap} progress */
-function continuationForTitle(items, progress) {
+/** @param {Item[]} items @param {ProgressMap} progress @param {import('./server.ts').Preferences} [preferences] */
+function continuationForTitle(items, progress, preferences) {
+  const episodes = items[0]?.kind === 'show' ? groupEpisodes(items) : [];
+  const completed = new Set(episodes.filter(group => group.some(item => isCompleted(progress[item.id]))).map(group => episodeKey(group[0])));
+  const done = item => item.kind === 'show' ? completed.has(episodeKey(item)) : isCompleted(progress[item.id]);
   const anchor = items.filter(item => !progress[item.id]?.hidden && hasActivity(progress[item.id])).sort((a, b) => {
     const aTime = progress[a.id].updated || 0, bTime = progress[b.id].updated || 0;
     const order = compareEpisodes(a, b);
     if (aTime || bTime) return bTime - aTime || order;
-    const aDone = isCompleted(progress[a.id]), bDone = isCompleted(progress[b.id]);
+    const aDone = done(a), bDone = done(b);
     return Number(aDone) - Number(bDone) || (aDone ? -order : order);
   })[0];
   if (!anchor) return undefined;
   const updated = progress[anchor.id].updated || 0;
-  if (!isCompleted(progress[anchor.id])) return { item: anchor, updated };
+  if (!done(anchor)) {
+    const group = episodes.find(files => files.includes(anchor));
+    return { item: group && group.length > 1 ? chosenEdition(group.sort(compareEditions), preferences, progress).item : anchor, updated };
+  }
   if (anchor.kind !== 'show') return undefined;
 
-  const unfinished = items.filter(item => !isCompleted(progress[item.id]) && sameRun(item, anchor)).sort(compareEpisodes);
-  const item = unfinished.find(item => compareEpisodes(item, anchor) > 0) || unfinished[0];
+  const run = episodes.sort((a, b) => compareEpisodes(a[0], b[0]));
+  const at = run.findIndex(group => episodeKey(group[0]) === episodeKey(anchor));
+  const unfinished = group => !done(group[0]) && sameRun(group[0], anchor);
+  const target = run.slice(at + 1).find(unfinished) || run.find(unfinished);
+  const item = target && chosenEdition(target.sort(compareEditions), preferences, progress).item;
   return item ? { item, updated } : undefined;
 }
 
-/** @param {Item[][]} groups @param {ProgressMap} progress */
-export function continueWatching(groups, progress) {
-  return groups.flatMap(items => continuationForTitle(items, progress) ?? [])
+/** @param {Item[][]} groups @param {ProgressMap} progress @param {import('./server.ts').Preferences} [preferences] */
+export function continueWatching(groups, progress, preferences) {
+  return groups.flatMap(items => continuationForTitle(items, progress, preferences) ?? [])
     .sort((a, b) => b.updated - a.updated).map(({ item }) => item);
 }
 
-/** @param {Item[]} items @param {ProgressMap} progress @param {Item} [fallback] */
-export function resumeTarget(items, progress, fallback = items[0]) {
-  const continuation = continuationForTitle(items, progress);
+/** @param {Item[]} items @param {ProgressMap} progress @param {Item} [fallback] @param {import('./server.ts').Preferences} [preferences] */
+export function resumeTarget(items, progress, fallback = items[0], preferences) {
+  const continuation = continuationForTitle(items, progress, preferences);
   if (continuation) return continuation.item;
 
   // A dismissed show can still be resumed from its title page.
-  const unfinished = items.filter(item => !isCompleted(progress[item.id])).sort(compareEpisodes);
+  const unfinished = items.filter(item => !episodeCompleted(item, items, progress)).sort(compareEpisodes);
   const partial = unfinished.filter(item => progress[item.id]?.position > 0)
     .sort((a, b) => (progress[b.id].updated || 0) - (progress[a.id].updated || 0) || compareEpisodes(a, b))[0];
-  return partial || (fallback?.editionGroup && fallback.kind !== 'show' ? fallback : unfinished[0] || fallback);
+  if (partial || !unfinished[0] || fallback?.editionGroup && fallback.kind !== 'show') return partial || fallback;
+  const first = unfinished.filter(item => episodeKey(item) === episodeKey(unfinished[0])).sort(compareEditions);
+  return chosenEdition(first, preferences, progress).item;
 }

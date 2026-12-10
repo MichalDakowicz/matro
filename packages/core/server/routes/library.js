@@ -1,5 +1,5 @@
 const path = require('node:path');
-const { API_LEVEL, HttpError, readJson, sendFile } = require('../http');
+const { API_LEVEL, FEATURES, HttpError, readJson, sendFile } = require('../http');
 const { tx } = require('../db');
 const { isCompleted, isContinueDismissed, markedProgress, reconcileProgress } = require('../../client/watch-progress.js');
 const { mergePreferences } = require('../../client/track-preferences.js');
@@ -55,18 +55,19 @@ function register(app) {
     const items = applyPreludes(q.items.all().map(r => ({ id: r.id, path: admin ? r.path : path.relative(r.folder, r.path), root: label(r.folder), title: r.title, group: r.group_title,
       groupId: r.group_id, titlePath: r.group_id, kind: r.kind, season: r.season, episode: r.episode, format: path.extname(r.path).slice(1).toUpperCase(), added: r.added, duration: r.duration, size: r.size,
       sourceRevision: r.probe_stale ? undefined : r.fingerprint ?? undefined,
-      ...(r.edition_group ? { editionGroup: r.edition_group, editionLabel: r.edition_label } : {}), ...(r.season_group ? { seasonGroup: r.season_group } : {}) })), library.preludes(), { key: 'id' });
+      ...(r.edition_group ? { [r.kind === 'show' ? 'episodeEditionGroup' : 'editionGroup']: r.edition_group, editionLabel: r.edition_label } : {}), ...(r.season_group ? { seasonGroup: r.season_group } : {}) })), library.preludes(), { key: 'id' });
     for (const item of items) {
       if (!item.prelude) continue;
       item.titlePath = item.groupId;
       item.season = firstSeasonOf(items.filter(other => other.kind === 'show' && other.groupId === item.groupId && !other.prelude));
       delete item.editionGroup;
+      delete item.episodeEditionGroup;
       delete item.editionLabel;
       delete item.seasonGroup;
     }
     const { progressTimes, queue: _queue, queueEdited: _queueEdited, ...state } = stateOf(ctx.user.id); scanner.refresh();
     state.progress = reconcileProgress(state.progress, items);
-    return { api: API_LEVEL, user: ctx.user, folders: [...new Set(q.folders.all().map(f => label(f.path)))], items, ...state, markers: scanner.markers(state.markers, state.markerDismissals),
+    return { api: API_LEVEL, features: FEATURES, user: ctx.user, folders: [...new Set(q.folders.all().map(f => label(f.path)))], items, ...state, markers: scanner.markers(state.markers, state.markerDismissals),
       // legacy clients (≤0.9.4) read these; always empty
       queue: [], lists: [],
       scanStatus: library.scanStatus(admin), scanner: scanner.snapshot(), metadata: tmdb.snapshot(), metadataEnabled: tmdb.enabled, catalogRevision: library.state.revision, movieRequestsEnabled: true, mnemo: mnemo.status(ctx.user.id),

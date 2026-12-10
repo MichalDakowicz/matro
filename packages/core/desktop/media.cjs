@@ -43,8 +43,12 @@ function groupFolders(items, knownShows = existingShowGroups(items)) {
     const groupId = idFor(groupKey.startsWith('dir:') ? groupKey.slice(4) : groupKey);
     Object.assign(item, row, { groupId });
     const edition = editions.get(item.path);
-    if (!edition) { delete item.editionGroup; delete item.editionLabel; }
-    else Object.assign(item, { editionGroup: edition.group, editionLabel: edition.label }, edition.episode ? {} : { group: edition.title, year: edition.year ?? item.year });
+    delete item.editionGroup;
+    delete item.episodeEditionGroup;
+    delete item.editionLabel;
+    if (edition) Object.assign(item, { editionLabel: edition.label }, edition.episode
+      ? { episodeEditionGroup: edition.group }
+      : { editionGroup: edition.group, group: edition.title, year: edition.year ?? item.year });
   }
   return items;
 }

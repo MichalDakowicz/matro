@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react';
 import { FlatList, Text, View } from 'react-native';
 import { FocusPressable as Pressable, isAndroidTv } from '../components/TvFocus';
-import { episodeCode, episodeHeading, isPrelude, nameFor, titleKey } from '../../../../packages/core/client/library';
+import { episodeCode, episodeHeading, episodeWatched, isPrelude, nameFor, titleKey } from '../../../../packages/core/client/library';
 import { itemKicker, markLabel } from '../../../../packages/core/client/title-text.js';
 import { episodeArt, episodeTitle } from '../lib/episodes';
 import { seasonKey, seasonLabel } from '../../../../packages/core/client/watch-progress.js';
@@ -16,14 +16,14 @@ type Props = ArtProps & { data: Library; episodes: Item[]; autoplay: boolean; ca
 
 /** The Up next sheet for shows: remaining episodes in play order by season, mark watched, and the autoplay switch. */
 export function UpNextSheet({ base, headers, data, episodes, autoplay, canEdit, onAutoplay, onPlay, onComplete }: Props) {
-  const watched = (entry: Item) => !!data.progress[entry.id]?.completed;
+  const watched = (entry: Item) => episodeWatched(data, entry);
   // What the confirmation answers to: the sheet as it is by then, or null once it is closed.
   const latest = useRef<Pick<Props, 'data' | 'onComplete'> | null>(null);
   useEffect(() => { latest.current = { data, onComplete }; });
   useEffect(() => () => { latest.current = null; }, []);
   const toggle = (entry: Item) => {
     if (!watched(entry)) return onComplete(entry);
-    void confirmUnwatched().then(yes => { if (yes && latest.current?.data.progress[entry.id]?.completed) latest.current.onComplete(entry); });
+    void confirmUnwatched().then(yes => { const now = latest.current; if (yes && now && episodeWatched(now.data, entry)) now.onComplete(entry); });
   };
   const subtitle = episodes.length ? `${episodes.length} ${episodes.length === 1 ? 'episode' : 'episodes'}` : 'No more episodes';
   return <View style={{ flexShrink: 1 }}>

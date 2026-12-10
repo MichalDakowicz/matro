@@ -34,7 +34,7 @@ export function createQueueView({ getLibrary, getCurrent, completed, displayName
   function markup() {
     const current = getCurrent();
     if (!current || current.kind !== 'show') return '';
-    const list = upNext(getLibrary().items, current.id);
+    const list = upNext(getLibrary().items, current.id, { preferences: getLibrary().preferences, progress: getLibrary().progress });
     const subtitle = list.length ? `${list.length} ${list.length === 1 ? 'episode' : 'episodes'}` : 'No more episodes';
     const header = `<div class="queue-header"><div><h2 tabindex="-1">Up next</h2><p>${subtitle}</p></div></div>`;
     const autoplay = getLibrary().preferences.autoplay;

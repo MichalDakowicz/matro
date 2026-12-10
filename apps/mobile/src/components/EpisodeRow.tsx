@@ -2,7 +2,7 @@ import { StyleSheet, Text, View } from 'react-native';
 import { FocusPressable as Pressable } from './TvFocus';
 import { LinearGradient } from 'expo-linear-gradient';
 import type { Item, Library } from '../lib/server';
-import { episodeCode, episodeMeta, formatTime, nameFor, playedLength, titleKey } from '../../../../packages/core/client/library';
+import { episodeCode, episodeMeta, episodeWatched, formatTime, nameFor, playedLength, titleKey } from '../../../../packages/core/client/library';
 import { runtimeText } from '../../../../packages/core/client/media-text.js';
 import { episodeState } from '../../../../packages/core/client/title-text.js';
 import { episodeTitle, hidesSpoilers } from '../lib/episodes';
@@ -14,7 +14,7 @@ type Props = ArtProps & { data: Library; ep: Item; save?: string; /** The episod
 
 /** One episode on a title page: still, number and name, then `{runtime} · {format} · {state}` and the save state. */
 export function EpisodeRow({ data, ep, save, current, onPlay, edition, ...art }: Props) {
-  const e = episodeMeta(data, ep), progress = data.progress[ep.id], watched = progress?.completed, label = episodeTitle(data, ep), hidden = hidesSpoilers(data, ep), length = playedLength(ep, progress);
+  const e = episodeMeta(data, ep), progress = data.progress[ep.id], watched = episodeWatched(data, ep), label = episodeTitle(data, ep), hidden = hidesSpoilers(data, ep), length = playedLength(ep, progress);
   const line = [hidden ? '' : runtimeText(e?.runtime), ep.format, episodeState(progress, formatTime), save].filter(Boolean).join(' · ');
   // The code sits on the cover only, so the heading drops the "1." prefix; each episode is its own hairline-bordered row.
   return <View style={[s.entry, current && s.current]}>

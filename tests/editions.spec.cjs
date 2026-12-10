@@ -31,8 +31,15 @@ test('a title with two editions asks which to play, remembers it, switches from 
 
     // Play asks first, with each edition's name and details.
     await page.getByRole('button', { name: 'Open Heat', exact: true }).click();
-    await page.getByRole('button', { name: 'Play now', exact: true }).click();
-    const ask = page.getByRole('dialog', { name: 'Which edition?' });
+    const play = page.getByRole('button', { name: 'Play now', exact: true }), ask = page.getByRole('dialog', { name: 'Which edition?' });
+    // Pressing Play over and over opens one dialog, and Esc gives focus back to the button.
+    await play.focus();
+    await play.evaluate(button => { button.click(); button.click(); button.click(); });
+    await expect(ask).toHaveCount(1);
+    await page.keyboard.press('Escape');
+    await expect(ask).toHaveCount(0);
+    await expect(play).toBeFocused();
+    await play.click();
     await expect(ask.locator('.edition-row')).toHaveText([/Standard/, /Director's Cut/]);
     await ask.getByRole('button', { name: /Director's Cut/ }).click();
     await expect.poll(() => streamed.includes(cut)).toBe(true);

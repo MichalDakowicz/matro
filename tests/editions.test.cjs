@@ -27,7 +27,7 @@ test('a title with editions plays the remembered one, then the one being watched
   assert.equal(editionServer({ api: 2 }), false);
   assert.equal(editionServer({ api: 3 }), true);
 
-  const episodes = [{ id: 'e1', kind: 'show', path: '/s/E01.mkv', editionGroup: 'x', editionLabel: 'E01' }, { id: 'e1x', kind: 'show', path: '/s/E01 Extended.mkv', editionGroup: 'x', editionLabel: 'Extended' }, { id: 'e2', kind: 'show', path: '/s/E02.mkv' }];
+  const episodes = [{ id: 'e1', kind: 'show', path: '/s/E01.mkv', episodeEditionGroup: 'x', editionLabel: 'E01' }, { id: 'e1x', kind: 'show', path: '/s/E01 Extended.mkv', episodeEditionGroup: 'x', editionLabel: 'Extended' }, { id: 'e2', kind: 'show', path: '/s/E02.mkv' }];
   assert.deepEqual(collapseEpisodes(episodes, {}, {}).map(item => item.id), ['e1', 'e2'], 'an extended episode does not replace the standard one');
   assert.deepEqual(collapseEpisodes(episodes, { editions: { x: 'e1x' } }, {}).map(item => item.id), ['e1x', 'e2']);
   assert.equal(collapseEpisodes([episodes[2]], {}, {})[0], episodes[2]);
@@ -43,6 +43,41 @@ test('edition choices merge into preferences one title at a time', async () => {
 
 test('an episode with editions does not become the fallback of a show that has an unfinished episode', async () => {
   const { resumeTarget } = await import('../packages/core/client/watch-progress.js');
-  const one = { id: 'e1', kind: 'show', season: 1, episode: 1, group: 'S', groupId: 's', editionGroup: 'x' }, two = { id: 'e2', kind: 'show', season: 1, episode: 2, group: 'S', groupId: 's' };
+  const one = { id: 'e1', kind: 'show', season: 1, episode: 1, group: 'S', groupId: 's', episodeEditionGroup: 'x' }, two = { id: 'e2', kind: 'show', season: 1, episode: 2, group: 'S', groupId: 's' };
   assert.equal(resumeTarget([one, two], { e1: { position: 5, duration: 10, completed: true, updated: 1, hidden: true } }, one).id, 'e2');
+});
+
+const episode = (id, number, extra = {}) => ({ id, title: id, kind: 'show', group: 'S', groupId: 's', season: 1, episode: number, ...extra });
+
+test('finishing one edition of an episode keeps the episode watched and Continue watching on the next one', async () => {
+  const { continueWatching, resumeTarget, episodeCompleted, includeEpisodeEditions } = await import('../packages/core/client/watch-progress.js');
+  const items = [episode('e1', 1, { episodeEditionGroup: 'x' }), episode('e1x', 1, { episodeEditionGroup: 'x' }), episode('e2', 2)];
+  const progress = { e1x: { position: 100, duration: 100, completed: true, updated: 9 } };
+  assert.equal(episodeCompleted(items[0], items, progress), true, 'the standard file counts as watched through its extended edition');
+  assert.equal(episodeCompleted(items[2], items, progress), false);
+  assert.deepEqual(continueWatching([items], progress, {}).map(i => i.id), ['e2']);
+  assert.equal(resumeTarget(items, progress, undefined, {}).id, 'e2');
+  assert.deepEqual(includeEpisodeEditions([items[0], items[2]], items).map(i => i.id), ['e1', 'e2', 'e1x'], 'the collapsed list regains the hidden editions');
+  // Resume offsets belong to the file: the extended cut keeps its own place.
+  const partial = { e1: { position: 30, duration: 100, updated: 3 }, e1x: { position: 70, duration: 100, updated: 8 } };
+  assert.equal(resumeTarget(items, partial, undefined, {}).id, 'e1x');
+  assert.equal(resumeTarget(items, partial, undefined, { editions: { x: 'e1' } }).id, 'e1', 'a remembered edition decides which file an unfinished episode plays');
+});
+
+test('marking an episode unwatched clears every edition of it', async () => {
+  const { markedProgress, includeEpisodeEditions } = await import('../packages/core/client/watch-progress.js');
+  const items = [episode('e1', 1, { episodeEditionGroup: 'x' }), episode('e1x', 1, { episodeEditionGroup: 'x' })];
+  const progress = { e1: { position: 100, duration: 100, completed: true, updated: 1 }, e1x: { position: 100, duration: 100, completed: true, updated: 2 } };
+  const patch = markedProgress(includeEpisodeEditions([items[0]], items), progress, false, { now: 10 });
+  assert.deepEqual(Object.keys(patch).sort(), ['e1', 'e1x']);
+  assert.ok(Object.values(patch).every(entry => entry.completed === false && entry.position === 0));
+});
+
+test('a reset is not a choice of edition', async () => {
+  const { chosenEdition } = await import('../packages/core/client/editions.js');
+  const editions = [{ id: 'a', kind: 'movie', editionGroup: 'g' }, { id: 'b', kind: 'movie', editionGroup: 'g' }];
+  const reset = { b: { position: 0, duration: 100, completed: false, manual: true, updated: 99 } };
+  assert.deepEqual(chosenEdition(editions, {}, reset), { item: editions[0], ask: true });
+  assert.equal(chosenEdition(editions, {}, { ...reset, a: { position: 5, duration: 100, updated: 1 } }).item.id, 'a', 'a position outranks a newer reset');
+  assert.equal(chosenEdition(editions, {}, { a: { position: 5, duration: 100, updated: 1 }, b: { position: 9, duration: 100, updated: 2 } }).item.id, 'b', 'the timestamp only ranks real activity');
 });

@@ -111,3 +111,18 @@ test('production facts and starring', () => {
   assert.deepEqual(starring({ cast: ['a', 'b', 'c', 'd'].map(name => ({ name })) }), { value: 'a, b', sub: 'c, d' });
   assert.equal(starring({}), null);
 });
+
+test('up next, next and previous walk one entry per episode and never land on another edition of it', async () => {
+  const { showRun, upNext, nextEpisode, previousEpisode } = await import('../packages/core/client/up-next.js');
+  const ep = (id, episode, extra = {}) => ({ id, title: id, kind: 'show', group: 'S', groupId: 's', season: 1, episode, ...extra });
+  const items = [ep('e1', 1, { episodeEditionGroup: 'x' }), ep('e1x', 1, { episodeEditionGroup: 'x' }), ep('e2', 2), ep('e3', 3)];
+  assert.deepEqual(showRun(items, 'e1').map(i => i.id), ['e1', 'e2', 'e3']);
+  assert.equal(nextEpisode(items, 'e1').id, 'e2');
+  assert.equal(nextEpisode(items, 'e1x').id, 'e2', 'the current file may be any edition');
+  assert.deepEqual(upNext(items, 'e1x').map(i => i.id), ['e2', 'e3']);
+  assert.equal(previousEpisode(items, 'e2').id, 'e1');
+  const prefer = { preferences: { editions: { x: 'e1x' } } };
+  assert.equal(previousEpisode(items, 'e2', prefer).id, 'e1x', 'the remembered edition stands in for its episode');
+  assert.equal(nextEpisode(items, 'e1', prefer).id, 'e2');
+  assert.equal(nextEpisode(items, 'e3'), undefined);
+});

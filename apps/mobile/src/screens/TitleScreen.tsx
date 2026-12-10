@@ -7,8 +7,8 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { File } from 'expo-file-system';
 import type { Item, Library, Metadata } from '../lib/server';
 import type { SubtitleKind } from '../lib/admin';
-import { compareEpisodes, seasonKey, seasonKeys, seasonLabel, seasonOf } from '../../../../packages/core/client/watch-progress.js';
-import { chosenEdition, editionDetail, editionNames, editionsOf, episodeCode, formatTime, metadataFor, nameFor, resumeItem, titleKey } from '../../../../packages/core/client/library';
+import { compareEpisodes, episodeKey, seasonKey, seasonKeys, seasonLabel, seasonOf } from '../../../../packages/core/client/watch-progress.js';
+import { chosenEdition, editionDetail, editionKey, editionNames, editionsOf, episodeCode, episodeEditionServer, episodeWatched, formatTime, metadataFor, nameFor, resumeItem, titleKey } from '../../../../packages/core/client/library';
 import { markLabel, markSeasonLabel, markShowLabel, resumeLabel, saveFromLabel, saveLabel as saveText, savePace, saveSeasonLabel, seasonChip } from '../../../../packages/core/client/title-text.js';
 import { plural, titleFacts } from '../lib/text';
 import { confirmStartOver } from '../lib/confirm';
@@ -48,7 +48,7 @@ export default function TitleScreen({ data, items, onBack, onPlay, onEdition, on
   const target = choice?.item ?? resumeItem(data, items, items.find(i => i.id === opened)), p = data.progress[target.id];
   // The editions of one title or episode, and what picking one does: change the default, or change it and play.
   const [pick, setPick] = useState<{ editions: Item[]; start?: number; play: boolean } | null>(null);
-  const editionsFor = (of: Item) => onEdition && of.editionGroup ? editionsOf(data.items.filter(other => other.kind === of.kind), of) : [];
+  const editionsFor = (of: Item) => onEdition && editionKey(of) && (of.kind !== 'show' || episodeEditionServer(data)) ? editionsOf(data.items, of) : [];
   const start = (of: Item, from?: number) => {
     const editions = editionsFor(of);
     if (editions.length > 1 && chosenEdition(editions, data.preferences, data.progress).ask) { setPick({ editions, start: from, play: true }); setMenu('edition'); } else onPlay(of, from);
@@ -57,7 +57,7 @@ export default function TitleScreen({ data, items, onBack, onPlay, onEdition, on
   const insets = useSafeAreaInsets(), seasons = seasonKeys(items);
   const [season, setSeason] = useState(() => seasons.find(value => initialSeason !== undefined && String(value) === String(initialSeason)) ?? seasonKey(target)), [menu, setMenu] = useState<Menu>(null), [scrolled, setScrolled] = useState(false), [picked, setPicked] = useState<{ item: Item; file: File } | null>(null);
   const resume = p?.position > 0 && !p.completed, show = item.kind === 'show';
-  const done = (list: Item[]) => list.length > 0 && list.every(i => data.progress[i.id]?.completed);
+  const done = (list: Item[]) => list.length > 0 && list.every(i => episodeWatched(data, i));
   const inSeason = items.filter(i => seasonKey(i) === season);
   // From the episode Play would start now to the end of its season.
   const rest = items.filter(i => seasonKey(i) === seasonKey(target) && compareEpisodes(i, target) >= 0);
@@ -97,7 +97,7 @@ export default function TitleScreen({ data, items, onBack, onPlay, onEdition, on
         {filmEditions && <Pressable accessibilityRole="button" accessibilityLabel={`Edition: ${choice!.ask ? 'ask when playing' : editionNames(items).get(target.id)}. Change`} onPress={() => { setPick({ editions: items, play: false }); setMenu('edition'); }} hitSlop={8} style={s.quiet}><Text style={s.quietLabel}>Edition · {choice!.ask ? 'Ask when playing' : editionNames(items).get(target.id)}</Text></Pressable>}
       </View>
       <TitleRating base={art.base} meta={m} show={show} seasons={[...new Set(items.map(seasonOf))].sort((a, b) => a - b)} initialSeason={initialSeason} rate={rate} notify={rate?.notify ?? online?.notify ?? (() => {})} />
-      {show && <View style={{ marginTop: 28 }}><View style={t.sectionHeading}><Text accessibilityRole="header" style={[t.sectionTitle, { flex: 1 }]}>Episodes</Text><Text style={t.dim}>{items.filter(i => data.progress[i.id]?.completed).length} / {items.length} watched</Text></View><FadeRow style={{ marginHorizontal: -18 }} contentContainerStyle={{ gap: 8, paddingHorizontal: 18, paddingBottom: 14 }}>{seasons.map(value => { const list = items.filter(i => seasonKey(i) === value); return <Chip key={value} small label={seasonChip(seasonLabel(value), list.filter(i => data.progress[i.id]?.completed).length, list.length)} selected={season === value} onPress={() => setSeason(value)} />; })}</FadeRow></View>}
+      {show && <View style={{ marginTop: 28 }}><View style={t.sectionHeading}><Text accessibilityRole="header" style={[t.sectionTitle, { flex: 1 }]}>Episodes</Text><Text style={t.dim}>{items.filter(i => episodeWatched(data, i)).length} / {items.length} watched</Text></View><FadeRow style={{ marginHorizontal: -18 }} contentContainerStyle={{ gap: 8, paddingHorizontal: 18, paddingBottom: 14 }}>{seasons.map(value => { const list = items.filter(i => seasonKey(i) === value); return <Chip key={value} small label={seasonChip(seasonLabel(value), list.filter(i => data.progress[i.id]?.completed).length, list.length)} selected={season === value} onPress={() => setSeason(value)} />; })}</FadeRow></View>}
     </View>
     {!onEdition && item.editionGroup && item.kind !== 'show' && items.length > 1 && <View style={{ marginTop: 24, gap: 8 }}>
       <Text accessibilityRole="header" style={t.sectionTitle}>Editions</Text>
@@ -113,7 +113,7 @@ export default function TitleScreen({ data, items, onBack, onPlay, onEdition, on
   return <GlassScope><View style={s.fill}>
     <Backdrop style={s.fill}><FlatList removeClippedSubviews={isAndroidTv ? false : undefined} data={show ? inSeason : []} keyExtractor={i => i.id} contentContainerStyle={{ paddingHorizontal: 18, paddingBottom: insets.bottom + 40 }} ListHeaderComponent={header} ListFooterComponent={footer} showsVerticalScrollIndicator={false}
       scrollEventThrottle={64} onScroll={e => { const far = e.nativeEvent.contentOffset.y > 160; if (far !== scrolled) setScrolled(far); }}
-      renderItem={({ item: ep }) => <EpisodeRow {...art} data={data} ep={ep} save={state(ep.id) !== 'idle' ? saveLabel(ep.id, true) : undefined} current={ep.id === target.id} onPlay={() => start(ep)} edition={editionsFor(ep).length > 1 ? { label: editionNames(editionsFor(ep)).get(chosenEdition(editionsFor(ep), data.preferences, data.progress).item.id)!, onPress: () => { setPick({ editions: editionsFor(ep), play: false }); setMenu('edition'); } } : undefined} />} />
+      renderItem={({ item: ep }) => <EpisodeRow {...art} data={data} ep={ep} save={state(ep.id) !== 'idle' ? saveLabel(ep.id, true) : undefined} current={episodeKey(ep) === episodeKey(target)} onPlay={() => start(ep)} edition={editionsFor(ep).length > 1 ? { label: editionNames(editionsFor(ep)).get(chosenEdition(editionsFor(ep), data.preferences, data.progress).item.id)!, onPress: () => { setPick({ editions: editionsFor(ep), play: false }); setMenu('edition'); } } : undefined} />} />
     {scrolled && <TopFade />}</Backdrop>
     <Glass style={[s.back, { top: insets.top + 12 }]}><IconButton name="back" label="Close details" onPress={onBack} /></Glass>
     <TitleLinks meta={m} show={show} rate={rate} notify={rate?.notify ?? online?.notify ?? (() => {})} style={{ top: insets.top + 12 + 4 }} />

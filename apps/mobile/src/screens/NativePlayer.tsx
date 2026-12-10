@@ -45,10 +45,11 @@ export default function NativePlayer({ base, headers, item, data, initialPositio
   const [background, setBackground] = useBackgroundAudio();
   const [supportsPiP] = useState(() => Platform.OS === 'android' && isPictureInPictureSupported());
   const videoView = useRef<VideoView>(null);
-  const episodes = showRun(data.items, item.id);
-  const upcoming = upNext(data.items, item.id);
-  const previous = previousEpisode(data.items, item.id);
-  const next = nextEpisode(data.items, item.id);
+  const run = { preferences: data.preferences, progress: data.progress };
+  const episodes = showRun(data.items, item.id, run);
+  const upcoming = upNext(data.items, item.id, run);
+  const previous = previousEpisode(data.items, item.id, run);
+  const next = nextEpisode(data.items, item.id, run);
   const hasPrevious = !!previous, hasNext = !!next;
   const p = usePlayback({ base, data, item, initialPosition, saved, offline, background, supportsPiP, onEnd: () => {
     if (sleep.stopAtEnd()) return;

@@ -22,7 +22,7 @@ test('featured reel picks from every title except its previous start', () => {
 });
 
 test('a show lists one file per episode on a server that reports editions, and keeps every file on an older one', () => {
-  const one = episode('one', 1), extended = { ...episode('one-x', 1), editionGroup: 'e1', editionLabel: 'Extended' }, standard = { ...one, editionGroup: 'e1', editionLabel: 'one' }, two = episode('two', 2);
+  const one = episode('one', 1), extended = { ...episode('one-x', 1), episodeEditionGroup: 'e1', editionLabel: 'Extended' }, standard = { ...one, episodeEditionGroup: 'e1', editionLabel: 'one' }, two = episode('two', 2);
   const data = blank([extended, two, standard]);
   assert.deepEqual(groupLibrary(data.items)[0].map(i => i.id), ['one', 'one-x', 'two'], 'older server: nothing changes');
   assert.deepEqual(groupLibrary(data.items, data)[0].map(i => i.id), ['one', 'two'], 'the standard episode stays; the extended one is an edition of it');

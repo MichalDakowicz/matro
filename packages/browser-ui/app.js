@@ -17,9 +17,9 @@ import { createDownloadBrowser } from './downloads.js';
 import { bufferPlayback, releaseBuffer } from './playback-buffer.js';
 import { createRecovery } from './recovery.js';
 import { randomReelStart } from '../core/client/reel-start.js';
-import { compareEditions, compareEpisodes, continueWatching, dismissedProgress, groupTitles, isCompleted, isContinueDismissed, markedProgress, NEAR_END_CHOICES, nearEndMinutes, nearEndSeconds, normalizeProgress, playedLength, reconcileProgress, savedDuration, reachedCompletion, reachedOutro, reachedPlaybackEnd, resumeTarget, seasonKey, seasonKeys, seasonLabel } from '../core/client/watch-progress.js';
+import { compareEditions, compareEpisodes, continueWatching, dismissedProgress, episodeCompleted, episodeKey, groupTitles, includeEpisodeEditions, isCompleted, isContinueDismissed, markedProgress, NEAR_END_CHOICES, nearEndMinutes, nearEndSeconds, normalizeProgress, playedLength, reconcileProgress, savedDuration, reachedCompletion, reachedOutro, reachedPlaybackEnd, resumeTarget, seasonKey, seasonKeys, seasonLabel } from '../core/client/watch-progress.js';
 import { initialTracks, LANGUAGES, savedServes, SUBTITLE_MODES, trackDefaults } from '../core/client/track-preferences.js';
-import { chosenEdition, collapseEpisodes, editionNames, editionServer, editionsOf, rememberEdition } from '../core/client/editions.js';
+import { chosenEdition, collapseEpisodes, editionKey, editionNames, editionServer, episodeEditionServer, editionsOf, rememberEdition } from '../core/client/editions.js';
 import { askEdition } from './edition-dialog.js';
 import { createAutoSkip } from '../core/client/auto-skip.js';
 import { createMnemoUi } from './mnemo-ui.js';
@@ -196,10 +196,16 @@ async function save(options) {
   return api.save({ progress: library.progress, preferences: library.preferences, markers: library.markers || {} }, options);
 }
 const savePreferences = patch => api.savePreferences ? api.savePreferences(patch) : save();
-const completed = id => isCompleted(library.progress[id]);
-// Editions of an episode share one row in every list: the remembered one, or the one being watched, or the standard file.
+let itemIndex = { items: null, byId: new Map() };
+const itemById = id => { if (itemIndex.items !== library.items) itemIndex = { items: library.items, byId: new Map(library.items.map(i => [i.id, i])) }; return itemIndex.byId.get(id); };
+// An episode counts as watched when any of its editions was; resume offsets stay per file (isCompleted).
+const completed = id => { const item = itemById(id); return item ? episodeCompleted(item, library.items, library.progress) : isCompleted(library.progress[id]); };
+// Films and episodes have their own edition support: an older server that groups films sends no episode editions.
 const editionsOn = () => api.localEditions || editionServer(library);
-const oneEpisodeEach = episodes => editionsOn() ? collapseEpisodes(episodes, library.preferences, library.progress) : episodes;
+const episodeEditionsOn = () => api.localEditions || episodeEditionServer(library);
+const withEditions = items => episodeEditionsOn() ? includeEpisodeEditions(items, library.items) : items;
+const runOptions = () => ({ preferences: library.preferences, progress: library.progress });
+const oneEpisodeEach = episodes => episodeEditionsOn() ? collapseEpisodes(episodes, library.preferences, library.progress) : episodes;
 const titleGroups = items => groupTitles(items).map(group => group[0].kind === 'show' ? oneEpisodeEach(group) : group);
 const orderedEpisodes = item => oneEpisodeEach(library.items.filter(i => i.kind === 'show' && sameTitle(i, item)).sort(compareEpisodes));
 function trackChoice(t) { return t ? { language: t.language, title: t.title, codec: t.codec, channels: t.channels } : null; }
@@ -238,6 +244,7 @@ async function markComplete(id) {
   if (!item) return;
   const old = library.progress[id] || { position: 0, duration: 0 };
   const done = !completed(id);
+  if (!done && item.episodeEditionGroup) { await markMany([item], false); if (view === 'player') { renderQueue(); renderSegments(); } return; }
   if (api.setCompleted) {
     const patch = normalizeProgress(await api.setCompleted(id, done, old));
     if (!library.progress[id] || library.progress[id] === old) applyProgress(patch);
@@ -251,7 +258,8 @@ async function markComplete(id) {
 }
 // Marks several episodes watched or unwatched. A server takes one batch request; standalone builds the same change and saves it once.
 async function markMany(list, done) {
-  const todo = list.filter(i => completed(i.id) !== done);
+  // Unmarking clears every edition of an episode; marking is complete as soon as one edition is.
+  const todo = (done ? list : includeEpisodeEditions(list, library.items)).filter(i => done ? !completed(i.id) : isCompleted(library.progress[i.id]));
   if (!todo.length) return;
   const result = await api.setCompletedMany?.(todo.map(i => i.id), done);
   if (result) {
@@ -261,7 +269,8 @@ async function markMany(list, done) {
     applyProgress(markedProgress(todo, library.progress, done, { episodesOf: orderedEpisodes }), true);
     await save();
   }
-  toast(todo.length === 1 ? (done ? 'Marked as watched.' : 'Marked as unwatched.') : `Marked ${todo.length} episodes ${done ? 'watched' : 'unwatched'}.`);
+  const episodeCount = new Set(todo.map(episodeKey)).size;
+  toast(episodeCount === 1 ? (done ? 'Marked as watched.' : 'Marked as unwatched.') : `Marked ${episodeCount} episodes ${done ? 'watched' : 'unwatched'}.`);
   const selectedId = selected?.id; detailKeep = readDetail(); renderLibrary(); if (selectedId) detail(selectedId);
 }
 // The buttons beside a season, the whole show, or an episode: what they mark follows what the page shows.
@@ -359,7 +368,7 @@ function cover(item, extra = '') {
 function poster(items, pack = '') {
   const item = items[0], status = groupStatus(items);
   // A show's bar is the episode that would resume, not a share of the whole show.
-  const at = item.kind === 'show' ? resumeTarget(items, library.progress) : item, saved = library.progress[at.id], p = saved && !saved.completed ? saved : null;
+  const at = item.kind === 'show' ? resumeTarget(withEditions(items), library.progress, undefined, library.preferences) : item, saved = library.progress[at.id], p = saved && !saved.completed ? saved : null;
   const length = playedLength(at, p), bar = status === 'progress' && length && p?.position ? `<span class="progress-track"><span class="progress-fill" data-progress="${Math.min(100, p.position / length * 100)}"></span></span>` : '';
   return `<button class="card" data-detail="${item.id}"${pack ? ` data-pack="${esc(pack)}"` : ''} aria-label="Open ${esc(displayName(item))}">${cover(item, bar)}<span class="card-name">${esc(displayName(item))}</span><span class="card-meta">${esc(groupMeta(items))}</span></button>`;
 }
@@ -496,7 +505,7 @@ const sectionGrid = (title, entries, total, noun, more) => entries.length ? `<se
 const kinds = [['show', 'Shows', 'shows'], ['movie', 'Movies', 'titles'], ['audio', 'Music & audio', 'files']];
 function landingPage() {
   if (!library.items.length) return api.isOffline ? emptyShelfMarkup(false, library.user, true) : welcomeMarkup(library.user, icon);
-  const continues = continueWatching(titleGroups(library.items), library.progress).filter(item => !folderFilter || item.root === folderFilter);
+  const continues = continueWatching(titleGroups(library.items).map(withEditions), library.progress, library.preferences).filter(item => !folderFilter || item.root === folderFilter);
   const featured = !folderFilter ? featuredTitles() : [];
   return `${folderFilter ? `<div class="page-head"><div><h1 class="page-title">${esc(base(folderFilter))}</h1><p class="page-sub">${esc(folderFilter)}</p></div><button class="text-button" data-action="all-folders">Show all folders</button></div>` : ''}
     ${featured.length ? reelMarkup(featured) : ''}
@@ -748,8 +757,8 @@ function drawLines() {
 function renderShowMeta() {
   const panel = $('#show-meta'); if (!panel || !reel.list.length) return;
   const items = reel.list[reelCentre()], item = items[0], m = meta(item), name = displayName(item);
-  const target = resumeTarget(items, library.progress);
-  const resume = library.progress[target.id]?.position > 0 && !completed(target.id);
+  const target = resumeTarget(withEditions(items), library.progress, undefined, library.preferences);
+  const resume = library.progress[target.id]?.position > 0 && !isCompleted(library.progress[target.id]);
   const rows = m ? [[m.peopleLabel, m.people?.slice(0, 2).join(', ')], ['Year', m.year], ['Genre', m.genres?.slice(0, 2).join(', ')]] : [];
   if (!rows.some(([, value]) => value)) rows.splice(0, rows.length, ['Type', item.kind === 'show' ? 'Series' : 'Movie'], ...(item.kind === 'show' ? [['Seasons', String(new Set(items.map(i => i.season)).size)], ['Episodes', String(items.length)]] : [['Format', item.format]]), ['Folder', item.root ? base(item.root) : 'Opened file']);
   panel.innerHTML = `<p class="show-kicker">${resume ? 'Pick up where you left off' : 'Featured from your library'}</p><h2 class="show-title ${name.length > 22 ? 'longer' : name.length > 12 ? 'long' : name.length > 7 ? 'mid' : ''}">${esc(name)}</h2><dl class="meta-list">${rows.filter(([, value]) => value).map(([label, value]) => `<div><dt>${esc(label)}</dt><dd title="${esc(value)}">${esc(value)}</dd></div>`).join('')}</dl><div class="show-actions"><button class="pill primary" data-play="${target.id}">${icon('play')}${resume ? 'Resume watching' : 'Play'}</button><button class="pill" data-detail="${item.id}">Details</button></div>`;
@@ -921,7 +930,7 @@ function showSeasons(items, m) {
 }
 const textCover = (key, title) => `<span class="cover ${artForKey(key)}"><span class="cover-title">${esc(title)}</span></span>`;
 const watchSheet = createWatchSheet({ api, getLibrary: () => library, esc, cover, textCover, displayName, applyStyles,
-  onOpen: id => void attempt(async () => openDetail(id)), onPlay: id => void attempt(() => play(id)),
+  onOpen: id => void attempt(async () => openDetail(id)), onPlay: id => void attempt(() => playOrAsk(id)),
   onSearch: pick => { downloads.openTitleSearch(pick.title, pick.year ? String(pick.year) : '', pick.key.startsWith('tv:')); openHostDownloads(); },
   onRequest: pick => { api.movieRequests.prefill?.({ title: pick.title, year: pick.year ? String(pick.year) : '', kind: pick.key.startsWith('tv:') ? 'series' : 'movie', tmdbId: Number(pick.key.split(':')[1]) }); goTab('movie-requests'); } });
 const openTitlePage = site => { const m = selected && meta(selected); if (m) void api.openTitlePage({ site, type: m.type || (selected.kind === 'show' ? 'tv' : 'movie'), tmdbId: m.tmdbId, imdbId: m.imdbId }); };
@@ -957,8 +966,8 @@ function detail(id, focus = true) {
   const m = meta(selected), name = displayName(selected), seasons = new Set(items.map(i => i.season)).size;
   // A film with several editions plays the remembered one; until one is picked, Play asks.
   const editionFilm = editionsOn() && selected.kind === 'movie' && selected.editionGroup && items.length > 1, choice = editionFilm ? chosenEdition(items, library.preferences, library.progress) : null;
-  const target = choice?.item ?? resumeTarget(items, library.progress, selected.kind !== 'show' && selected.editionGroup ? items[0] : selected), p = library.progress[target.id];
-  const resume = p?.position > 0 && !completed(target.id) ? target : null;
+  const target = choice?.item ?? resumeTarget(withEditions(items), library.progress, selected.kind !== 'show' && selected.editionGroup ? items[0] : selected, library.preferences), p = library.progress[target.id];
+  const resume = p?.position > 0 && !isCompleted(p) ? target : null;
   const facts = [[m?.year, m?.genres?.slice(0, 3).join(' · ')], [selected.kind === 'show' ? `${seasons} ${seasons === 1 ? 'season' : 'seasons'} · ${items.length} ${items.length === 1 ? 'episode' : 'episodes'}` : runtimeText(m?.runtime)]].flat().filter(Boolean);
   const openSeason = selected.kind === 'show' ? shownSeason(items, target) : null;
   detailContext = { items, target };
@@ -998,7 +1007,7 @@ function productionPanel(m) {
 // The quiet "Edition" control: which version Play opens. Picking changes the default; it does not start playback.
 function editionPick(editions, choice) {
   const names = editionNames(editions);
-  return `<label class="edition-pick"><span>Edition</span><select data-edition-pick="${esc(editions[0].editionGroup)}">${choice.ask ? '<option value="" selected>Ask when playing</option>' : ''}${editions.map(e => `<option value="${esc(e.id)}"${!choice.ask && e.id === choice.item.id ? ' selected' : ''}>${esc(names.get(e.id))}</option>`).join('')}</select></label>`;
+  return `<label class="edition-pick"><span>Edition</span><select data-edition-pick="${esc(editionKey(editions[0]))}">${choice.ask ? '<option value="" selected>Ask when playing</option>' : ''}${editions.map(e => `<option value="${esc(e.id)}"${!choice.ask && e.id === choice.item.id ? ' selected' : ''}>${esc(names.get(e.id))}</option>`).join('')}</select></label>`;
 }
 function editionsPanel(items) {
   return `<section class="panel flat" aria-labelledby="editions-title"><div class="panel-head"><h3 id="editions-title">Editions</h3></div>
@@ -1017,7 +1026,7 @@ const episodeInfo = item => hideEpisodeSpoilers(item) ? null : listedEpisode(ite
 function episodeCard(i, resume) {
   const e = episodeInfo(i), p = library.progress[i.id], done = completed(i.id), now = resume?.id === i.id, pct = playedLength(i, p) ? Math.min(100, p.position / playedLength(i, p) * 100) : 0;
   const facts = [runtimeText(e?.runtime), i.format, episodeState(p, fmt)].filter(Boolean);
-  return `<div class="episode-entry ${now ? 'current' : ''}"><button class="episode-row" data-play="${i.id}"><span class="episode-still ${artFor(i)}">${e?.still ? `<img src="${esc(e.still)}" alt="" loading="lazy" draggable="false">` : ''}<span class="episode-code">${code(i)}</span>${pct && !done ? `<span class="progress-track"><span class="progress-fill" data-progress="${pct}"></span></span>` : ''}<span class="episode-play">${icon('play')}</span></span><span class="episode-text min"><strong>${esc(episodeName(i))}</strong><small>${facts.map(esc).join(' · ')}</small>${e?.overview ? `<span class="episode-overview">${esc(e.overview)}</span>` : ''}</span></button>${editionsOn() && i.editionGroup ? episodeEditions(i) : ''}</div>`;
+  return `<div class="episode-entry ${now ? 'current' : ''}"><button class="episode-row" data-play="${i.id}"><span class="episode-still ${artFor(i)}">${e?.still ? `<img src="${esc(e.still)}" alt="" loading="lazy" draggable="false">` : ''}<span class="episode-code">${code(i)}</span>${pct && !done ? `<span class="progress-track"><span class="progress-fill" data-progress="${pct}"></span></span>` : ''}<span class="episode-play">${icon('play')}</span></span><span class="episode-text min"><strong>${esc(episodeName(i))}</strong><small>${facts.map(esc).join(' · ')}</small>${e?.overview ? `<span class="episode-overview">${esc(e.overview)}</span>` : ''}</span></button>${episodeEditionsOn() && i.episodeEditionGroup ? episodeEditions(i) : ''}</div>`;
 }
 function episodeEditions(item) {
   const all = editionsOf(library.items.filter(other => other.kind === 'show' && sameTitle(other, item)), item);
@@ -1162,19 +1171,24 @@ function setEdition(item) {
 }
 async function pickEdition(id) {
   const item = library.items.find(i => i.id === id); if (!item) return;
-  if (editionsOn() && item.editionGroup) setEdition(item);
-  return play(id);
+  if (editionKey(item) && (item.kind === 'show' ? episodeEditionsOn() : editionsOn())) setEdition(item);
+  return play(id, true);
 }
 // Play on a title with several editions and none chosen yet asks which one.
 async function playOrAsk(id) {
-  const item = library.items.find(i => i.id === id), editions = editionsOn() && item?.editionGroup ? editionsOf(library.items.filter(other => other.kind === item.kind), item) : [];
-  if (editions.length < 2 || !chosenEdition(editions, library.preferences, library.progress).ask) return play(id);
+  const item = library.items.find(i => i.id === id), on = item?.kind === 'show' ? episodeEditionsOn() : editionsOn();
+  const editions = on && item && editionKey(item) ? editionsOf(library.items, item) : [];
+  if (editions.length < 2) return play(id);
+  const choice = chosenEdition(editions, library.preferences, library.progress);
+  // Title-level Play opens the edition the title plays, whichever file the button carried; the exact file is explicit.
+  // A remembered pick is explicit; a file chosen only by progress still yields to a download-upgrade favourite.
+  if (!choice.ask) return play(choice.item.id, library.preferences.editions?.[editionKey(item)] === choice.item.id);
   const pick = await askEdition({ editions, title: displayName(item), esc, icon, resumeAt: edition => library.progress[edition.id]?.position > 0 && !completed(edition.id) ? 'Resume at ' + fmt(library.progress[edition.id].position) : '' });
   if (pick) return pickEdition(pick.id);
 }
 async function play(id, compareEdition = false, remotePosition, fromHistory = false) {
   const editions = !compareEdition && remotePosition === undefined && Object.values(library.movieEditions || {}).find(group => group.editions.includes(id));
-  const favorite = editions?.favorite && library.items.some(item => item.id === editions.favorite);
+  const favorite = !fromHistory && editions?.favorite && library.items.some(item => item.id === editions.favorite);
   if (favorite) id = editions.favorite;
   const item = library.items.find(i => i.id === id); if (!item) return;
   const token = ++generation; subtitleGeneration++;
@@ -1250,7 +1264,7 @@ function chooseTracks(item, details) {
 }
 function startAt(item, duration) {
   const progress = library.progress[item.id];
-  if (!progress || completed(item.id)) return 0;
+  if (!progress || isCompleted(progress)) return 0;
   if (item.kind === 'show') return Math.min(progress.position, Math.max(0, duration - .1));
   return reachedPlaybackEnd(progress.position, duration) ? 0 : progress.position;
 }
@@ -1503,7 +1517,7 @@ function openDevices(itemId) {
   const player = itemId ? null : video;
   const start = itemId ? {
     label: 'Play on selected device',
-    snapshot: () => ({ itemId, position: completed(itemId) ? 0 : library.progress[itemId]?.position || 0 }),
+    snapshot: () => ({ itemId, position: isCompleted(library.progress[itemId]) ? 0 : library.progress[itemId]?.position || 0 }),
   } : view === 'player' ? {
     label: 'Continue on selected device',
     snapshot: () => {
@@ -1624,7 +1638,7 @@ function renderQueue() {
 }
 function adjacentEpisode(direction) {
   if (!current || current.kind !== 'show') return null;
-  return (direction < 0 ? previousEpisode(library.items, current.id) : nextEpisode(library.items, current.id))?.id ?? null;
+  return (direction < 0 ? previousEpisode(library.items, current.id, runOptions()) : nextEpisode(library.items, current.id, runOptions()))?.id ?? null;
 }
 async function step(direction) { const id = adjacentEpisode(direction); if (id) await play(id); }
 const scanningSegments = new Set();
@@ -2260,7 +2274,7 @@ document.addEventListener('click', event => {
     if (btn.dataset.moreToggle !== undefined) return toggleOverview(btn);
     if (btn.dataset.matchPick) return assignMatch(Number(btn.dataset.matchPick));
     if (btn.dataset.matchNone !== undefined) return assignMatch(null);
-    if (btn.dataset.restart) { const id = btn.dataset.restart, old = library.progress[id]; if (old) applyProgress({ [id]: { ...old, position: 0, updated: Date.now() } }, true); return play(id); }
+    if (btn.dataset.restart) { const id = btn.dataset.restart, old = library.progress[id]; if (old) applyProgress({ [id]: { ...old, position: 0, updated: Date.now() } }, true); return play(id, true); }
     if (btn.dataset.upgrade && api.canCompareEditions !== false) { await downloads.openUpgrade(btn.dataset.upgrade); goTab('downloads'); return; }
     if (btn.dataset.playEdition) return pickEdition(btn.dataset.playEdition);
     if (btn.dataset.play) return playOrAsk(btn.dataset.play);
@@ -2405,7 +2419,7 @@ let openReady = false;
 async function playRequested() {
   if (!openReady || !api.takeOpen) return;
   const id = await api.takeOpen(); if (!id) return;
-  library.items = (await api.load()).items; await play(id);
+  library.items = (await api.load()).items; await play(id, true);
 }
 api?.onOpen?.(() => void attempt(playRequested));
 if (!api) { root.innerHTML = '<main class="page"><h1 class="page-title">Open Matro in its desktop app.</h1><p class="page-sub">Run npm start from the project folder.</p></main>'; }

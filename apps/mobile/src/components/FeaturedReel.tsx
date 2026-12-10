@@ -3,7 +3,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Animated, FlatList, StyleSheet, Text, View, useWindowDimensions, type CellRendererProps } from 'react-native';
 import { FocusPressable as Pressable } from './TvFocus';
 import type { Item, Library } from '../lib/server';
-import { metadataFor, nameFor, resumeItem, titleKey } from '../../../../packages/core/client/library';
+import { chosenEdition, metadataFor, nameFor, resumeItem, titleKey } from '../../../../packages/core/client/library';
 import { randomReelStart } from '../../../../packages/core/client/reel-start';
 import { colors, fonts, radius, themed } from '../theme';
 import { MediaArt, Pill, styles as t } from './Matro';
@@ -65,7 +65,7 @@ function ReelStrip({ data, groups, onPlay, onDetail, start, ...art }: ReelProps 
   useEffect(() => () => clearTimeout(dragTimer.current), []);
   const centre = active % (groups.length || 1), items = groups[centre], scores = reelScores(items && metadataFor(data, items[0]).rating, data.ratings, items && metadataFor(data, items[0]), items?.[0].kind === 'show');
   if (!items) return null;
-  const item = items[0], m = metadataFor(data, item), target = resumeItem(data, items), resume = data.progress[target.id]?.position > 0 && !data.progress[target.id]?.completed;
+  const item = items[0], m = metadataFor(data, item), film = item.kind === 'movie' && !!item.editionGroup && items.length > 1, choice = film ? chosenEdition(items, data.preferences, data.progress) : null, target = choice?.item ?? resumeItem(data, items), resume = data.progress[target.id]?.position > 0 && !data.progress[target.id]?.completed;
   return <View style={{ marginBottom: 32 }}>
     <View style={{ height: box + 34, marginHorizontal: -18 }}>
       <Animated.FlatList ref={list} horizontal data={slots} keyExtractor={(group, index) => group[0].id + ':' + index} initialScrollIndex={start} showsHorizontalScrollIndicator={false} snapToInterval={stride} decelerationRate={.9} disableIntervalMomentum
@@ -89,7 +89,7 @@ function ReelStrip({ data, groups, onPlay, onDetail, start, ...art }: ReelProps 
       {scores ? <Text style={[t.mono, { color: colors.text }]} accessibilityLabel={scores.label}>{scores.text}</Text> : null}</View>
     <Text numberOfLines={2} style={[t.display, { marginBottom: 8 }]}>{nameFor(data, item)}</Text>
     <Text numberOfLines={1} style={[t.muted, { marginBottom: 18 }]}>{reelLine(item.kind, m, items)}</Text>
-    <View style={t.row}><Pill label={resume ? 'Resume watching' : 'Play'} icon="play" primary style={{ flex: 1 }} onPress={() => onPlay(target)} /><Pill label="Details" style={{ flex: 1 }} onPress={() => onDetail(item)} /></View>
+    <View style={t.row}><Pill label={resume ? 'Resume watching' : 'Play'} icon="play" primary style={{ flex: 1 }} onPress={() => choice?.ask ? onDetail(item) : onPlay(target)} /><Pill label="Details" style={{ flex: 1 }} onPress={() => onDetail(item)} /></View>
   </View>;
 }
 

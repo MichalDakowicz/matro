@@ -1,5 +1,5 @@
 const path = require('node:path');
-const { describe, idFor } = require('../media-scan.cjs');
+const { describe, episodeIdentity, idFor, stripRelease } = require('../media-scan.cjs');
 
 const CUT = /\b(?:director['’]?s[ ._-]+cut|(?:the[ ._-]+)?(?:final|alternate|special|collector['’]?s)[ ._-]+(?:cut|edition|version)|(?:theatrical|extended)(?:[ ._-]+(?:cut|edition|version))?|unrated|remastered|restored|imax)\b/gi;
 // Plex and Jellyfin name an edition in braces: "Film (1999) {edition-Director's Cut}".
@@ -14,9 +14,9 @@ function parseName(file) {
   const filename = path.basename(file, path.extname(file)), tags = [];
   const words = filename.replace(TAG, (_, tag) => { tags.push(tag.trim()); return ' '; }).replace(/[._]/g, ' ');
   const cuts = (words.match(CUT) || []).map(pretty), qualities = words.match(QUALITY) || [];
-  const stem = words.replace(CUT, '').replace(QUALITY, '').replace(/\(\s*\)|\[\s*\]/g, '').replace(/\s+/g, ' ').replace(/[ ._-]+$/, '').replace(/^[ ._-]+/, '');
+  const stem = stripRelease(words.replace(CUT, '')).replace(QUALITY, '').replace(/\(\s*\)|\[\s*\]/g, '').replace(/\s+/g, ' ').replace(/^[ ._-]+|[ ._-]+$/g, '');
   const labels = [...tags, ...cuts, ...qualities.map(q => q.trim())];
-  return { filename, stem, labeled: labels.length > 0, label: labels.length ? [...new Set(labels)].join(' · ') : filename };
+  return { stem, labeled: labels.length > 0, explicit: tags.length + cuts.length > 0, label: labels.length ? [...new Set(labels)].join(' · ') : filename };
 }
 
 function movieEditions(entries, rows) {
@@ -24,12 +24,13 @@ function movieEditions(entries, rows) {
   for (const { file } of entries) {
     const row = rows.get(file);
     const folder = path.dirname(file);
-    const { stem, label, labeled } = parseName(file);
+    const { stem, label, labeled, explicit } = parseName(file);
     if (row.kind === 'show') {
-      // Two files of one episode ("S01E01" and "S01E01 Extended") are editions; a "Part 1" and "Part 2" carry no label and stay apart.
-      const key = `${row.groupKey}:${row.seasonGroup ?? ''}:${row.season}:${row.episode}`;
+      const identity = episodeIdentity(stem);
+      if (!identity || identity.span[0] !== row.episode) continue;
+      const key = JSON.stringify([row.groupKey, row.seasonGroup, row.season, identity.span, identity.parts]);
       if (!candidates.has(key)) candidates.set(key, []);
-      candidates.get(key).push({ file, title: row.title, year: row.year, label, labeled, episode: true });
+      candidates.get(key).push({ file, title: row.title, year: row.year, label, labeled, explicit, name: identity.name, season: row.season, episode: true });
       continue;
     }
     const parsed = describe(stem + path.extname(file)), directory = describe(folder + '.mkv');
@@ -39,10 +40,21 @@ function movieEditions(entries, rows) {
     if (!candidates.has(key)) candidates.set(key, []);
     candidates.get(key).push({ file, title, year, label, labeled });
   }
-  for (const [key, members] of candidates) {
-    if (members.length < 2 || members[0].episode && !members.some(member => member.labeled)) continue;
+  function addGroup(key, members) {
+    if (members.length < 2 || members[0].episode && !members.some(member => member.labeled)) return;
     const group = idFor('editions:' + key);
     for (const member of members) editions.set(member.file, { ...member, group });
+  }
+  for (const [key, members] of candidates) {
+    if (!members[0].episode) { addGroup(key, members); continue; }
+    const names = new Set(members.map(member => member.name).filter(Boolean));
+    // A missing name can match a single named episode with an explicit cut label. Specials and conflicting names stay distinct.
+    const named = names.size === 1 && members[0].season !== 0 ? [...names][0] : '';
+    const inferName = named && members.some(member => member.explicit) ? named : '';
+    for (const name of ['', ...names]) {
+      const versions = members.filter(member => (member.name || inferName) === name);
+      addGroup(JSON.stringify([key, name]), versions);
+    }
   }
   return editions;
 }
