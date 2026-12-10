@@ -973,7 +973,9 @@ test('the dock stays visible, clickable and clear of the back arrow on every pag
       const back = rect(document.querySelector(sel)), dock = rect(document.querySelector('.dock')), item = rect(document.querySelector('.dock-item[data-tab="search"]'));
       const hit = document.elementFromPoint(item.x + item.width / 2, item.y + item.height / 2);
       const apart = back.right <= dock.left + 1 || back.left >= dock.right - 1 || back.bottom <= dock.top + 1 || back.top >= dock.bottom - 1;
-      return apart && !!hit?.closest('.dock-item[data-tab="search"]') && dock.right <= innerWidth && item.width > 0;
+      // On a phone the dock keeps its centred bottom row; wide, it sits right of the back arrow.
+      const centred = innerWidth > 720 || Math.abs(dock.left + dock.width / 2 - innerWidth / 2) <= 2;
+      return apart && centred && !!hit?.closest('.dock-item[data-tab="search"]') && dock.right <= innerWidth && item.width > 0;
     }, backSelector)).toBe(true);
     for (const [width, height, theme] of [[1280, 840, 'dark'], [390, 844, 'light']]) {
       await browser.evaluate(({ BrowserWindow }, [w, h]) => { const win = BrowserWindow.getAllWindows()[0]; win.setMinimumSize(300, 300); win.setContentSize(w, h); }, [width, height]);
@@ -992,14 +994,46 @@ test('the dock stays visible, clickable and clear of the back arrow on every pag
       await page.keyboard.press('Enter');
       await expect(history).toBeHidden(); await expect(settings).toBeHidden();
       await expect(page.locator('.dock-item[data-tab="search"]')).toHaveAttribute('aria-current', 'page');
+      // Focus lands on the destination: the search field here, and the selected dock item for an ordinary tab.
+      await expect(page.locator('#search')).toBeFocused();
+      await page.evaluate(() => window.matroSettings.open());
+      await expect(settings).toBeVisible();
+      await page.locator('.dock-item[data-tab="movie"]').focus();
+      await page.keyboard.press('Enter');
+      await expect(settings).toBeHidden();
+      await expect(page.locator('.dock-item[data-tab="movie"]')).toBeFocused();
+      // Search from Settings, then Back, then Forward: Search ends up focused once the layer has gone.
+      await page.evaluate(() => window.matroSettings.open());
+      await expect(settings).toBeVisible();
+      await page.locator('.dock-item[data-tab="search"]').click();
+      await expect(settings).toBeHidden();
+      await expect(page.locator('.dock-item[data-tab="search"]')).toHaveAttribute('aria-current', 'page');
+      await expect(page.locator('#search')).toBeFocused();
+      await page.goBack();
+      await expect(settings).toBeVisible();
+      await page.goForward();
+      await expect(settings).toBeHidden();
+      await expect(page.locator('#search')).toBeFocused();
       await page.locator('.dock-item[data-tab="search"]').click();
       await expect(page.locator('.dock-item[data-tab="search"]')).not.toHaveAttribute('aria-current', 'page');
       // A title page, the reference, passes the same check. On a phone its dock is hidden by design, so only the wide window is asked.
       if (width > 720) {
         await page.getByRole('button', { name: 'Open Northbound', exact: true }).click();
         await clear('.dock-back');
+        // A background redraw of the title page while Settings is up must not leave the new page reachable behind it.
+        await page.evaluate(() => { window.matroSettings.open(); window.__title = document.querySelector('#detail-overlay'); });
+        await expect(settings).toBeVisible();
+        // A new file makes the next library check redraw the page behind Settings.
+        await fs.copyFile(f.mkv, path.join(media, 'Southbound.mkv')); await library.rescanAll();
+        await expect.poll(() => page.evaluate(() => { const now = document.querySelector('#detail-overlay'); return [now !== window.__title, now.inert].join(); }), { timeout: 20000 }).toBe('true,true');
         await page.keyboard.press('Escape');
+        await expect(settings).toBeHidden();
+        await expect.poll(() => page.evaluate(() => document.querySelector('#detail-overlay').inert)).toBe(false);
+        // Leave through the dock, twice: the first click opens Search over the title, the second returns home.
+        await page.locator('.dock-item[data-tab="search"]').click();
         await expect(page.locator('#detail-overlay')).toHaveCount(0);
+        await page.locator('.dock-item[data-tab="search"]').click();
+        await expect(page.locator('.dock-item[data-tab="search"]')).not.toHaveAttribute('aria-current', 'page');
       }
     }
   } finally {

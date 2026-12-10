@@ -66,7 +66,7 @@ export function syncLayers() {
 }
 export function openSettingsPage({ sections, title = 'Settings', sub = '', start, label = 'Settings', onClose, closeLabel = 'Close settings' }) {
   const reduced = () => document.body.classList.contains('reduce-motion') || matchMedia('(prefers-reduced-motion: reduce)').matches;
-  const layer = el('div', { class: 'web-layer set-layer', role: 'dialog', 'aria-modal': 'true', 'aria-label': label });
+  const layer = el('div', { class: 'web-layer set-layer', role: 'dialog', 'aria-label': label });
   let sub1 = null, leave = null, opener = null, closed = false, mainScroll = 0;
   const closers = [];
   const ctx = { close, push, onClose: fn => { closers.push(fn); } };

@@ -968,7 +968,7 @@ function detail(id, focus = true) {
       ${selected.editionGroup && items.length > 1 ? editionsPanel(items) : ''}
       ${castPanel(m)}${productionPanel(m)}${filePanel(selected, m)}</div></div>`;
   $('#title-links').hidden = !m?.tmdbId; $('#imdb-link').hidden = !m?.imdbId;
-  document.querySelectorAll('.detail').forEach(old => old.remove()); root.append(overlay); applyStyles(overlay); titleActions.paint(overlay);
+  document.querySelectorAll('.detail').forEach(old => old.remove()); root.append(overlay); syncLayers(); applyStyles(overlay); titleActions.paint(overlay);
   fitOverview(overlay); mnemoUi.paint(overlay); mnemoUi.syncLink(m, selected.kind); void mnemoUi.refresh(m, selected.kind, showSeasons(items, m));
   if (keep) { overlay.scrollTop = keep.top; restoreFocus(keep.focus && overlay.querySelector(`[data-complete="${CSS.escape(keep.focus)}"]`)); }
   else if (focus) restoreFocus($('.dock-back'));
@@ -2030,27 +2030,34 @@ function setCollection(id, keyboard) {
 }
 const TAB_ORDER = ['home', 'movie', 'show', 'audio', 'search', 'folders', 'downloads', 'movie-requests'];
 function goTab(next) {
-  if (next === 'movie-requests' && api.openMovieRequests) return api.openMovieRequests();
+  const visible = !!document.activeElement?.matches?.(':focus-visible');
+  if (next === 'movie-requests' && api.openMovieRequests) { if (closeSettingsQuietly()) navHistory.replace(); return api.openMovieRequests(); }
   if (api.hiddenTabs?.includes(next)) return;
   // The dock stays reachable over a settings or history page: picking a tab leaves the page first, and is then not a second click on the tab beneath it.
-  const left = closeSettingsQuietly();
+  const left = closeSettingsQuietly() && { visible };
   // Clicking the selected dock item again deselects it, which is the landing page.
   if (next === tab && next !== 'home' && !folderFilter && !selected && !left) next = 'home';
   // Back to the landing page slides vertically; moving between tabs slides in the dock's direction.
   const from = TAB_ORDER.indexOf(folderFilter ? 'home' : tab), to = TAB_ORDER.indexOf(next);
-  if (from === to && !selected) return goTabNow(next);
+  if (from === to && !selected) return goTabNow(next, left);
   // Home rises from the bottom; leaving home slides the landing page down out of view; tabs swipe sideways.
   const [x, y] = next === 'home' ? ['0px', '100vh'] : from === 0 ? ['0px', '-100vh'] : [to >= from ? '100vw' : '-100vw', '0px'];
-  pageTransition(x, y, () => goTabNow(next));
+  pageTransition(x, y, () => goTabNow(next, left));
 }
-function goTabNow(next) {
+function goTabNow(next, left) {
   if (api.hiddenTabs?.includes(next)) return;
   const prevTab = tab, prevScroll = $('.shell')?.scrollTop || 0;
-  if (selected) { $('#detail-overlay')?.remove(); selected = null; } tab = next; folderFilter = null; openCollection = null; renderLibrary(); $('.shell')?.scrollTo(0, 0); if (tab === 'search' && prevTab !== 'search') focusSearch(focusWanted); focusWanted = false; navHistory.push(prevScroll); }
+  if (selected) { $('#detail-overlay')?.remove(); selected = null; } tab = next; folderFilter = null; openCollection = null; renderLibrary(); $('.shell')?.scrollTo(0, 0); if (tab === 'search' && prevTab !== 'search') focusSearch(focusWanted); focusWanted = false; if (left) landFocus(left.visible); navHistory.push(prevScroll); }
 // Entering Search puts the caret in its field, from the tab, Ctrl/Cmd+K or a history step.
 // Touch screens would pop the keyboard, so only the explicit Ctrl/Cmd+K focuses there.
 const coarse = matchMedia('(pointer:coarse)');
 let focusWanted = false;
+// A page change that closed a layer lands focus on the destination: the search field on Search, else the selected dock item. Nothing to do while a layer, dialog or title is on top.
+function landFocus(visible) {
+  if (document.querySelector('.web-layer, dialog[open], #detail-overlay')) return;
+  if (tab === 'search' && !coarse.matches) return focusSearch();
+  ($('.dock-item[aria-current="page"]') || $('.dock-item'))?.focus({ preventScroll: true, focusVisible: visible });
+}
 const focusSearch = explicit => { if (explicit || !coarse.matches) $('#search')?.focus({ preventScroll: true }); };
 // Desktop rescans its folders; a server keeps its own library, so a client only has to read it again.
 async function refreshLibrary() {
@@ -2398,7 +2405,6 @@ async function applyHistory(state, withoutPush) {
       if (nextTab === 'search') query = nextQuery;
       if (selected) { $('#detail-overlay')?.remove(); selected = null; }
       renderLibrary();
-      if (nextTab === 'search' && prevTab !== 'search' && !state.settings && !state.history && !state.detail && !$('dialog[open]')) focusSearch();
       if ($('.shell')) $('.shell').scrollTop = state.scroll || 0;
       if (prevCollection && !nextCollection && (nextTab === 'movie' || nextTab === 'home')) root.querySelector(`[data-collection="${CSS.escape(prevCollection)}"]`)?.focus({ preventScroll: true });
     } else {
@@ -2406,12 +2412,14 @@ async function applyHistory(state, withoutPush) {
     }
     // Layers that are leaving close first (title, history, settings), then the ones that are entering open (settings, history, title), so the
     // page that ends up on top takes focus and remembers the right opener. Back closes a layer, Forward opens it again.
+    const hadLayer = !!document.querySelector('.web-layer');
     const detailItem = state.detail ? library.items.find(item => item.id === state.detail) : null;
     if (!detailItem && selected) closeDetail(true);
     if (!state.history && historyView.isOpen()) historyView.close(true);
     if (!nextSettings && settingsPage?.layer.isConnected) settingsPage.close();
     if (nextSettings && !settingsPage?.layer.isConnected) openSettings();
     if (state.history && !historyView.isOpen()) historyView.open();
+    if (viewChanged && !state.detail && (hadLayer || (nextTab === 'search' && prevTab !== 'search'))) landFocus(false);
     if (detailItem) {
       const season = state.season !== null && state.season !== undefined ? String(state.season) : null;
       detailSeason = season !== null ? { key: titleKey(detailItem), season } : null;
