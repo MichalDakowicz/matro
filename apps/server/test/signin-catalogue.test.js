@@ -6,6 +6,7 @@ const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 const { ffmpeg } = require('../../../packages/core/server/config');
 const { createApp } = require('../../../packages/core/server');
+const { createSigninCatalogue } = require('../../../packages/core/server/signin-catalogue');
 
 const video = file => execFileSync(ffmpeg, ['-v', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc=size=160x120:rate=10:duration=1', '-pix_fmt', 'yuv420p', file]);
 const poster = (file, color) => execFileSync(ffmpeg, ['-v', 'error', '-y', '-f', 'lavfi', '-i', `color=c=${color}:s=600x900`, '-frames:v', '1', file]);
@@ -51,7 +52,8 @@ test('the sign-in catalogue is public, holds only snapshot facts and posters, an
   }
   const response = await call(null, 'GET', '/api/public/catalogue');
   assert.equal(response.status, 200);
-  assert.match(response.headers.get('cache-control'), /^public, max-age=\d+$/);
+  // Never cached, so an opt-out or a removed title is gone on the next request.
+  assert.equal(response.headers.get('cache-control'), 'no-store');
   // Titles without a poster are left out; every field is a public fact.
   assert.deepEqual(response.data.titles.map(title => title.title).sort(), ['Harbour Lights', 'Northbound']);
   for (const title of response.data.titles) {
@@ -69,6 +71,7 @@ test('the sign-in catalogue is public, holds only snapshot facts and posters, an
   const image = await call(null, 'GET', movie.poster);
   assert.equal(image.status, 200);
   assert.equal(image.headers.get('content-type'), 'image/jpeg');
+  assert.equal(image.headers.get('cache-control'), 'no-store');
   assert.ok(image.data.length > 100 && image.data.length < (await fs.stat(path.join(film, 'poster.jpg'))).size);
   // Only snapshot posters: not the art store, not other names, not path tricks.
   const art = (await fs.readdir(path.join(dataDir, 'tmdb', 'artwork'))).find(name => name.endsWith('.jpg'));
@@ -90,4 +93,84 @@ test('the sign-in catalogue is public, holds only snapshot facts and posters, an
   assert.equal((await call(null, 'GET', '/api/public/catalogue')).data.titles.length, 2);
   // On again: the same posters load again.
   assert.equal((await call(null, 'GET', movie.poster)).status, 200);
+});
+
+// A stand-in library: titles with a real poster file, so the snapshot can be built without a scan.
+async function standIn(t, names) {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'matro-signin-unit-'));
+  t.after(() => fs.rm(root, { recursive: true, force: true, maxRetries: 8, retryDelay: 100 }));
+  const art = path.join(root, 'art');
+  await fs.mkdir(art);
+  const group = (name, index) => ({ key: `local:${name}`, items: [{ kind: 'movie', group: name, year: 2000 + index, added: index }], metadata: { title: name, poster: `artwork/${name}.jpg` } });
+  for (const name of names) poster(path.join(art, `${name}.jpg`), 'green');
+  const library = { groups: names.map(group), onRead: null };
+  const catalog = { read() { library.onRead?.(); return { groups: library.groups }; } };
+  const tmdb = { artworkFile: name => path.join(art, name) };
+  return { dataDir: path.join(root, 'data'), library, catalog, tmdb, group };
+}
+
+test('an unreadable sign-in setting hides the wall; only a missing one means on', async t => {
+  const { dataDir, catalog, tmdb } = await standIn(t, []);
+  const settings = path.join(dataDir, 'signin', 'settings.json');
+  assert.equal((await createSigninCatalogue({ dataDir, catalog, tmdb }).settings()).enabled, true);
+  await fs.mkdir(path.dirname(settings), { recursive: true });
+  const warnings = [];
+  t.mock.method(console, 'warn', message => warnings.push(message));
+  for (const content of ['{"enabled":fal', '{"enabled":"yes"}', 'null', '[]']) {
+    await fs.writeFile(settings, content);
+    assert.equal((await createSigninCatalogue({ dataDir, catalog, tmdb }).settings()).enabled, false, content);
+  }
+  assert.equal(warnings.length, 4);
+  await fs.rm(settings); await fs.mkdir(settings); // A folder where the file should be cannot be read either.
+  assert.equal((await createSigninCatalogue({ dataDir, catalog, tmdb }).settings()).enabled, false);
+});
+
+test('concurrent setting changes apply in order and leave no temporary files', async t => {
+  const { dataDir, catalog, tmdb } = await standIn(t, []);
+  const wall = createSigninCatalogue({ dataDir, catalog, tmdb });
+  const results = await Promise.all([false, true, false, true, false].map(value => wall.configure(value)));
+  assert.deepEqual(results.map(result => result.enabled), [false, true, false, true, false]);
+  assert.equal((await wall.settings()).enabled, false);
+  assert.deepEqual(JSON.parse(await fs.readFile(path.join(dataDir, 'signin', 'settings.json'), 'utf8')), { enabled: false });
+  assert.deepEqual((await fs.readdir(path.join(dataDir, 'signin'))).filter(name => name.endsWith('.tmp')), []);
+  await assert.rejects(wall.configure('off'), { status: 400 });
+  assert.equal((await createSigninCatalogue({ dataDir, catalog, tmdb }).settings()).enabled, false);
+});
+
+test('a build overtaken by a library change never publishes, and removed titles leave at once', async t => {
+  const { dataDir, library, catalog, tmdb, group } = await standIn(t, ['Alpha', 'Beta', 'Gamma']);
+  const wall = createSigninCatalogue({ dataDir, catalog, tmdb, delay: 10 });
+  t.after(() => wall.close());
+  // The library changes while the first build reads it: that build is dropped and the pending rebuild publishes.
+  library.onRead = () => { library.onRead = null; library.groups = library.groups.slice(0, 2); wall.changed(); };
+  await wall.rebuild();
+  assert.deepEqual(await wall.list(), []);
+  await new Promise(resolve => setTimeout(resolve, 50));
+  await wall.rebuild();
+  assert.deepEqual((await wall.list()).map(title => title.title).sort(), ['Alpha', 'Beta']);
+  const beta = (await wall.list()).find(title => title.title === 'Beta');
+  assert.ok(await wall.poster(`${beta.id}.jpg`));
+  // A removed folder: Beta stops being served before any rebuild runs.
+  library.groups = [group('Alpha', 0)];
+  wall.changed();
+  assert.deepEqual((await wall.list()).map(title => title.title), ['Alpha']);
+  assert.equal(await wall.poster(`${beta.id}.jpg`), null);
+  // A steady stream of changes still rebuilds by the maximum delay.
+  const busy = createSigninCatalogue({ dataDir, catalog, tmdb, delay: 1000, maxDelay: 60 });
+  t.after(() => busy.close());
+  const until = Date.now() + 400;
+  while (Date.now() < until) { busy.changed(); await new Promise(resolve => setTimeout(resolve, 20)); }
+  await busy.rebuild();
+  assert.deepEqual((await busy.list()).map(title => title.title), ['Alpha']);
+});
+
+test('closing stops a build before it writes', async t => {
+  const { dataDir, catalog, tmdb } = await standIn(t, ['Alpha', 'Beta']);
+  const wall = createSigninCatalogue({ dataDir, catalog, tmdb });
+  const running = wall.rebuild();
+  await new Promise(resolve => setTimeout(resolve, 30)); // ffmpeg is making the first poster by now
+  await wall.close();
+  await running;
+  assert.deepEqual(await fs.readdir(path.join(dataDir, 'signin')).catch(() => []), []);
+  assert.deepEqual(await wall.list(), []);
 });

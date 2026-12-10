@@ -100,9 +100,11 @@ async function main() {
   const shutdown = () => { server.close(); server.closeAllConnections(); };
   process.once('SIGINT', shutdown);
   process.once('SIGTERM', shutdown);
-  server.once('close', () => {
+  server.once('close', async () => {
     process.off('SIGINT', shutdown);
     process.off('SIGTERM', shutdown);
+    // The sign-in catalogue may be mid-build: let it stop before the database and the data folder are released.
+    await app.signinCatalogue.close().catch(() => {});
     db.close();
     unlock();
   });

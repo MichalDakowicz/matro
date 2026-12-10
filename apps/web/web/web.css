@@ -231,15 +231,16 @@ body.no-fullscreen [data-action="fullscreen"]{display:none!important}
 .signin-poster img{position:relative;display:block;width:100%;height:100%;object-fit:cover;user-select:none;border-radius:6px;background:rgb(var(--bg-rgb));transition:opacity .4s cubic-bezier(.2,.75,.15,1),transform .4s cubic-bezier(.2,.75,.15,1)}
 .signin-poster::before{content:'';position:absolute;inset:-12%;z-index:-1;background:var(--art) center/cover;filter:blur(28px);opacity:.36;transition:opacity .4s cubic-bezier(.2,.75,.15,1)}
 :root[data-theme=light] .signin-poster::before{opacity:.18}
-.signin-wall.paused .signin-track{animation-play-state:paused}
+.signin-wall.paused .signin-track,.signin-wall.held .signin-track{animation-play-state:paused}
+.signin-hold{position:fixed;right:24px;bottom:22px;z-index:21;height:30px;padding:0 14px;border-radius:999px;font-size:12px;color:var(--muted);background:rgb(var(--glass) / .55);border:1px solid var(--line);-webkit-backdrop-filter:blur(18px);backdrop-filter:blur(18px)}.signin-hold:hover{color:var(--text)}
 .signin-wall.paused .signin-poster:not(.lit) img{opacity:.4}.signin-wall.paused .signin-poster:not(.lit)::before{opacity:.14}:root[data-theme=light] .signin-wall.paused .signin-poster:not(.lit)::before{opacity:.07}.signin-wall.paused .signin-poster.lit img{transform:scale(1.04)}
 .signin-detail{position:fixed;z-index:20;width:320px;padding:18px 20px 20px;border-radius:18px;background:rgb(var(--glass) / .82);border:1px solid var(--line);backdrop-filter:blur(18px);box-shadow:0 24px 60px #0008;pointer-events:none}
 .signin-detail h2{font-size:24px;line-height:1.1;letter-spacing:-.04em;margin-top:6px}
 .signin-meta{font-size:12px;color:var(--dim)}
 .signin-about{margin-top:10px;font-size:13.5px;line-height:1.55;color:var(--muted);display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
 :root[data-theme=light] .signin-detail{box-shadow:0 24px 60px #0003}
-@media(prefers-reduced-motion:reduce){.signin-track{animation:none}.signin-poster img,.signin-poster::before{transition:none}}
-body.reduce-motion .signin-track{animation:none}
+@media(prefers-reduced-motion:reduce){.signin-track{animation:none}.signin-hold{display:none}.signin-poster img,.signin-poster::before{transition:none}}
+body.reduce-motion .signin-track{animation:none}body.reduce-motion .signin-hold{display:none}
 /* Narrower windows and phones: a short band above the form, edge cut on the slant. */
 @media(max-width:980px){
   .signin .welcome{max-width:640px}
@@ -249,5 +250,9 @@ body.reduce-motion .signin-track{animation:none}
   .signin-tilt{inset:-60% -20%}
   .signin-col{width:92px}
   .signin-detail{display:none}
+  .signin-hold{position:absolute;top:150px;bottom:auto;right:18px}
 }
 @media(max-width:720px),(pointer:coarse) and (max-height:480px){.signin{padding-top:220px}.signin-wall{height:190px}.signin .welcome{min-height:0}}
+/* The sign-in page scrolls on its own (the body never does), and a short landscape phone drops the band so the form fits. */
+.web-signin{height:100%;overflow-y:auto;overscroll-behavior:contain}
+@media(max-width:980px) and (max-height:500px){.signin{padding-top:76px}.signin-wall,.signin-hold{display:none}}

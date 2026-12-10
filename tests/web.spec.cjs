@@ -265,12 +265,33 @@ test('the sign-in page shows the library wall from the server and still signs in
     await expect(detail.locator('.signin-meta')).toContainText(/^Movie · 20\d\d/);
     await page.mouse.move(40, 760);
     await expect(detail).toBeHidden();
+    // Keyboard and touch users stop the wall with the pause control, which sits outside the hidden wall.
+    const hold = page.getByRole('button', { name: 'Pause posters', exact: true });
+    for (let i = 0; i < 8 && !await hold.evaluate(button => button === document.activeElement); i++) await page.keyboard.press('Tab');
+    await expect(hold).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(wall).toHaveClass(/held/);
+    expect(await wall.locator('.signin-track').first().evaluate(track => getComputedStyle(track).animationPlayState)).toBe('paused');
+    await page.getByRole('button', { name: 'Play posters', exact: true }).press('Enter');
+    await expect(wall).not.toHaveClass(/held/);
     await page.evaluate(() => window.matroTheme.set('light'));
     await page.setViewportSize({ width: 390, height: 800 });
     await expect(wall).toBeVisible();
     await page.screenshot({ path: path.join(f.dir, 'signin-wall-light-narrow.png') });
     expect(await wallHoles(page)).toEqual([]);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    // A landscape phone: no band, and the page scrolls so both forms can be finished.
+    await page.setViewportSize({ width: 667, height: 375 });
+    await expect(wall).toBeHidden();
+    const reachable = async locator => {
+      await locator.scrollIntoViewIfNeeded();
+      const box = await locator.boundingBox();
+      return box.y >= 0 && box.y + box.height <= 375;
+    };
+    await page.getByRole('button', { name: 'Have an invite code?', exact: true }).click();
+    expect(await reachable(page.getByRole('button', { name: 'Create account', exact: true }))).toBe(true);
+    await page.getByRole('button', { name: 'Already have an account? Sign in', exact: true }).click();
+    expect(await reachable(page.getByRole('button', { name: 'Sign in', exact: true }))).toBe(true);
     await page.getByRole('textbox', { name: 'Username', exact: true }).fill('head');
     await page.getByLabel('Password', { exact: true }).fill('signin-wall-pass');
     await page.getByRole('button', { name: 'Sign in', exact: true }).click();

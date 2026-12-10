@@ -57,6 +57,11 @@ export async function catalogueWall(page) {
     if (target) show(target); else rest();
   });
   wall.addEventListener('pointerleave', rest);
+  // Moving content needs a way to stop it that does not depend on a mouse (WCAG 2.2.2).
+  const hold = h('button', { class: 'signin-hold', type: 'button', onclick: () => {
+    const held = wall.classList.toggle('held');
+    hold.textContent = held ? 'Play posters' : 'Pause posters';
+  } }, 'Pause posters');
   page.classList.add('signin');
-  page.append(wall, detail);
+  page.append(wall, detail, hold);
 }

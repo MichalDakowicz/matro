@@ -94,7 +94,7 @@ export async function signIn(root, onOffline) {
     // Press Enter anywhere on the page to start typing.
     const wake = e => { if (e.key === 'Enter' && document.activeElement === document.body) { e.preventDefault(); (joining && !code.value ? code : username).focus(); } };
     document.addEventListener('keydown', wake);
-    const page = h('main', { class: 'page' }, h('section', { class: 'welcome' }, kicker, heading, lede, form));
+    const page = h('main', { class: 'page web-signin' }, h('section', { class: 'welcome' }, kicker, heading, lede, form));
     root.replaceChildren(page);
     paint();
     void catalogueWall(page);

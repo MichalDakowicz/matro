@@ -1,8 +1,8 @@
 const fs = require('node:fs/promises');
 const path = require('node:path');
-const { createHash } = require('node:crypto');
+const { execFile } = require('node:child_process');
+const { createHash, randomUUID } = require('node:crypto');
 const config = require('./config');
-const { run } = require('./media');
 
 // The library wall on the sign-in page. Anyone can read it, so it is a prebuilt snapshot of public facts only
 // (no paths, accounts or watch state) with its own small poster copies. Nothing here calls TMDB.
@@ -15,67 +15,115 @@ const short = text => {
   return `${(space > OVERVIEW * .6 ? cut.slice(0, space) : cut).replace(/[\s,.;:—-]+$/, '')}…`;
 };
 const number = value => (Number.isFinite(Number(value)) && Number(value) > 0 ? Number(value) : null);
+const cancelled = () => Object.assign(new Error('cancelled'), { cancelled: true });
 
-function createSigninCatalogue({ dataDir, catalog, tmdb, delay = 5000 }) {
+// `delay` waits for a burst of library changes to settle; `maxDelay` caps how long a steady stream can hold a rebuild back.
+function createSigninCatalogue({ dataDir, catalog, tmdb, delay = 5000, maxDelay = 60_000 }) {
   const dir = path.join(dataDir, 'signin'), file = path.join(dir, 'catalogue.json'), settingsFile = path.join(dir, 'settings.json');
-  let titles = [], enabled = true, timer, closed = false, building = Promise.resolve();
+  // `keys` maps a served poster id to its library title, never sent to clients, so a removed title leaves the list at once.
+  let titles = [], keys = new Map(), enabled = true, closed = false, generation = 0;
+  let timer, firstChange = 0, building = Promise.resolve(), settingsWrites = Promise.resolve();
+  const abort = new AbortController();
   const ready = (async () => {
-    try { titles = JSON.parse(await fs.readFile(file, 'utf8')).titles || []; } catch { /* Built on the next library change. */ }
-    try { enabled = JSON.parse(await fs.readFile(settingsFile, 'utf8')).enabled !== false; } catch { /* On by default. */ }
+    try {
+      const saved = JSON.parse(await fs.readFile(file, 'utf8'));
+      if (Array.isArray(saved.titles) && saved.keys && typeof saved.keys === 'object') { titles = saved.titles; keys = new Map(Object.entries(saved.keys)); }
+    } catch { /* Built on the next library change. */ }
+    // Only a missing file means the default. Anything unreadable after an opt-out fails closed.
+    try {
+      const value = JSON.parse(await fs.readFile(settingsFile, 'utf8'))?.enabled;
+      if (typeof value !== 'boolean') throw new Error('enabled is not true or false');
+      enabled = value;
+    } catch (error) {
+      if (error.code !== 'ENOENT') { enabled = false; console.warn(`sign-in catalogue settings unreadable, wall hidden: ${error.message}`); }
+    }
   })();
   async function writeAtomic(target, data) {
     await fs.mkdir(dir, { recursive: true });
-    const temporary = `${target}.${process.pid}.tmp`;
-    await fs.writeFile(temporary, data);
-    await fs.rename(temporary, target);
+    const temporary = `${target}.${randomUUID()}.tmp`;
+    try {
+      await fs.writeFile(temporary, data);
+      await fs.rename(temporary, target);
+    } finally { await fs.rm(temporary, { force: true }).catch(() => {}); }
   }
+  const ffmpeg = args => new Promise((resolve, reject) => {
+    execFile(config.ffmpeg, args, { encoding: 'buffer', maxBuffer: 8 * 1024 ** 2, timeout: 30000, windowsHide: true, signal: abort.signal }, (error, stdout) => (error ? reject(error) : resolve(stdout)));
+  });
   async function thumbnail(source, target) {
     try { await fs.access(target); return true; } catch { /* Make it. */ }
-    const jpeg = await run(config.ffmpeg, ['-v', 'error', '-nostdin', '-i', source, '-frames:v', '1', '-vf', `scale='min(${WIDTH},iw)':-2`, '-q:v', '4', '-f', 'mjpeg', 'pipe:1'], { encoding: 'buffer' }).catch(() => null);
+    const jpeg = await ffmpeg(['-v', 'error', '-nostdin', '-i', source, '-frames:v', '1', '-vf', `scale='min(${WIDTH},iw)':-2`, '-q:v', '4', '-f', 'mjpeg', 'pipe:1']).catch(() => null);
+    if (closed) throw cancelled();
     if (!jpeg?.length) return false;
     await writeAtomic(target, jpeg);
     return true;
   }
   async function build() {
     await ready;
+    if (closed) return;
+    const started = generation;
     const { groups } = catalog.read(), latest = group => Math.max(...group.items.map(item => item.added || 0));
-    const picked = [], seen = new Set();
+    const picked = [], ids = new Map();
     for (const group of [...groups].sort((a, b) => latest(b) - latest(a))) {
-      if (picked.length >= LIMIT || closed) break;
+      if (picked.length >= LIMIT) break;
+      if (closed) return;
       const first = group.items[0], meta = group.metadata || {};
       if (!['movie', 'show'].includes(first.kind) || typeof meta.poster !== 'string') continue;
       const source = tmdb.artworkFile(path.basename(meta.poster));
       if (!source) continue;
       const id = createHash('sha256').update(path.basename(meta.poster)).digest('hex').slice(0, 16);
-      if (seen.has(id) || !await thumbnail(source, path.join(dir, `${id}.jpg`))) continue;
-      seen.add(id);
+      if (ids.has(id) || !await thumbnail(source, path.join(dir, `${id}.jpg`))) continue;
+      ids.set(id, group.key);
       const show = first.kind === 'show', seasons = new Set(group.items.map(item => item.season).filter(season => season !== null && season !== undefined));
       picked.push({ id, title: String(meta.title || first.group || first.title).slice(0, 200), year: number(meta.year ?? first.year), kind: first.kind,
         runtime: show ? null : number(meta.runtime), seasons: show ? seasons.size || number(meta.seasonCount) : null, episodes: show ? group.items.length : null,
         rating: number(meta.rating), overview: short(meta.overview), poster: `/api/public/catalogue/${id}.jpg` });
     }
-    if (closed) return;
-    await writeAtomic(file, JSON.stringify({ built: Date.now(), titles: picked }));
-    titles = picked;
-    for (const name of await fs.readdir(dir).catch(() => [])) if (THUMB.test(name) && !seen.has(name.slice(0, 16))) await fs.rm(path.join(dir, name), { force: true }).catch(() => {});
+    // The library changed while this ran: the pending rebuild publishes instead, so a stale list never overwrites a newer one.
+    if (closed || started !== generation) return;
+    await writeAtomic(file, JSON.stringify({ built: Date.now(), titles: picked, keys: Object.fromEntries(ids) }));
+    if (closed || started !== generation) return;
+    titles = picked; keys = ids;
+    for (const name of await fs.readdir(dir).catch(() => [])) if (THUMB.test(name) && !ids.has(name.slice(0, 16))) await fs.rm(path.join(dir, name), { force: true }).catch(() => {});
   }
-  const rebuild = () => (building = building.then(build).catch(error => { if (!closed) console.warn('sign-in catalogue:', error.message); }));
+  const rebuild = () => (building = building.then(build).catch(error => { if (!closed && !error.cancelled) console.warn('sign-in catalogue:', error.message); }));
   return {
     rebuild,
+    // A library change: titles no longer in the library stop being served now; the full rebuild follows once changes settle.
     changed() {
+      if (closed) return;
+      generation++;
+      try {
+        const live = new Set(catalog.read().groups.map(group => group.key));
+        if ([...keys.values()].some(key => !live.has(key))) {
+          keys = new Map([...keys].filter(([, key]) => live.has(key)));
+          titles = titles.filter(title => keys.has(title.id));
+        }
+      } catch (error) { titles = []; keys = new Map(); console.warn('sign-in catalogue:', error.message); }
+      const now = Date.now();
+      if (!timer) firstChange = now;
       clearTimeout(timer);
-      if (!closed) timer = setTimeout(rebuild, delay).unref();
+      timer = setTimeout(() => { timer = undefined; rebuild(); }, Math.max(0, Math.min(delay, firstChange + maxDelay - now))).unref();
     },
-    close() { closed = true; clearTimeout(timer); },
+    // Stops any ffmpeg run and resolves once nothing more will touch the data folder.
+    async close() {
+      closed = true; clearTimeout(timer); abort.abort();
+      await Promise.all([building, settingsWrites]);
+    },
     async list() { await ready; return enabled ? titles : []; },
-    async poster(name) { await ready; return enabled && THUMB.test(name) && titles.some(title => title.id === name.slice(0, 16)) ? path.join(dir, name) : null; },
+    async poster(name) { await ready; return enabled && THUMB.test(name) && keys.has(name.slice(0, 16)) ? path.join(dir, name) : null; },
     async settings() { await ready; return { enabled, titles: titles.length }; },
-    async configure(value) {
-      if (typeof value !== 'boolean') throw Object.assign(new Error('Send enabled as true or false.'), { status: 400 });
-      await ready;
-      await writeAtomic(settingsFile, JSON.stringify({ enabled: value }));
-      enabled = value;
-      return { enabled, titles: titles.length };
+    configure(value) {
+      if (typeof value !== 'boolean') return Promise.reject(Object.assign(new Error('Send enabled as true or false.'), { status: 400 }));
+      // One write at a time, in arrival order; the served state changes only after the file holds it.
+      const write = settingsWrites.then(async () => {
+        await ready;
+        if (closed) throw Object.assign(new Error('The server is shutting down.'), { status: 503 });
+        await writeAtomic(settingsFile, JSON.stringify({ enabled: value }));
+        enabled = value;
+        return { enabled, titles: titles.length };
+      });
+      settingsWrites = write.catch(() => {});
+      return write;
     }
   };
 }
