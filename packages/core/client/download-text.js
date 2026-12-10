@@ -47,3 +47,8 @@ export function episodeLabel(release, { seriesIndex = false } = {}) {
   if (release.episode != null) return `Episode ${release.episode}`;
   return season ? `${season} · unnumbered episode` : release.downloadKind === 'show' && !release.canChooseDownloadKind ? 'Episode unnumbered' : '';
 }
+
+export function matchesEpisode(release, { season, episode }) {
+  return !release.pack && (release.absoluteEpisode === Number(episode)
+    || release.episode === Number(episode) && (release.season ?? 1) === Number(season));
+}

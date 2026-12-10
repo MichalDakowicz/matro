@@ -208,8 +208,19 @@ test('viewers request a movie and the owner searches for a release without start
   const queries = [], hash = 'a'.repeat(40);
   const { app, server, db } = createApp({
     dataDir: path.join(root, 'data'), tmdb: { env: {} }, movieRequests: { env: {} },
-    downloads: { catalog: 'https://catalog.example/', fetch: async url => {
+    downloads: { catalog: 'https://catalog.example/', imdb: false, fetch: async url => {
       const parsed = new URL(url);
+      if (parsed.pathname === '/search/shows') return Response.json([{ show: { id: 7, name: 'Another Show', externals: { imdb: 'tt1234567' } } }]);
+      if (parsed.pathname === '/shows/7/episodes') return Response.json([1, 2].map(number => ({ season: 2, number })));
+      if (parsed.pathname === '/api/v1/search/') {
+        expect(parsed.searchParams.get('season')).toBe('2');
+        return Response.json({ results: [{ id: 'pack', name: 'Another Show S02 Complete', imdb: 'tt1234567', infoHash: hash,
+          magnet: `magnet:?xt=urn:btih:${hash}`, url: 'https://therarbg.com/post-detail/pack/another-show/', seeders: 12 }] });
+      }
+      if (parsed.pathname === '/post-detail/pack/another-show/') return Response.json({ eid: 'pack', info_hash: hash,
+        files: [1, 2].map(number => ({ name: `Another.Show.S02E0${number}.mkv`, size: 100 })) });
+      if (parsed.pathname === '/api/get-torrents') return Response.json({ torrents_count: 1, torrents: [{ hash: 'b'.repeat(40),
+        imdb_id: '1234567', filename: 'Another.Show.S02E01.1080p.mkv', season: '2', episode: '1' }] });
       expect(parsed.pathname).toBe('/list_movies.json');
       queries.push(parsed.searchParams.get('query_term'));
       return Response.json({ status: 'ok', data: { movie_count: 1, movies: [
@@ -288,6 +299,18 @@ test('viewers request a movie and the owner searches for a release without start
     expect(queries).toContain('The Example');
     expect((await app.downloads.jobs('server')).length).toBe(0);
 
+    await page.getByRole('button', { name: 'Movie requests', exact: true }).click();
+    await page.getByRole('button', { name: 'Search releases for Another Show' }).click();
+    await page.locator('.download-series').press('Enter');
+    const seasonDialog = page.getByRole('dialog', { name: 'Another Show' });
+    await expect(seasonDialog.getByLabel('Season', { exact: true })).toHaveValue('2');
+    await expect(seasonDialog.getByText('The RarBg · 12 seeds · 2 verified episodes')).toBeVisible();
+    await expect(seasonDialog.locator('.series-release')).toHaveCount(0);
+    await seasonDialog.getByLabel('Episode', { exact: true }).fill('1');
+    await seasonDialog.getByLabel('Episode', { exact: true }).press('Enter');
+    await expect(seasonDialog.locator('.series-release')).toContainText('S02E01');
+    expect(await app.downloads.jobs('server')).toHaveLength(0);
+    await page.keyboard.press('Escape');
     await page.getByRole('button', { name: 'Movie requests', exact: true }).click();
     await page.getByRole('button', { name: 'Decline Another Show' }).click();
     await expect(page.getByText('Another Show declined.', { exact: true })).toBeVisible();

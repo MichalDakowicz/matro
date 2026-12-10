@@ -2,10 +2,54 @@ const test = require('node:test'), assert = require('node:assert/strict');
 const fs = require('node:fs/promises'), path = require('node:path'), os = require('node:os'), http = require('node:http');
 const { createSeriesCatalog } = require('../packages/core/desktop/series-catalog.cjs');
 const { createTorrents } = require('../packages/core/desktop/torrents.cjs');
+const { createRarbgCatalog } = require('../packages/core/desktop/rarbg-catalog.cjs');
 const { planDownload, defaultStorage } = require('../packages/core/desktop/download-layout.cjs');
+const { gzipSync } = require('node:zlib');
 const hash = 'abcdef12' + '1'.repeat(32);
 const show = { id: 7, name: 'Sample Show', premiered: '2021-01-01', externals: { imdb: 'tt1234567' }, summary: '<b>A show &amp; its story</b>', language: 'English', genres: ['Drama'], status: 'Ended' };
 const release = (season, episode, quality, code = hash) => ({ hash: code, imdb_id: '1234567', season: String(season), episode: String(episode), filename: `Sample.Show.S0${season}E0${episode}.${quality}.x265.mkv`, title: 'Episode release', seeds: 10, peers: 3, size_bytes: 1073741824, magnet_url: `magnet:?xt=urn:btih:${code}&tr=udp://tracker.example/announce&tr=javascript:bad&xs=https://untrusted.invalid/` });
+
+test('series use the latest IMDb weekly ranks, with lifetime votes as a fallback', async t => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'matro-imdb-'));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  const tvmeterPath = path.join(dir, 'tvmeter.jsonl.gz');
+  await fs.writeFile(tvmeterPath, gzipSync([
+    { titleId: 'tt1234567', rank: 1, date: '2026-11-29' },
+    { titleId: 'tt1234568', rank: 9, date: '2026-12-06' },
+    { titleId: 'tt1234569', rank: 2, date: '2026-12-06' }
+  ].map(row => JSON.stringify(row)).join('\n')));
+  const rows = [show, { ...show, id: 8, name: 'Same IMDb title' }, ...[8, 9].map(n => ({
+    ...show, id: n + 1, name: `Sample Show ${n}`, externals: { imdb: `tt123456${n}` }
+  }))];
+  let ratingsRequests = 0;
+  const options = { dir, secure: {}, catalogFetch: async url => {
+    if (url.pathname === '/search/shows') return Response.json(rows.map(show => ({ show })));
+    assert.equal(url.pathname, '/title.ratings.tsv.gz'); ratingsRequests++;
+    return new Response(gzipSync('tconst\taverageRating\tnumVotes\ntt1234567\t7.0\t30\ntt1234568\t8.0\t15\ntt1234569\t6.0\t25'));
+  } };
+  const weekly = createTorrents({ ...options, imdb: { tvmeterPath } });
+  const fallback = createTorrents({ ...options, imdb: { tvmeterPath: tvmeterPath + '.missing' } });
+  t.after(async () => { await weekly.close(); await fallback.close(); });
+  assert.deepEqual((await weekly.seriesSearch({ query: 'Sample' })).shows.map(row => row.imdbId), ['tt1234569', 'tt1234568', 'tt1234567']);
+  assert.equal(ratingsRequests, 0);
+  for (const query of ['Sample', 'Sample Show']) {
+    assert.deepEqual((await fallback.seriesSearch({ query })).shows.map(row => row.imdbId), ['tt1234567', 'tt1234569', 'tt1234568']);
+  }
+  assert.equal(ratingsRequests, 1);
+});
+
+test('anime batch titles can use absolute ranges when every file maps to the requested season', async () => {
+  const releaseHash = 'f'.repeat(40);
+  const item = { id: 'anime', name: '[Team] Example Anime - 03~05 [1080p]', imdb: 'tt1234567', infoHash: releaseHash,
+    magnet: `magnet:?xt=urn:btih:${releaseHash}`, url: 'https://therarbg.com/post-detail/anime/example-anime/' };
+  const files = [3, 4, 5].map(number => ({ name: `[Team] Example Anime - 0${number}v2 [1080p].mkv`, size: 100 }));
+  const catalog = createRarbgCatalog({ request: async url => url.pathname === '/api/v1/search/'
+    ? { results: [item] } : { eid: item.id, info_hash: releaseHash, files }, json: value => value });
+  const matched = await catalog.seasonPacks({ title: 'Example Anime', imdb: item.imdb }, 2, '', [1, 2, 3], { 3: 1, 4: 2, 5: 3 });
+  assert.equal(matched.packs[0].verified, true);
+  const missed = await catalog.seasonPacks({ title: 'Example Anime', imdb: item.imdb }, 2, '', [1, 2, 3], { 2: 1, 3: 2, 4: 3 });
+  assert.deepEqual(missed.packs, []);
+});
 
 test('series search is explicit, selects exact show and filters older release pages', async () => {
   const calls = [], remembered = new Map();

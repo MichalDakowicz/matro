@@ -6,6 +6,8 @@ const http = require('node:http');
 test('movie browser searches explicitly, saves encrypted destinations, and sends selected releases to local or server', async () => {
   const profile = path.resolve('.test-media', `downloads-${Date.now()}`);
   await fs.mkdir(profile, { recursive: true });
+  const moviemeterPath = path.join(profile, 'moviemeter.json');
+  await fs.writeFile(moviemeterPath, JSON.stringify([{ titleId: 'tt1234567', date: '2026-12-06', rank: 1 }]));
   const hash = '1234567890abcdef1234567890abcdef12345678';
   const added = [], existing = new Map(); let searches = 0, failSearch = false;
   const server = http.createServer(async (req, res) => {
@@ -14,7 +16,7 @@ test('movie browser searches explicitly, saves encrypted destinations, and sends
     if (route === '/catalog/list_movies.json') {
       searches++; res.setHeader('Content-Type', 'application/json');
       if (failSearch) { res.statusCode = 503; res.end('{}'); return; }
-      res.end(JSON.stringify({ status: 'ok', data: { movie_count: 1, movies: [{ id: 42, title: 'A Movie <script>window.injected = true</script>', year: 1968, language: 'en', summary: 'A fixture movie for testing the browser.', torrents: [{ hash, quality: '1080p', type: 'bluray', size: '1.5 GB', seeds: 12, peers: 2 }] }] } })); return;
+      res.end(JSON.stringify({ status: 'ok', data: { movie_count: 1, movies: [{ id: 42, imdb_code: 'tt1234567', title: 'A Movie <script>window.injected = true</script>', year: 1968, language: 'en', summary: 'A fixture movie for testing the browser.', torrents: [{ hash, quality: '1080p', type: 'bluray', size: '1.5 GB', seeds: 12, peers: 2 }] }] } })); return;
     }
     if (route.endsWith('/auth/login')) {
       if (form.get('password') !== 'fixture-password') { res.end('Fails.'); return; }
@@ -33,7 +35,7 @@ test('movie browser searches explicitly, saves encrypted destinations, and sends
   });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   const base = `http://127.0.0.1:${server.address().port}`;
-  const env = { ...process.env, MATRO_USER_DATA: profile, MATRO_METADATA: 'off', MATRO_TORRENT_API: base + '/catalog/' }; delete env.ELECTRON_RUN_AS_NODE;
+  const env = { ...process.env, MATRO_USER_DATA: profile, MATRO_METADATA: 'off', MATRO_TORRENT_API: base + '/catalog/', MATRO_IMDB_MOVIEMETER_PATH: moviemeterPath, MATRO_IMDB_RATINGS: 'off' }; delete env.ELECTRON_RUN_AS_NODE;
   let app;
   try {
     app = await electron.launch({ args: [path.resolve('.')], env });
@@ -127,10 +129,12 @@ test('movie browser searches explicitly, saves encrypted destinations, and sends
   }
 });
 
-test('Downloads browses seeded titles and previews anime releases before an explicit download', async ({}, testInfo) => {
+test('Downloads ranks movie titles by IMDb and previews anime releases before an explicit download', async ({}, testInfo) => {
   const profile = path.resolve('.test-media', `discovery-${Date.now()}`);
   const image = await fs.readFile(path.resolve('assets/icon.png'));
   await fs.mkdir(profile, { recursive: true });
+  const moviemeterPath = path.join(profile, 'moviemeter.json');
+  await fs.writeFile(moviemeterPath, JSON.stringify([{ titleId: 'tt1234567', date: '2026-12-06', rank: 1 }]));
   const hash = '1'.repeat(40), numberedHash = '2'.repeat(40), batchHash = '3'.repeat(40);
   const titles = [], details = [], seasons = [], added = [], errors = [];
   let initialPoster;
@@ -143,8 +147,14 @@ test('Downloads browses seeded titles and previews anime releases before an expl
     let raw = ''; for await (const chunk of req) raw += chunk;
     const body = new URLSearchParams(raw);
     const json = value => { res.setHeader('Content-Type', 'application/json'); res.end(JSON.stringify(value)); };
-    if (route === '/catalog/list_movies.json') return json({ status: 'ok', data: { movie_count: 1, movies: [{ id: 42, tmdb_id: 42, title: film.title, year: 2024, torrents: [{ hash: 'f'.repeat(40), quality: '1080p', seeds: 21 }] }] } });
+    if (route === '/catalog/list_movies.json') return json({ status: 'ok', data: { movie_count: 2, movies: [
+      { id: 41, title: 'Fixture Obscure Film', year: 2024, torrents: [{ hash: 'a'.repeat(40), quality: '1080p', seeds: 100 }] },
+      { id: 42, imdb_code: 'tt1234567', tmdb_id: 42, title: film.title, year: 2024, torrents: [{ hash: 'f'.repeat(40), quality: '1080p', seeds: 21 }] }
+    ] } });
     if (route === '/series/get-torrents') return json({ torrents_count: 1, torrents: [{ hash: 'e'.repeat(40), filename: 'Fixture.Series.S01E02.720p.mkv', season: '1', episode: '2', seeds: 34 }] });
+    if (route === '/metadata/search/shows') return json([{ show: { id: 2, name: anime.name, premiered: anime.first_air_date, type: 'Animation', externals: { imdb: 'tt1234567' } } }]);
+    if (route === '/metadata/shows/2/episodes') return json([1, 2, 3].map(number => ({ season: 2, number })));
+    if (route === '/api/v1/search/') return json({ results: [] });
     if (route === '/anime/') {
       const query = url.searchParams.get('q'); titles.push(query);
       const releases = [episode('[Group] Star Sailor - 14 [1080p][Dual Audio][English Subs]', hash, 82), episode('[Group] Star Sailor S02E03 [720p]', numberedHash, 11), episode('[Group] Star Sailor Season 2 Complete [1080p]', batchHash, 12)];
@@ -172,7 +182,7 @@ test('Downloads browses seeded titles and previews anime releases before an expl
   });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   const base = `http://127.0.0.1:${server.address().port}`;
-  const env = { ...process.env, MATRO_USER_DATA: profile, MATRO_METADATA: '', TMDB_ACCESS_TOKEN: 'fixture-tmdb', MATRO_TORRENT_API: `${base}/catalog/`, MATRO_SERIES_RELEASES_API: `${base}/series/`, MATRO_ANIME_API: `${base}/anime/`, MATRO_TMDB_API: `${base}/tmdb`, MATRO_TMDB_IMAGES: `${base}/images`, MATRO_PROWLARR_URL: `${base}/prowlarr/`, MATRO_PROWLARR_API_KEY: 'fixture-prowlarr' };
+  const env = { ...process.env, MATRO_USER_DATA: profile, MATRO_METADATA: '', TMDB_ACCESS_TOKEN: 'fixture-tmdb', MATRO_TORRENT_API: `${base}/catalog/`, MATRO_SERIES_METADATA_API: `${base}/metadata/`, MATRO_SERIES_RELEASES_API: `${base}/series/`, MATRO_RARBG_API: base, MATRO_IMDB_MOVIEMETER_PATH: moviemeterPath, MATRO_IMDB_RATINGS: 'off', MATRO_ANIME_API: `${base}/anime/`, MATRO_TMDB_API: `${base}/tmdb`, MATRO_TMDB_IMAGES: `${base}/images`, MATRO_PROWLARR_URL: `${base}/prowlarr/`, MATRO_PROWLARR_API_KEY: 'fixture-prowlarr' };
   delete env.ELECTRON_RUN_AS_NODE; delete env.MATRO_SERVER_URL;
   let app;
   try {
@@ -183,22 +193,24 @@ test('Downloads browses seeded titles and previews anime releases before an expl
     await page.evaluate(() => window.matroTheme.set('dark'));
     await page.getByRole('searchbox', { name: 'Search movie torrents' }).fill('Fixture');
     await page.getByRole('search').getByRole('button', { name: 'Search', exact: true }).click();
-    const filmCard = page.locator('.download-movie'); await filmCard.focus(); initialPoster();
+    const filmCard = page.locator('.download-movie').first();
+    await expect(filmCard.locator('.card-name')).toHaveText(film.title);
+    await filmCard.focus(); initialPoster();
     await expect(filmCard.locator('img.download-poster')).toBeVisible();
     await expect(filmCard).toBeFocused(); expect(details).toEqual([]);
     await filmCard.press('Enter');
     await expect(page.getByRole('dialog').getByText('A TMDB fixture overview.')).toBeVisible();
     await expect(page.getByRole('dialog').getByText('Adventure · 1h 32m')).toBeVisible();
     await page.keyboard.press('Escape'); await expect(filmCard).toBeFocused();
-    await page.getByRole('button', { name: 'Most seeded', exact: true }).click();
+    await page.getByRole('button', { name: 'Browse titles', exact: true }).click();
     await expect(page.locator('.download-discovery').first()).toContainText('21 seeds');
 
     await page.getByRole('button', { name: 'Series', exact: true }).click();
-    await page.getByRole('button', { name: 'Most seeded', exact: true }).click();
+    await page.getByRole('button', { name: 'Browse titles', exact: true }).click();
     await expect(page.locator('.download-discovery').first()).toContainText('34 seeds');
 
     await page.getByRole('button', { name: 'Anime', exact: true }).click();
-    await page.getByRole('button', { name: 'Most seeded', exact: true }).click();
+    await page.getByRole('button', { name: 'Browse titles', exact: true }).click();
     await expect(page.locator('.download-discovery')).toHaveCount(2);
     await expect(page.locator('.download-discovery').first()).toContainText('Star Sailor');
     await expect(page.getByText('Prowlarr is unavailable.')).toBeVisible();
@@ -206,12 +218,18 @@ test('Downloads browses seeded titles and previews anime releases before an expl
     const dialog = page.getByRole('dialog');
     await expect(dialog.getByText('A sailor travels from star to star.')).toBeVisible();
     await expect(dialog.getByText(/Also known as.*Hoshi no Funabito/)).toBeVisible();
-    await expect(dialog.getByText('Episode 14 (absolute) · 1080p')).toBeVisible();
-    await expect(dialog.getByText('S02 batch · 1080p')).toBeVisible();
-    await expect(dialog.getByText('Dual audio · English subtitles (release label, unverified)')).toBeVisible();
+    await expect(dialog.getByRole('button', { name: 'Download season to This PC', exact: true })).toBeVisible();
+    await expect(dialog.locator('.discovery-release')).toHaveCount(0);
+    const episodeField = dialog.getByLabel('Episode or absolute number');
+    await episodeField.fill('3');
+    await dialog.getByRole('button', { name: 'Search episode', exact: true }).click();
     const picker = dialog.getByLabel('Episode names'); expect(seasons).toEqual([]);
     await picker.focus(); await picker.selectOption('2'); await expect(dialog.getByText(/The bright pier/)).toBeVisible(); await expect(picker).toBeFocused();
     await page.screenshot({ path: testInfo.outputPath('downloads-anime-dark.png') });
+    await episodeField.fill('14');
+    await episodeField.press('Enter');
+    await expect(dialog.getByText('Episode 14 (absolute) · 1080p')).toBeVisible();
+    await expect(dialog.getByText('Dual audio · English subtitles (release label, unverified)')).toBeVisible();
     await dialog.getByLabel('Audio hint').selectOption('Dual audio');
     await expect(dialog.locator('.discovery-release:visible')).toHaveCount(1);
     expect(added).toHaveLength(0);

@@ -18,7 +18,7 @@ import { colors, fonts, overArt, radius, themed, useSceneActive } from '../theme
 import { failure, plainNotice } from '../lib/network-errors';
 
 const KINDS: [DiscoveryKind, string, string][] = [['movie', 'Movies', 'Search a movie title'], ['show', 'Series', 'Search a series title'], ['anime', 'Anime', 'Search an anime title']];
-const SOURCES: Record<DiscoveryKind, string> = { movie: 'Movies from YTS and configured sources.', show: 'Series titles from TVmaze · releases from EZTV and configured sources.', anime: 'Releases from Nyaa and configured sources.' };
+const SOURCES: Record<DiscoveryKind, string> = { movie: 'Movies from YTS and configured sources.', show: 'Titles from TVmaze · season packs from The RarBg · episodes from EZTV.', anime: 'Season packs from The RarBg · releases from Nyaa and configured sources.' };
 
 export default function DownloadsScreen({ base, headers, initialRequest }: ArtProps & { initialRequest?: MovieRequest | null }) {
   const insets = useSafeAreaInsets(), { width } = useWindowDimensions(), columns = Math.max(3, Math.floor((width - 24) / 108)), cardWidth = (width - 36 - (columns - 1) * 12) / columns;
@@ -33,13 +33,15 @@ export default function DownloadsScreen({ base, headers, initialRequest }: ArtPr
     { text: 'Keep download', style: 'cancel' },
     { text: 'Remove download', style: 'destructive', onPress: () => attempt(async () => { await downloads.remove(hash); setNotice('Download removed. Files kept on disk.'); }) }
   ]);
-  const heading = found?.mode === 'browse' ? 'Most seeded' : kind === 'anime' ? 'Anime releases' : 'Additional releases';
+  const browseLabel = 'Browse titles';
+  const heading = found?.mode === 'browse' ? browseLabel : kind === 'anime' ? 'Anime releases' : 'Additional releases';
   const showReleases = kind === 'anime' || !!found && (found.mode === 'browse' || found.pending || !!catalog.groups.length || !!found.error || !!found.response?.warnings?.length || !!found.response?.prowlarrEnabled);
   const empty = kind === 'anime' || found?.mode === 'browse' ? null
     : busy && !titles ? [kind === 'movie' ? 'Searching the movie catalog…' : 'Searching series titles…', '']
-    : !titles ? kind === 'movie' ? ['Find your next movie.', 'Search the catalog, choose a release, and send it to the server.'] : ['Find your next series.', 'Search a show, then choose its season, episode and resolution.']
+    : !titles ? kind === 'movie' ? ['Find your next movie.', 'Search the catalog, choose a release, and send it to the server.'] : ['Find your next series.', 'Search for a show and choose a season to download.']
     : !titles.length ? kind === 'movie' ? ['No movies found.', 'Try another title or spelling.'] : ['No series found.', 'Try another title or spelling, or add a series magnet.'] : null;
-  const count = !titles?.length ? '' : kind === 'movie' ? `${plural(catalog.total, 'movie')} · page ${catalog.page} · catalog: YTS` : `${titles.length} series · metadata: TVmaze`;
+  const movieCount = catalog.catalogTotal ? `${catalog.total} of ${catalog.catalogTotal} movies` : plural(catalog.total, 'movie');
+  const count = !titles?.length ? '' : kind === 'movie' ? `${movieCount} · page ${catalog.page} · catalog: YTS` : `${titles.length} series · metadata: TVmaze`;
 
   const header = <>
     <View style={[t.sectionHeading, { alignItems: 'flex-start' }]}><View style={{ flex: 1 }}><Text accessibilityRole="header" style={t.heading}>Downloads</Text><Text style={[t.dim, { marginTop: 8 }]}>Find movies, series, and anime.</Text></View>
@@ -50,7 +52,7 @@ export default function DownloadsScreen({ base, headers, initialRequest }: ArtPr
       <Text style={t.muted}>Downloads go through qBittorrent on the server. Connect it to add downloads; you can browse and search the catalog first.</Text>
       <Pill label="Connect download client" compact primary onPress={() => setSheet('settings')} style={{ alignSelf: 'flex-start' }} /></View> : null}
     <DownloadActivity base={base} headers={headers} downloads={downloads} onRemove={remove} onRetry={id => attempt(() => downloads.retry(id))} />
-    <View style={[t.row, { marginTop: 22, marginBottom: 18, flexWrap: 'wrap' }]}>{KINDS.map(([value, label]) => <Pill key={value} compact label={label} selected={kind === value} onPress={() => { setPicked(null); catalog.changeKind(value); }} />)}<Pill compact label="Most seeded" icon="arrows" selected={found?.mode === 'browse'} onPress={catalog.browse} /></View>
+    <View style={[t.row, { marginTop: 22, marginBottom: 18, flexWrap: 'wrap' }]}>{KINDS.map(([value, label]) => <Pill key={value} compact label={label} selected={kind === value} onPress={() => { setPicked(null); catalog.changeKind(value); }} />)}<Pill compact label={browseLabel} icon="arrows" selected={found?.mode === 'browse'} onPress={catalog.browse} /></View>
     <View style={s.search}><Icon name="search" /><TextInput accessibilityLabel={placeholder} placeholder={placeholder} placeholderTextColor={colors.dim} value={query} onChangeText={catalog.setQuery} onSubmitEditing={() => void catalog.search()} returnKeyType="search" style={s.input} /><Pill label="Search" compact primary disabled={busy || !query.trim()} onPress={() => void catalog.search()} /></View>
     {kind === 'movie' && initialRequest?.year ? <Text style={[t.dim, { marginTop: 12 }]}>Requested movie · {initialRequest.title} ({initialRequest.year})</Text> : null}
     <Text style={[t.dim, { marginTop: 12, lineHeight: 19 }]}>{SOURCES[kind]}</Text>
@@ -58,7 +60,7 @@ export default function DownloadsScreen({ base, headers, initialRequest }: ArtPr
     {empty ? <View accessibilityLiveRegion="polite" style={s.empty}><Text style={[t.sectionTitle, { textAlign: 'center' }]}>{empty[0]}</Text>{empty[1] ? <Text style={[t.muted, { textAlign: 'center', marginTop: 10 }]}>{empty[1]}</Text> : null}</View> : null}
   </>;
   const footer = <View>
-    {titles?.length && kind === 'movie' ? <View style={[t.row, { marginVertical: 18 }]}><Pill label="Previous page" compact disabled={catalog.page <= 1 || busy} onPress={() => void catalog.search(catalog.page - 1)} /><Pill label="Next page" compact disabled={catalog.page * 20 >= catalog.total || busy} onPress={() => void catalog.search(catalog.page + 1)} /></View> : null}
+    {titles?.length && kind === 'movie' ? <View style={[t.row, { marginVertical: 18 }]}><Pill label="Previous page" compact disabled={catalog.page <= 1 || busy} onPress={() => void catalog.search(catalog.page - 1, false)} /><Pill label="Next page" compact disabled={catalog.page * 20 >= catalog.total || busy} onPress={() => void catalog.search(catalog.page + 1, false)} /></View> : null}
     {kind === 'show' && titles?.length ? <Text accessibilityRole="link" style={[t.dim, { marginBottom: 12 }]} onPress={() => openSeriesSource('license')}>Metadata from TVmaze · summaries shortened · CC BY-SA 4.0</Text> : null}
     {showReleases ? <ReleaseCards base={base} headers={headers} cardWidth={cardWidth} onOpen={group => setPicked({ type: 'group', group, kind: (group.kind || kind) as DiscoveryKind })} onRetry={() => void catalog.discover(found?.value || '', found?.aliases)} onMore={catalog.showMore}
       view={{ heading, groups: catalog.groups, pending: !!found?.pending, searched: !!found?.response, warnings: found?.response?.warnings || [], error: plainNotice(found?.error || ''), limit: found?.limit || 24, posters: catalog.posters }} /> : null}

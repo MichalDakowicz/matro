@@ -38,7 +38,7 @@ test('Movies and Series have separate searches and series filters send episode f
     res.statusCode = 404; res.end();
   });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
-  const base = `http://127.0.0.1:${server.address().port}/`, env = { ...process.env, MATRO_USER_DATA: profile, MATRO_METADATA: 'off', MATRO_TORRENT_API: base + 'movies/', MATRO_SERIES_METADATA_API: base + 'metadata/', MATRO_SERIES_RELEASES_API: base + 'series/' }; delete env.ELECTRON_RUN_AS_NODE;
+  const base = `http://127.0.0.1:${server.address().port}/`, env = { ...process.env, MATRO_USER_DATA: profile, MATRO_METADATA: 'off', MATRO_TORRENT_API: base + 'movies/', MATRO_SERIES_METADATA_API: base + 'metadata/', MATRO_SERIES_RELEASES_API: base + 'series/', MATRO_RARBG_API: base, MATRO_IMDB_RATINGS: 'off' }; delete env.ELECTRON_RUN_AS_NODE;
   let app;
   try {
     app = await electron.launch({ args: [path.resolve('.')], env }); const page = await app.firstWindow(), errors = []; page.on('pageerror', error => errors.push(error.message));
@@ -52,12 +52,11 @@ test('Movies and Series have separate searches and series filters send episode f
     await page.getByRole('searchbox', { name: 'Search series torrents', exact: true }).press('Enter');
     await expect(page.locator('.download-series')).toHaveCount(1); expect(releaseRequests).toBe(0);
     await page.locator('.download-series').click();
-    await expect(page.locator('.series-release')).toHaveCount(1);
-    await page.getByRole('button', { name: 'More releases', exact: true }).click();
-    await expect(page.locator('.series-release')).toHaveCount(2);
+    await expect(page.getByText('No numbered episodes are listed for Season 1.')).toBeVisible();
+    await expect(page.locator('.series-release')).toHaveCount(0);
     await page.locator('#series-filter-form [name="season"]').fill('2');
     await page.locator('#series-filter-form [name="episode"]').fill('3');
-    await page.getByRole('button', { name: 'Apply series filters', exact: true }).click();
+    await page.getByRole('button', { name: 'Search episode', exact: true }).click();
     await expect(page.locator('.series-release')).toHaveCount(1);
     await page.getByRole('button', { name: '1080p', exact: true }).click();
     await expect(page.locator('.series-release')).toHaveCount(1);
