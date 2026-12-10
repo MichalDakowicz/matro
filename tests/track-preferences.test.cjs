@@ -74,6 +74,14 @@ test('a save keeps every chosen audio track, in order, and asks the server for t
   assert.equal(offlineParams({ audio: null }).has('audio'), false);
 });
 
+test('only a server that advertises api 3 is sent several audio tracks', async () => {
+  const { multiAudioServer } = await import('../packages/core/client/offline-rules.js');
+  assert.equal(multiAudioServer({}), false, '0.7.12 and older send no level');
+  assert.equal(multiAudioServer({ api: 2 }), false, '0.9.4 takes one audio track');
+  assert.equal(multiAudioServer({ api: 3 }), true);
+  assert.equal(multiAudioServer(null), false);
+});
+
 test('bad stored defaults fall back to off', async () => {
   const { trackDefaults } = await load();
   assert.deepEqual(trackDefaults({ trackDefaults: { audio: 5, subtitles: 'x', subtitleLanguage: '!!' } }), { audio: '', subtitles: 'off', subtitleLanguage: '' });

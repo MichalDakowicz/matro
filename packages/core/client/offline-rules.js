@@ -33,6 +33,9 @@ export const keptAudio = (audio, choice) => {
   return found[0] === kept[0] && found.length ? found : audio.slice(0, 1);
 };
 
+/** Whether a server keeps several audio tracks in one offline copy (api 3). Older ones take a single track, so the lead is all a client may ask for. @param {{ api?: number }|null|undefined} server */
+export const multiAudioServer = server => (server?.api ?? 0) >= 3;
+
 /** @typedef {{ language?: string, title?: string }} Reference */
 /** @template {Reference} T @param {T[]} tracks @param {Reference|null|undefined} reference @returns {T|null} */
 export function matchOfflineTrack(tracks, reference) {

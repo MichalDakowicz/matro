@@ -33,6 +33,22 @@ test('automatic stream quality uses bitrate and a bounded network budget', () =>
   assert.equal(streamQuality('480p', heavy, 'localhost'), '480p');
 });
 
+test('a save offers Original and only the tiers below the picture, with a size for each', () => {
+  const ids = height => qualityOptions({ height }).map(q => q.id);
+  assert.deepEqual(ids(1080), ['original', '720p', '480p']);
+  assert.deepEqual(ids(720), ['original', '480p']);
+  assert.deepEqual(ids(480), ['original']);
+  assert.deepEqual(ids(360), ['original']);
+  assert.deepEqual(ids(undefined), ['original', '1080p', '720p', '480p'], 'an unknown height keeps every tier');
+  // A 45-minute 1080p file of 3.2 GB (about 9.5 Mbit/s): Original is the file, each tier below it is smaller than the one above.
+  const film = { size: 3.2e9, duration: 45 * 60 };
+  const sizes = ids(1080).map(id => estimateSaveBytes(film, id));
+  assert.equal(sizes[0], 3.2e9);
+  assert.ok(sizes[1] < sizes[0] && sizes[2] < sizes[1], sizes.join());
+  assert.equal(sizes[1], 2700 * 4 * 125000);
+  assert.equal(sizes[2], 2700 * 1.5 * 125000);
+});
+
 test('compatible H.264 is remuxed; precise seeks and bitmap subtitles require encoding with bounded CPU threads', () => {
   const options = { input: 'movie.mkv', info: { video: { codec: 'h264', pixelFormat: 'yuv420p' } } };
   assert.ok(argumentsFor(options).includes('copy'));

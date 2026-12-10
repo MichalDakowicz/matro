@@ -7,7 +7,7 @@ const { createApp } = require('../packages/core/server');
 const { ffmpeg, run } = require('../packages/core/desktop/media.cjs');
 
 // A show with three episodes in two seasons. S01E01 has two audio tracks and a subtitle; the others are plain, one with a single audio track.
-async function start(name, prepare) {
+async function start(name, prepare, apiLevel) {
   const f = await fixtures(), root = await fs.mkdtemp(path.join(f.dir, `${name}-`)), media = path.join(root, 'media');
   await fs.mkdir(media);
   const plain = path.join(root, 'plain.mkv');
@@ -25,6 +25,8 @@ async function start(name, prepare) {
   const browser = await electron.launch({ args: [path.resolve(__dirname, 'web-host.cjs')], env });
   const page = await browser.firstWindow();
   await browser.evaluate(({ BrowserWindow }) => { BrowserWindow.getAllWindows()[0].show(); });
+  // Pretend to be an older server: the library answer carries that API level.
+  if (apiLevel) await page.route('**/api/library*', async route => { const response = await route.fetch(); await route.fulfill({ response, json: { ...await response.json(), api: apiLevel } }); });
   await page.getByLabel('Username', { exact: true }).fill('head');
   await page.getByLabel('Password', { exact: true }).fill('save-offline-test');
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
@@ -173,18 +175,9 @@ test('Save offline picks episodes, subtitles and audio with the shared dropdown'
     await expect(captions).toHaveAttribute('aria-pressed', 'false');
     await captions.click();
 
-    // The size is a dropdown; Escape closes its list, not the dialog.
-    const size = dropdown(dialog.locator('select[aria-label="Resolution"]'));
-    await expect(size.trigger).toHaveText(/^Original · 360p · \d+(\.\d)? (MB|GB)$/);
-    await expect(size.select.locator('option[value="480p"]')).toHaveText(/^480p · \d+(\.\d)? (MB|GB)$/);
-    await size.trigger.focus(); await page.keyboard.press('Enter');
-    await expect(size.list).toBeVisible();
-    await expect(size.list).toBeInViewport();
-    await page.keyboard.press('Escape');
-    await expect(size.list).toBeHidden();
-    await expect(dialog).toBeVisible();
-    await size.pickValue('720p');
-    await size.expectValue('720p');
+    // A 360p picture has no smaller tier to offer, so the resolution is plain text with its size, not a dropdown.
+    await expect(dialog.locator('select[aria-label="Resolution"]')).toHaveCount(0);
+    await expect(dialog.locator('.save-value')).toHaveText(/^Original · 360p · \d+(\.\d)? (MB|GB)$/);
 
     await dialog.getByRole('button', { name: 'Start download' }).click();
     await expect(dialog).toHaveCount(0);
@@ -263,7 +256,7 @@ test('Save offline leaves out the audio choice when the file has one track, and 
 const twoSubtitles = async (media, f, root) => {
   for (const [lang, n] of [['eng', 1], ['pol', 2]]) await fs.writeFile(path.join(root, `${lang}.srt`), `1\n00:00:00,100 --> 00:00:02,000\nLine ${n}\n`);
   for (const n of [1, 2, 3]) await run(ffmpeg, ['-y', '-v', 'error', '-i', f.mkv, '-i', path.join(root, 'eng.srt'), '-i', path.join(root, 'pol.srt'), '-map', '0:v', '-map', '0:a:0', '-map', '1', '-map', '2',
-    '-c', 'copy', '-c:s', 'srt', '-metadata:s:s:0', 'language=eng', '-metadata:s:s:1', 'language=pol', path.join(media, `Pair.S01E0${n}.mkv`)]);
+    '-vf', 'scale=1280:720', '-c:v', 'libx264', '-preset', 'ultrafast', '-c:a', 'copy', '-c:s', 'srt', '-metadata:s:s:0', 'language=eng', '-metadata:s:s:1', 'language=pol', path.join(media, `Pair.S01E0${n}.mkv`)]);
 };
 const savedOf = (page, name) => () => page.evaluate(async pattern => {
   const items = (await window.matro.load()).items.filter(item => new RegExp(pattern).test(item.path));
@@ -287,7 +280,18 @@ test('Save offline keeps the picked subtitles on every episode, none when none a
     await dialog.getByRole('checkbox', { name: /S1 E2/ }).check();
     await captions().getByRole('button', { name: 'Polish' }).click();
     await expect(dialog.getByRole('heading', { name: /^Subtitles/ })).toContainText('1 selected');
-    await dropdown(dialog.locator('select[aria-label="Resolution"]')).pickValue('480p');
+    // 720p pictures: Original and 480p only, never the 720p or 1080p tier. Escape closes the list, not the dialog.
+    const size = dropdown(dialog.locator('select[aria-label="Resolution"]'));
+    await expect(size.select.locator('option')).toHaveCount(2);
+    await expect(size.trigger).toHaveText(/^Original · 720p · \d+(\.\d)? (MB|GB)$/);
+    await expect(size.select.locator('option[value="480p"]')).toHaveText(/^480p · \d+(\.\d)? (MB|GB)$/);
+    await size.trigger.focus(); await page.keyboard.press('Enter');
+    await expect(size.list).toBeInViewport();
+    await page.keyboard.press('Escape');
+    await expect(size.list).toBeHidden();
+    await expect(dialog).toBeVisible();
+    await size.pickValue('480p');
+    await size.expectValue('480p');
     await dialog.getByRole('button', { name: 'Start download' }).click();
     await expect(dialog).toHaveCount(0);
     await expect.poll(savedOf(page, 'Pair'), { timeout: 60000 }).toEqual({ E01: { subtitles: 1, quality: '480p' }, E02: { subtitles: 1, quality: '480p' } });
@@ -348,5 +352,32 @@ test('a dropdown is named by its label, follows its select, skips disabled optio
     await expect(page.locator('.dd-list:popover-open')).toHaveCount(0);
     await page.keyboard.press('Escape');
     await expect(page.locator('dialog[open]')).toHaveCount(0);
+  } finally { await close(); }
+});
+
+test('against a server without api 3 the audio choice is single and only the lead track is asked for', async () => {
+  const { page, close } = await start('save-old-server', undefined, 2);
+  try {
+    // 0.9.4 reports api 2: the dialog must not offer what that server cannot keep.
+    await page.getByRole('button', { name: 'Shows', exact: true }).click();
+    await page.getByRole('button', { name: 'Open Northbound', exact: true }).click();
+    const asked = [];
+    page.on('request', request => { if (/\/offline(\/file)?\?/.test(request.url())) asked.push(new URL(request.url()).searchParams.get('audio')); });
+    await page.getByRole('button', { name: 'Save episode offline', exact: true }).click();
+    const dialog = page.getByRole('dialog', { name: 'Save offline' });
+    const audio = dialog.getByRole('group', { name: 'Audio tracks to save' });
+    const english = audio.getByRole('button', { name: 'English · Original mix' }), polish = audio.getByRole('button', { name: 'Polish · Dub' });
+    await polish.click();
+    await expect(polish).toHaveAttribute('aria-pressed', 'true');
+    await expect(english).toHaveAttribute('aria-pressed', 'false'); // choosing one replaces the other
+    await expect(dialog.getByRole('heading', { name: /^Audio/ })).not.toContainText('selected');
+    await dialog.getByRole('button', { name: 'Start download' }).click();
+    await expect.poll(() => page.evaluate(async () => {
+      const ids = (await window.matro.load()).items.filter(item => /Northbound/.test(item.path)).map(item => item.id);
+      const left = await window.matro.offlineUnsaved(ids), done = ids.find(id => !left.includes(id));
+      return done && (await window.matro.savedPlayback(done))?.info.audio.map(track => track.language);
+    }), { timeout: 60000 }).toEqual(['pl']);
+    expect(asked.length).toBeGreaterThan(0);
+    expect(asked.every(value => /^\d+$/.test(value))).toBe(true); // never a comma list
   } finally { await close(); }
 });

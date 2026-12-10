@@ -133,7 +133,9 @@ function register(app) {
     if (new Set(chosen).size !== chosen.length || chosen.some(track => !Number.isInteger(track))) throw new HttpError(400, 'Unknown audio track.');
     const audio = chosen.length ? chosen[0] : null, more = chosen.slice(1);
     const burn = ctx.query.has('burn') ? Number(ctx.query.get('burn')) : null;
-    const quality = qualityOf(ctx.query);
+    const asked = qualityOf(ctx.query);
+    // A tier at or above the picture's height would only cap the bitrate of a copy that small already: clients do not offer it, and one that asks gets the original.
+    const quality = asked && info.video && QUALITIES[asked].height >= info.video.height ? null : asked;
     if (chosen.some(track => !info.audio.some(known => known.index === track))) throw new HttpError(400, 'Unknown audio track.');
     if (burn !== null && (!info.video || !info.subtitles.some(track => track.index === burn && track.bitmap))) throw new HttpError(400, 'Unknown image subtitle track.');
     if (quality && !info.video) throw new HttpError(400, 'There is no video to resize.');

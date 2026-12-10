@@ -1037,7 +1037,7 @@ test('a receiver plays saved media during an outage and syncs offline changes af
     // Audio chips are multiple choice: add the dub, then drop the original to keep only the dub.
     await optionsDialog.getByRole('button', { name: 'Polish · Dub' }).click();
     await optionsDialog.getByRole('button', { name: 'English · Original mix' }).click();
-    await dropdown(optionsDialog.locator('select[aria-label="Resolution"]')).pickValue('480p');
+    await expect(optionsDialog.locator('select[aria-label="Resolution"]')).toHaveCount(0); // a 360p picture has nothing smaller to offer
     await optionsDialog.getByRole('button', { name: 'Start download' }).click();
     await expect(page.getByRole('status').filter({ hasText: 'Northbound is ready offline' })).toBeVisible();
     const source = await page.evaluate(async () => {

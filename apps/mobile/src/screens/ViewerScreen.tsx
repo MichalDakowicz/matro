@@ -14,6 +14,7 @@ import { continueItems, groupLibrary, metadataFor, nameFor, savedServes, titleKe
 import { failure, plainNotice } from '../lib/network-errors';
 import { markedProgress, normalizeProgress, playedLength, seasonOf } from '../../../../packages/core/client/watch-progress.js';
 import { nextEpisode } from '../../../../packages/core/client/up-next.js';
+import { multiAudioServer } from '../../../../packages/core/client/offline-rules.js';
 import { applyDismissals } from '../../../../packages/core/client/recovery';
 import { colors, dock, dockBottom, setSceneOverride, themed } from '../theme';
 import { Pill, Row, Sheet, styles as t } from '../components/Matro';
@@ -542,7 +543,7 @@ export default function ViewerScreen({ base, onSignedOut, onChangeServer, onSwit
       {player && isAndroidTv ? null : kept.current}
     </View>
     {!player && <>
-      {!offline && data && offlineChoices && <OfflineChoices base={base} items={offlineChoices} preferences={data.preferences} legacy={legacyServer(data)} close={() => setOfflineChoices(null)} onTracks={rememberSavedTracks}
+      {!offline && data && offlineChoices && <OfflineChoices base={base} items={offlineChoices} preferences={data.preferences} legacy={legacyServer(data)} multiAudio={multiAudioServer(data)} close={() => setOfflineChoices(null)} onTracks={rememberSavedTracks}
         save={async choices => {
           const skipped = (await saveOfflineBatch(base, data.user, offlineChoices, saveName, { choices })).length, started = offlineChoices.length - skipped;
           setOfflineChoices(null);

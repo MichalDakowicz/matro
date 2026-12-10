@@ -6,7 +6,8 @@ export const QUALITIES = [
   { id: '480p', label: '480p', height: 480, mbps: 1.5, detail: 'Up to 1.5 Mbit/s' }
 ];
 // Each tier caps both height and bitrate, including on sources below its height.
-export const qualityOptions = video => video ? QUALITIES : [];
+// Original, then the tiers below the picture's own height: a tier at or above it would only re-encode what is already that small.
+export const qualityOptions = video => video ? QUALITIES.filter(q => q.id === 'original' || !video.height || q.height < video.height) : [];
 const AUDIO_BYTES_PER_CHANNEL_SECOND = 8000; // about 64 kbit/s a channel; no per-track bitrate is probed
 /** Rough bytes one saved title takes at a size tier. A tier caps the picture's bitrate and adds 192 kbit/s for each audio track beyond the first, so it never exceeds the file; Original keeps the file minus the audio tracks not kept.
  * @param {{ size?: number, duration?: number }} item @param {string} id @param {{ channels?: number }[]} [dropped] audio tracks the save leaves out @param {number} [extra] audio tracks kept beyond the first */

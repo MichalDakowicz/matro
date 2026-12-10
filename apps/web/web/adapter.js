@@ -15,7 +15,7 @@ import { describePlayback, savedPlayback as savedDiagnostics } from '../../../pa
 
 import { playbackQualities, qualityPreference, streamQuality } from '../../../packages/core/client/quality.js';
 import { saveDialog } from './save-dialog.js';
-import { matchOfflineTrack } from '../../../packages/core/client/offline-rules.js';
+import { matchOfflineTrack, multiAudioServer } from '../../../packages/core/client/offline-rules.js';
 import { initialTracks, offlineStart, offlineTrackPatch } from '../../../packages/core/client/track-preferences.js';
 import { normalizeSavedWebSubtitles, sidecarSubtitleIndex, subtitleRouteKey, uploadSubtitleIndex } from '../../../packages/core/client/subtitle-index.js';
 import { failure } from '../../../packages/core/client/playback-status.js';
@@ -467,7 +467,7 @@ export function createAdapter(session, remote = null) {
     const start = offlineStart(first, tracks, latest.preferences), wanted = initialTracks(first, tracks, latest.preferences).subtitle;
     const bitmaps = first.subtitles.filter(track => track.bitmap), text = first.subtitles.filter(track => track.text && !track.bitmap);
     const library = new Map(latest.items.map(item => [item.id, item])); // the size estimate looks episodes up on every tick
-    const picked = await saveDialog({ title: 'Save offline', info: first, start, wanted, ids, episodes, lookup: itemId => library.get(itemId) });
+    const picked = await saveDialog({ title: 'Save offline', info: first, start, wanted, ids, episodes, lookup: itemId => library.get(itemId), multiAudio: multiAudioServer(latest) });
     if (!picked) return null;
     const { ids: chosen, ...choice } = picked;
     // Tracks picked for the save become the title's choice, so streaming it later plays the same audio and subtitles.

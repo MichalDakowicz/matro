@@ -14,10 +14,10 @@ const locked = episode => episode.saved || episode.saving;
 /**
  * @param {{ title: string, info: { audio: any[], subtitles: any[], video?: any }, start: { audio: number|null, burn: number|null }, wanted: number|null,
  *   ids: string[], episodes: { id: string, season: string|number, seasonName: string, code: string, name: string, saved: boolean, saving?: boolean }[]|null,
- *   lookup?: (id: string) => { size?: number, duration?: number } | undefined }} options
+ *   lookup?: (id: string) => { size?: number, duration?: number } | undefined, multiAudio?: boolean }} options // multiAudio: false on a server that keeps one audio track, so the choice is single
  * @returns {Promise<null | { ids: string[], audio: number|null, extraAudio: number[], burn: number|null, quality: string, subtitles: number[]|undefined }>}
  */
-export function saveDialog({ title, info, start, wanted, ids, episodes, lookup }) {
+export function saveDialog({ title, info, start, wanted, ids, episodes, lookup, multiAudio = true }) {
   const text = info.subtitles.filter(track => track.text && !track.bitmap), bitmaps = info.subtitles.filter(track => track.bitmap);
   // At least one audio track stays picked; the player's own start is picked first. The first kept track is the one the copy opens with.
   const audio = new Set([start.audio ?? info.audio[0]?.index].filter(index => index != null));
@@ -74,8 +74,11 @@ export function saveDialog({ title, info, start, wanted, ids, episodes, lookup }
 
   const audioGroup = () => {
     const count = h('small', {}), chips = info.audio.map(track => h('button', { class: 'chip', type: 'button', 'aria-pressed': String(audio.has(track.index)),
-      onclick: () => { if (audio.has(track.index)) { if (audio.size > 1) audio.delete(track.index); } else audio.add(track.index); paint(); refreshSizes.forEach(run => run()); } }, audioName(track)));
-    const paint = () => { count.textContent = `${audio.size} selected`; chips.forEach((chip, i) => chip.setAttribute('aria-pressed', String(audio.has(info.audio[i].index)))); };
+      onclick: () => {
+        if (!multiAudio) { audio.clear(); audio.add(track.index); } else if (audio.has(track.index)) { if (audio.size > 1) audio.delete(track.index); } else audio.add(track.index);
+        paint(); refreshSizes.forEach(run => run());
+      } }, audioName(track)));
+    const paint = () => { count.textContent = multiAudio ? `${audio.size} selected` : ''; chips.forEach((chip, i) => chip.setAttribute('aria-pressed', String(audio.has(info.audio[i].index)))); };
     paint();
     return group([h('span', {}, 'Audio'), count], h('div', { class: 'chip-row', role: 'group', 'aria-label': 'Audio tracks to save' }, chips));
   };
@@ -98,14 +101,18 @@ export function saveDialog({ title, info, start, wanted, ids, episodes, lookup }
 
   const burn = bitmaps.length && h('select', { 'aria-label': 'Burn in image subtitles' }, h('option', { value: '' }, 'None'), bitmaps.map(track => h('option', { value: track.index, selected: track.index === start.burn }, audioName(track))));
   // Resolution, with what the picked episodes would take together at each one (an estimate from file size, length and the tier's bitrate cap).
-  const quality = info.video && h('select', { 'aria-label': 'Resolution' }, qualityOptions(info.video).map(tier => h('option', { value: tier.id }, tier.label)));
-  if (quality) refreshSizes.push(() => {
+  // Tiers at or above the picture's height are not offered; when only Original is left there is nothing to choose, so it reads as text.
+  const tiers = info.video ? qualityOptions(info.video) : [];
+  const quality = tiers.length > 1 && h('select', { 'aria-label': 'Resolution' }, tiers.map(tier => h('option', { value: tier.id }, tier.label)));
+  const only = tiers.length === 1 && h('span', { class: 'save-value' });
+  if (quality || only) refreshSizes.push(() => {
     const dropped = info.audio.filter(track => !audio.has(track.index));
-    for (const option of quality.options) {
-      const bytes = [...picked].reduce((sum, id) => sum + estimateSaveBytes(lookup?.(id), option.value, dropped, audio.size - 1), 0);
-      const name = option.value === 'original' ? ['Original', info.video.height && `${info.video.height}p`] : [option.value];
-      option.textContent = [...name, bytes > 0 && formatBytes(bytes)].filter(Boolean).join(' · ');
-    }
+    const say = id => {
+      const bytes = [...picked].reduce((sum, key) => sum + estimateSaveBytes(lookup?.(key), id, dropped, audio.size - 1), 0);
+      return [...(id === 'original' ? ['Original', info.video.height && `${info.video.height}p`] : [id]), bytes > 0 && formatBytes(bytes)].filter(Boolean).join(' · ');
+    };
+    for (const option of quality ? quality.options : []) option.textContent = say(option.value);
+    if (only) only.textContent = say('original');
   });
   const field = (label, select) => h('label', { class: 'save-field' }, h('span', {}, label), select);
 
@@ -119,7 +126,7 @@ export function saveDialog({ title, info, start, wanted, ids, episodes, lookup }
   episodes && episodes.length > 1 ? episodeGroup() : null,
   info.audio.length > 1 ? audioGroup() : null,
   text.length ? subtitleGroup() : null,
-  burn || quality ? h('section', { class: 'save-group' }, burn ? field('Burn in image subtitles', burn) : null, quality ? field('Resolution', quality) : null) : null,
+  burn || quality || only ? h('section', { class: 'save-group' }, burn ? field('Burn in image subtitles', burn) : null, quality || only ? field('Resolution', quality || only) : null) : null,
   ids.length > 1 || (episodes && episodes.length > 1) ? h('p', { class: 'save-note' }, 'Tracks are taken from the first episode. Other episodes use matching tracks where they have them.') : null,
   h('div', { class: 'show-actions' }, start$));
   const box = dialog(title, form);
