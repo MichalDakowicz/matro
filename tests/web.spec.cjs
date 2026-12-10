@@ -949,6 +949,57 @@ test('the profile page opens the watch history of the signed-in account', async 
   }
 });
 
+test('the settings page keeps its column and title whatever the search finds, and "/" focuses without typing', async () => {
+  const f = await fixtures(), root = await fs.mkdtemp(path.join(f.dir, 'web-settings-search-'));
+  const { app, server, db } = createApp({ dataDir: path.join(root, 'data'), tmdb: { env: {} } });
+  let browser;
+  try {
+    await app.createUser('head', 'native-and-web-test', 'admin');
+    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+    const env = { ...process.env, MATRO_USER_DATA: path.join(root, 'profile'), MATRO_WEB_URL: `http://127.0.0.1:${server.address().port}`, MATRO_METADATA: 'off' }; delete env.ELECTRON_RUN_AS_NODE;
+    browser = await electron.launch({ args: [path.resolve(__dirname, 'web-host.cjs')], env });
+    const page = await browser.firstWindow();
+    await page.getByRole('textbox', { name: 'Username', exact: true }).fill('head');
+    await page.getByLabel('Password', { exact: true }).fill('native-and-web-test');
+    await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+    for (const [width, height, theme] of [[1280, 840, 'dark'], [390, 844, 'light']]) {
+      await browser.evaluate(({ BrowserWindow }, [width, height]) => {
+        const win = BrowserWindow.getAllWindows()[0];
+        win.setMinimumSize(300, 300); win.setContentSize(width, height);
+      }, [width, height]);
+      await page.evaluate(mode => window.matroTheme.set(mode), theme);
+      await expect.poll(() => page.evaluate(() => innerWidth)).toBe(width);
+      await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
+      await page.getByRole('button', { name: 'Profile: head' }).press('Enter');
+      const settings = page.getByRole('dialog', { name: 'Profile and settings' }), search = settings.getByRole('searchbox', { name: 'Search settings' });
+      const title = settings.getByRole('heading', { name: 'Settings', level: 1 });
+      const box = async locator => locator.evaluate(node => { const r = node.getBoundingClientRect(); return [Math.round(r.width), Math.round(r.height)]; });
+      const column = settings.locator('.set-page'), searchPill = settings.locator('.set-search');
+      await expect(title).toBeVisible();
+      const [normal, titleBox, pill] = [await box(column), await box(title), await box(searchPill)];
+      // "/" focuses the search and leaves it empty; typing "/" in the field still types it.
+      await page.keyboard.press('/');
+      await expect(search).toBeFocused();
+      await expect(search).toHaveValue('');
+      await page.keyboard.press('/');
+      await expect(search).toHaveValue('/');
+      for (const query of ['zzqx', 'theme', '', 'zzqx']) {
+        await search.fill(query);
+        expect(Math.abs((await box(column))[0] - normal[0])).toBeLessThanOrEqual(16); // a scrollbar may come and go
+        expect(await box(title)).toEqual(titleBox);
+        expect(Math.abs((await box(searchPill))[0] - pill[0])).toBeLessThanOrEqual(16);
+      }
+      await search.fill('');
+      await page.keyboard.press('Escape');
+      await expect(settings).toBeHidden();
+    }
+  } finally {
+    await browser?.close(); app.downloads.close(); app.closePlayback();
+    server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); db.close();
+    await fs.rm(root, { recursive: true, force: true });
+  }
+});
+
 test('offline with nothing saved shows the saved empty state instead of the welcome', async () => {
   const f = await fixtures(), root = await fs.mkdtemp(path.join(f.dir, 'offline-empty-'));
   const media = path.join(root, 'media'); await fs.mkdir(media);
