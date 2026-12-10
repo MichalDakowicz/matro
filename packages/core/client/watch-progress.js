@@ -246,5 +246,5 @@ export function resumeTarget(items, progress, fallback = items[0]) {
   const unfinished = items.filter(item => !isCompleted(progress[item.id])).sort(compareEpisodes);
   const partial = unfinished.filter(item => progress[item.id]?.position > 0)
     .sort((a, b) => (progress[b.id].updated || 0) - (progress[a.id].updated || 0) || compareEpisodes(a, b))[0];
-  return partial || (fallback?.editionGroup ? fallback : unfinished[0] || fallback);
+  return partial || (fallback?.editionGroup && fallback.kind !== 'show' ? fallback : unfinished[0] || fallback);
 }

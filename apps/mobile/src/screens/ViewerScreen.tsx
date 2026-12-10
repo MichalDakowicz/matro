@@ -10,7 +10,7 @@ import { WatchSheet } from '../components/WatchSheet';
 import type { RateProps } from '../components/TitleLinks';
 import { progressRecovery, recoveryScope, rememberProgress } from '../lib/storage';
 import { savesNeedingAttention } from '../lib/offline-storage';
-import { continueItems, groupLibrary, metadataFor, nameFor, savedServes, titleKey, trackKey } from '../../../../packages/core/client/library';
+import { continueItems, editionServer, groupLibrary, rememberEdition, metadataFor, nameFor, savedServes, titleKey, trackKey } from '../../../../packages/core/client/library';
 import { failure, plainNotice } from '../lib/network-errors';
 import { markedProgress, normalizeProgress, playedLength, seasonOf } from '../../../../packages/core/client/watch-progress.js';
 import { nextEpisode } from '../../../../packages/core/client/up-next.js';
@@ -160,7 +160,8 @@ export default function ViewerScreen({ base, onSignedOut, onChangeServer, onSwit
   }, [playing, selected, tab, folder, trail, load]);
   // Errors raised after the library is on screen (progress, saves) become a short toast instead of a stuck banner.
   useEffect(() => { if (error && data) { notify(friendly(error)); setError(''); } }, [error, data]);
-  const allGroups = useMemo(() => groupLibrary(data?.items || []), [data?.items]);
+  // shortcut: the episode editions follow the remembered choice and the progress at load; a later watch changes them on the next reload.
+  const allGroups = useMemo(() => groupLibrary(data?.items || [], data && !offline && editionServer(data) ? data : undefined), [data?.items, data?.preferences.editions, offline]);
   const folderGroups = useMemo(() => allGroups.filter(items => items[0].root === folder), [allGroups, folder]);
   const featured = useMemo(() => data ? [...allGroups].sort((a, b) => {
     const recent = (items: Item[]) => Math.max(0, ...items.map(i => data.progress[i.id]?.hidden ? 0 : data.progress[i.id]?.updated || 0));
@@ -310,6 +311,13 @@ export default function ViewerScreen({ base, onSignedOut, onChangeServer, onSwit
     if (run !== playRun.current) return;
     if (offline && !saved) { setError('This title is not saved on this device.'); return; }
     setPlaying({ item, start, saved });
+  };
+  // The edition picked on purpose becomes the default for its title.
+  const chooseEdition = (item: Item) => {
+    if (!data || !item.editionGroup) return;
+    const patch = rememberEdition(item);
+    setData(latest => latest?.user.id === data.user.id ? { ...latest, preferences: mergePreferences(latest.preferences, patch) } : latest);
+    void updateWatchOptions(base, data, { preferences: patch }).catch(error => { if (accountChanged(error)) onSignedOut(); });
   };
   const play = (item: Item, start?: number) => {
     if (!data) return;
@@ -530,7 +538,7 @@ export default function ViewerScreen({ base, onSignedOut, onChangeServer, onSwit
       <Dock active={dockTab} onChange={jump} saving={saving} hidden={keyboard} />
     </View>
     {/* The title page is an overlay, so the list underneath stays mounted and keeps its scroll position. */}
-    {detail && data && <View style={s.overlay}><TitleScreen key={`${selected}:${openSeason ?? ''}`} {...art} subtitles={{ send: (item, file, label) => addSubtitle(base, data.user, offline, item.id, file, label), notify }} rate={rate} initialSeason={openSeason} opened={openedId} data={data} items={detail} onBack={() => setSelected(null)} onPlay={play} smart={offline || savedOnly || !smartReady ? undefined : { rule: smart.rules[titleKey(detail[0])], onChange: rule => keepRule(detail, rule) }} onMark={(list, done) => void markMany(list, done)} online={offline || savedOnly ? undefined : { admin, tmdb: data.metadataEnabled === true, notify, onMetadata: metadata => setData(latest => latest && { ...latest, metadata }) }} onSave={offline || savedOnly ? undefined : item => openOfflineChoices([item])} onSaveMany={offline || savedOnly ? undefined : openOfflineChoices} onRemoveSaved={savedOnly ? removeSaved : undefined} savedIds={savedIds} savingIds={savingIds} unavailableIds={unavailableIds} /></View>}
+    {detail && data && <View style={s.overlay}><TitleScreen key={`${selected}:${openSeason ?? ''}`} {...art} subtitles={{ send: (item, file, label) => addSubtitle(base, data.user, offline, item.id, file, label), notify }} rate={rate} initialSeason={openSeason} opened={openedId} data={data} items={detail} onBack={() => setSelected(null)} onPlay={play} onEdition={offline || savedOnly || !editionServer(data) ? undefined : chooseEdition} smart={offline || savedOnly || !smartReady ? undefined : { rule: smart.rules[titleKey(detail[0])], onChange: rule => keepRule(detail, rule) }} onMark={(list, done) => void markMany(list, done)} online={offline || savedOnly ? undefined : { admin, tmdb: data.metadataEnabled === true, notify, onMetadata: metadata => setData(latest => latest && { ...latest, metadata }) }} onSave={offline || savedOnly ? undefined : item => openOfflineChoices([item])} onSaveMany={offline || savedOnly ? undefined : openOfflineChoices} onRemoveSaved={savedOnly ? removeSaved : undefined} savedIds={savedIds} savingIds={savingIds} unavailableIds={unavailableIds} /></View>}
     <Grain />
     <Toast notice={notice} bottom={toastBottom} onDismiss={dismiss} />
   </View>;

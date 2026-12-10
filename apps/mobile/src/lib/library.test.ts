@@ -21,6 +21,16 @@ test('featured reel picks from every title except its previous start', () => {
   assert.equal(randomReelStart(['two', 'one'], 'one'), 0);
 });
 
+test('a show lists one file per episode on a server that reports editions, and keeps every file on an older one', () => {
+  const one = episode('one', 1), extended = { ...episode('one-x', 1), editionGroup: 'e1', editionLabel: 'Extended' }, standard = { ...one, editionGroup: 'e1', editionLabel: 'one' }, two = episode('two', 2);
+  const data = blank([extended, two, standard]);
+  assert.deepEqual(groupLibrary(data.items)[0].map(i => i.id), ['one', 'one-x', 'two'], 'older server: nothing changes');
+  assert.deepEqual(groupLibrary(data.items, data)[0].map(i => i.id), ['one', 'two'], 'the standard episode stays; the extended one is an edition of it');
+  data.preferences = { editions: { e1: 'one-x' } };
+  assert.deepEqual(groupLibrary(data.items, data)[0].map(i => i.id), ['one-x', 'two'], 'the remembered edition stands in for its episode');
+  assert.equal(statusOf(data, groupLibrary(data.items, data)[0]), 'new');
+});
+
 test('native shelves use the same show grouping, movie editions and metadata keys as the web', () => {
   const first = episode('one', 1), second = episode('two', 2), movie = { ...first, id: 'movie-a', kind: 'movie', groupId: 'film' }, edition = { ...movie, id: 'movie-b' };
   const data = blank([second, first, movie, edition]); data.metadata.show = { title: 'The show' };

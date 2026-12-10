@@ -3,6 +3,8 @@ import { sidecarSubtitleIndex, uploadSubtitleIndex } from './subtitle-index.js';
 import { initialTracks, offlineStart as startTracks, offlineTrackPatch as trackPatch, savedServes as servesTracks } from './track-preferences.js';
 export { playedLength } from './watch-progress.js';
 import { compareEditions, compareEpisodes, continueWatching, groupTitles, isCompleted, resumeTarget } from './watch-progress.js';
+import { collapseEpisodes } from './editions.js';
+export { chosenEdition, editionDetail, editionNames, editionServer, editionsOf, rememberEdition } from './editions.js';
 export const trackKey = (item: Item) => item.groupId || item.group;
 export const titleKey = (item: Item) => item.kind === 'show' ? item.groupId || item.group : item.editionGroup || item.id;
 export const metadataFor = (data: Library, item: Item): Metadata => data.metadata[titleKey(item)] || (!item.editionGroup && !item.prelude && data.metadata[item.id]) || {};
@@ -17,13 +19,14 @@ export const formatTime = (value: number) => {
   const n = Math.max(0, Math.floor(value || 0));
   return `${n >= 3600 ? Math.floor(n / 3600) + ':' : ''}${String(Math.floor(n / 60) % 60).padStart(n >= 3600 ? 2 : 1, '0')}:${String(n % 60).padStart(2, '0')}`;
 };
-export function groupLibrary(items: Item[]) {
-  return groupTitles(items).map(group => group[0].editionGroup
+/** `edition`: a server that reports editions (api 3) shows one file per episode, the one its title plays. */
+export function groupLibrary(items: Item[], edition?: { preferences: Preferences; progress: Library['progress'] }) {
+  return groupTitles(items).map(group => group[0].editionGroup && group[0].kind !== 'show'
     ? group.sort(compareEditions)
-    : group.sort(compareEpisodes));
+    : edition && group[0].kind === 'show' ? collapseEpisodes(group.sort(compareEpisodes), edition.preferences, edition.progress) : group.sort(compareEpisodes));
 }
 export const resumeItem = (data: Library, items: Item[], fallback?: Item) => resumeTarget(items, data.progress, fallback);
-export const statusOf = (data: Library, items: Item[]) => (items[0].editionGroup ? items.some(i => isCompleted(data.progress[i.id])) : items.every(i => isCompleted(data.progress[i.id]))) ? 'done' : items.some(i => data.progress[i.id]?.position > 0 || isCompleted(data.progress[i.id])) ? 'progress' : 'new';
+export const statusOf = (data: Library, items: Item[]) => (items[0].editionGroup && items[0].kind !== 'show' ? items.some(i => isCompleted(data.progress[i.id])) : items.every(i => isCompleted(data.progress[i.id]))) ? 'done' : items.some(i => data.progress[i.id]?.position > 0 || isCompleted(data.progress[i.id])) ? 'progress' : 'new';
 export const continueItems = (data: Library, groups: Item[][]) => continueWatching(groups, data.progress);
 export function subtitleTracks(info: Info): Track[] {
   return [

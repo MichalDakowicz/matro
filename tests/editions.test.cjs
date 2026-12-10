@@ -9,3 +9,40 @@ test('editions of one movie form a single title that resumes the edition being w
   assert.equal(resumeTarget([cut, theatrical], {}, theatrical).id, 'b');
   assert.equal(resumeTarget([cut, theatrical], { a: { position: 30, updated: 5 } }, theatrical).id, 'a');
 });
+
+test('a title with editions plays the remembered one, then the one being watched, and asks only when neither exists', async () => {
+  const { chosenEdition, editionNames, editionDetail, editionServer, editionsOf, collapseEpisodes, rememberEdition } = await import('../packages/core/client/editions.js');
+  const standard = { id: 'a', kind: 'movie', path: '/m/Film.mkv', editionGroup: 'g', editionLabel: 'Film', duration: 6000, size: 4e9, format: 'MKV' };
+  const cut = { id: 'b', kind: 'movie', path: '/m/Film DC.mkv', editionGroup: 'g', editionLabel: "Director's Cut" };
+  const editions = editionsOf([cut, standard, { id: 'c', editionGroup: 'other' }], cut);
+  assert.deepEqual(editions.map(item => item.id), ['a', 'b'], 'the standard file comes first');
+  assert.equal(chosenEdition(editions, {}, {}).ask, true);
+  assert.equal(chosenEdition(editions, {}, {}).item.id, 'a');
+  assert.deepEqual(chosenEdition(editions, {}, { b: { position: 30, updated: 5 } }), { item: cut, ask: false });
+  assert.deepEqual(chosenEdition(editions, { editions: { g: 'a' } }, { b: { position: 30, updated: 5 } }), { item: standard, ask: false });
+  assert.equal(chosenEdition(editions, { editions: { g: 'gone' } }, {}).ask, true, 'a remembered file that left the library is forgotten');
+  assert.deepEqual([...editionNames(editions)], [['a', 'Standard'], ['b', "Director's Cut"]]);
+  assert.equal(editionDetail(standard), '1h 40m · 4.0 GB · MKV');
+  assert.deepEqual(rememberEdition(cut), { editions: { g: 'b' } });
+  assert.equal(editionServer({ api: 2 }), false);
+  assert.equal(editionServer({ api: 3 }), true);
+
+  const episodes = [{ id: 'e1', kind: 'show', path: '/s/E01.mkv', editionGroup: 'x', editionLabel: 'E01' }, { id: 'e1x', kind: 'show', path: '/s/E01 Extended.mkv', editionGroup: 'x', editionLabel: 'Extended' }, { id: 'e2', kind: 'show', path: '/s/E02.mkv' }];
+  assert.deepEqual(collapseEpisodes(episodes, {}, {}).map(item => item.id), ['e1', 'e2'], 'an extended episode does not replace the standard one');
+  assert.deepEqual(collapseEpisodes(episodes, { editions: { x: 'e1x' } }, {}).map(item => item.id), ['e1x', 'e2']);
+  assert.equal(collapseEpisodes([episodes[2]], {}, {})[0], episodes[2]);
+});
+
+test('edition choices merge into preferences one title at a time', async () => {
+  const { mergePreferences } = await import('../packages/core/client/track-preferences.js');
+  const first = mergePreferences({ autoplay: true }, { editions: { g: 'a' } });
+  const second = mergePreferences(first, { editions: { h: 'b', bad: 3 } });
+  assert.deepEqual(second.editions, { g: 'a', h: 'b' });
+  assert.deepEqual(mergePreferences(second, { volume: 1 }).editions, { g: 'a', h: 'b' });
+});
+
+test('an episode with editions does not become the fallback of a show that has an unfinished episode', async () => {
+  const { resumeTarget } = await import('../packages/core/client/watch-progress.js');
+  const one = { id: 'e1', kind: 'show', season: 1, episode: 1, group: 'S', groupId: 's', editionGroup: 'x' }, two = { id: 'e2', kind: 'show', season: 1, episode: 2, group: 'S', groupId: 's' };
+  assert.equal(resumeTarget([one, two], { e1: { position: 5, duration: 10, completed: true, updated: 1, hidden: true } }, one).id, 'e2');
+});

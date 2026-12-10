@@ -457,6 +457,33 @@ test('cuts and encodes of one movie in a folder become editions of a single movi
   assert.ok(rest.every(row => row.edition_group && row.kind === 'movie'));
 });
 
+test('edition tags, cut names and extended episodes group as editions without replacing the standard file', async t => {
+  const root = path.join(await temporaryDirectory(t), 'Media'), film = path.join(root, 'Film (1999)'), season = path.join(root, 'Shows', 'Show', 'Season 1');
+  await fs.mkdir(film, { recursive: true });
+  await fs.mkdir(season, { recursive: true });
+  const names = ['Film (1999).mkv', "Film (1999) {edition-Director's Cut}.mkv", 'Film (1999) - Extended 1080p.mkv', 'Film.1999.IMAX.mkv'];
+  for (const name of names) await fs.writeFile(path.join(film, name), name);
+  const episodes = ['Show.S01E01.mkv', 'Show.S01E01.Extended.Cut.mkv', 'Show S01E01 {edition-Unrated}.mkv', 'Show.S01E02.mkv', 'Show.S01E03.Part.1.mkv', 'Show.S01E03.Part.2.mkv'];
+  for (const name of episodes) await fs.writeFile(path.join(season, name), name);
+  const db = open(':memory:');
+  t.after(() => db.close());
+  await createLibrary(db, { autoProbe: false }).addFolder(root);
+  const rows = Object.fromEntries(db.prepare('SELECT * FROM active_items').all().map(row => [path.basename(row.path), row]));
+  const cuts = names.map(name => rows[name]);
+  assert.ok(cuts.every(row => row.kind === 'movie' && row.group_title === 'Film' && row.year === 1999));
+  assert.equal(new Set(cuts.map(row => row.edition_group)).size, 1);
+  assert.deepEqual(cuts.map(row => row.edition_label), ['Film (1999)', "Director's Cut", 'Extended · 1080p', 'IMAX']);
+  const first = episodes.slice(0, 3).map(name => rows[name]);
+  assert.ok(first.every(row => row.kind === 'show' && row.season === 1 && row.episode === 1 && row.group_title === 'Show'));
+  assert.equal(new Set(first.map(row => row.edition_group)).size, 1);
+  assert.ok(first[0].edition_group);
+  assert.deepEqual(first.map(row => row.edition_label), ['Show.S01E01', 'Extended Cut', 'Unrated']);
+  assert.equal(rows['Show.S01E02.mkv'].edition_group, null, 'an episode with one file is not an edition');
+  assert.equal(rows['Show.S01E03.Part.1.mkv'].edition_group, null, 'unlabelled parts of one episode number stay apart');
+  assert.equal(rows['Show.S01E03.Part.2.mkv'].edition_group, null);
+  assert.equal(new Set(episodes.map(name => rows[name].group_id)).size, 1, 'extended episodes stay in the same show');
+});
+
 test('unrelated movies sharing a folder stay separate movies', async t => {
   const root = path.join(await temporaryDirectory(t), 'Media'), folder = path.join(root, 'Double Bill');
   await fs.mkdir(folder, { recursive: true });

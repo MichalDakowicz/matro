@@ -1,5 +1,6 @@
 const path = require('node:path');
 const { mediaFS: fs, remote } = require('./ssh-media.cjs');
+const { movieEditions } = require('../server/movie-editions');
 const { VIDEO, idFor, describe: describeName, walk, locateTitles, groupVideos, applyPreludes: applyShowPreludes } = require('../media-scan.cjs');
 const { execFile } = require('node:child_process');
 const os = require('node:os');
@@ -34,12 +35,16 @@ function groupFolders(items, knownShows = existingShowGroups(items)) {
   const entries = items.filter(item => item.kind !== 'audio' && (item.titlePath || (item.root && !item.prelude && describeName(item.path).episode !== null)))
     .map(item => ({ file: item.path, folder: item.titlePath, root: item.root }));
   const rows = groupVideos(entries, folder => knownShows.has(idFor(folder)));
+  const editions = movieEditions(entries, rows);
   for (const item of items) {
     if (!rows.has(item.path)) continue;
     const { groupKey, ...row } = rows.get(item.path);
     // Desktop's existing directory IDs also key saved prelude choices and track preferences.
     const groupId = idFor(groupKey.startsWith('dir:') ? groupKey.slice(4) : groupKey);
     Object.assign(item, row, { groupId });
+    const edition = editions.get(item.path);
+    if (!edition) { delete item.editionGroup; delete item.editionLabel; }
+    else Object.assign(item, { editionGroup: edition.group, editionLabel: edition.label }, edition.episode ? {} : { group: edition.title, year: edition.year ?? item.year });
   }
   return items;
 }

@@ -10,10 +10,10 @@ import { MediaArt, ProgressBar, styles as t } from './Matro';
 import type { ArtProps } from './LibraryParts';
 import { colors, fonts, overArt, radius, themed } from '../theme';
 
-type Props = ArtProps & { data: Library; ep: Item; save?: string; /** The episode Play would start now: a soft tint instead of a hard border. */ current?: boolean; onPlay: () => void };
+type Props = ArtProps & { data: Library; ep: Item; save?: string; /** The episode Play would start now: a soft tint instead of a hard border. */ current?: boolean; onPlay: () => void; /** Present when the episode has other editions: the one it plays, and a way to change it. */ edition?: { label: string; onPress: () => void } };
 
 /** One episode on a title page: still, number and name, then `{runtime} · {format} · {state}` and the save state. */
-export function EpisodeRow({ data, ep, save, current, onPlay, ...art }: Props) {
+export function EpisodeRow({ data, ep, save, current, onPlay, edition, ...art }: Props) {
   const e = episodeMeta(data, ep), progress = data.progress[ep.id], watched = progress?.completed, label = episodeTitle(data, ep), hidden = hidesSpoilers(data, ep), length = playedLength(ep, progress);
   const line = [hidden ? '' : runtimeText(e?.runtime), ep.format, episodeState(progress, formatTime), save].filter(Boolean).join(' · ');
   // The code sits on the cover only, so the heading drops the "1." prefix; each episode is its own hairline-bordered row.
@@ -26,10 +26,11 @@ export function EpisodeRow({ data, ep, save, current, onPlay, ...art }: Props) {
         {!hidden && e?.overview ? <Text numberOfLines={2} style={[t.dim, { fontSize: 11, lineHeight: 17 }]}>{e.overview}</Text> : null}
       </View>
     </Pressable>
+    {edition && <Pressable accessibilityRole="button" accessibilityLabel={`Edition: ${edition.label}. Change`} onPress={edition.onPress} hitSlop={8} style={s.edition}><Text style={[t.dim, { fontSize: 11 }]} numberOfLines={1}>{edition.label}</Text></Pressable>}
   </View>;
 }
 const s = themed(() => StyleSheet.create({
   entry: { flexDirection: 'row', alignItems: 'center', gap: 4, marginBottom: 10, padding: 8, borderWidth: 1, borderColor: colors.hairline, borderRadius: radius.panel }, row: { flex: 1, flexDirection: 'row', gap: 14, alignItems: 'center' }, still: { width: 128, height: 76, borderRadius: radius.poster },
-  current: { backgroundColor: colors.chip, borderColor: colors.clear },
+  current: { backgroundColor: colors.chip, borderColor: colors.clear }, edition: { minHeight: 44, maxWidth: 96, justifyContent: 'center', paddingHorizontal: 6 },
   code: { position: 'absolute', bottom: 8, left: 8, color: overArt.text, fontSize: 10, fontFamily: fonts.mono }, progress: { position: 'absolute', bottom: 0, left: 0, right: 0 },
 }));

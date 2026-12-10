@@ -380,3 +380,8 @@ body.reduce-motion .rating-chevron,body.reduce-motion .rate-tick span,body.reduc
 @media(pointer:coarse){.dd-option{min-height:46px}}
 @media(prefers-reduced-motion:reduce){.dd-list,.dd-list.up{animation:none!important}.dd-trigger,.dd-chev{transition:none}}
 body.reduce-motion .dd-list,body.reduce-motion .dd-list.up{animation:none!important}body.reduce-motion .dd-trigger,body.reduce-motion .dd-chev{transition:none}
+/* Edition: a quiet label and the shared pill dropdown, beside the title's other actions and inside an episode row. */
+.edition-pick{display:inline-flex;align-items:center;gap:8px;color:var(--dim);font-size:13px}.edition-pick .dd{width:auto;min-width:150px;max-width:240px}.edition-pick .dd-trigger{min-height:36px;font-size:13px}
+.episode-edition{align-self:center;flex:none;padding:0 10px 0 4px}
+@media(max-width:720px){.episode-entry:has(.episode-edition){flex-wrap:wrap}.episode-edition{width:100%;padding:0 10px 8px}.episode-edition .edition-pick{width:100%}.episode-edition .edition-pick .dd{flex:1;max-width:none}}
+@media(pointer:coarse){.edition-pick .dd-trigger{min-height:44px}}
