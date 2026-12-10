@@ -1,0 +1,59 @@
+// The sign-in page's library wall: a tilted, slowly moving set of poster columns beyond a diagonal edge.
+// It is decoration only (hidden from assistive tech, never focusable); pointing at a poster pauses the wall and shows the title.
+// An older server without /api/public/catalogue, or one with the setting off, leaves the plain sign-in page.
+import { h } from './dom.js';
+
+const COLUMNS = 10, PER_COLUMN = 10;
+const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+const duration = minutes => (minutes >= 60 ? `${Math.floor(minutes / 60)}h${minutes % 60 ? ` ${minutes % 60}m` : ''}` : `${minutes}m`);
+function facts(title) {
+  const show = title.kind === 'show';
+  return [show ? 'Show' : 'Movie', title.year,
+    show ? title.seasons && plural(title.seasons, 'season') : title.runtime && duration(title.runtime),
+    show && title.episodes && plural(title.episodes, 'episode'),
+    title.rating && `Rated ${title.rating.toFixed(1)}`].filter(Boolean).join(' · ');
+}
+
+export async function catalogueWall(page) {
+  let titles;
+  try {
+    const response = await fetch('/api/public/catalogue', { credentials: 'omit', signal: AbortSignal.timeout(8000) });
+    titles = response.ok ? (await response.json()).titles : null;
+  } catch { return; }
+  if (!Array.isArray(titles) || titles.length < 4 || !page.isConnected) return;
+  titles = titles.filter(title => typeof title?.poster === 'string' && title.poster.startsWith('/api/public/catalogue/'));
+  for (let i = titles.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [titles[i], titles[j]] = [titles[j], titles[i]]; }
+  const n = titles.length, length = Math.max(PER_COLUMN, Math.ceil(n / COLUMNS));
+  const poster = index => h('span', { class: 'signin-poster', 'data-index': String(index) }, h('img', { src: titles[index].poster, alt: '', draggable: false, decoding: 'async' }));
+  const columns = Array.from({ length: COLUMNS }, (_, c) => {
+    const picks = Array.from({ length }, (_, k) => (c * 3 + k * COLUMNS) % n);
+    // Two copies: the track moves by half its height and starts again without a jump.
+    return h('div', { class: 'signin-col', style: { '--dur': `${length * (5 + (c % 3))}s` } }, h('div', { class: 'signin-track' }, picks.map(poster), picks.map(poster)));
+  });
+  const wall = h('div', { class: 'signin-wall', 'aria-hidden': 'true' }, h('div', { class: 'signin-tilt' }, columns));
+  const name = h('h2'), meta = h('p', { class: 'signin-meta mono' }), about = h('p', { class: 'signin-about' });
+  const detail = h('div', { class: 'signin-detail', 'aria-hidden': 'true', hidden: true }, meta, name, about);
+  let lit = null;
+  function rest() {
+    wall.classList.remove('paused'); lit?.classList.remove('lit'); lit = null; detail.hidden = true;
+  }
+  function show(target) {
+    if (target === lit) return;
+    lit?.classList.remove('lit'); lit = target; lit.classList.add('lit'); wall.classList.add('paused');
+    const title = titles[Number(target.dataset.index)];
+    name.textContent = title.title; meta.textContent = facts(title); about.textContent = title.overview || ''; about.hidden = !title.overview;
+    detail.hidden = false;
+    const box = target.getBoundingClientRect(), width = detail.offsetWidth, height = detail.offsetHeight, gap = 20;
+    const left = box.left - width - gap > 16 ? box.left - width - gap : Math.min(box.right + gap, innerWidth - width - 16);
+    detail.style.left = `${left}px`;
+    detail.style.top = `${Math.max(16, Math.min(box.top + box.height / 2 - height / 2, innerHeight - height - 16))}px`;
+  }
+  wall.addEventListener('pointerover', event => {
+    if (event.pointerType !== 'mouse') return;
+    const target = event.target.closest?.('.signin-poster');
+    if (target) show(target); else rest();
+  });
+  wall.addEventListener('pointerleave', rest);
+  page.classList.add('signin');
+  page.append(wall, detail);
+}

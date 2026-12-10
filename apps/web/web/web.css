@@ -207,3 +207,33 @@ body.no-fullscreen [data-action="fullscreen"]{display:none!important}
 .set-who-text{flex:1 1 200px;min-width:0}.set-who .set-name{margin:0;font-size:38px;font-weight:300;letter-spacing:-.045em;line-height:1.1}.set-who .set-hint{margin:4px 0 0}
 .set-stack.wide{width:100%;align-items:stretch}.set-stack.wide .search-field{height:48px}
 .set-server .mono{font-size:12px}
+
+/* Sign-in library wall (signin-wall.js): the form keeps the left two fifths; past a hard diagonal edge, tilted poster
+   columns drift up and down. Posters are the only colour. Pointing at one pauses the wall and shows the title beside it. */
+.signin .welcome{max-width:calc(34vw - 72px)}.signin .welcome h1{font-size:clamp(40px,3.4vw,56px)}
+.signin-wall{position:fixed;top:0;bottom:0;right:0;left:34vw;overflow:hidden;background:rgb(var(--ink) / .05);clip-path:polygon(12vw 0,100% 0,100% 100%,0 100%)}
+.signin-tilt{position:absolute;inset:-30% -24%;display:flex;justify-content:center;gap:14px;transform:rotate(-11deg)}
+.signin-col{flex:none;width:clamp(104px,7.6vw,156px)}.signin-col:nth-child(odd) .signin-track{animation-direction:reverse}
+.signin-track{display:flex;flex-direction:column;gap:14px;animation:signin-drift var(--dur,60s) linear infinite}
+@keyframes signin-drift{to{transform:translateY(calc(-50% - 7px))}}
+.signin-poster{display:block;aspect-ratio:2/3;border-radius:6px;overflow:hidden;background:rgb(var(--ink) / .06);transition:opacity .4s cubic-bezier(.2,.75,.15,1),transform .4s cubic-bezier(.2,.75,.15,1)}
+.signin-poster img{display:block;width:100%;height:100%;object-fit:cover;user-select:none}
+.signin-wall.paused .signin-track{animation-play-state:paused}
+.signin-wall.paused .signin-poster{opacity:.4}.signin-wall.paused .signin-poster.lit{opacity:1;transform:scale(1.04)}
+.signin-detail{position:fixed;z-index:20;width:320px;padding:18px 20px 20px;border-radius:18px;background:rgb(var(--glass) / .82);border:1px solid var(--line);backdrop-filter:blur(18px);box-shadow:0 24px 60px #0008;pointer-events:none}
+.signin-detail h2{font-size:24px;line-height:1.1;letter-spacing:-.04em;margin-top:6px}
+.signin-meta{font-size:12px;color:var(--dim)}
+.signin-about{margin-top:10px;font-size:13.5px;line-height:1.55;color:var(--muted);display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+:root[data-theme=light] .signin-detail{box-shadow:0 24px 60px #0003}
+@media(prefers-reduced-motion:reduce){.signin-track{animation:none}.signin-poster{transition:none}}
+body.reduce-motion .signin-track{animation:none}
+/* Narrower windows and phones: a short band above the form, edge cut on the slant. */
+@media(max-width:980px){
+  .signin .welcome{max-width:640px}
+  .signin{padding-top:236px}
+  .signin-wall{position:absolute;left:0;bottom:auto;height:210px;clip-path:polygon(0 0,100% 0,100% 74%,0 100%)}
+  .signin-tilt{inset:-90% -10%}
+  .signin-col{width:92px}
+  .signin-detail{display:none}
+}
+@media(max-width:720px),(pointer:coarse) and (max-height:480px){.signin{padding-top:220px}.signin-wall{height:190px}.signin .welcome{min-height:0}}

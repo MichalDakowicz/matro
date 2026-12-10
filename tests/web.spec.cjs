@@ -204,6 +204,67 @@ test('receiver shows local title, artwork and plot without TMDB', async () => {
   }
 });
 
+test('the sign-in page shows the library wall from the server and still signs in', async () => {
+  const f = await fixtures(), root = await fs.mkdtemp(path.join(f.dir, 'signin-wall-'));
+  const names = ['Harbour Lights', 'Paper Moons', 'The Long Thaw', 'Quiet Engines', 'Salt Road', 'Glasshouse'];
+  for (const [index, name] of names.entries()) {
+    const media = path.join(root, 'Movies', name);
+    await fs.mkdir(media, { recursive: true });
+    await fs.copyFile(f.mkv, path.join(media, `${name}.mkv`));
+    await run(ffmpeg, ['-y', '-v', 'error', '-f', 'lavfi', '-i', `color=c=0x${(0x305070 + index * 0x201008).toString(16)}:s=500x750`, '-frames:v', '1', path.join(media, 'poster.jpg')]);
+    await fs.writeFile(path.join(media, 'movie.nfo'), `<movie><title>${name}</title><year>${2010 + index}</year><plot>A synopsis for ${name}.</plot></movie>`);
+  }
+  const { app, server, db, library } = createApp({ dataDir: path.join(root, 'data'), tmdb: { env: { MATRO_METADATA: 'off' } } });
+  let browser;
+  try {
+    await app.createUser('head', 'signin-wall-pass', 'admin');
+    await library.addFolder(path.join(root, 'Movies'));
+    await expect.poll(async () => { await app.signinCatalogue.rebuild(); return (await app.signinCatalogue.list()).length; }, { timeout: 30000 }).toBe(names.length);
+    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+    const env = { ...process.env, MATRO_USER_DATA: path.join(root, 'profile'), MATRO_WEB_URL: `http://127.0.0.1:${server.address().port}` };
+    delete env.ELECTRON_RUN_AS_NODE;
+    browser = await electron.launch({ args: [path.resolve(__dirname, 'web-host.cjs')], env });
+    const page = await browser.firstWindow();
+    await browser.evaluate(({ BrowserWindow }) => { BrowserWindow.getAllWindows()[0].show(); });
+    await page.setViewportSize({ width: 1280, height: 800 });
+    const wall = page.locator('.signin-wall');
+    await expect(wall).toHaveAttribute('aria-hidden', 'true');
+    await expect.poll(() => wall.locator('img').evaluateAll(images => images.filter(img => img.naturalWidth > 0).length)).toBeGreaterThan(names.length);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    // Pointing at a poster pauses the wall and names the title beside it.
+    await page.screenshot({ path: path.join(f.dir, 'signin-wall-dark.png') });
+    const spot = await page.evaluate(() => {
+      for (let x = innerWidth * .6; x < innerWidth - 20; x += 23) for (let y = 120; y < innerHeight - 120; y += 31) {
+        if (document.elementFromPoint(x, y)?.closest('.signin-poster')) return { x, y };
+      }
+      return null;
+    });
+    expect(spot).not.toBeNull();
+    await page.mouse.move(spot.x, spot.y);
+    await expect(wall).toHaveClass(/paused/);
+    const detail = page.locator('.signin-detail');
+    await expect(detail).toBeVisible();
+    await expect(detail.locator('h2')).toHaveText(new RegExp(`^(${names.join('|')})$`));
+    await expect(detail.locator('.signin-meta')).toContainText(/^Movie · 20\d\d/);
+    await page.mouse.move(40, 760);
+    await expect(detail).toBeHidden();
+    await page.evaluate(() => window.matroTheme.set('light'));
+    await page.setViewportSize({ width: 390, height: 800 });
+    await expect(wall).toBeVisible();
+    await page.screenshot({ path: path.join(f.dir, 'signin-wall-light-narrow.png') });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    await page.getByRole('textbox', { name: 'Username', exact: true }).fill('head');
+    await page.getByLabel('Password', { exact: true }).fill('signin-wall-pass');
+    await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+    await expect(page.locator('.dock')).toBeVisible();
+    await expect(wall).toHaveCount(0);
+  } finally {
+    await browser?.close();
+    server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); db.close();
+    await fs.rm(root, { recursive: true, force: true, maxRetries: 8, retryDelay: 100 });
+  }
+});
+
 test('viewers request a movie and the owner searches for a release without starting a transfer', async () => {
   const root = await fs.mkdtemp(path.join(require('node:os').tmpdir(), 'matro-request-ui-'));
   const queries = [], hash = 'a'.repeat(40);
