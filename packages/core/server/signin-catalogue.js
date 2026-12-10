@@ -22,7 +22,7 @@ function createSigninCatalogue({ dataDir, catalog, tmdb, delay = 5000, maxDelay 
   const dir = path.join(dataDir, 'signin'), file = path.join(dir, 'catalogue.json'), settingsFile = path.join(dir, 'settings.json');
   // `keys` maps a served poster id to its title's library group (stable while metadata loads), never sent to clients,
   // so a removed title leaves the list at once.
-  let titles = [], keys = new Map(), enabled = true, closed = false, generation = 0;
+  let titles = [], keys = new Map(), enabled = true, closed = false, generation = 0, stale = false;
   let timer, firstChange = 0, building = Promise.resolve(), settingsWrites = Promise.resolve();
   const abort = new AbortController();
   const ready = (async () => {
@@ -85,23 +85,29 @@ function createSigninCatalogue({ dataDir, catalog, tmdb, delay = 5000, maxDelay 
     if (closed || started !== generation) return;
     await writeAtomic(file, JSON.stringify({ built: Date.now(), titles: picked, keys: Object.fromEntries(ids) }));
     if (closed || started !== generation) return;
-    titles = picked; keys = ids;
+    titles = picked; keys = ids; stale = false;
     for (const name of await fs.readdir(dir).catch(() => [])) if (THUMB.test(name) && !ids.has(name.slice(0, 16))) await fs.rm(path.join(dir, name), { force: true }).catch(() => {});
+  }
+  function prune() {
+    if (!stale) return;
+    stale = false;
+    try {
+      const live = new Set(catalog.read().groups.map(group => group.groupKey));
+      if ([...keys.values()].some(key => !live.has(key))) {
+        keys = new Map([...keys].filter(([, key]) => live.has(key)));
+        titles = titles.filter(title => keys.has(title.id));
+      }
+    } catch (error) { titles = []; keys = new Map(); console.warn('sign-in catalogue:', error.message); }
   }
   const rebuild = () => (building = building.then(build).catch(error => { if (!closed && !error.cancelled) console.warn('sign-in catalogue:', error.message); }));
   return {
     rebuild,
-    // A library change: titles no longer in the library stop being served now; the full rebuild follows once changes settle.
+    // A library change: titles no longer in the library stop being served from the next request; the full rebuild follows
+    // once changes settle. The catalog is read then, not here, so this never fills its cache ahead of other changes.
     changed() {
       if (closed) return;
       generation++;
-      try {
-        const live = new Set(catalog.read().groups.map(group => group.groupKey));
-        if ([...keys.values()].some(key => !live.has(key))) {
-          keys = new Map([...keys].filter(([, key]) => live.has(key)));
-          titles = titles.filter(title => keys.has(title.id));
-        }
-      } catch (error) { titles = []; keys = new Map(); console.warn('sign-in catalogue:', error.message); }
+      stale = true;
       const now = Date.now();
       if (!timer) firstChange = now;
       clearTimeout(timer);
@@ -112,8 +118,8 @@ function createSigninCatalogue({ dataDir, catalog, tmdb, delay = 5000, maxDelay 
       closed = true; clearTimeout(timer); abort.abort();
       await Promise.all([building, settingsWrites]);
     },
-    async list() { await ready; return enabled ? titles : []; },
-    async poster(name) { await ready; return enabled && THUMB.test(name) && keys.has(name.slice(0, 16)) ? path.join(dir, name) : null; },
+    async list() { await ready; prune(); return enabled ? titles : []; },
+    async poster(name) { await ready; prune(); return enabled && THUMB.test(name) && keys.has(name.slice(0, 16)) ? path.join(dir, name) : null; },
     async settings() { await ready; return { enabled, titles: titles.length }; },
     configure(value) {
       if (typeof value !== 'boolean') return Promise.reject(Object.assign(new Error('Send enabled as true or false.'), { status: 400 }));
