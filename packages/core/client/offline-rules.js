@@ -15,19 +15,26 @@ export const offlinePath = id => `/api/items/${encodeURIComponent(id)}/offline`;
 /** @param {{text?: boolean, bitmap?: boolean}} track */
 export const isTextCaption = track => track.text && !track.bitmap;
 
-/** @typedef {{ audio?: number|null, burn?: number|null, quality?: string }} OfflineChoice */
+/** `audio`: the track the copy opens with; `extraAudio`: more tracks kept beside it, in order. `subtitles`: the text tracks to keep; left out, a save keeps them all. @typedef {{ audio?: number|null, extraAudio?: number[], burn?: number|null, quality?: string, subtitles?: number[] }} OfflineChoice */
 /** Query for the chosen audio, burned captions and size; empty when the choice is the default. @param {OfflineChoice} [choice] */
 export function offlineParams(choice) {
   const query = new URLSearchParams();
-  if (choice?.audio != null) query.set('audio', String(choice.audio));
+  if (choice?.audio != null) query.set('audio', [choice.audio, ...choice.extraAudio ?? []].join(','));
   if (choice?.burn != null) query.set('burn', String(choice.burn));
   if (knownQuality(choice?.quality) !== 'original') query.set('quality', String(choice?.quality));
   return query;
 }
 /** @param {string} path @param {OfflineChoice} [choice] */
 export const withChoice = (path, choice) => { const query = offlineParams(choice); return query.size ? `${path}?${query}` : path; };
-/** A saved copy keeps only the chosen audio track, or the first one. @template {{index: number}} T @param {T[]} audio @param {OfflineChoice} [choice] @returns {T[]} */
-export const keptAudio = (audio, choice) => { const track = audio.find(t => t.index === choice?.audio) ?? audio[0]; return track ? [track] : []; };
+/** A saved copy keeps the chosen audio tracks in the order asked (the first opens), or just the first one. @template {{index: number}} T @param {T[]} audio @param {OfflineChoice} [choice] @returns {T[]} */
+export const keptAudio = (audio, choice) => {
+  const kept = [choice?.audio, ...choice?.extraAudio ?? []].map(index => audio.find(t => t.index === index));
+  const found = kept.filter(track => track !== undefined);
+  return found[0] === kept[0] && found.length ? found : audio.slice(0, 1);
+};
+
+/** Whether a server keeps several audio tracks in one offline copy and knows the 1440p save tier (api 3). Older ones take a single track and answer 400 to 1440p, so a client asks for neither. @param {{ api?: number }|null|undefined} server */
+export const multiAudioServer = server => (server?.api ?? 0) >= 3;
 
 /** @typedef {{ language?: string, title?: string }} Reference */
 /** @template {Reference} T @param {T[]} tracks @param {Reference|null|undefined} reference @returns {T|null} */

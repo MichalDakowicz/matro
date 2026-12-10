@@ -2,6 +2,7 @@ const { test, expect, _electron: electron } = require('@playwright/test');
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const http = require('node:http');
+const { dropdown } = require('./dropdown.cjs');
 
 test('movie browser searches explicitly, saves encrypted destinations, and sends selected releases to local or server', async () => {
   const profile = path.resolve('.test-media', `downloads-${Date.now()}`);
@@ -213,10 +214,10 @@ test('Downloads browses seeded titles and previews anime releases before an expl
     await expect(dialog.getByText('Episode 14 (absolute) · 1080p')).toBeVisible();
     await expect(dialog.getByText('S02 batch · 1080p')).toBeVisible();
     await expect(dialog.getByText('Dual audio · English subtitles (release label, unverified)')).toBeVisible();
-    const picker = dialog.getByLabel('Episode names'); expect(seasons).toEqual([]);
-    await picker.focus(); await picker.selectOption('2'); await expect(dialog.getByText(/The bright pier/)).toBeVisible(); await expect(picker).toBeFocused();
+    const picker = dropdown(dialog.locator('select[data-preview-season]')); expect(seasons).toEqual([]);
+    await picker.trigger.focus(); await picker.pickValue('2'); await expect(dialog.getByText(/The bright pier/)).toBeVisible(); await expect(picker.trigger).toBeFocused();
     await page.screenshot({ path: testInfo.outputPath('downloads-anime-dark.png') });
-    await dialog.getByLabel('Audio hint').selectOption('Dual audio');
+    await dropdown(dialog.locator('select[data-release-filter="audio"]')).pick('Dual audio');
     await expect(dialog.locator('.discovery-release:visible')).toHaveCount(1);
     expect(added).toHaveLength(0);
     await dialog.getByRole('button', { name: 'Download to This PC', exact: true }).click();

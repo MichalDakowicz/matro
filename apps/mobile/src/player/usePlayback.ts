@@ -274,8 +274,12 @@ export function usePlayback({ base, data, item, initialPosition, saved, offline 
       if (event.status === 'error' && !replacing.current) recover();
     });
     // Without a pinned track ExoPlayer may start the loudest audio track of an MKV, not the one the app shows and reports.
+    // A saved copy holds its kept audio tracks in the order its info lists them, so the one in use is pinned by position.
     const audioTracks = player.addListener('availableAudioTracksChange', ({ availableAudioTracks: tracks }) => {
-      if (mkvDirect.current && tracks.length > 1 && tracks.length === infoRef.current?.audio.length && player.audioTrack?.id !== tracks[0].id) player.audioTrack = tracks[0];
+      const kept = infoRef.current?.audio;
+      if (tracks.length < 2 || tracks.length !== kept?.length || !(mkvDirect.current || localSource.current)) return;
+      const wanted = tracks[mkvDirect.current ? 0 : Math.max(0, kept.findIndex(t => t.index === choices.current.audio))];
+      if (player.audioTrack?.id !== wanted.id) player.audioTrack = wanted;
     });
     const playing = player.addListener('playingChange', event => {
       if (!event.isPlaying) playbackStart.current = null;
@@ -325,7 +329,13 @@ export function usePlayback({ base, data, item, initialPosition, saved, offline 
   seekRef.current = seek;
   const setPlaybackPlaying = (shouldPlay: boolean) => { intent.current = shouldPlay; setPlaying(shouldPlay); moved.current = Date.now(); if (shouldPlay && !replacing.current) player.play(); else { player.pause(); void persist().catch(() => {}); } };
   const toggle = () => setPlaybackPlaying(replacing.current ? !intent.current : !player.playing);
-  const chooseAudio = (index: number) => { choices.current.audio = index; setAudio(index); remember({ audio: choice(infoRef.current?.audio.find(t => t.index === index)) }); void load(at.current); };
+  const chooseAudio = (index: number) => {
+    choices.current.audio = index; setAudio(index); remember({ audio: choice(infoRef.current?.audio.find(t => t.index === index)) });
+    // A saved copy already holds every track it offers: switch in place instead of reloading the file.
+    const kept = infoRef.current?.audio, tracks = player.availableAudioTracks;
+    if (localSource.current && !replacing.current && kept && tracks.length > 1 && tracks.length === kept.length) { player.audioTrack = tracks[Math.max(0, kept.findIndex(t => t.index === index))]; return; }
+    void load(at.current);
+  };
   const chooseSubtitle = (index: number | null) => {
     const previousBurn = infoRef.current?.embedded.find(t => t.index === choices.current.subtitle && t.bitmap)?.index ?? null;
     choices.current.subtitle = index; setSubtitle(index);

@@ -52,7 +52,7 @@
 .download-preview+[data-preview-aliases]{margin-top:12px}
 .download-episode-picker,.download-release-kind{display:flex;align-items:center;gap:8px;color:var(--muted);font-size:13px;margin:10px 0}
 .download-episode-picker[hidden]{display:none}
-.download-episode-picker select,.download-release-kind select,.anime-release-filters select,.download-fields select{min-height:38px;border:1px solid var(--line);border-radius:8px;background:var(--surface);color:var(--text);padding:4px 8px}
+.download-episode-picker .dd-trigger,.download-release-kind .dd-trigger,.anime-release-filters .dd-trigger{min-height:38px;padding-right:10px}.download-fields .dd{display:flex;width:100%}
 .download-release-kind{flex-wrap:wrap}
 .anime-release-filters{display:flex;flex-wrap:wrap;gap:10px;margin:12px 0}
 .anime-release-filters label{display:grid;gap:4px;color:var(--muted);font-size:12px}
@@ -143,8 +143,10 @@ body.reduce-motion .st-panel,body.reduce-motion .xfer,body.reduce-motion .seg-th
 #download-browser{max-width:1040px;text-align:left}
 .dl-status{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px 16px;margin-bottom:22px;padding:14px 0;border-block:1px solid var(--line)}
 .dl-line{display:flex;align-items:center;gap:10px;min-width:0;margin:0;font-size:14px;color:var(--muted)}.dl-path{font-size:12px;color:var(--dim);overflow-wrap:anywhere}
-#download-browser .search-hero{max-width:none;margin:0 0 12px}
-.dl-chips{margin:0 0 30px}#download-browse[aria-pressed=true]{background:var(--white);color:var(--on-primary);border-color:var(--white)}
+/* Page inputs sit in one centred column: media type, search, chips, results heading and the magnet button. */
+#download-browser .search-hero,#download-browser .download-catalog-controls,#download-browser .dl-chips,#download-browser .dl-add,#download-browser #download-results-head{max-width:760px;margin-inline:auto}
+#download-browser .search-hero{margin-bottom:12px}#download-browser .download-catalog-controls,#download-browser .dl-chips,#download-browser .dl-add{justify-content:center}#download-browser .dl-add,#download-browser .dl-credit{text-align:center;margin-inline:auto}
+.dl-chips{margin-bottom:30px}#download-browse[aria-pressed=true]{background:var(--white);color:var(--on-primary);border-color:var(--white)}
 .dl-add{margin:8px 0 0}.dl-credit{max-width:760px;margin:30px 0 0;font-size:12px;line-height:1.6;color:var(--dim)}
 #download-magnet-dialog .download-fields{margin-top:16px}
 @media(max-width:720px){#download-activity .cw-row{display:grid;grid-template-columns:minmax(0,1fr);overflow:visible}#download-activity .xfer{width:100%}.dl-status .pill{width:100%}}
