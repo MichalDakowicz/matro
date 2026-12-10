@@ -1502,8 +1502,11 @@ test('settings search filters rows, says when nothing matches and works from the
     const sections = settings.locator('.set-section:visible'), tabs = settings.locator('.set-tab:visible');
     await expect(sections).toHaveCount(4);
     // "/" focuses the search; matching ignores case and accents and marks the matched letters.
+    const column = () => settings.locator('.set-page').evaluate(node => Math.round(node.getBoundingClientRect().width));
+    const normal = await column();
     await page.keyboard.press('/');
     await expect(search).toBeFocused();
+    await expect(search).toHaveValue('');
     await page.keyboard.type('THÈME');
     await expect(sections).toHaveCount(1);
     await expect(tabs).toHaveText(['Appearance']);
@@ -1520,6 +1523,9 @@ test('settings search filters rows, says when nothing matches and works from the
     await search.fill('zzqx');
     await expect(settings.getByRole('status').filter({ hasText: 'No settings match "zzqx"' })).toBeVisible();
     await expect(sections).toHaveCount(0);
+    // The page column and the title keep their width whatever the results are, and the title never breaks mid-word.
+    expect(await column()).toBe(normal);
+    expect(await settings.locator('.set-page .page-title').evaluate(node => node.getClientRects().length && Math.round(node.getBoundingClientRect().height))).toBeLessThan(80);
     // What lives inside a sub-panel surfaces as the row that opens it.
     await search.fill('add folder');
     const folders = settings.getByRole('button', { name: /^Folders/ });
