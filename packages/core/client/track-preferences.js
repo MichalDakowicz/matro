@@ -41,12 +41,14 @@ export function pickSubtitle(tracks, audioTrack, defaults) {
   const wanted = inLanguage(usable, defaults.subtitleLanguage);
   return (wanted.find(t => !isForced(t) && !isSdh(t)) || wanted.find(t => !isForced(t)) || wanted[0])?.index ?? null;
 }
-// Whether a saved copy (one audio track and its text subtitles) holds the tracks this title opens with, so it can play
-// instead of the stream. saved and full: { audio, subtitles }. Shared by the Android and web players.
-export function savedServes(saved, full, choice, preferences) {
+// Whether a saved copy (its audio tracks and text subtitles) holds the tracks this title opens with, so it can play
+// instead of the stream. saved and full: { audio, subtitles }. Shared by the Android and web players. `canSwitch`: the
+// player can pick among several saved audio tracks; otherwise only the first one plays.
+export function savedServes(saved, full, choice, preferences, canSwitch = true) {
   if (choice?.audioDelay) return false; // A saved copy plays the file as it is, so only the stream can shift the sound.
   const { audio, subtitle } = initialTracks(full, choice, preferences);
-  return audio === (saved.audio[0]?.index ?? null) && (subtitle === null || saved.subtitles.some(t => canonicalSubtitleIndex(t) === subtitle));
+  const kept = canSwitch ? saved.audio : saved.audio.slice(0, 1);
+  return (audio === null ? kept.length === 0 : kept.some(track => track.index === audio)) && (subtitle === null || saved.subtitles.some(t => canonicalSubtitleIndex(t) === subtitle));
 }
 // A save starts with the tracks the player would open: that audio, and the subtitle burned in only when it is a bitmap.
 export function offlineStart(details, choice, preferences) {

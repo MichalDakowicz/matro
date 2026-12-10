@@ -52,6 +52,7 @@ function selectEncoder(ffmpeg) {
 }
 // Fit inside each tier's frame size without upscaling, and cap its video bitrate.
 const QUALITIES = Object.assign(Object.create(null), {
+  '1440p': { width: 2560, height: 1440, maxrate: 12000, audio: 192 },
   '1080p': { width: 1920, height: 1080, maxrate: 8000, audio: 192 },
   '720p': { width: 1280, height: 720, maxrate: 4000, audio: 160 },
   '480p': { width: 854, height: 480, maxrate: 1500, audio: 128 }
@@ -64,7 +65,7 @@ function audioFilter(seconds) {
   if (!seconds) return null;
   return seconds > 0 ? `adelay=${Math.round(seconds * 1000)}:all=1` : `atrim=start=${-seconds},asetpts=PTS-STARTPTS`;
 }
-function argumentsFor({ input, offset = 0, audio = null, burn = null, delay = 0, audioDelay = 0, info, remote = false, quality = null, channels = 2, copyAudio = false, toneMap = !!info.video?.hdr }, encoder = SOFTWARE) {
+function argumentsFor({ input, offset = 0, audio = null, more = [], burn = null, delay = 0, audioDelay = 0, info, remote = false, quality = null, channels = 2, copyAudio = false, toneMap = !!info.video?.hdr }, encoder = SOFTWARE) {
   const tier = QUALITIES[quality], name = encoder[1], vaapi = name === 'h264_vaapi';
   const scale = tier ? cappedScale(tier) : 'scale=trunc(iw/2)*2:trunc(ih/2)*2';
   // Shrink the high-bit-depth input before expanding it to float for tone-mapping.
@@ -103,6 +104,15 @@ function argumentsFor({ input, offset = 0, audio = null, burn = null, delay = 0,
   // their first timestamps independently and stretches the first audio gap.
   const shift = audioFilter(audioDelay);
   args.push('-map', audio === null ? '0:a:0?' : `0:${audio}`);
+  // An offline copy can carry several audio tracks. The first one is the default; the rest keep their language and title.
+  more.forEach(index => args.push('-map', `0:${index}`));
+  if (more.length) {
+    [audio, ...more].forEach((index, n) => {
+      const title = info.audio?.find(track => track.index === index)?.title;
+      args.push(`-disposition:a:${n}`, n === 0 ? 'default' : '0');
+      if (title) args.push(`-metadata:s:a:${n}`, `handler_name=${title}`);
+    });
+  }
   if (copyAudio && !shift) args.push('-c:a', 'copy');
   else args.push(...(shift ? ['-af', shift] : []), '-c:a', 'aac', '-ac', String(count), '-b:a', `${audioRate}k`);
   args.push('-sn', '-movflags', '+frag_keyframe+delay_moov+default_base_moof', '-frag_duration', '500000', '-f', 'mp4', 'pipe:1');

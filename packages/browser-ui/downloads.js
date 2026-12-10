@@ -1,3 +1,4 @@
+import { enhanceIn } from './select.js';
 import { createSettingsDialog } from './downloads-settings.js';
 import { esc, icons, paint, movieCard, showCard, discoveryCard, transferCard, jobCard, movieDetail, seriesDetail, discoveryDetail, setCardPreview, setDetailPreview, upgradePanel } from './downloads-view.js';
 import { groupReleases, kinds, previewTitle } from './downloads-discovery.js';
@@ -73,12 +74,15 @@ export function createDownloadBrowser(api, { play = () => {} } = {}) {
   }
   function drawDetail({ preserveDrafts = false } = {}) {
     if (!detailSource() || !detail) return;
-    const active = detail.contains(document.activeElement) ? document.activeElement : null;
+    // A focused dropdown trigger stands for its select, which is what the redrawn markup will have.
+    const focus = detail.contains(document.activeElement) ? document.activeElement : null;
+    const active = focus?.matches('.dd-trigger') ? focus.closest('.dd').querySelector('select') : focus;
     const form = preserveDrafts && detail.querySelector('#series-filter-form');
     const filters = form ? { ...seriesFilters, ...Object.fromEntries(new FormData(form)) } : seriesFilters;
     const releaseFilters = open === 'discovery' && detail.open ? [...detail.querySelectorAll('[data-release-filter]')].map(input => [input.dataset.releaseFilter, input.value]) : [];
     const markup = open === 'movie' ? movieDetail(movieSelected, context()) : open === 'show' ? seriesDetail(seriesSelected, seriesData, filters, context()) : discoveryDetail(groupSelected, context());
     detail.innerHTML = `${markup}<p class="sr-only" data-detail-status role="status"></p>`;
+    enhanceIn(detail);
     applyDetailPreview(); detail.setAttribute('aria-busy', String(loadingSeries));
     for (const [key, value] of releaseFilters) detail.querySelector(`[data-release-filter="${key}"]`).value = value;
     if (releaseFilters.length) filterDiscovery();
@@ -354,7 +358,7 @@ export function createDownloadBrowser(api, { play = () => {} } = {}) {
       <form id="torrent-search-form" class="search-hero" role="search"><label for="torrent-query" class="sr-only">Search ${titleKind} torrents</label><div class="search-field">${icons.search}<input id="torrent-query" type="search" maxlength="200" placeholder="Search ${article} ${titleKind} title" value="${esc(kind === 'show' ? seriesQuery : kind === 'anime' ? animeQuery : query)}" required autocomplete="off"><button class="pill small" type="submit">Search</button></div></form>
       <div class="chip-row dl-chips"><button type="button" class="chip" id="download-browse" aria-pressed="${catalogs[kind].mode === 'browse'}">Most seeded</button></div>
       <section class="section" id="download-activity" hidden><div class="section-heading"><h2>On ${labels[target]}</h2><span><button class="text-button" id="refresh-downloads">Refresh downloads</button></span></div><div class="cw-row" id="download-transfers" aria-live="off"></div><details class="download-done" id="download-done" hidden><summary>Done <span class="dim"></span></summary><div class="cw-row"></div></details></section>
-      <section class="section"><div class="section-heading"><h2>Results</h2><span id="download-count"></span></div><div id="download-results"></div></section>
+      <section class="section"><div class="section-heading" id="download-results-head"><h2>Results</h2><span id="download-count"></span></div><div id="download-results"></div></section>
       <div class="dl-add"><button type="button" class="pill" id="download-add-magnet">Add a magnet</button></div>
       <dialog id="download-magnet-dialog" class="match-dialog" aria-label="Add ${article} ${titleKind} magnet"><div class="section-heading"><h2>Add ${article} ${titleKind} magnet</h2><button type="button" class="icon-button" data-close-magnet aria-label="Close">×</button></div><form id="download-magnet-form" class="download-fields">${kind === 'anime' ? '<label>Save as<select name="kind"><option value="show">Series</option><option value="movie">Movie</option></select></label>' : `<input type="hidden" name="kind" value="${magnetKind}">`}<label>Title<input name="title" required maxlength="200"></label><label>Year (optional)<input name="year" pattern="[0-9]{4}" maxlength="4"></label>${magnetKind === 'show' ? '<label>Fallback season<input name="season" type="number" min="0" max="99" value="1"></label>' : ''}<label class="download-wide">Magnet link<input name="magnet" required maxlength="20000" placeholder="magnet:?xt=urn:btih:…"></label><p class="download-wide set-status" data-magnet-error role="alert"></p><button class="pill primary" ${!connected ? 'disabled' : ''}>Add selected download</button></form></dialog>
       <p class="dl-credit">${kind === 'show' ? 'Series titles from TVmaze · releases from EZTV and configured sources.' : kind === 'anime' ? 'Releases from Nyaa and configured sources.' : 'Movies from YTS and configured sources.'}</p>`;

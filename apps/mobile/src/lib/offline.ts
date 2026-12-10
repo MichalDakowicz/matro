@@ -22,7 +22,8 @@ const decode = <T>(raw: string | null): T | null => {
 
 /** `info` in the row is cut down for 0.8.0 to read; `sidecar` saves keep the full info and each caption in files next to the video. */
 type Media = { uri: string; version: string; sourceRevision?: string; info: Info; text: Record<string, string>; sidecar?: boolean };
-export type OfflineChoice = { audio: number | null; burn: number | null; quality: string };
+/** `audio` opens the copy; `extraAudio` lists more tracks kept beside it, in order. */
+export type OfflineChoice = { audio: number | null; extraAudio?: number[]; burn: number | null; quality: string };
 type RecordState = {
   id: string; title: string; size: number; have: number; complete: boolean; paused?: boolean;
   choice?: OfflineChoice;
@@ -450,9 +451,13 @@ export function retryInterrupted(base: string, user: MatroUser) {
 export type Batch = { id: string; label: string };
 type SmartCheck = () => Promise<(id: string) => boolean>;
 const choiceChanged = (previous: OfflineChoice | undefined, choice: OfflineChoice) =>
-  (previous?.audio ?? null) !== choice.audio || (previous?.burn ?? null) !== choice.burn || (previous?.quality || '') !== choice.quality;
-/** Resolves to the ids it skipped because their row can't be read on this version. */
-export function saveOfflineBatch(base: string, user: MatroUser, items: Item[], nameOf: (item: Item) => string, { batch, choices, retrying: retried, checkSmart }: { batch?: Batch; choices?: ReadonlyMap<string, OfflineChoice>; retrying?: { has(id: string): boolean }; checkSmart?: SmartCheck } = {}) {
+  (previous?.audio ?? null) !== choice.audio || (previous?.extraAudio ?? []).join() !== (choice.extraAudio ?? []).join() || (previous?.burn ?? null) !== choice.burn || (previous?.quality || '') !== choice.quality;
+/** A row the save dialog may still queue: nothing saved or queued for it, or a smart download waiting under the storage cap (the viewer takes it over). Anything else changed after the dialog was drawn. */
+export const savableFresh = (previous: OfflineRecord | undefined, active: boolean) =>
+  !active && (!previous || !!previous.unreadable || (!isSaved(previous) && !!previous.capped && isSmartBatch(previous.batch)));
+/** Resolves to the ids it skipped because their row can't be read on this version.
+ * `fresh`: the save dialog's picks; a pick that meanwhile got saved, queued or started (by Smart Keep, say) is left as it is, never converted or queued twice, and its id goes to `skipped`. */
+export function saveOfflineBatch(base: string, user: MatroUser, items: Item[], nameOf: (item: Item) => string, { batch, choices, retrying: retried, checkSmart, fresh, skipped }: { batch?: Batch; choices?: ReadonlyMap<string, OfflineChoice>; retrying?: { has(id: string): boolean }; checkSmart?: SmartCheck; fresh?: boolean; skipped?: string[] } = {}) {
   const scope = account(base, user);
   const batchInfo = batch ?? (items.length > 1 ? { id: `b${Date.now().toString(36)}`, label: items[0].group } : undefined);
   const smart = isSmartBatch(batchInfo?.id), release = holdService();
@@ -474,6 +479,7 @@ export function saveOfflineBatch(base: string, user: MatroUser, items: Item[], n
     for (const item of items) {
       if (allowed && !allowed(item.id)) continue;
       const key = recordKey(scope, item.id), previous = records.get(item.id), job = jobs.get(key);
+      if (fresh && !savableFresh(previous, !!job)) { skipped?.push(item.id); continue; }
       if (previous?.unreadable) { unreadable.push(item.id); continue; }
       if (job) {
         if (!smart) activeUpdates.push(job.makeManual(batchInfo));

@@ -128,19 +128,24 @@ function register(app) {
 
   async function offline(ctx, download = false) {
     const item = find(ctx.params.id), info = await library.info(item);
-    const audio = ctx.query.has('audio') ? Number(ctx.query.get('audio')) : null;
+    // One audio track, or several as a comma list (the first is the default); the rest are kept beside it in the copy.
+    const chosen = ctx.query.has('audio') ? ctx.query.get('audio').split(',').map(Number) : [];
+    if (new Set(chosen).size !== chosen.length || chosen.some(track => !Number.isInteger(track))) throw new HttpError(400, 'Unknown audio track.');
+    const audio = chosen.length ? chosen[0] : null, more = chosen.slice(1);
     const burn = ctx.query.has('burn') ? Number(ctx.query.get('burn')) : null;
-    const quality = qualityOf(ctx.query);
-    if (audio !== null && !info.audio.some(track => track.index === audio)) throw new HttpError(400, 'Unknown audio track.');
+    const asked = qualityOf(ctx.query);
+    // A tier at or above the picture's height would only cap the bitrate of a copy that small already: clients do not offer it, and one that asks gets the original.
+    const quality = asked && info.video && QUALITIES[asked].height >= info.video.height ? null : asked;
+    if (chosen.some(track => !info.audio.some(known => known.index === track))) throw new HttpError(400, 'Unknown audio track.');
     if (burn !== null && (!info.video || !info.subtitles.some(track => track.index === burn && track.bitmap))) throw new HttpError(400, 'Unknown image subtitle track.');
     if (quality && !info.video) throw new HttpError(400, 'There is no video to resize.');
     const selectedAudio = audio === null ? info.audio[0] : info.audio.find(track => track.index === audio);
     const originalAudio = info.audio.find(track => track.default) ?? info.audio[0];
-    const direct = !quality && burn === null && selectedAudio === originalAudio && canDirectPlay(item.path, { ...info, audio: selectedAudio ? [selectedAudio] : [] });
-    const copyAudio = !quality && selectedAudio?.codec === 'aac' && selectedAudio.channels <= 2;
+    const direct = !quality && burn === null && !more.length && selectedAudio === originalAudio && canDirectPlay(item.path, { ...info, audio: selectedAudio ? [selectedAudio] : [] });
+    const copyAudio = !quality && [selectedAudio, ...more.map(track => info.audio.find(known => known.index === track))].every(track => track?.codec === 'aac' && track.channels <= 2);
     const changed = () => new HttpError(409, 'The offline file changed. Retry the download.');
     const sourceRevision = direct ? undefined : (await sourceStat(item.path).catch(() => { throw changed(); })).fingerprint;
-    const entry = direct ? null : await transcode.offline(item.path, info, { audio, burn, quality, copyAudio, sourceRevision });
+    const entry = direct ? null : await transcode.offline(item.path, info, { audio, more, burn, quality, copyAudio, sourceRevision });
     if (entry?.error) throw new HttpError(422, 'This file could not be prepared for offline playback.');
     if (entry && !entry.done) {
       if (download) throw changed();
@@ -157,6 +162,7 @@ function register(app) {
         const { size, mtimeMs, ctimeMs, ino } = await handle.stat();
         const identity = [2, item.id, direct ? null : audio, size, mtimeMs, ctimeMs, ino];
         if (burn !== null || quality) identity.push(burn, quality);
+        if (more.length) identity.push(more);
         if (sourceRevision) identity.push(sourceRevision);
         const version = createHash('sha256').update(JSON.stringify(identity)).digest('hex');
         if (!download) {

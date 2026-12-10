@@ -7,9 +7,9 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { File } from 'expo-file-system';
 import type { Item, Library, Metadata } from '../lib/server';
 import type { SubtitleKind } from '../lib/admin';
-import { compareEpisodes, seasonKey, seasonKeys, seasonLabel, seasonOf } from '../../../../packages/core/client/watch-progress.js';
+import { seasonKey, seasonKeys, seasonLabel, seasonOf } from '../../../../packages/core/client/watch-progress.js';
 import { episodeCode, formatTime, metadataFor, nameFor, resumeItem, titleKey } from '../../../../packages/core/client/library';
-import { markLabel, markSeasonLabel, markShowLabel, resumeLabel, saveFromLabel, saveLabel as saveText, savePace, saveSeasonLabel, seasonChip } from '../../../../packages/core/client/title-text.js';
+import { markLabel, markSeasonLabel, markShowLabel, resumeLabel, saveLabel as saveText, seasonChip } from '../../../../packages/core/client/title-text.js';
 import { plural, titleFacts } from '../lib/text';
 import { confirmStartOver } from '../lib/confirm';
 import { formatBytes } from '../../../../packages/core/client/media-text.js';
@@ -17,8 +17,6 @@ import { Chip, Icon, IconButton, MediaArt, Pill, Row, Sheet, styles as t } from 
 import { EpisodeRow } from '../components/EpisodeRow';
 import { TitleFooter } from '../components/TitleFooter';
 import type { ArtProps } from '../components/LibraryParts';
-import { SmartKeep } from '../components/SmartSaves';
-import type { SmartRule } from '../../../../packages/core/client/smart-plan.js';
 import { TopFade } from '../components/Shell';
 import { TitleLinks, TitleRating, type RateProps } from '../components/TitleLinks';
 import { Overview } from '../components/Overview';
@@ -34,14 +32,13 @@ type Props = ArtProps & {
   /** Adds a picked subtitle file: uploaded now, or queued when the server cannot be reached. Offline it only applies to saved titles. */
   subtitles?: { send: (item: Item, file: File, label: { name: string; language: string; kind: SubtitleKind }) => Promise<{ result: 'sent' | 'queued'; id?: number }>; notify: (text: string) => void };
   online?: { admin: boolean; tmdb: boolean; notify: (text: string) => void; onMetadata: (metadata: Record<string, Metadata>) => void };
-  smart?: { rule?: SmartRule; onChange: (rule: SmartRule | null) => void };
   /** Ratings and the Mnemo button; present when the server can be reached. */
   rate?: RateProps; initialSeason?: number; /** The file the person opened, e.g. from history: what Play falls back to when nothing is in progress. */ opened?: string;
-  onSave?: (item: Item) => void; onSaveMany?: (items: Item[]) => void; onRemoveSaved?: (items: Item[]) => void; savedIds?: Set<string>; savingIds?: Set<string>; unavailableIds?: Set<string>;
+  onSave?: (item: Item) => void; /** Opens the save dialog for a show: every episode, with `wanted` ticked. */ onSaveMany?: (items: Item[], wanted: Item[]) => void; onRemoveSaved?: (items: Item[]) => void; savedIds?: Set<string>; savingIds?: Set<string>; unavailableIds?: Set<string>;
 };
-type Menu = null | 'save' | 'watched' | 'metadata';
+type Menu = null | 'watched' | 'metadata';
 
-export default function TitleScreen({ data, items, onBack, onPlay, onMark, online, onSave, onSaveMany, onRemoveSaved, savedIds, savingIds, unavailableIds, smart, rate, initialSeason, opened, subtitles, ...art }: Props) {
+export default function TitleScreen({ data, items, onBack, onPlay, onMark, online, onSave, onSaveMany, onRemoveSaved, savedIds, savingIds, unavailableIds, rate, initialSeason, opened, subtitles, ...art }: Props) {
   const item = items[0], m = metadataFor(data, item), target = resumeItem(data, items, items.find(i => i.id === opened)), p = data.progress[target.id], name = nameFor(data, item);
   const insets = useSafeAreaInsets(), seasons = seasonKeys(items);
   const [season, setSeason] = useState(() => seasons.find(value => initialSeason !== undefined && String(value) === String(initialSeason)) ?? seasonKey(target)), [menu, setMenu] = useState<Menu>(null), [scrolled, setScrolled] = useState(false), [picked, setPicked] = useState<{ item: Item; file: File } | null>(null);
@@ -49,8 +46,6 @@ export default function TitleScreen({ data, items, onBack, onPlay, onMark, onlin
   const resume = p?.position > 0 && !p.completed, show = item.kind === 'show';
   const done = (list: Item[]) => list.length > 0 && list.every(i => data.progress[i.id]?.completed);
   const inSeason = items.filter(i => seasonKey(i) === season);
-  // From the episode Play would start now to the end of its season.
-  const rest = items.filter(i => seasonKey(i) === seasonKey(target) && compareEpisodes(i, target) >= 0);
   const facts = titleFacts(item, m, new Set(items.map(seasonOf)).size, items.length);
   const state = (id: string) => savedIds?.has(id) ? 'saved' : savingIds?.has(id) ? 'saving' : unavailableIds?.has(id) ? 'unavailable' : 'idle';
   const saveLabel = (id: string, episode = false) => saveText(state(id), episode);
@@ -78,7 +73,7 @@ export default function TitleScreen({ data, items, onBack, onPlay, onMark, onlin
       <View style={[t.row, { marginTop: 10, flexWrap: 'wrap' }]}>
         {resume && <Pill label="Play from start" icon="restart" style={s.action} onPress={() => void confirmStartOver().then(yes => { if (yes) onPlay(target, 0); })} />}
         {show && <Pill label="Mark watched" icon="check" style={s.action} onPress={() => setMenu('watched')} />}
-        {onSave && (show ? onSaveMany && <Pill label="Save offline" icon="download" style={s.action} onPress={() => setMenu('save')} />
+        {onSave && (show ? onSaveMany && <Pill label="Save offline" icon="download" style={s.action} onPress={() => onSaveMany(items, inSeason)} />
           : <Pill label={saveLabel(target.id)} icon={state(target.id) === 'saved' ? 'check' : 'download'} style={s.action} disabled={state(target.id) !== 'idle'} onPress={() => onSave(target)} />)}
         {canSubtitle(target) && !show && <Pill label="Add subtitles" icon="plus" style={s.action} onPress={() => void pickSubtitles(target)} />}
         {onRemoveSaved && <Pill label="Remove from this device" icon="trash" style={s.action} onPress={() => onRemoveSaved(items)} />}
@@ -103,17 +98,12 @@ export default function TitleScreen({ data, items, onBack, onPlay, onMark, onlin
     <Backdrop style={s.fill}><FlatList removeClippedSubviews={isAndroidTv ? false : undefined} data={show ? inSeason : []} keyExtractor={i => i.id} contentContainerStyle={{ paddingHorizontal: 18, paddingBottom: insets.bottom + 40 }} ListHeaderComponent={header} ListFooterComponent={footer} showsVerticalScrollIndicator={false}
       scrollEventThrottle={64} onScroll={e => { const far = e.nativeEvent.contentOffset.y > 160; if (far !== scrolled) setScrolled(far); }}
       renderItem={({ item: ep }) => <EpisodeRow {...art} data={data} ep={ep} save={state(ep.id) !== 'idle' ? saveLabel(ep.id, true) : undefined} current={ep.id === target.id} onPlay={() => onPlay(ep)} />} />
-    {scrolled && <TopFade />}</Backdrop>
+    {scrolled && <TopFade extra={56} hold={52} />}</Backdrop>
     <Glass style={[s.back, { top: insets.top + 12 }]}><IconButton name="back" label="Close details" onPress={onBack} /></Glass>
     <TitleLinks meta={m} show={show} rate={rate} notify={rate?.notify ?? online?.notify ?? (() => {})} style={{ top: insets.top + 12 + 4 }} />
     <Sheet visible={menu === 'watched'} onClose={() => setMenu(null)} title="Mark watched">
       <Row icon="check" label={markSeasonLabel(done(inSeason))} detail={`${seasonLabel(season)} · ${plural(inSeason.length, 'episode')}`} onPress={() => close(() => onMark(inSeason, !done(inSeason)))} />
       <Row icon="check" label={markShowLabel(done(items))} detail={plural(items.length, 'episode')} last onPress={() => close(() => onMark(items, !done(items)))} />
-    </Sheet>
-    <Sheet visible={menu === 'save'} onClose={() => setMenu(null)} title="Save offline">
-      {smart && <SmartKeep rule={smart.rule} onChange={smart.onChange} />}
-      <Row icon="download" label={saveSeasonLabel(season)} detail={savePace(inSeason.length)} last={rest.length <= 1} onPress={() => close(() => onSaveMany?.(inSeason))} />
-      {rest.length > 1 && <Row icon="download" label={saveFromLabel(episodeCode(target), target.seasonGroup)} detail={savePace(rest.length)} last onPress={() => close(() => onSaveMany?.(rest))} />}
     </Sheet>
     {subtitles && <SubtitleSheet send={subtitles.send} picked={picked} onClose={() => setPicked(null)} onDone={subtitles.notify} />}
     {online?.admin && online.tmdb && <MetadataSheet {...art} visible={menu === 'metadata'} items={items} name={name} onClose={() => setMenu(null)} onChanged={(metadata, message) => { online.onMetadata(metadata); online.notify(message); }} />}

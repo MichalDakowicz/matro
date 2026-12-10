@@ -1,7 +1,7 @@
 import { confirmDialog } from './library-states.js';
 import { removeBody, SAVED_COPY } from '../core/client/offline-copy.js';
 import { compareEpisodes, seasonKey } from '../core/client/watch-progress.js';
-import { markLabel, saveFromLabel, saveLabel, savePace, saveSeasonLabel } from '../core/client/title-text.js';
+import { markLabel, saveAllLabel, saveFromLabel, saveLabel, savePace, saveSeasonLabel } from '../core/client/title-text.js';
 
 export function createTitleActions({ api, $, esc, icon, code, completed, menuToggle, toast }) {
   const menuItem = (attribute, label, glyph, detail = '') => `<button class="pill" role="menuitem" ${attribute}>${glyph ? icon(glyph) : ''}${detail ? `<span class="save-text">${esc(label)}<small class="save-detail">${esc(detail)}</small></span>` : esc(label)}</button>`;
@@ -12,10 +12,12 @@ export function createTitleActions({ api, $, esc, icon, code, completed, menuTog
   function save(items, target) {
     const show = target.kind === 'show', key = seasonKey(target);
     const season = items.filter(item => seasonKey(item) === key), rest = season.filter(item => compareEpisodes(item, target) >= 0);
+    const every = items.filter(item => item.kind === 'show');
     const many = (label, list) => menuItem(`data-offline-many="${esc(list.map(item => item.id).join(','))}"`, label, 'download', savePace(list.length));
     const actions = [
       show && api.offlineSaveMany && many(saveSeasonLabel(key), season),
       show && api.offlineSaveMany && rest.length > 1 && many(saveFromLabel(code(target), target.seasonGroup), rest),
+      show && api.offlineSaveMany && every.length > season.length && many(saveAllLabel, every),
       show && api.offlineSmartOptions && menuItem(`data-offline-smart="${esc(target.id)}"`, SAVED_COPY.smartTitle, 'download'),
       target.kind === 'movie' && api.canCompareEditions !== false && menuItem(`data-upgrade="${esc(target.id)}"`, 'Find better quality / compare editions', 'search'),
     ].filter(Boolean);

@@ -10,9 +10,10 @@ import { Glass } from './Glass';
 import { plainNotice } from '../lib/network-errors';
 
 /** Top of every screen: a short fade from the ground colour so headings scrolling up meet the status bar softly. */
-export const TopFade = ({ extra = 0 }: { extra?: number }) => {
-  const insets = useSafeAreaInsets();
-  return <LinearGradient pointerEvents="none" colors={[colors.fade, colors.clear]} style={[s.fade, { top: 0, height: insets.top + 24 + extra }]} />;
+/** `hold`: dp below the status bar kept solid before the fade starts, for floating chrome (back button, link pills) that text must not show through. */
+export const TopFade = ({ extra = 0, hold = 0 }: { extra?: number; hold?: number }) => {
+  const insets = useSafeAreaInsets(), height = insets.top + 24 + extra;
+  return <LinearGradient pointerEvents="none" colors={hold ? [colors.fade, colors.fade, colors.clear] : [colors.fade, colors.clear]} locations={hold ? [0, Math.min(.9, (insets.top + hold) / height), 1] : undefined} style={[s.fade, { top: 0, height }]} />;
 };
 export const BottomFade = () => {
   const insets = useSafeAreaInsets();

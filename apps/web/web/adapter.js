@@ -1,7 +1,7 @@
 // window.matro for the browser: the desktop renderer calls this object where Electron would call its main process.
 // Everything here turns those calls into requests to the server.
 import { get, post, put, del, api } from './http.js';
-import { h, say, dialog, languageName, languageSelect } from './dom.js';
+import { h, say, dialog, languageSelect } from './dom.js';
 import { accountScope, createOffline, mergeProgress, networkLost } from './offline.js';
 import { newRequestId, resumable, toVtt } from './offline-store.js';
 import { mountMovieRequests } from './movie-requests.js';
@@ -13,9 +13,10 @@ import { dismissedProgress, isCompleted, isContinueDismissed, playedLength } fro
 import { KEEP_CHOICES } from '../../../packages/core/client/smart-plan.js';
 import { describePlayback, savedPlayback as savedDiagnostics } from '../../../packages/core/client/playback-info.js';
 
-import { playbackQualities, qualityOptions, qualityPreference, streamQuality } from '../../../packages/core/client/quality.js';
-import { matchOfflineTrack } from '../../../packages/core/client/offline-rules.js';
-import { offlineStart, offlineTrackPatch } from '../../../packages/core/client/track-preferences.js';
+import { playbackQualities, qualityPreference, streamQuality } from '../../../packages/core/client/quality.js';
+import { saveDialog } from './save-dialog.js';
+import { matchOfflineTrack, multiAudioServer } from '../../../packages/core/client/offline-rules.js';
+import { initialTracks, offlineStart, offlineTrackPatch } from '../../../packages/core/client/track-preferences.js';
 import { normalizeSavedWebSubtitles, sidecarSubtitleIndex, subtitleRouteKey, uploadSubtitleIndex } from '../../../packages/core/client/subtitle-index.js';
 import { failure } from '../../../packages/core/client/playback-status.js';
 
@@ -395,11 +396,17 @@ export function createAdapter(session, remote = null) {
     const unique = [...new Set(ids)], first = items.get(unique[0]);
     const batch = unique.length > 1 ? newRequestId() : undefined;
     const batchLabel = batch && (data.metadata[first?.groupId || first?.group]?.title || first?.group || 'Offline batch');
-    await offline.enqueue(await Promise.all(unique.map(async id => {
-      const item = items.get(id);
-      if (!item) throw new Error('That title is no longer in the library.');
-      return { id, title: item.kind === 'show' ? item.title : data.metadata[id]?.title || item.title, choice: await choices?.forTitle(id), batch, batchLabel };
-    })));
+    // Each episode's own tracks come from its /inspect: a few at a time, so a whole show does not fire hundreds at once.
+    const entries = new Array(unique.length);
+    let next = 0;
+    await Promise.all(Array.from({ length: Math.min(4, unique.length) }, async () => {
+      while (next < unique.length) {
+        const at = next++, id = unique[at], item = items.get(id);
+        if (!item) throw new Error('That title is no longer in the library.');
+        entries[at] = { id, title: item.kind === 'show' ? item.title : data.metadata[id]?.title || item.title, choice: await choices?.forTitle(id), batch, batchLabel };
+      }
+    }));
+    await offline.enqueue(entries);
   }
 
   async function updateOfflineSmart(change) {
@@ -452,29 +459,17 @@ export function createAdapter(session, remote = null) {
     return changes;
   }
 
-  const trackName = track => [languageName(track.language), track.title].filter(Boolean).join(' · ');
-  async function offlineSaveOptions(ids) {
+  // `episodes` lists the whole show for the picker; `ids` are the ones ticked when it opens.
+  async function offlineSaveOptions(ids, episodes = null) {
     const id = ids[0], first = await inspect(id);
     const selected = latest.items.find(item => item.id === id);
-    const key = selected?.groupId || selected?.group, start = offlineStart(first, latest.preferences?.tracks?.[key], latest.preferences);
-    const bitmaps = first.subtitles.filter(track => track.bitmap);
-    const audio = h('select', { 'aria-label': 'Audio track' }, first.audio.map(track => h('option', { value: track.index, selected: track.index === start.audio }, trackName(track))));
-    const burn = h('select', { 'aria-label': 'Burn bitmap subtitles into the video' }, h('option', { value: '' }, 'None'), bitmaps.map(track => h('option', { value: track.index, selected: track.index === start.burn }, trackName(track))));
-    const quality = h('select', { 'aria-label': 'Size preset' }, qualityOptions(first.video).map(tier => h('option', { value: tier.id }, tier.label)));
-    const text = first.subtitles.filter(track => track.text && !track.bitmap);
-    const form = h('form', { onsubmit: event => {
-      event.preventDefault();
-      box.close({ audio: audio.value === '' ? null : Number(audio.value), burn: burn.value === '' ? null : Number(burn.value), quality: quality.value || 'original' });
-    } },
-      first.audio.length ? h('label', {}, 'Audio', audio) : h('p', { class: 'muted' }, 'No audio tracks'),
-      bitmaps.length ? h('label', {}, 'Burn bitmap subtitles into the video', burn) : null,
-      first.video ? h('label', {}, 'Size preset', quality) : null,
-      h('p', { class: 'muted' }, text.length ? `Selectable text subtitles · ${text.map(trackName).join(', ')}` : 'No text subtitles'),
-      ids.length > 1 ? h('p', { class: 'muted' }, 'Tracks shown are from the first episode. Other episodes use matching tracks where available, their first audio otherwise, and include their available text subtitles.') : null,
-      h('div', { class: 'show-actions' }, h('button', { class: 'pill primary', type: 'submit' }, 'Start download')));
-    const box = dialog('Save offline', form);
-    const choice = await box.done;
-    if (!choice) return null;
+    const key = selected?.groupId || selected?.group, tracks = latest.preferences?.tracks?.[key];
+    const start = offlineStart(first, tracks, latest.preferences), wanted = initialTracks(first, tracks, latest.preferences).subtitle;
+    const bitmaps = first.subtitles.filter(track => track.bitmap), text = first.subtitles.filter(track => track.text && !track.bitmap);
+    const library = new Map(latest.items.map(item => [item.id, item])); // the size estimate looks episodes up on every tick
+    const picked = await saveDialog({ title: 'Save offline', info: first, start, wanted, ids, episodes, lookup: itemId => library.get(itemId), multiAudio: multiAudioServer(latest) });
+    if (!picked) return null;
+    const { ids: chosen, ...choice } = picked;
     // Tracks picked for the save become the title's choice, so streaming it later plays the same audio and subtitles.
     const patch = key && offlineTrackPatch(first, start, choice);
     if (patch) {
@@ -482,12 +477,16 @@ export function createAdapter(session, remote = null) {
       latest.preferences.tracks = { ...latest.preferences.tracks, [key]: { ...latest.preferences.tracks?.[key], ...patch } };
       void updateState({ preferences: { tracks: { [key]: patch } } }).catch(() => {});
     }
-    const firstAudio = first.audio.find(track => track.index === choice.audio), firstBurn = bitmaps.find(track => track.index === choice.burn);
+    const firstAudio = [choice.audio, ...choice.extraAudio].map(index => first.audio.find(track => track.index === index)).filter(Boolean), firstBurn = bitmaps.find(track => track.index === choice.burn);
+    const firstText = (choice.subtitles || []).map(index => text.find(track => track.index === index)).filter(Boolean);
     return {
+      ids: chosen,
       async forTitle(itemId) {
         if (itemId === id) return choice;
-        const info = await inspect(itemId);
-        return { audio: matchOfflineTrack(info.audio, firstAudio)?.index ?? null, burn: matchOfflineTrack(info.subtitles.filter(track => track.bitmap), firstBurn)?.index ?? null, quality: info.video ? choice.quality : 'original' };
+        const info = await inspect(itemId), others = info.subtitles.filter(track => track.text && !track.bitmap);
+        const subtitles = choice.subtitles && [...new Set(firstText.map(track => matchOfflineTrack(others, track)?.index).filter(index => index != null))];
+        const [audio = null, ...extraAudio] = [...new Set(firstAudio.map(track => matchOfflineTrack(info.audio, track)?.index).filter(index => index != null))];
+        return { audio, extraAudio, burn: matchOfflineTrack(info.subtitles.filter(track => track.bitmap), firstBurn)?.index ?? null, quality: info.video ? choice.quality : 'original', subtitles };
       }
     };
   }

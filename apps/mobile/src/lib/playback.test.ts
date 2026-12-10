@@ -437,6 +437,21 @@ test('the player is pinned to the audio track the app reports for an MKV with se
   assert.match(h.pending[1].source.uri, /\/transcode\?.*audio=2/);
 });
 
+test('a saved copy with several audio tracks pins the one in use and switches between them without reloading', async t => {
+  const h = harness(t, true, true, [], {}, 2, 800, {}, { audio: [{ index: 1 }, { index: 2 }] }); await flush();
+  assert.match(h.pending[0].source.uri, /saved\.mp4/);
+  h.pending[0].resolve(); await flush();
+  const tracks = [{ id: 'a' }, { id: 'b' }];
+  (h.player as any).availableAudioTracks = tracks; (h.player as any).audioTrack = tracks[1];
+  h.emit('availableAudioTracksChange', { availableAudioTracks: tracks });
+  assert.equal((h.player as any).audioTrack, tracks[0], 'the track the title opens with plays, not the loudest');
+  h.hook.chooseAudio(2); await flush();
+  assert.equal(h.pending.length, 1, 'the file is not reloaded');
+  assert.equal((h.player as any).audioTrack, tracks[1]);
+  h.hook.chooseAudio(1); await flush();
+  assert.equal((h.player as any).audioTrack, tracks[0]);
+});
+
 test('an MKV without Cues that resets to zero on readyToPlay falls back to the transcode once', async t => {
   const h = mkvHarness(t, {}, undefined, {}, 60); await flush();
   assert.match(h.pending[0].source.uri, /\/direct\?/);

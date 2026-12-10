@@ -3,6 +3,7 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const { fixtures } = require('./fixtures.cjs');
 const { createApp } = require('../packages/core/server');
+const { dropdown } = require('./dropdown.cjs');
 
 // Thirty-one films, so the A–Z rail has enough to appear.
 const NAMES = ['Amber Road', ...Array.from({ length: 28 }, (_, n) => `Harbor ${String(n + 1).padStart(2, '0')}`), 'Meridian', 'Zephyr Line'];
@@ -212,8 +213,8 @@ test('search takes the browse filters and focus, and the letter rail shows only 
     const cards = page.locator('.page .grid .card'), status = page.getByRole('group', { name: 'Filter by status' });
     await expect(page.locator('[data-search-unwatched]')).toHaveCount(0);
     await expect(status.getByRole('button')).toHaveText(['All', 'Unwatched', 'In progress', 'Watched']);
-    await expect(page.locator('select[data-browse-option="kind"]')).toBeVisible();
-    await expect(page.locator('select[data-browse-option="sort"]')).toBeVisible();
+    await expect(dropdown(page.locator('select[data-browse-option="kind"]')).trigger).toBeVisible();
+    await expect(dropdown(page.locator('select[data-browse-option="sort"]')).trigger).toBeVisible();
     await expect(cards).toHaveCount(32);
     await status.getByRole('button', { name: 'Watched', exact: true }).click();
     await expect(cards).toHaveCount(1);
@@ -228,22 +229,22 @@ test('search takes the browse filters and focus, and the letter rail shows only 
     await expect(cards).toHaveCount(7); // Harbor 03 to 09; 01 and 02 are not unwatched
     await status.getByRole('button', { name: 'All', exact: true }).click();
     await expect(cards).toHaveCount(9);
-    await page.locator('select[data-browse-option="kind"]').selectOption('show');
+    await dropdown(page.locator('select[data-browse-option="kind"]')).pickValue('show');
     await expect(page.getByText('No matches.', { exact: true })).toBeVisible();
     await field.fill('');
     await expect(cards).toHaveCount(1);
     await expect(cards.first()).toContainText('Lantern');
-    await page.locator('select[data-browse-option="sort"]').selectOption('added');
+    await dropdown(page.locator('select[data-browse-option="sort"]')).pickValue('added');
     await expect(page.locator('select[data-browse-option="sort"]')).toHaveValue('added');
 
     // The chosen genre survives typing, Under 40 minutes applies, files follow both, and Back restores the filtered view.
-    const genre = page.locator('select[data-browse-option="genre"]'), rows = page.locator('.file-row');
-    await page.locator('select[data-browse-option="kind"]').selectOption('movie');
+    const genre = dropdown(page.locator('select[data-browse-option="genre"]')), rows = page.locator('.file-row');
+    await dropdown(page.locator('select[data-browse-option="kind"]')).pickValue('movie');
     await expect(cards).toHaveCount(31);
-    await genre.selectOption('Drama');
+    await genre.pickValue('Drama');
     await expect(cards).toHaveCount(3);
     await field.fill('harbor');
-    await expect(genre).toHaveValue('Drama');
+    await expect(genre.select).toHaveValue('Drama');
     await expect(cards).toHaveCount(3);
     await expect(rows).toHaveCount(3);
     await page.getByLabel('Under 40 minutes').check();
@@ -252,7 +253,7 @@ test('search takes the browse filters and focus, and the letter rail shows only 
     await page.locator('.dock [data-tab="movie"]').click();
     await expect(page.locator('.dock [data-tab="movie"]')).toHaveAttribute('aria-current', 'page');
     await page.goBack();
-    await expect(genre).toHaveValue('Drama');
+    await expect(genre.select).toHaveValue('Drama');
     await expect(page.getByLabel('Under 40 minutes')).toBeChecked();
     await expect(cards).toHaveCount(2);
     await status.getByRole('button', { name: 'Watched', exact: true }).click();

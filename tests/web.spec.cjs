@@ -2,6 +2,7 @@ const { test, expect, _electron: electron } = require('@playwright/test');
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const { fixtures } = require('./fixtures.cjs');
+const { dropdown } = require('./dropdown.cjs');
 const { createApp } = require('../packages/core/server');
 const { ffmpeg, run } = require('../packages/core/desktop/media.cjs');
 
@@ -1030,17 +1031,82 @@ test('the profile page opens the watch history of the signed-in account', async 
       await page.evaluate(mode => window.matroTheme.set(mode), theme);
       await expect.poll(() => page.evaluate(() => innerWidth)).toBe(width);
       await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
+      const settings = page.getByRole('dialog', { name: 'Profile and settings' });
+      await expect(settings).toBeHidden();
       await page.getByRole('button', { name: 'Profile: head' }).press('Enter');
-      await page.getByRole('dialog', { name: 'Profile and settings' }).getByRole('button', { name: /^Watch history/ }).press('Enter');
+      await settings.getByRole('button', { name: /^Watch history/ }).press('Enter');
       const dialog = page.getByRole('dialog', { name: 'Watch history' });
+      await expect(dialog.getByRole('button', { name: 'Last 7 days' })).toHaveAttribute('aria-pressed', 'true');
+      await expect(dialog.getByRole('heading', { name: 'Watch history', level: 1 })).toBeVisible();
+      await expect(dialog.getByRole('heading', { name: 'Today', level: 2 })).toBeVisible();
       await expect(dialog).toContainText('Northbound');
       await expect(dialog).toContainText('Stopped at 0:04 of 0:12');
+      await expect(dialog.getByText('1 item played', { exact: true })).toBeVisible();
+      // The page fits the window: no sideways scroll at the narrow width.
+      expect(await dialog.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
       const period = dialog.getByRole('button', { name: 'Last 30 days' });
       await period.press('Enter');
       await expect(period).toBeFocused();
       await expect(period).toHaveAttribute('aria-pressed', 'true');
+      await expect(dialog.getByRole('button', { name: 'Last 7 days' })).toHaveAttribute('aria-pressed', 'false');
+      // Esc closes the history only; a second one closes Settings. Both iterations start from the home page.
+      await dialog.getByRole('button', { name: 'Last 7 days' }).click();
       await page.keyboard.press('Escape');
       await expect(dialog).toBeHidden();
+      await expect(settings).toBeVisible();
+      await page.keyboard.press('Escape');
+      await expect(settings).toBeHidden();
+    }
+  } finally {
+    await browser?.close(); app.downloads.close(); app.closePlayback();
+    server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); db.close();
+    await fs.rm(root, { recursive: true, force: true });
+  }
+});
+
+test('the settings page keeps its column and title whatever the search finds, and "/" focuses without typing', async () => {
+  const f = await fixtures(), root = await fs.mkdtemp(path.join(f.dir, 'web-settings-search-'));
+  const { app, server, db } = createApp({ dataDir: path.join(root, 'data'), tmdb: { env: {} } });
+  let browser;
+  try {
+    await app.createUser('head', 'native-and-web-test', 'admin');
+    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+    const env = { ...process.env, MATRO_USER_DATA: path.join(root, 'profile'), MATRO_WEB_URL: `http://127.0.0.1:${server.address().port}`, MATRO_METADATA: 'off' }; delete env.ELECTRON_RUN_AS_NODE;
+    browser = await electron.launch({ args: [path.resolve(__dirname, 'web-host.cjs')], env });
+    const page = await browser.firstWindow();
+    await page.getByRole('textbox', { name: 'Username', exact: true }).fill('head');
+    await page.getByLabel('Password', { exact: true }).fill('native-and-web-test');
+    await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+    for (const [width, height, theme] of [[1280, 840, 'dark'], [390, 844, 'light']]) {
+      await browser.evaluate(({ BrowserWindow }, [width, height]) => {
+        const win = BrowserWindow.getAllWindows()[0];
+        win.setMinimumSize(300, 300); win.setContentSize(width, height);
+      }, [width, height]);
+      await page.evaluate(mode => window.matroTheme.set(mode), theme);
+      await expect.poll(() => page.evaluate(() => innerWidth)).toBe(width);
+      await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
+      await page.getByRole('button', { name: 'Profile: head' }).press('Enter');
+      const settings = page.getByRole('dialog', { name: 'Profile and settings' }), search = settings.getByRole('searchbox', { name: 'Search settings' });
+      const title = settings.getByRole('heading', { name: 'Settings', level: 1 });
+      const box = async locator => locator.evaluate(node => { const r = node.getBoundingClientRect(); return [Math.round(r.width), Math.round(r.height)]; });
+      const column = settings.locator('.set-page'), searchPill = settings.locator('.set-search');
+      await expect(title).toBeVisible();
+      const [normal, titleBox, pill] = [await box(column), await box(title), await box(searchPill)];
+      // "/" focuses the search and leaves it empty; typing "/" in the field still types it.
+      await page.keyboard.press('/');
+      await expect(search).toBeFocused();
+      await expect(search).toHaveValue('');
+      await page.keyboard.press('/');
+      await expect(search).toHaveValue('/');
+      for (const query of ['zzqx', 'theme', '', 'zzqx']) {
+        await search.fill(query);
+        expect(Math.abs((await box(column))[0] - normal[0])).toBeLessThanOrEqual(16); // a scrollbar may come and go
+        expect(await box(title)).toEqual(titleBox);
+        expect(Math.abs((await box(searchPill))[0] - pill[0])).toBeLessThanOrEqual(16);
+      }
+      await search.fill('');
+      await page.keyboard.press('Escape');
+      await expect(settings).toBeHidden();
     }
   } finally {
     await browser?.close(); app.downloads.close(); app.closePlayback();
@@ -1146,9 +1212,11 @@ test('a receiver plays saved media during an outage and syncs offline changes af
     await page.getByRole('button', { name: 'Open Northbound', exact: true }).click();
     await page.getByRole('button', { name: 'Save offline', exact: true }).click();
     const optionsDialog = page.getByRole('dialog', { name: 'Save offline' });
-    await expect(optionsDialog.getByText(/Selectable text subtitles · English/)).toBeVisible();
-    await optionsDialog.getByLabel('Audio track').selectOption({ label: 'Polish · Dub' });
-    await optionsDialog.getByLabel('Size preset').selectOption('480p');
+    await expect(optionsDialog.getByRole('group', { name: 'Subtitles to save' }).getByRole('button', { name: 'English' })).toHaveAttribute('aria-pressed', 'true');
+    // Audio chips are multiple choice: add the dub, then drop the original to keep only the dub.
+    await optionsDialog.getByRole('button', { name: 'Polish · Dub' }).click();
+    await optionsDialog.getByRole('button', { name: 'English · Original mix' }).click();
+    await expect(optionsDialog.locator('select[aria-label="Resolution"]')).toHaveCount(0); // a 360p picture has nothing smaller to offer
     await optionsDialog.getByRole('button', { name: 'Start download' }).click();
     await expect(page.getByRole('status').filter({ hasText: 'Northbound is ready offline' })).toBeVisible();
     const source = await page.evaluate(async () => {
@@ -1469,7 +1537,8 @@ test('smart offline settings and batch controls work from the keyboard and survi
     await page.getByRole('button', { name: 'More save options', exact: true }).press('Enter');
     await page.getByRole('menuitem', { name: 'Keep next episodes saved', exact: true }).press('Enter');
     const smart = page.getByRole('dialog', { name: 'Keep next episodes saved' });
-    await smart.getByLabel('Keep next unwatched episodes').selectOption('3');
+    const keep = dropdown(smart.locator('select'));
+    await keep.trigger.focus(); await page.keyboard.press('Enter'); await page.keyboard.press('3'); await page.keyboard.press('Enter');
     await smart.getByRole('checkbox', { name: 'Remove watched episodes' }).press('Space');
     await smart.getByRole('button', { name: 'Save settings' }).press('Enter');
     await expect.poll(() => preparing.size).toBe(2);
@@ -1480,7 +1549,7 @@ test('smart offline settings and batch controls work from the keyboard and survi
       await expect(saved.getByText('Keep next 3 unwatched · Removes watched episodes')).toBeVisible();
     };
     await openSaved();
-    await saved.getByLabel('Storage cap').selectOption({ label: '5 GB' });
+    await dropdown(saved.locator('select').first()).pick('5 GB');
     await saved.getByRole('button', { name: /^Pause batch/ }).press('Enter');
     await expect(saved.getByText('3 paused')).toBeVisible();
     await expect(saved.getByRole('button', { name: /^Resume batch/ })).toBeFocused();
@@ -1490,7 +1559,7 @@ test('smart offline settings and batch controls work from the keyboard and survi
     await page.evaluate(() => window.matroTheme.set('light'));
     // A reload keeps the open tab, so the Downloads page is already showing.
     await expect(saved.getByText('Keep next 3 unwatched · Removes watched episodes')).toBeVisible();
-    await expect(saved.getByLabel('Storage cap')).toHaveValue('1');
+    await expect(saved.locator('select').first()).toHaveValue('1');
     expect(await saved.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
     await expect(saved.getByText('3 paused')).toBeVisible();
     await saved.getByRole('button', { name: /^Resume batch/ }).press('Enter');
@@ -1506,9 +1575,9 @@ test('smart offline settings and batch controls work from the keyboard and survi
     await page.getByRole('button', { name: 'Open Lighthouse Keepers' }).press('Enter');
     await page.getByRole('button', { name: 'More save options', exact: true }).press('Enter');
     await page.getByRole('menuitem', { name: 'Keep next episodes saved', exact: true }).press('Enter');
-    await expect(smart.getByLabel('Keep next unwatched episodes')).toHaveValue('3');
+    await expect(keep.select).toHaveValue('3');
     expect(await smart.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
-    await smart.getByLabel('Keep next unwatched episodes').selectOption('0');
+    await keep.pick('Off');
     await smart.getByRole('button', { name: 'Save settings' }).press('Enter');
     await expect(page.getByRole('button', { name: 'More save options', exact: true })).toBeFocused();
   } finally {
@@ -1619,7 +1688,7 @@ test('TMDB collections pack into one tile that unstacks in place', async () => {
     await expect(tile).toBeVisible({ timeout: 20000 });
     await expect(page.locator('.grid .card-name')).toHaveText(['Harbor Lights', 'Saga Collection']);
     // Filters run before packing: one matching member shows as a plain poster.
-    await page.getByLabel('Sort by').selectOption('year');
+    await dropdown(page.locator('select[data-browse-option="sort"]')).pickValue('year');
     await expect(page.locator('.grid .card-name')).toHaveText(['Harbor Lights', 'Saga Collection']);
     await page.getByRole('button', { name: 'Watched', exact: true }).click();
     await expect(page.locator('.grid')).toHaveCount(0);
@@ -1720,7 +1789,7 @@ test('the head account turns on OpenSubtitles search and a viewer saves a result
     await page.locator('.detail-actions').getByRole('button', { name: /^(Play now|Resume .+)$/ }).click();
     await page.getByRole('button', { name: 'Audio and subtitles' }).click();
     await page.getByRole('button', { name: 'Find subtitles…' }).click();
-    await page.getByLabel('Subtitle language').selectOption('pl');
+    await dropdown(page.getByRole('dialog', { name: 'Find subtitles' }).locator('select')).pickValue('pl');
     await page.getByRole('button', { name: 'Search OpenSubtitles' }).click();
     await page.getByRole('button', { name: 'Northbound.2020.WEB' }).click();
     await expect(page.getByRole('button', { name: /Northbound\.2020\.WEB/ })).toHaveCount(1);

@@ -76,6 +76,7 @@ test('item kicker copy', () => {
   assert.equal(itemKicker(ep('a', 'a', 1), { code: 'S1 E2' }), 'S1 E2');
   assert.equal(itemKicker(ep('a', 'a', 1), { code: 'S1 E2', watched: true }), 'Watched · S1 E2');
   assert.equal(itemKicker(movie('m'), { year: 2024 }), 'Movie · 2024');
+  assert.equal(itemKicker({ kind: 'audio' }, { year: 2024 }), 'Audio');
   assert.equal(itemKicker(movie('m'), { watched: true }), 'Watched · Movie');
 });
 

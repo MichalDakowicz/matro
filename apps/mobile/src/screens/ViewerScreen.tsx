@@ -14,6 +14,7 @@ import { continueItems, groupLibrary, metadataFor, nameFor, savedServes, titleKe
 import { failure, plainNotice } from '../lib/network-errors';
 import { markedProgress, normalizeProgress, playedLength, seasonOf } from '../../../../packages/core/client/watch-progress.js';
 import { nextEpisode } from '../../../../packages/core/client/up-next.js';
+import { multiAudioServer } from '../../../../packages/core/client/offline-rules.js';
 import { applyDismissals } from '../../../../packages/core/client/recovery';
 import { colors, dock, dockBottom, setSceneOverride, themed } from '../theme';
 import { Pill, Row, Sheet, styles as t } from '../components/Matro';
@@ -67,7 +68,7 @@ export default function ViewerScreen({ base, onSignedOut, onChangeServer, onSwit
   const [openSeason, setOpenSeason] = useState<number | undefined>(), [watchOpen, setWatchOpen] = useState(false), [linkChoices, setLinkChoices] = useState<{ groups: Item[][]; season?: number } | null>(null), [linkTick, setLinkTick] = useState(0);
   const [selected, setSelected] = useState<string | null>(null), [playing, setPlaying] = useState<{ item: Item; start?: number; saved?: SavedMedia; remoteStart?: RemoteStart } | null>(null);
   const [offline, setOffline] = useState(false), playRun = useRef(0);
-  const [offlineChoices, setOfflineChoices] = useState<Item[] | null>(null);
+  const [offlineChoices, setOfflineChoices] = useState<{ items: Item[]; wanted: Item[] } | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const revision = useRef<string | undefined>(undefined), loading = useRef(false);
   const alerts = useMovieRequestAlerts(base, !offline && data?.movieRequestPushEnabled === true, data?.user.role === 'admin');
@@ -168,10 +169,10 @@ export default function ViewerScreen({ base, onSignedOut, onChangeServer, onSwit
   const continues = useMemo(() => data ? continueItems(data, allGroups) : [], [data, allGroups]);
   // Titles opened from the Saved tab show only the episodes that are on this device.
   const [savedIds, setSavedIds] = useState<Set<string>>(new Set()), [savingIds, setSavingIds] = useState<Set<string>>(new Set()), [savedOnly, setSavedOnly] = useState(false), [saving, setSaving] = useState(0);
-  const [unavailableIds, setUnavailableIds] = useState<Set<string>>(new Set());
+  const [unavailableIds, setUnavailableIds] = useState<Set<string>>(new Set()), [cappedIds, setCappedIds] = useState<Set<string>>(new Set());
   const offlineUser = data?.user;
   useEffect(() => {
-    setSavedIds(new Set());
+    setSavedIds(new Set()); setCappedIds(new Set());
     setSaving(0);
     setOfflineChoices(null);
     if (!offlineUser) return;
@@ -185,6 +186,8 @@ export default function ViewerScreen({ base, onSignedOut, onChangeServer, onSwit
         const jobs = activeDownloads(base, data.user);
         setSavingIds(new Set([...list.filter(record => !record.complete && !record.unreadable).map(record => record.id), ...jobs.map(job => job.id)]));
         setUnavailableIds(new Set(list.filter(record => record.unreadable).map(record => record.id)));
+        // Smart downloads held back by the storage cap are still "saving", but the save dialog lets the viewer take them over.
+        setCappedIds(new Set(list.filter(record => record.capped && !record.complete && !record.unreadable).map(record => record.id)));
         setSaving(savesNeedingAttention(list, jobs));
       }).catch(() => {});
     };
@@ -368,9 +371,10 @@ export default function ViewerScreen({ base, onSignedOut, onChangeServer, onSwit
     void saveOffline(base, data.user, item, saveName(item)).catch(error => notify(`Couldn’t save “${saveName(item)}”. ${friendly(error.message)}`));
     notify(savingOne(saveName(item)), savedLink);
   };
-  const openOfflineChoices = (list: Item[]) => {
-    const pending = list.filter(item => !savedIds.has(item.id));
-    if (pending.length) setOfflineChoices(pending);
+  // `list`: every file the dialog can offer; `wanted`: what starts ticked.
+  const openOfflineChoices = (list: Item[], wanted = list) => {
+    // A show's dialog also holds Smart Keep, so it opens even when every episode is saved; a film that is saved has nothing to choose.
+    if (list[0].kind === 'show' || list.some(item => !savedIds.has(item.id))) setOfflineChoices({ items: list, wanted });
     else Alert.alert('Already saved', 'These titles are saved on this device.');
   };
   // Marks a season, a whole show or earlier episodes in one request (or one local change when offline).
@@ -529,7 +533,7 @@ export default function ViewerScreen({ base, onSignedOut, onChangeServer, onSwit
       <Dock active={dockTab} onChange={jump} saving={saving} hidden={keyboard} />
     </View>
     {/* The title page is an overlay, so the list underneath stays mounted and keeps its scroll position. */}
-    {detail && data && <View style={s.overlay}><TitleScreen key={`${selected}:${openSeason ?? ''}`} {...art} subtitles={{ send: (item, file, label) => addSubtitle(base, data.user, offline, item.id, file, label), notify }} rate={rate} initialSeason={openSeason} opened={openedId} data={data} items={detail} onBack={() => setSelected(null)} onPlay={play} smart={offline || savedOnly || !smartReady ? undefined : { rule: smart.rules[titleKey(detail[0])], onChange: rule => keepRule(detail, rule) }} onMark={(list, done) => void markMany(list, done)} online={offline || savedOnly ? undefined : { admin, tmdb: data.metadataEnabled === true, notify, onMetadata: metadata => setData(latest => latest && { ...latest, metadata }) }} onSave={offline || savedOnly ? undefined : item => openOfflineChoices([item])} onSaveMany={offline || savedOnly ? undefined : openOfflineChoices} onRemoveSaved={savedOnly ? removeSaved : undefined} savedIds={savedIds} savingIds={savingIds} unavailableIds={unavailableIds} /></View>}
+    {detail && data && <View style={s.overlay}><TitleScreen key={`${selected}:${openSeason ?? ''}`} {...art} subtitles={{ send: (item, file, label) => addSubtitle(base, data.user, offline, item.id, file, label), notify }} rate={rate} initialSeason={openSeason} opened={openedId} data={data} items={detail} onBack={() => setSelected(null)} onPlay={play} onMark={(list, done) => void markMany(list, done)} online={offline || savedOnly ? undefined : { admin, tmdb: data.metadataEnabled === true, notify, onMetadata: metadata => setData(latest => latest && { ...latest, metadata }) }} onSave={offline || savedOnly ? undefined : item => openOfflineChoices([item])} onSaveMany={offline || savedOnly ? undefined : openOfflineChoices} onRemoveSaved={savedOnly ? removeSaved : undefined} savedIds={savedIds} savingIds={savingIds} unavailableIds={unavailableIds} /></View>}
     <Grain />
     <Toast notice={notice} bottom={toastBottom} onDismiss={dismiss} />
   </View>;
@@ -542,11 +546,11 @@ export default function ViewerScreen({ base, onSignedOut, onChangeServer, onSwit
       {player && isAndroidTv ? null : kept.current}
     </View>
     {!player && <>
-      {!offline && data && offlineChoices && <OfflineChoices base={base} items={offlineChoices} preferences={data.preferences} legacy={legacyServer(data)} close={() => setOfflineChoices(null)} onTracks={rememberSavedTracks}
-        save={async choices => {
-          const skipped = (await saveOfflineBatch(base, data.user, offlineChoices, saveName, { choices })).length, started = offlineChoices.length - skipped;
-          setOfflineChoices(null);
-          notify([started ? savingMany(started) : '', skipped ? `${plural(skipped, 'title')} can’t be saved on this version.` : ''].filter(Boolean).join(' '), savedLink);
+      {!offline && data && offlineChoices && <OfflineChoices base={base} items={offlineChoices.items} wanted={offlineChoices.wanted} data={data} savedIds={savedIds} savingIds={savingIds} cappedIds={cappedIds} smart={offlineChoices.items[0].kind !== 'show' || savedOnly || !smartReady ? undefined : { rule: smart.rules[titleKey(offlineChoices.items[0])], onChange: rule => keepRule(offlineChoices.items, rule) }} legacy={legacyServer(data)} multiAudio={multiAudioServer(data)} close={() => setOfflineChoices(null)} onTracks={rememberSavedTracks}
+        save={async (picked, choices) => {
+          // `fresh` re-checks each pick inside the queue edit: one that Smart Keep or another save got to first is left alone.
+          const already: string[] = [], skipped = (await saveOfflineBatch(base, data.user, picked, saveName, { choices, fresh: true, skipped: already })).length, started = picked.length - skipped - already.length;
+          notify([started ? savingMany(started) : '', skipped ? `${plural(skipped, 'title')} can’t be saved on this version.` : '', already.length ? `${plural(already.length, 'title')} already saving or saved, left as ${already.length === 1 ? 'it is' : 'they are'}.` : ''].filter(Boolean).join(' '), savedLink);
         }} />}
       {data && !offline && <WatchSheet {...art} visible={watchOpen} onClose={() => setWatchOpen(false)} data={data} onOpen={id => { const group = allGroups.find(items => items.some(item => item.id === id)); if (group) showTitle(group); }}
         onPlay={id => { const item = data.items.find(item => item.id === id); if (item) play(item); }}
