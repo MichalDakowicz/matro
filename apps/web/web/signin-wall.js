@@ -1,16 +1,13 @@
-// The sign-in page's library wall: a tilted, slowly moving set of poster columns beyond a soft diagonal edge.
+// The sign-in page's library wall: tilted poster columns drifting slowly upward beyond a soft diagonal edge.
 // It is decoration only (hidden from assistive tech, never focusable); pointing at a poster pauses the wall and shows the title.
 // An older server without /api/public/catalogue, or one with the setting off, leaves the plain sign-in page.
 import { h } from './dom.js';
 import icons from '../../../packages/browser-ui/icons.json' with { type: 'json' };
 
 // Enough columns and posters per column to cover a tilted 2560×1440 wall at every point of the loop; a small library repeats.
-const COLUMNS = 18, PER_COLUMN = 16, GAP = 14;
-// Preview only, until one is chosen: a = alternating columns, b = one slow drift at varied depths, c = still wall, one column glides at a time.
-const VARIANT = ['b', 'c'].includes(new URLSearchParams(location.search).get('wall')) ? new URLSearchParams(location.search).get('wall') : 'a';
+const COLUMNS = 18, PER_COLUMN = 16;
 const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 const duration = minutes => (minutes >= 60 ? `${Math.floor(minutes / 60)}h${minutes % 60 ? ` ${minutes % 60}m` : ''}` : `${minutes}m`);
-const still = () => matchMedia('(prefers-reduced-motion: reduce)').matches || document.body.classList.contains('reduce-motion');
 const svg = name => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${icons[name]}</svg>`;
 function facts(title) {
   const show = title.kind === 'show';
@@ -33,8 +30,8 @@ export async function catalogueWall(page) {
   const length = (base - 1) % n === 0 ? base + 1 : base;
   // `--art` feeds the blurred halo of the poster's own artwork behind it.
   const poster = index => h('span', { class: 'signin-poster', 'data-index': String(index), style: { '--art': `url("${titles[index].poster}")` } }, h('img', { src: titles[index].poster, alt: '', draggable: false, decoding: 'async' }));
-  // Seconds per poster: a alternates direction at three speeds; b drifts one way, each column a touch faster or slower (depth).
-  const pace = c => (VARIANT === 'b' ? 11 + ((c * 7) % 5) * 1.1 : 5 + (c % 3));
+  // Seconds per poster: every column drifts the same way, each a touch faster or slower, for a little depth.
+  const pace = c => 11 + ((c * 7) % 5) * 1.1;
   const columns = Array.from({ length: COLUMNS }, (_, c) => {
     // Consecutive titles down a column; each column starts about 0.38 of the list further on, so every title shows up
     // and side-by-side posters differ for any library of three or more.
@@ -42,7 +39,7 @@ export async function catalogueWall(page) {
     // Two copies: the track moves by half its height and starts again without a jump.
     return h('div', { class: 'signin-col', style: { '--dur': `${(length * pace(c)).toFixed(1)}s` } }, h('div', { class: 'signin-track' }, picks.map(poster), picks.map(poster)));
   });
-  const wall = h('div', { class: `signin-wall wall-${VARIANT}`, 'aria-hidden': 'true' }, h('div', { class: 'signin-tilt' }, columns));
+  const wall = h('div', { class: 'signin-wall', 'aria-hidden': 'true' }, h('div', { class: 'signin-tilt' }, columns));
 
   // The card: pointer only. It stays while the pointer travels from the poster into it, so its links can be clicked.
   const name = h('h2'), meta = h('p', { class: 'signin-meta mono' }), about = h('p', { class: 'signin-about' }), links = h('div', { class: 'signin-links' });
@@ -93,22 +90,5 @@ export async function catalogueWall(page) {
   paint(false);
   page.classList.add('signin');
   page.append(wall, detail, hold);
-  if (VARIANT === 'c') glide(wall, columns);
 }
 
-// Variant c: the wall rests; every few seconds one column (in a scattered order) glides up by one poster.
-function glide(wall, columns) {
-  const steps = columns.map(() => 0);
-  let turn = 0;
-  const timer = setInterval(() => {
-    if (!wall.isConnected) { clearInterval(timer); return; }
-    if (still() || wall.matches('.paused, .held') || document.hidden) return;
-    const c = (turn++ * 7) % columns.length, track = columns[c].firstChild, half = track.childElementCount / 2;
-    const step = track.firstChild.offsetHeight + GAP;
-    steps[c]++;
-    track.style.transition = '';
-    track.style.transform = `translateY(${-steps[c] * step}px)`;
-    // Past the first copy the second one looks the same: jump back without a transition once the glide ends.
-    if (steps[c] === half) track.addEventListener('transitionend', () => { steps[c] = 0; track.style.transition = 'none'; track.style.transform = 'translateY(0)'; }, { once: true });
-  }, 1400);
-}

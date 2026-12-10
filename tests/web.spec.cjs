@@ -247,6 +247,8 @@ test('the sign-in page shows the library wall from the server and still signs in
     await expect(wall).toHaveAttribute('aria-hidden', 'true');
     await expect.poll(() => wall.locator('img').evaluateAll(images => images.filter(img => img.naturalWidth > 0).length)).toBeGreaterThan(names.length);
     expect(await wallHoles(page)).toEqual([]);
+    // Every column drifts the same way, at its own slow pace.
+    expect(new Set(await wall.locator('.signin-track').evaluateAll(tracks => tracks.map(track => getComputedStyle(track).animationDirection)))).toEqual(new Set(['normal']));
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     // Pointing at a poster pauses the wall and names the title beside it.
     await page.screenshot({ path: path.join(f.dir, 'signin-wall-dark.png') });
