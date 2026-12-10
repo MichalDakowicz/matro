@@ -22,7 +22,7 @@ test('a title with editions plays the remembered one, then the one being watched
   assert.deepEqual(chosenEdition(editions, { editions: { g: 'a' } }, { b: { position: 30, updated: 5 } }), { item: standard, ask: false });
   assert.equal(chosenEdition(editions, { editions: { g: 'gone' } }, {}).ask, true, 'a remembered file that left the library is forgotten');
   assert.deepEqual([...editionNames(editions)], [['a', 'Standard'], ['b', "Director's Cut"]]);
-  assert.equal(editionDetail(standard), '1h 40m · 4.0 GB · MKV');
+  assert.equal(editionDetail(standard), '1h 40m · 4.0 GB');
   assert.deepEqual(rememberEdition(cut), { editions: { g: 'b' } });
   assert.equal(editionServer({ api: 3 }), false);
   assert.equal(editionServer({ api: 3, features: ['editionPrefs'] }), true);

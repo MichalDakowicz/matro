@@ -83,7 +83,12 @@ export default function TitleScreen({ data, items, onBack, onPlay, onEdition, on
       <Text style={[t.dim, { marginTop: 12, lineHeight: 20 }]}>{facts}</Text>
       {m.overview ? <Overview text={m.overview} /> : null}
       <View style={[t.row, { marginTop: 20 }]}>
-        <Pill preferredFocus={isAndroidTv} label={resume ? resumeLabel(show ? episodeCode(target) : '', formatTime(p.position)) : 'Play now'} icon="play" primary onPress={() => start(target)} style={{ flex: 1 }} />
+        {/* A film with editions folds the choice into Play: "Play · Director's Cut" and a chevron that opens the edition list. */}
+        {filmEditions ? <View style={{ flex: 1, flexDirection: 'row', gap: 2 }}>
+          <Pill preferredFocus={isAndroidTv} label={resume ? resumeLabel('', formatTime(p.position)) : choice!.ask ? 'Play' : 'Play · ' + editionNames(items).get(target.id)} icon="play" primary onPress={() => start(target)} style={{ flex: 1, borderTopRightRadius: 0, borderBottomRightRadius: 0 }} />
+          <Pill label="" accessibilityLabel={`Edition: ${choice!.ask ? 'not chosen' : editionNames(items).get(target.id)}. Change`} icon="chevron" primary onPress={() => { setPick({ editions: items, play: false }); setMenu('edition'); }} style={{ width: 56, paddingHorizontal: 0, borderTopLeftRadius: 0, borderBottomLeftRadius: 0 }} />
+        </View>
+          : <Pill preferredFocus={isAndroidTv} label={resume ? resumeLabel(show ? episodeCode(target) : '', formatTime(p.position)) : 'Play now'} icon="play" primary onPress={() => start(target)} style={{ flex: 1 }} />}
       </View>
       <View style={[t.row, { marginTop: 10, flexWrap: 'wrap' }]}>
         {resume && <Pill label="Play from start" icon="restart" style={s.action} onPress={() => void confirmStartOver().then(yes => { if (yes) start(target, 0); })} />}
@@ -94,7 +99,6 @@ export default function TitleScreen({ data, items, onBack, onPlay, onEdition, on
         {onRemoveSaved && <Pill label="Remove from this device" icon="trash" style={s.action} onPress={() => onRemoveSaved(items)} />}
         {/* A film's watched state is a quiet text action, not a pill. */}
         {!show && <Pressable accessibilityRole="button" onPress={() => onMark([target], !done([target]))} hitSlop={8} style={s.quiet}><Text style={s.quietLabel}>{markLabel(done([target]))}</Text></Pressable>}
-        {filmEditions && <Pressable accessibilityRole="button" accessibilityLabel={`Edition: ${choice!.ask ? 'ask when playing' : editionNames(items).get(target.id)}. Change`} onPress={() => { setPick({ editions: items, play: false }); setMenu('edition'); }} hitSlop={8} style={s.quiet}><Text style={s.quietLabel}>Edition · {choice!.ask ? 'Ask when playing' : editionNames(items).get(target.id)}</Text></Pressable>}
       </View>
       <TitleRating base={art.base} meta={m} show={show} seasons={[...new Set(items.map(seasonOf))].sort((a, b) => a - b)} initialSeason={initialSeason} rate={rate} notify={rate?.notify ?? online?.notify ?? (() => {})} />
       {show && <View style={{ marginTop: 28 }}><View style={t.sectionHeading}><Text accessibilityRole="header" style={[t.sectionTitle, { flex: 1 }]}>Episodes</Text><Text style={t.dim}>{items.filter(i => episodeWatched(data, i)).length} / {items.length} watched</Text></View><FadeRow style={{ marginHorizontal: -18 }} contentContainerStyle={{ gap: 8, paddingHorizontal: 18, paddingBottom: 14 }}>{seasons.map(value => { const list = items.filter(i => seasonKey(i) === value); return <Chip key={value} small label={seasonChip(seasonLabel(value), list.filter(i => episodeWatched(data, i)).length, list.length)} selected={season === value} onPress={() => setSeason(value)} />; })}</FadeRow></View>}
@@ -113,7 +117,7 @@ export default function TitleScreen({ data, items, onBack, onPlay, onEdition, on
   return <GlassScope><View style={s.fill}>
     <Backdrop style={s.fill}><FlatList removeClippedSubviews={isAndroidTv ? false : undefined} data={show ? inSeason : []} keyExtractor={i => i.id} contentContainerStyle={{ paddingHorizontal: 18, paddingBottom: insets.bottom + 40 }} ListHeaderComponent={header} ListFooterComponent={footer} showsVerticalScrollIndicator={false}
       scrollEventThrottle={64} onScroll={e => { const far = e.nativeEvent.contentOffset.y > 160; if (far !== scrolled) setScrolled(far); }}
-      renderItem={({ item: ep }) => <EpisodeRow {...art} data={data} ep={ep} save={state(ep.id) !== 'idle' ? saveLabel(ep.id, true) : undefined} current={episodeKey(ep) === episodeKey(target)} onPlay={() => start(ep)} edition={editionsFor(ep).length > 1 ? { label: editionNames(editionsFor(ep)).get(chosenEdition(editionsFor(ep), data.preferences, data.progress).item.id)!, onPress: () => { setPick({ editions: editionsFor(ep), play: false }); setMenu('edition'); } } : undefined} />} />
+      renderItem={({ item: ep }) => <EpisodeRow {...art} data={data} ep={ep} save={state(ep.id) !== 'idle' ? saveLabel(ep.id, true) : undefined} current={episodeKey(ep) === episodeKey(target)} onPlay={() => start(ep)} edition={editionsFor(ep).length > 1 ? { label: (() => { const all = editionsFor(ep), now = chosenEdition(all, data.preferences, data.progress); return now.ask ? `${all.length} editions` : editionNames(all).get(now.item.id)!; })(), onPress: () => { setPick({ editions: editionsFor(ep), play: false }); setMenu('edition'); } } : undefined} />} />
     {scrolled && <TopFade />}</Backdrop>
     <Glass style={[s.back, { top: insets.top + 12 }]}><IconButton name="back" label="Close details" onPress={onBack} /></Glass>
     <TitleLinks meta={m} show={show} rate={rate} notify={rate?.notify ?? online?.notify ?? (() => {})} style={{ top: insets.top + 12 + 4 }} />

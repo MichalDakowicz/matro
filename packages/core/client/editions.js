@@ -28,7 +28,7 @@ export function editionNames(editions) {
 }
 
 /** The quiet line under an edition's name: runtime, size, format. @param {Edition} item */
-export const editionDetail = item => [item.duration ? runtimeText(item.duration / 60) : '', item.size ? formatBytes(item.size) : '', item.format].filter(Boolean).join(' · ');
+export const editionDetail = item => [item.duration ? runtimeText(item.duration / 60) : '', item.size ? formatBytes(item.size) : ''].filter(Boolean).join(' · ');
 
 /** The episode list with one file per episode: the chosen edition stands in for its alternates. @template {Edition} T @param {T[]} episodes @param {any} preferences @param {Record<string, any>} progress @returns {T[]} */
 export function collapseEpisodes(episodes, preferences, progress) {

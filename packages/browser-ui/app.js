@@ -19,7 +19,7 @@ import { createRecovery } from './recovery.js';
 import { randomReelStart } from '../core/client/reel-start.js';
 import { compareEditions, compareEpisodes, continueWatching, dismissedProgress, episodeCompleted, episodeKey, groupTitles, includeEpisodeEditions, isCompleted, isContinueDismissed, markedProgress, NEAR_END_CHOICES, nearEndMinutes, nearEndSeconds, normalizeProgress, playedLength, reconcileProgress, savedDuration, reachedCompletion, reachedOutro, reachedPlaybackEnd, resumeTarget, seasonKey, seasonKeys, seasonLabel } from '../core/client/watch-progress.js';
 import { initialTracks, LANGUAGES, savedServes, SUBTITLE_MODES, trackDefaults } from '../core/client/track-preferences.js';
-import { chosenEdition, collapseEpisodes, editionKey, editionNames, editionServer, episodeEditionServer, editionsOf, rememberEdition } from '../core/client/editions.js';
+import { chosenEdition, collapseEpisodes, editionDetail, editionKey, editionNames, editionServer, episodeEditionServer, editionsOf, rememberEdition } from '../core/client/editions.js';
 import { askEdition } from './edition-dialog.js';
 import { createAutoSkip } from '../core/client/auto-skip.js';
 import { createMnemoUi } from './mnemo-ui.js';
@@ -971,6 +971,9 @@ function detail(id, focus = true) {
   const facts = [[m?.year, m?.genres?.slice(0, 3).join(' · ')], [selected.kind === 'show' ? `${seasons} ${seasons === 1 ? 'season' : 'seasons'} · ${items.length} ${items.length === 1 ? 'episode' : 'episodes'}` : runtimeText(m?.runtime)]].flat().filter(Boolean);
   const openSeason = selected.kind === 'show' ? shownSeason(items, target) : null;
   detailContext = { items, target };
+  // A film with editions folds the choice into Play: "Play · Director's Cut" and a chevron that opens the edition list.
+  const splitOpen = editionFilm ? '<span class="split-play" data-dd-anchor>' : '', splitClose = editionFilm ? editionPick(items, choice, 'edition-split') + '</span>' : '';
+  const playText = editionFilm ? 'Play' + (choice.ask ? '' : ' · ' + esc(editionNames(items).get(choice.item.id))) : 'Play now';
   const overlay = document.createElement('div'); overlay.className = 'detail'; overlay.id = 'detail-overlay'; overlay.setAttribute('role', 'dialog'); overlay.setAttribute('aria-labelledby', 'detail-title');
   overlay.innerHTML = `<div class="detail-hero"><span class="detail-hero-art ${artFor(selected)}">${m?.backdrop ? `<img src="${esc(m.backdrop)}" alt="" draggable="false">` : `<span class="cover-title">${esc(name)}</span>`}</span><span class="detail-hero-fade"></span></div>
     <div class="detail-body"><div class="detail-head">${m?.poster && !m.backdrop ? `<span class="detail-poster"><img src="${esc(m.poster)}" alt=""></span>` : ''}<div class="detail-title-row"><h2 id="detail-title">${esc(name)}</h2>${metadataEnabled && api.canEditMetadata !== false && selected.kind !== 'audio' ? `<button class="fix-match" data-action="fix-match">Fix metadata${icon('wrench')}</button>` : ''}</div>
@@ -978,8 +981,8 @@ function detail(id, focus = true) {
       ${m?.people?.length ? `<p class="detail-sub">${esc(m.peopleLabel)} <strong>${esc(m.people.slice(0, 3).join(', '))}</strong></p>` : ''}
       <p class="detail-sub">${[...facts, selected.kind === 'show' ? 'Series' : selected.kind === 'audio' ? 'Audio' : 'Movie', selected.format].map(esc).join(' <span aria-hidden="true">·</span> ')}</p>
       ${m?.overview ? `<div class="detail-about"><p class="detail-overview" id="detail-overview">${esc(m.overview)}</p><button class="text-button more-toggle" data-more-toggle aria-expanded="${overviewOpen}" aria-controls="detail-overview" hidden>${overviewOpen ? 'Less' : 'More'}</button></div>` : ''}
-      <div class="detail-actions"><button class="pill primary" data-play="${target.id}">${icon('play')}${resume ? `${resumeLabel(target.kind === 'show' ? code(target) : '', fmt(p.position))}${playedLength(target, p) ? `<span class="resume-bar" aria-hidden="true"><span data-progress="${Math.min(100, p.position / playedLength(target, p) * 100)}"></span></span>` : ''}` : 'Play now'}</button>
-      ${resume ? `<button class="pill" data-restart="${resume.id}">${icon('restart')}Play from start</button>` : ''}${selected.kind === 'show' ? '' : titleActions.save(items, target)}${selected.kind === 'movie' ? titleActions.subtitleButton(target) : ''}${selected.kind === 'movie' ? titleActions.mark(target) : ''}${editionFilm ? editionPick(items, choice) : ''}${api.offlineRemove ? `<button class="pill" data-offline-remove="${esc(items.map(item => item.id).join(','))}" hidden>Remove from this device</button>` : ''}</div>
+      <div class="detail-actions">${splitOpen}<button class="pill primary${editionFilm ? ' split-main' : ''}" data-play="${target.id}">${icon('play')}${resume ? `${resumeLabel(target.kind === 'show' ? code(target) : '', fmt(p.position))}${playedLength(target, p) ? `<span class="resume-bar" aria-hidden="true"><span data-progress="${Math.min(100, p.position / playedLength(target, p) * 100)}"></span></span>` : ''}` : playText}</button>${splitClose}
+      ${resume ? `<button class="pill" data-restart="${resume.id}">${icon('restart')}Play from start</button>` : ''}${selected.kind === 'show' ? '' : titleActions.save(items, target)}${selected.kind === 'movie' ? titleActions.subtitleButton(target) : ''}${selected.kind === 'movie' ? titleActions.mark(target) : ''}${api.offlineRemove ? `<button class="pill" data-offline-remove="${esc(items.map(item => item.id).join(','))}" hidden>Remove from this device</button>` : ''}</div>
       ${ratingsLine(m, selected.kind, name, showSeasons(items, m))}</div>
     <div class="detail-panels">${selected.kind === 'show' ? episodesPanel(selected, items, resume, openSeason, target) : ''}
       ${selected.kind !== 'show' && selected.editionGroup && items.length > 1 ? editionsPanel(items) : ''}
@@ -1004,10 +1007,13 @@ function productionPanel(m) {
   const facts = productionFacts(m);
   return facts.length ? `<section class="panel flat" aria-labelledby="production-h"><div class="panel-head"><h3 id="production-h">Production</h3></div><div class="facts">${facts.map(([label, value, sub]) => `<div><p>${esc(label)}</p><strong>${esc(value)}</strong>${sub ? `<small>${esc(sub)}</small>` : ''}</div>`).join('')}</div></section>` : '';
 }
-// The quiet "Edition" control: which version Play opens. Picking changes the default; it does not start playback.
-function editionPick(editions, choice) {
+// Which edition Play opens lives in the shared dropdown. Closed it stays quiet: a chevron beside Play, or "2 editions" on an episode.
+// Picking changes the default; it does not start playback. Each row carries its runtime and size.
+function editionPick(editions, choice, variant) {
   const names = editionNames(editions);
-  return `<label class="edition-pick"><span>Edition</span><select data-edition-pick="${esc(editionKey(editions[0]))}">${choice.ask ? '<option value="" selected>Ask when playing</option>' : ''}${editions.map(e => `<option value="${esc(e.id)}"${!choice.ask && e.id === choice.item.id ? ' selected' : ''}>${esc(names.get(e.id))}</option>`).join('')}</select></label>`;
+  const ask = choice.ask ? `<option value="" selected data-trigger="${editions.length} editions">Ask each time</option>` : '';
+  const options = editions.map(e => `<option value="${esc(e.id)}" data-detail="${esc(editionDetail(e))}"${!choice.ask && e.id === choice.item.id ? ' selected' : ''}>${esc(names.get(e.id))}</option>`).join('');
+  return `<span class="edition-pick ${variant}"><select data-edition-pick="${esc(editionKey(editions[0]))}" aria-label="Edition">${ask}${options}</select></span>`;
 }
 function editionsPanel(items) {
   return `<section class="panel flat" aria-labelledby="editions-title"><div class="panel-head"><h3 id="editions-title">Editions</h3></div>
@@ -1015,7 +1021,7 @@ function editionsPanel(items) {
       const size = formatBytes(item.size || undefined);
       const p = library.progress[item.id], label = editionNames(items).get(item.id);
       return `<button class="match-row edition-row" data-play="${item.id}" data-play-edition="${item.id}">
-        ${icon('play')}<span class="min"><strong>${esc(label)}</strong><small>${esc([item.format, size, p?.position > 0 && !completed(item.id) ? 'Resume at ' + fmt(p.position) : ''].filter(Boolean).join(' · '))}</small></span>
+        ${icon('play')}<span class="min"><strong>${esc(label)}</strong><small>${esc([size, p?.position > 0 && !completed(item.id) ? 'Resume at ' + fmt(p.position) : ''].filter(Boolean).join(' · '))}</small></span>
       </button>`;
     }).join('')}</section>`;
 }
@@ -1025,12 +1031,12 @@ let detailSeason = null;
 const episodeInfo = item => hideEpisodeSpoilers(item) ? null : listedEpisode(item);
 function episodeCard(i, resume) {
   const e = episodeInfo(i), p = library.progress[i.id], done = completed(i.id), now = resume?.id === i.id, pct = playedLength(i, p) ? Math.min(100, p.position / playedLength(i, p) * 100) : 0;
-  const facts = [runtimeText(e?.runtime), i.format, episodeState(p, fmt)].filter(Boolean);
+  const facts = [runtimeText(e?.runtime), episodeState(p, fmt)].filter(Boolean);
   return `<div class="episode-entry ${now ? 'current' : ''}"><button class="episode-row" data-play="${i.id}"><span class="episode-still ${artFor(i)}">${e?.still ? `<img src="${esc(e.still)}" alt="" loading="lazy" draggable="false">` : ''}<span class="episode-code">${code(i)}</span>${pct && !done ? `<span class="progress-track"><span class="progress-fill" data-progress="${pct}"></span></span>` : ''}<span class="episode-play">${icon('play')}</span></span><span class="episode-text min"><strong>${esc(episodeName(i))}</strong><small>${facts.map(esc).join(' · ')}</small>${e?.overview ? `<span class="episode-overview">${esc(e.overview)}</span>` : ''}</span></button>${episodeEditionsOn() && i.episodeEditionGroup ? episodeEditions(i) : ''}</div>`;
 }
 function episodeEditions(item) {
   const all = editionsOf(library.items.filter(other => other.kind === 'show' && sameTitle(other, item)), item);
-  return all.length > 1 ? `<div class="episode-edition">${editionPick(all, chosenEdition(all, library.preferences, library.progress))}</div>` : '';
+  return all.length > 1 ? `<div class="episode-edition">${editionPick(all, chosenEdition(all, library.preferences, library.progress), 'edition-quiet')}</div>` : '';
 }
 function shownSeason(items, target) {
   return seasonKeys(items).find(s => detailSeason?.key === titleKey(target) && String(s) === detailSeason.season) ?? seasonKey(target);

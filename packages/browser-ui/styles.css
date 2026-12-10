@@ -381,7 +381,12 @@ body.reduce-motion .rating-chevron,body.reduce-motion .rate-tick span,body.reduc
 @media(prefers-reduced-motion:reduce){.dd-list,.dd-list.up{animation:none!important}.dd-trigger,.dd-chev{transition:none}}
 body.reduce-motion .dd-list,body.reduce-motion .dd-list.up{animation:none!important}body.reduce-motion .dd-trigger,body.reduce-motion .dd-chev{transition:none}
 /* Edition: a quiet label and the shared pill dropdown, beside the title's other actions and inside an episode row. */
-.edition-pick{display:inline-flex;align-items:center;gap:8px;color:var(--dim);font-size:13px}.edition-pick .dd{width:auto;min-width:150px;max-width:240px}.edition-pick .dd-trigger{min-height:36px;font-size:13px}
-.episode-edition{align-self:center;flex:none;padding:0 10px 0 4px}
-@media(max-width:720px){.episode-entry:has(.episode-edition){flex-wrap:wrap}.episode-edition{width:100%;padding:0 10px 8px}.episode-edition .edition-pick{width:100%}.episode-edition .edition-pick .dd{flex:1;max-width:none}}
-@media(pointer:coarse){.edition-pick .dd-trigger{min-height:44px}}
+.edition-pick{display:inline-flex;align-items:center;color:var(--dim);font-size:13px}.edition-pick .dd-list{min-width:240px!important}
+.split-play{display:inline-flex;flex:none;position:relative}.split-play .split-main{border-radius:999px 0 0 999px}
+.edition-split .dd{width:auto;min-width:0}.edition-split .dd-trigger{width:44px;min-height:0;height:44px;padding:0;justify-content:center;border:1px solid var(--primary);border-left-color:rgb(var(--ink-inv) / .22);border-radius:0 999px 999px 0;background:var(--primary);color:var(--on-primary)}
+.edition-split .dd-trigger:hover:not(:disabled){background:var(--primary-hi);border-color:var(--primary);border-left-color:rgb(var(--ink-inv) / .22)}.edition-split .dd-value{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}.edition-split .dd-chev{width:16px;height:16px;color:currentColor}
+.edition-quiet .dd{width:auto;min-width:0;max-width:none}.edition-quiet .dd-trigger{width:auto;min-height:0;gap:4px;padding:2px 2px 2px 6px;border:0;border-radius:6px;background:none;color:var(--dim);font-size:12px}.edition-quiet .dd-trigger:hover:not(:disabled){border:0;color:var(--text)}.edition-quiet .dd-chev{width:12px;height:12px}
+.episode-edition{position:absolute;right:10px;bottom:6px;z-index:3}.episode-entry:has(.episode-edition) .episode-text{padding-bottom:20px}
+.dd-option small{display:block;margin-top:2px;font-size:12px;font-weight:400;color:var(--dim)}.dd-option:has(small){padding-block:8px}
+@media(max-width:720px){.split-play{flex:1 1 100%}.split-play .split-main{flex:1}}
+@media(pointer:coarse){.edition-quiet .dd-trigger{min-height:32px}}

@@ -31,7 +31,7 @@ test('a title with two editions asks which to play, remembers it, switches from 
 
     // Play asks first, with each edition's name and details.
     await page.getByRole('button', { name: 'Open Heat', exact: true }).click();
-    const play = page.getByRole('button', { name: 'Play now', exact: true }), ask = page.getByRole('dialog', { name: 'Which edition?' });
+    const play = page.locator('#detail-overlay .split-main'), ask = page.getByRole('dialog', { name: 'Which edition?' });
     // Pressing Play over and over opens one dialog, and Esc gives focus back to the button.
     await play.focus();
     await play.evaluate(button => { button.click(); button.click(); button.click(); });
@@ -45,17 +45,17 @@ test('a title with two editions asks which to play, remembers it, switches from 
     await expect.poll(() => streamed.includes(cut)).toBe(true);
     await expect.poll(preferences).toEqual({ [group]: cut });
 
-    // The choice is the default: the same Play now no longer asks, and the quiet Edition control shows it.
+    // The choice is the default: the same Play no longer asks, and the quiet Edition control shows it.
     await page.reload();
     await page.getByRole('button', { name: 'Open Heat', exact: true }).click();
     const edition = dropdown(page.locator('select[data-edition-pick]'));
     await expect(edition.trigger).toContainText("Director's Cut");
-    await edition.pick('Standard');
+    await edition.pickValue(standard);
     await expect.poll(preferences).toEqual({ [group]: standard });
     await expect(edition.trigger).toContainText('Standard');
     expect(streamed.filter(id => id === standard)).toHaveLength(0);
     streamed.length = 0;
-    await page.getByRole('button', { name: 'Play now', exact: true }).click();
+    await page.locator('#detail-overlay .split-main').click();
     await expect.poll(() => streamed.includes(standard)).toBe(true);
     await expect(ask).toHaveCount(0);
 
@@ -65,7 +65,7 @@ test('a title with two editions asks which to play, remembers it, switches from 
     await expect(page.locator('.episode-entry')).toHaveCount(2);
     await expect(page.locator('#editions-title')).toHaveCount(0);
     const pick = dropdown(page.locator('.episode-entry select[data-edition-pick]'));
-    await expect(pick.trigger).toContainText('Ask when playing');
+    await expect(pick.trigger).toContainText('2 editions');
     streamed.length = 0;
     await page.locator(`.episode-entry [data-play="${regular}"]`).click();
     await expect(ask.locator('.edition-row')).toHaveText([/Standard/, /Extended/]);
