@@ -39,10 +39,11 @@ export function savedServes(saved: Info, full: Info, choice?: TrackPreference, p
 const tracksOf = (info: Info) => ({ audio: info.audio, subtitles: subtitleTracks(info) });
 export const offlineStart = (info: Info, choice?: TrackPreference, preferences?: Preferences): { audio: number | null; burn: number | null } => startTracks(tracksOf(info), choice, preferences);
 export const offlineTrackPatch = (info: Info, start: { audio: number | null; burn: number | null }, picked: { audio?: number | null; burn?: number | null }): TrackPreference | null => trackPatch(tracksOf(info), start, picked);
+import { languageLabel } from './language-names.js';
 export { initialTracks, matchTrack } from './track-preferences.js';
 export function languageName(value: string) {
   if (!value || value === 'und') return 'Unknown language';
-  const aliases: Record<string, string> = { eng: 'en', pol: 'pl', jpn: 'ja', spa: 'es', fre: 'fr', fra: 'fr', ger: 'de', deu: 'de', ita: 'it', rus: 'ru', por: 'pt', chi: 'zh', zho: 'zh', kor: 'ko' };
-  const code = aliases[value] || value;
-  try { return new Intl.DisplayNames(['en'], { type: 'language' }).of(code) || code; } catch { return ({ en: 'English', pl: 'Polish', ja: 'Japanese', es: 'Spanish', fr: 'French', de: 'German' } as Record<string, string>)[code] || code; }
+  // A regional form (pt-BR) is named by Intl where the runtime has it; plain codes come from the table, which Hermes needs.
+  if (/[-_]/.test(value)) try { return new Intl.DisplayNames(['en'], { type: 'language' }).of(value) || languageLabel(value); } catch { /* the table below */ }
+  return languageLabel(value);
 }
