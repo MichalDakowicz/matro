@@ -375,7 +375,7 @@ function poster(items, pack = '') {
 const hideEpisodeSpoilers = item => library.preferences.spoilerSafe === true && item.kind === 'show' && !completed(item.id);
 function continueCard(i) {
   const p = library.progress[i.id] || { position: 0, duration: 0 }, length = playedLength(i, p), backdrop = meta(i)?.backdrop;
-  return `<div class="continue-card"><button class="cw" data-play-file="${i.id}"><span class="cw-art ${artFor(i)}" data-frame="${i.kind === 'audio' || hideEpisodeSpoilers(i) ? '' : i.id}" data-time="${Math.max(0, (p.position || 0) - 1)}">${backdrop ? `<img src="${esc(backdrop)}" alt="">` : ''}<span class="cw-play">${icon('play')}</span><span class="cw-text"><span class="cw-line"><span class="card-name">${esc(displayName(i))}${i.kind === 'show' ? ` · ${code(i)}` : ''}</span><span class="card-meta">${length ? `${fmt(Math.max(0, length - p.position))} left` : 'Up next'}</span></span>${length ? `<span class="progress-track"><span class="progress-fill" data-progress="${Math.min(100, p.position / length * 100)}"></span></span>` : ''}</span></span></button><button class="remove-continue" data-remove-continue="${i.id}" aria-label="Remove ${esc(i.group)} from Continue watching">×</button></div>`;
+  return `<div class="continue-card"><button class="cw" data-play="${i.id}" data-exact><span class="cw-art ${artFor(i)}" data-frame="${i.kind === 'audio' || hideEpisodeSpoilers(i) ? '' : i.id}" data-time="${Math.max(0, (p.position || 0) - 1)}">${backdrop ? `<img src="${esc(backdrop)}" alt="">` : ''}<span class="cw-play">${icon('play')}</span><span class="cw-text"><span class="cw-line"><span class="card-name">${esc(displayName(i))}${i.kind === 'show' ? ` · ${code(i)}` : ''}</span><span class="card-meta">${length ? `${fmt(Math.max(0, length - p.position))} left` : 'Up next'}</span></span>${length ? `<span class="progress-track"><span class="progress-fill" data-progress="${Math.min(100, p.position / length * 100)}"></span></span>` : ''}</span></span></button><button class="remove-continue" data-remove-continue="${i.id}" aria-label="Remove ${esc(i.group)} from Continue watching">×</button></div>`;
 }
 // Real frames from one second before where you stopped (the moment you left, not a frame mid-cut), fetched one at a time (the preview decoder cancels overlapping requests).
 const frames = new Map();
@@ -2285,6 +2285,8 @@ document.addEventListener('click', event => {
     // A file result plays that exact file and leaves the remembered edition alone.
     if (btn.dataset.playFile) return play(btn.dataset.playFile, true);
     if (btn.dataset.playEdition) return pickEdition(btn.dataset.playEdition);
+    // Continue watching names the file to resume; only a fresh title goes through the edition choice.
+    if (btn.dataset.play && btn.dataset.exact !== undefined) return play(btn.dataset.play, true);
     if (btn.dataset.play) return playOrAsk(btn.dataset.play);
     if (btn.dataset.detail) return openDetail(btn.dataset.detail, btn);
     if (btn.dataset.tab) return goTab(btn.dataset.tab);
