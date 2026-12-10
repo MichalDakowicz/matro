@@ -205,6 +205,120 @@ test('receiver shows local title, artwork and plot without TMDB', async () => {
   }
 });
 
+// Points along the sign-in wall's edges and corners, at several points of its loop, must land on a poster column, never on an empty corner.
+const wallHoles = page => page.evaluate(() => {
+  const box = document.querySelector('.signin-wall').getBoundingClientRect(), holes = [];
+  for (const fraction of [0, .25, .5, .75, .999]) {
+    for (const animation of document.getAnimations()) animation.currentTime = animation.effect.getTiming().duration * fraction;
+    for (const [fx, fy] of [[0, 0], [1, 0], [0, 1], [1, 1], [.5, 0], [.5, 1], [0, .5], [1, .5]]) {
+      const x = box.left + 2 + fx * (box.width - 4), y = box.top + 2 + fy * (box.height - 4);
+      // Nudge sideways past the narrow gap between two columns.
+      const covered = [0, 4, -4, 8, -8, 12, -12, 16, -16, 20, -20].some(dx => document.elementsFromPoint(Math.min(Math.max(x + dx, box.left + 1), box.right - 1), y).some(el => el.closest('.signin-poster, .signin-track')));
+      if (!covered) holes.push([fraction, fx, fy]);
+    }
+  }
+  for (const animation of document.getAnimations()) animation.play();
+  return holes;
+});
+
+test('the sign-in page shows the library wall from the server and still signs in', async () => {
+  const f = await fixtures(), root = await fs.mkdtemp(path.join(f.dir, 'signin-wall-'));
+  const names = ['Harbour Lights', 'Paper Moons', 'The Long Thaw', 'Quiet Engines', 'Salt Road', 'Glasshouse'];
+  for (const [index, name] of names.entries()) {
+    const media = path.join(root, 'Movies', name);
+    await fs.mkdir(media, { recursive: true });
+    await fs.copyFile(f.mkv, path.join(media, `${name}.mkv`));
+    await run(ffmpeg, ['-y', '-v', 'error', '-f', 'lavfi', '-i', `color=c=0x${(0x305070 + index * 0x201008).toString(16)}:s=500x750`, '-frames:v', '1', path.join(media, 'poster.jpg')]);
+    await fs.writeFile(path.join(media, 'movie.nfo'), `<movie><title>${name}</title><year>${2010 + index}</year><plot>A synopsis for ${name}.</plot><tmdbid>${9100 + index}</tmdbid></movie>`);
+  }
+  const { app, server, db, library } = createApp({ dataDir: path.join(root, 'data'), tmdb: { env: { MATRO_METADATA: 'off' } } });
+  let browser;
+  try {
+    await app.createUser('head', 'signin-wall-pass', 'admin');
+    await library.addFolder(path.join(root, 'Movies'));
+    await expect.poll(async () => { await app.signinCatalogue.rebuild(); return (await app.signinCatalogue.list()).length; }, { timeout: 30000 }).toBe(names.length);
+    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+    const env = { ...process.env, MATRO_USER_DATA: path.join(root, 'profile'), MATRO_WEB_URL: `http://127.0.0.1:${server.address().port}` };
+    delete env.ELECTRON_RUN_AS_NODE;
+    browser = await electron.launch({ args: [path.resolve(__dirname, 'web-host.cjs')], env });
+    const page = await browser.firstWindow();
+    await browser.evaluate(({ BrowserWindow }) => { BrowserWindow.getAllWindows()[0].show(); });
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const wall = page.locator('.signin-wall');
+    await expect(wall).toHaveAttribute('aria-hidden', 'true');
+    await expect.poll(() => wall.locator('img').evaluateAll(images => images.filter(img => img.naturalWidth > 0).length)).toBeGreaterThan(names.length);
+    expect(await wallHoles(page)).toEqual([]);
+    // Every column drifts the same way, at its own slow pace.
+    expect(new Set(await wall.locator('.signin-track').evaluateAll(tracks => tracks.map(track => getComputedStyle(track).animationDirection)))).toEqual(new Set(['normal']));
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    // Pointing at a poster pauses the wall and names the title beside it.
+    await page.screenshot({ path: path.join(f.dir, 'signin-wall-dark.png') });
+    const spot = await page.evaluate(() => {
+      for (let x = innerWidth * .6; x < innerWidth - 20; x += 23) for (let y = 120; y < innerHeight - 120; y += 31) {
+        if (document.elementFromPoint(x, y)?.closest('.signin-poster')) return { x, y };
+      }
+      return null;
+    });
+    expect(spot).not.toBeNull();
+    await page.mouse.move(spot.x, spot.y);
+    await expect(wall).toHaveClass(/paused/);
+    const detail = page.locator('.signin-detail');
+    await expect(detail).toBeVisible();
+    await expect(detail.locator('h2')).toHaveText(new RegExp(`^(${names.join('|')})$`));
+    await expect(detail.locator('.signin-meta')).toContainText(/^Movie · 20\d\d/);
+    // The card links to TMDB and stays open while the pointer moves from the poster into it.
+    const tmdbLink = detail.locator('a.signin-link');
+    await expect(tmdbLink).toHaveAttribute('href', /^https:\/\/www\.themoviedb\.org\/movie\/91\d\d$/);
+    await expect(tmdbLink).toHaveAttribute('target', '_blank');
+    await expect(tmdbLink).toHaveAttribute('rel', 'noopener noreferrer');
+    const card = await detail.boundingBox();
+    await page.mouse.move(card.x + card.width / 2, card.y + card.height / 2, { steps: 12 });
+    await page.waitForTimeout(500);
+    await expect(detail).toBeVisible();
+    await expect(wall).toHaveClass(/paused/);
+    await page.mouse.move(40, 760);
+    await expect(detail).toBeHidden();
+    await expect(wall).not.toHaveClass(/paused/);
+    // Keyboard and touch users stop the wall with the pause control, which sits outside the hidden wall.
+    const hold = page.getByRole('button', { name: 'Pause posters', exact: true });
+    for (let i = 0; i < 8 && !await hold.evaluate(button => button === document.activeElement); i++) await page.keyboard.press('Tab');
+    await expect(hold).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(wall).toHaveClass(/held/);
+    expect(await wall.locator('.signin-track').first().evaluate(track => getComputedStyle(track).animationPlayState)).toBe('paused');
+    await expect(hold.or(page.getByRole('button', { name: 'Play posters', exact: true }))).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+    await page.getByRole('button', { name: 'Play posters', exact: true }).press('Enter');
+    await expect(wall).not.toHaveClass(/held/);
+    await page.evaluate(() => window.matroTheme.set('light'));
+    await page.setViewportSize({ width: 390, height: 800 });
+    await expect(wall).toBeVisible();
+    await page.screenshot({ path: path.join(f.dir, 'signin-wall-light-narrow.png') });
+    expect(await wallHoles(page)).toEqual([]);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    // A landscape phone: no band, and the page scrolls so both forms can be finished.
+    await page.setViewportSize({ width: 667, height: 375 });
+    await expect(wall).toBeHidden();
+    const reachable = async locator => {
+      await locator.scrollIntoViewIfNeeded();
+      const box = await locator.boundingBox();
+      return box.y >= 0 && box.y + box.height <= 375;
+    };
+    await page.getByRole('button', { name: 'Have an invite code?', exact: true }).click();
+    expect(await reachable(page.getByRole('button', { name: 'Create account', exact: true }))).toBe(true);
+    await page.getByRole('button', { name: 'Already have an account? Sign in', exact: true }).click();
+    expect(await reachable(page.getByRole('button', { name: 'Sign in', exact: true }))).toBe(true);
+    await page.getByRole('textbox', { name: 'Username', exact: true }).fill('head');
+    await page.getByLabel('Password', { exact: true }).fill('signin-wall-pass');
+    await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+    await expect(page.locator('.dock')).toBeVisible();
+    await expect(wall).toHaveCount(0);
+  } finally {
+    await browser?.close();
+    server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); db.close();
+    await fs.rm(root, { recursive: true, force: true, maxRetries: 8, retryDelay: 100 });
+  }
+});
+
 test('viewers request a movie and the owner searches for a release without starting a transfer', async () => {
   const root = await fs.mkdtemp(path.join(require('node:os').tmpdir(), 'matro-request-ui-'));
   const queries = [], hash = 'a'.repeat(40);

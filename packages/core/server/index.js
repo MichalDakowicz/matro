@@ -14,6 +14,7 @@ const { createSubtitleSearch } = require('./subtitle-search');
 const { createUserState } = require('./user-state');
 const { createTitleCatalog } = require('./title-catalog');
 const { createMnemo } = require('./mnemo');
+const { createSigninCatalogue } = require('./signin-catalogue');
 
 function createApp({ dataDir = config.dataDir, watchLibrary = config.watchLibrary, tmdb: tmdbOptions, downloads: downloadOptions, movieRequests: requestOptions, subtitleSearch: subtitleOptions, mnemo: mnemoOptions, ollama: ollamaOptions } = {}) {
   const db = open(require('node:path').join(dataDir, 'matro.db'));
@@ -43,6 +44,7 @@ function createApp({ dataDir = config.dataDir, watchLibrary = config.watchLibrar
   const catalogChanged = () => {
     if (closed) return;
     app.catalog.invalidate();
+    app.signinCatalogue.changed();
     app.whatToWatch.invalidateAll();
     app.mnemo.publishAll();
     fulfilRequests();
@@ -51,11 +53,12 @@ function createApp({ dataDir = config.dataDir, watchLibrary = config.watchLibrar
   const userState = createUserState(db), catalog = createTitleCatalog(db, tmdb);
   const mnemo = createMnemo(db, userState, catalog, tmdb, { ...mnemoOptions, onChanged: (...args) => app.whatToWatch.invalidate(...args) });
   const app = { dataDir, db, auth, library, router, tmdb, userState, catalog, mnemo, invites: createInvites(db) };
+  app.signinCatalogue = createSigninCatalogue({ dataDir, catalog, tmdb });
   app.scanner = require('./segments').createScanner({ dataDir, db });
   app.downloads = createDownloads({ dataDir, library, tmdb: app.tmdb, afterImport: fulfilRequests, ...downloadOptions });
   app.movieRequests = createMovieRequests(db, requestOptions, () => tmdb.snapshot());
   app.subtitleSearch = createSubtitleSearch({ dir: dataDir, ...subtitleOptions });
-  for (const name of ['account', 'library', 'play', 'admin', 'downloads', 'movie-requests', 'remote']) require(`./routes/${name}`).register(app);
+  for (const name of ['account', 'library', 'play', 'admin', 'downloads', 'movie-requests', 'remote', 'signin-catalogue']) require(`./routes/${name}`).register(app);
   require('./routes/mnemo').register(app, mnemoOptions);
   require('./routes/what-to-watch').register(app, ollamaOptions);
   const server = createServer({ router, publicDir: config.publicDir, authenticate: token => auth.session(token), config });
@@ -66,13 +69,13 @@ function createApp({ dataDir = config.dataDir, watchLibrary = config.watchLibrar
       syncFolderWatcher();
       library.rescanAll().then(() => app.tmdb.sync()).catch(() => {});
     }, 30 * 60_000).unref();
-    app.movieRequests.start(); app.whatToWatch.start(); mnemo.start();
+    app.movieRequests.start(); app.whatToWatch.start(); mnemo.start(); app.signinCatalogue.changed();
   });
   server.on('close', () => {
     closed = true;
     clearInterval(scanTimer);
     folderWatcher?.close();
-    app.whatToWatch.close(); mnemo.close(); app.scanner.close(); app.downloads.close(); app.movieRequests.close(); app.closePlayback?.();
+    app.whatToWatch.close(); mnemo.close(); app.signinCatalogue.close(); app.scanner.close(); app.downloads.close(); app.movieRequests.close(); app.closePlayback?.();
   });
   return { app, server, db, library };
 }
@@ -97,9 +100,11 @@ async function main() {
   const shutdown = () => { server.close(); server.closeAllConnections(); };
   process.once('SIGINT', shutdown);
   process.once('SIGTERM', shutdown);
-  server.once('close', () => {
+  server.once('close', async () => {
     process.off('SIGINT', shutdown);
     process.off('SIGTERM', shutdown);
+    // The sign-in catalogue may be mid-build: let it stop before the database and the data folder are released.
+    await app.signinCatalogue.close().catch(() => {});
     db.close();
     unlock();
   });
