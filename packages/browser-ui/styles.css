@@ -339,15 +339,8 @@ body.reduce-motion :is(.hist-art,.hist-periods .chip,.hist-title){transition:non
 .rate-row{display:flex;flex-direction:column;gap:8px;min-width:0}.rate-head{display:flex;align-items:baseline;justify-content:space-between;gap:12px}.rate-label{font-size:13px;font-weight:500;letter-spacing:-.01em}.rate-tools{display:flex;align-items:baseline;gap:14px;flex-wrap:wrap;justify-content:flex-end}.rate-out{font-size:12.5px;color:var(--text);white-space:nowrap}.rate-row[data-unset] .rate-out{color:var(--dim)}.rate-row[data-unset] .rating-range{opacity:.6}.rating-range{width:100%;min-width:0}.rate-clear,.rate-auto{min-height:32px;padding:0 2px;font-size:12px;color:var(--muted)}.rate-clear[hidden]{display:none}
 .rate-ticks{display:grid;grid-template-columns:repeat(10,1fr);gap:4px}.rate-tick{display:flex;align-items:center;justify-content:center;height:30px;padding:0;border-radius:6px}.rate-tick span{display:block;width:100%;height:10px;border-radius:3px;background:rgb(var(--ink) / .16);transition:background .35s cubic-bezier(.2,.75,.15,1),transform .35s cubic-bezier(.2,.75,.15,1)}.rate-tick[aria-pressed=true] span{background:var(--primary)}.rate-tick:hover span{transform:scaleY(1.35);background:rgb(var(--ink) / .4)}.rate-tick[aria-pressed=true]:hover span{background:var(--primary)}.rate-tick:focus-visible{outline:2px solid var(--text);outline-offset:1px}
 .rate-seasons .chip small{margin-left:6px;font-family:'Geist Mono',ui-monospace,monospace;color:var(--dim)}
-.landing-tools{display:flex;justify-content:center;margin:0 0 44px;position:relative;z-index:5}
-.watch-sheet{width:min(660px,calc(100vw - 48px));background:rgb(var(--glass) / .72);backdrop-filter:blur(18px);border:1px solid rgb(var(--ink) / 0.08)}.watch-sheet .icon-button{min-width:44px;min-height:44px}.watch-body{margin-top:8px;overflow-y:auto;max-height:60vh;padding-right:4px}.watch-sheet .season-heading{margin:18px 0 10px}.watch-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:16px}
-.watch-pick{display:flex;gap:16px;align-items:flex-start}.watch-cover{flex:0 0 84px;width:84px;display:block;padding:0;text-align:left}.watch-cover .cover{width:100%}.watch-cover .cover .cover-title{font-size:11px;letter-spacing:.05em;padding:0 4px;overflow-wrap:normal;word-break:normal;text-align:center}.watch-text{min-width:0;display:flex;flex-direction:column;gap:6px}.watch-text h3{margin:0;font-size:17px;font-weight:500;letter-spacing:-.02em}.watch-text p{margin:0;line-height:1.5}.watch-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:4px}
-.watch-foot{display:flex;align-items:center;justify-content:space-between;gap:16px;margin-top:20px}.watch-note{margin:0;font-size:12px}.watch-wait{margin:0}.watch-loader{display:block;margin-top:18px;height:3px;border-radius:3px;overflow:hidden;background:rgb(var(--ink) / 0.12);position:relative}.watch-loader::after{content:'';position:absolute;inset:0 auto 0 0;width:35%;border-radius:3px;background:var(--primary);animation:watch-slide 1.6s cubic-bezier(.2,.75,.15,1) infinite}
-@keyframes watch-slide{from{transform:translateX(-100%)}to{transform:translateX(290%)}}
-.reduce-motion .watch-loader::after{animation:none;width:100%;opacity:.4}
 body.reduce-motion .rating-chevron,body.reduce-motion .rate-tick span,body.reduce-motion .rating-drawer,body.reduce-motion .rating-drawer-in,body.reduce-motion .detail-overview,body.reduce-motion .episode-entry,body.reduce-motion .episode-play{transition:none}
-@media(max-width:720px){.rate-cats{grid-template-columns:1fr}.rate-tick{height:36px}.watch-sheet{width:calc(100vw - 24px)}.watch-cover{flex-basis:68px;width:68px}.watch-text h3{font-size:16px}.watch-actions .pill{min-height:44px}}
-.watch-thinking{margin-top:6px}.watch-body.is-thinking{opacity:.42;animation:watch-dim .45s cubic-bezier(.2,.75,.15,1)}@keyframes watch-dim{from{opacity:1}to{opacity:.42}}.reduce-motion .watch-body.is-thinking{animation:none}
+@media(max-width:720px){.rate-cats{grid-template-columns:1fr}.rate-tick{height:36px}}
 
 .queue-header-actions{display:flex;align-items:center;flex-wrap:wrap;gap:4px 12px}
 .queue-header-actions .text-button{min-height:36px}
@@ -380,3 +373,36 @@ body.reduce-motion .rating-chevron,body.reduce-motion .rate-tick span,body.reduc
 @media(pointer:coarse){.dd-option{min-height:46px}}
 @media(prefers-reduced-motion:reduce){.dd-list,.dd-list.up{animation:none!important}.dd-trigger,.dd-chev{transition:none}}
 body.reduce-motion .dd-list,body.reduce-motion .dd-list.up{animation:none!important}body.reduce-motion .dd-trigger,body.reduce-motion .dd-chev{transition:none}
+/* What to watch: a page like Watch history. Picks from the library are library cards that land out of spinning reels, with why
+   they were chosen below; suggestions not in the library sit to the side, quieter. */
+.page.watch-page{max-width:1184px;margin:0 auto;padding:98px 28px calc(140px + env(safe-area-inset-bottom))}
+.watch-page .page-title{font-size:52px;font-weight:300;letter-spacing:-.045em}.watch-page .page-head{margin-bottom:40px}.watch-page .page-sub:empty{display:none}.watch-wait{margin-top:2px}
+.watch-actions .pill svg{width:16px;height:16px}
+.watch-body{display:grid;grid-template-columns:minmax(0,1fr);gap:56px;align-items:start}.watch-body:has(.watch-more){grid-template-columns:minmax(0,1fr) 300px}
+.watch-heading{margin:0 0 18px;font-size:13px;font-weight:600;letter-spacing:-.01em;color:var(--dim)}
+.watch-cards{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,236px));gap:36px 32px}
+.watch-cards .card{width:100%}.watch-cards .cover{background:rgb(var(--ink) / .06)}
+.card>.card-meta.card-why{white-space:normal;margin-top:5px;font-size:13px;line-height:1.45;color:var(--muted);display:-webkit-box;-webkit-line-clamp:4;-webkit-box-orient:vertical}
+.watch-cards :is(.card-name,.card-why){opacity:0;transform:translateY(6px);transition:opacity .4s cubic-bezier(.2,.75,.15,1),transform .45s cubic-bezier(.2,.75,.15,1)}
+.watch-cards .landed :is(.card-name,.card-why){opacity:1;transform:none}
+.watch-reel{position:absolute;inset:0;z-index:2;overflow:hidden;background:var(--panel)}
+.watch-reel::after{content:'';position:absolute;inset:0;background:linear-gradient(#0009,#0000 24%,#0000 76%,#0009);pointer-events:none}
+.watch-strip{display:flex;flex-direction:column;will-change:transform}.watch-strip>.cover{flex:none;width:100%;border-radius:0;box-shadow:none}
+.watch-body.is-thinking .watch-more{opacity:.4;transition:opacity .45s cubic-bezier(.2,.75,.15,1)}
+.watch-body.is-landing .watch-more{animation:watch-in .45s cubic-bezier(.2,.75,.15,1) var(--after,0ms) both}@keyframes watch-in{from{opacity:0;transform:translateY(10px)}}
+.watch-rows{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:4px}
+.watch-row{display:flex;align-items:flex-start;gap:14px;width:calc(100% + 16px);margin:0 -8px;padding:8px;border-radius:12px;text-align:left;color:var(--text)}
+button.watch-row:hover{background:rgb(var(--ink) / .05)}button.watch-row:focus-visible{outline:2px solid var(--white);outline-offset:0}
+.watch-thumb{flex:none;width:52px}.watch-thumb .cover{box-shadow:0 0 0 1px rgb(var(--ink) / .08)}.watch-thumb .cover-title{display:none}
+.watch-text{min-width:0;display:flex;flex-direction:column;gap:4px}.watch-name{font-size:14.5px;font-weight:600;letter-spacing:-.015em;line-height:1.3}.watch-why{font-size:13px;line-height:1.45;color:var(--muted)}
+.watch-go{font-size:12px;font-weight:500;color:var(--dim);transition:color .25s}button.watch-row:hover .watch-go,button.watch-row:focus-visible .watch-go{color:var(--text)}
+.watch-empty{grid-column:1/-1}.watch-body>.match-note{grid-column:1/-1;margin:0}
+.dock-icon{padding:0 12px}
+body.reduce-motion :is(.watch-cards .card-name,.watch-cards .card-why,.watch-more,.watch-go){transition:none;animation:none}
+@media(prefers-reduced-motion:reduce){:is(.watch-cards .card-name,.watch-cards .card-why,.watch-more,.watch-go){transition:none;animation:none}}
+@media(pointer:coarse){.watch-row{min-height:44px}}
+@media(max-width:980px){.watch-body:has(.watch-more){grid-template-columns:minmax(0,1fr)}.watch-more{max-width:560px}}
+@media(max-width:720px){
+  .page.watch-page{padding:76px 16px calc(120px + env(safe-area-inset-bottom))}.watch-page .page-title{font-size:40px}.watch-page .page-head{margin-bottom:28px}
+  .watch-cards{grid-template-columns:repeat(2,minmax(0,1fr));gap:28px 16px}.watch-body{gap:40px}
+}

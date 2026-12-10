@@ -21,7 +21,7 @@ import { compareEditions, compareEpisodes, continueWatching, dismissedProgress, 
 import { initialTracks, LANGUAGES, savedServes, SUBTITLE_MODES, trackDefaults } from '../core/client/track-preferences.js';
 import { createAutoSkip } from '../core/client/auto-skip.js';
 import { createMnemoUi } from './mnemo-ui.js';
-import { createWatchSheet } from './watch-sheet.js';
+import { createWatchPage } from './watch-page.js';
 import { createPlayerStatus } from './player-status.js';
 import { failure, plainNotice } from '../core/client/playback-status.js';
 import { confirmDialog, emptyShelfMarkup, loadingMarkup, showLoadError, welcomeMarkup } from './library-states.js';
@@ -350,12 +350,13 @@ function cover(item, extra = '') {
   const m = meta(item);
   return `<span class="cover ${artFor(item)}">${m?.poster ? `<img src="${esc(m.poster)}" alt="" loading="lazy">` : `<span class="cover-title">${esc(displayName(item))}</span>`}${extra}</span>`;
 }
-function poster(items, pack = '') {
+// `note` replaces the card's meta line with a sentence (why What to watch chose it), wrapped rather than cut.
+function poster(items, pack = '', note = '') {
   const item = items[0], status = groupStatus(items);
   // A show's bar is the episode that would resume, not a share of the whole show.
   const at = item.kind === 'show' ? resumeTarget(items, library.progress) : item, saved = library.progress[at.id], p = saved && !saved.completed ? saved : null;
   const length = playedLength(at, p), bar = status === 'progress' && length && p?.position ? `<span class="progress-track"><span class="progress-fill" data-progress="${Math.min(100, p.position / length * 100)}"></span></span>` : '';
-  return `<button class="card" data-detail="${item.id}"${pack ? ` data-pack="${esc(pack)}"` : ''} aria-label="Open ${esc(displayName(item))}">${cover(item, bar)}<span class="card-name">${esc(displayName(item))}</span><span class="card-meta">${esc(groupMeta(items))}</span></button>`;
+  return `<button class="card" data-detail="${item.id}"${pack ? ` data-pack="${esc(pack)}"` : ''} aria-label="Open ${esc(displayName(item))}">${cover(item, bar)}<span class="card-name">${esc(displayName(item))}</span><span class="card-meta${note ? ' card-why' : ''}">${esc(note || groupMeta(items))}</span></button>`;
 }
 const hideEpisodeSpoilers = item => library.preferences.spoilerSafe === true && item.kind === 'show' && !completed(item.id);
 function continueCard(i) {
@@ -379,7 +380,7 @@ async function loadFrames() {
 function dock() {
   const items = [['movie', 'Movies', 'movies'], ['show', 'Shows', 'shows'], ...(library.items.some(i => i.kind === 'audio') ? [['audio', 'Music', 'music']] : []), ['search', 'Search', 'search'], ...(api.settings ? [] : [['folders', 'Folders', 'folder']]), ['downloads', 'Downloads', 'download']];
   if (api.movieRequests || api.openMovieRequests) items.push(['movie-requests', api.movieRequests?.label || 'Movie requests', 'requests']);
-  return `<div class="dock-wrap"><button class="dock-back" data-action="close-detail" aria-label="Close details" title="Back (Esc)">${icon('back')}</button><nav class="dock" aria-label="Library">${items.filter(([id]) => !api.hiddenTabs?.includes(id)).map(([id, label, glyph]) => `<button class="dock-item" data-tab="${id}" ${['downloads', 'movie-requests'].includes(id) ? `aria-label="${esc(label)}"` : ''} ${tab === id && !folderFilter ? `aria-current="page" title="Back to the landing page"` : ''}>${icon(glyph)}<span class="dock-label">${esc(label)}</span>${['movie', 'show', 'audio'].includes(id) ? `<span class="sr-only"> ${groups(id).length}</span>` : ''}</button>`).join('')}</nav></div>`;
+  return `<div class="dock-wrap"><button class="dock-back" data-action="close-detail" aria-label="Close details" title="Back (Esc)">${icon('back')}</button><nav class="dock" aria-label="Library">${items.filter(([id]) => !api.hiddenTabs?.includes(id)).map(([id, label, glyph]) => `<button class="dock-item" data-tab="${id}" ${['downloads', 'movie-requests'].includes(id) ? `aria-label="${esc(label)}"` : ''} ${tab === id && !folderFilter ? `aria-current="page" title="Back to the landing page"` : ''}>${icon(glyph)}<span class="dock-label">${esc(label)}</span>${['movie', 'show', 'audio'].includes(id) ? `<span class="sr-only"> ${groups(id).length}</span>` : ''}</button>`).join('')}${api.mnemo && library.whatToWatchEnabled ? `<button class="dock-item dock-icon" data-action="what-to-watch" aria-label="What to watch" title="What to watch">${icon('dice')}</button>` : ''}</nav></div>`;
 }
 let savingUpdateChecks = false, appVersion = api?.version || '';
 let settingsPage = null, foldersPanel = null, hostDownloadsOpen = false, savedPage = null;
@@ -478,8 +479,8 @@ function openHostDownloads() {
 }
 // Leaving settings for somewhere else: the caller records the next history step, so closing adds none of its own.
 function closeSettingsQuietly() {
-  const open = historyView.isOpen() || !!settingsPage?.layer.isConnected;
-  navHistory.withoutPush(() => { historyView.close(true); if (settingsPage?.layer.isConnected) settingsPage.close(); });
+  const open = historyView.isOpen() || watchPage.isOpen() || !!settingsPage?.layer.isConnected;
+  navHistory.withoutPush(() => { historyView.close(true); watchPage.close(true); if (settingsPage?.layer.isConnected) settingsPage.close(); });
   return open;
 }
 window.matroSettings = { open: start => void openSettings(start) };
@@ -495,7 +496,6 @@ function landingPage() {
   return `${folderFilter ? `<div class="page-head"><div><h1 class="page-title">${esc(base(folderFilter))}</h1><p class="page-sub">${esc(folderFilter)}</p></div><button class="text-button" data-action="all-folders">Show all folders</button></div>` : ''}
     ${featured.length ? reelMarkup(featured) : ''}
     ${continues.length ? `<section class="section"><div class="section-heading"><h2>Continue watching</h2><button class="text-button" data-action="history">Watch history</button></div><div class="cw-row">${continues.map(continueCard).join('')}</div></section>` : ''}
-    ${api.mnemo && library.whatToWatchEnabled ? `<div class="landing-tools"><button class="pill" data-action="what-to-watch">${icon('play')}What to watch</button></div>` : ''}
     ${kinds.map(([kind, title, noun]) => { const items = groups(kind); return sectionGrid(title, kind === 'movie' ? packEntries(items) : items, items.length, noun, folderFilter ? '' : kind); }).join('')}`;
 }
 const collectionCard = shelf => `<button class="card collection-card" data-collection="${esc(shelf.id)}" aria-expanded="false" aria-label="Open ${esc(shelf.name)}, ${shelf.groups.length} films"><span class="stack-edges" aria-hidden="true">${shelf.groups.slice(1, 4).map((group, at) => `<span class="stack-edge e${at + 1}">${cover(group[0])}</span>`).join('')}</span>${cover(shelf.groups[0][0])}<span class="card-name">${esc(shelf.name)}</span><span class="card-meta">${shelf.groups.length} films</span></button>`;
@@ -914,10 +914,15 @@ function showSeasons(items, m) {
   return Array.from({ length: last }, (_, i) => i + 1);
 }
 const textCover = (key, title) => `<span class="cover ${artForKey(key)}"><span class="cover-title">${esc(title)}</span></span>`;
-const watchSheet = createWatchSheet({ api, getLibrary: () => library, esc, cover, textCover, displayName, applyStyles,
-  onOpen: id => void attempt(async () => openDetail(id)), onPlay: id => void attempt(() => play(id)),
+const pickGroup = id => groupTitles(library.items).find(items => items.some(item => item.id === id));
+const pickCard = (id, reason) => { const group = pickGroup(id); return group ? poster(group, '', reason) : ''; };
+const watchPage = createWatchPage({ api, el, esc, icon, textCover, applyStyles, card: pickCard, pickCover: id => { const group = pickGroup(id); return group ? cover(group[0]) : ''; }, reduced: motionReduced,
+  // Reels spin through the library's own covers, posters first.
+  reelCovers: () => groupTitles(library.items).filter(items => items[0].kind !== 'audio').sort((a, b) => !!meta(b[0])?.poster - !!meta(a[0])?.poster).slice(0, 40).map(items => cover(items[0])),
+  onOpen: id => void attempt(async () => openDetail(id)),
   onSearch: pick => { downloads.openTitleSearch(pick.title, pick.year ? String(pick.year) : '', pick.key.startsWith('tv:')); openHostDownloads(); },
-  onRequest: pick => { api.movieRequests.prefill?.({ title: pick.title, year: pick.year ? String(pick.year) : '', kind: pick.key.startsWith('tv:') ? 'series' : 'movie', tmdbId: Number(pick.key.split(':')[1]) }); goTab('movie-requests'); } });
+  onRequest: pick => { api.movieRequests.prefill?.({ title: pick.title, year: pick.year ? String(pick.year) : '', kind: pick.key.startsWith('tv:') ? 'series' : 'movie', tmdbId: Number(pick.key.split(':')[1]) }); goTab('movie-requests'); },
+  nav: () => navHistory, layers: syncLayers });
 const openTitlePage = site => { const m = selected && meta(selected); if (m) void api.openTitlePage({ site, type: m.type || (selected.kind === 'show' ? 'tv' : 'movie'), tmdbId: m.tmdbId, imdbId: m.imdbId }); };
 // Opening and closing a title hands focus to the Back button or the card so the keyboard keeps its place, without the
 // focus ring: nobody pointed at it, so it only looks like a stray selection. Tab still shows the ring as usual.
@@ -2078,7 +2083,7 @@ const actions = {
   refresh: refreshLibrary,
   'all-folders': () => { if (folderFilter && navHistory.backIf(s => s.folder === folderFilter)) return; const prevScroll = $('.shell')?.scrollTop || 0; folderFilter = null; openCollection = null; renderLibrary(); navHistory.push(prevScroll); }, 'close-detail': () => closeDetail(),
   settings: () => { if (settingsPage?.layer.isConnected) settingsPage.close(); else openSettings(); },
-  'fix-match': () => openMatch(selected), 'open-tmdb': () => openTitlePage('tmdb'), 'open-imdb': () => openTitlePage('imdb'), 'open-mnemo': () => mnemoUi.open(selected && meta(selected), selected?.kind), 'what-to-watch': () => watchSheet.open(), 'pick-prelude': () => setPrelude(false), 'clear-prelude': () => setPrelude(true), 'close-match': () => { $('#match-dialog')?.close(); matchItem = null; },
+  'fix-match': () => openMatch(selected), 'open-tmdb': () => openTitlePage('tmdb'), 'open-imdb': () => openTitlePage('imdb'), 'open-mnemo': () => mnemoUi.open(selected && meta(selected), selected?.kind), 'what-to-watch': () => watchPage.open(), 'pick-prelude': () => setPrelude(false), 'clear-prelude': () => setPrelude(true), 'close-match': () => { $('#match-dialog')?.close(); matchItem = null; },
   'spoiler-safe': async () => {
     library.preferences.spoilerSafe = library.preferences.spoilerSafe !== true;
     rerender();
@@ -2314,7 +2319,7 @@ document.addEventListener('keydown', event => {
   event.stopPropagation(); closeMenus(); open.querySelector('[data-menu]').focus();
 }, true);
 document.addEventListener('keydown', event => {
-  if (document.querySelector('dialog[open] .remote-device, #watch-dialog[open]')) return;
+  if (document.querySelector('dialog[open] .remote-device')) return;
   // A dropdown trigger or its list takes the arrow keys and typed letters itself.
   const typing = event.target.closest?.('.dd-trigger, .dd-list') || /INPUT|TEXTAREA|SELECT/.test(event.target.tagName) && (event.target.type !== 'range' || event.target.dataset.subPositionAxis);
   if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'o') { event.preventDefault(); void attempt(actions.files); return; }
@@ -2396,7 +2401,7 @@ async function applyHistory(state, withoutPush) {
       if (nextTab === 'search') query = nextQuery;
       if (selected) { $('#detail-overlay')?.remove(); selected = null; }
       renderLibrary();
-      if (nextTab === 'search' && prevTab !== 'search' && !state.settings && !state.history && !state.detail && !$('dialog[open]')) focusSearch();
+      if (nextTab === 'search' && prevTab !== 'search' && !state.settings && !state.history && !state.watch && !state.detail && !$('dialog[open]')) focusSearch();
       if ($('.shell')) $('.shell').scrollTop = state.scroll || 0;
       if (prevCollection && !nextCollection && (nextTab === 'movie' || nextTab === 'home')) root.querySelector(`[data-collection="${CSS.escape(prevCollection)}"]`)?.focus({ preventScroll: true });
     } else {
@@ -2407,9 +2412,11 @@ async function applyHistory(state, withoutPush) {
     const detailItem = state.detail ? library.items.find(item => item.id === state.detail) : null;
     if (!detailItem && selected) closeDetail(true);
     if (!state.history && historyView.isOpen()) historyView.close(true);
+    if (!state.watch && watchPage.isOpen()) watchPage.close(true);
     if (!nextSettings && settingsPage?.layer.isConnected) settingsPage.close();
     if (nextSettings && !settingsPage?.layer.isConnected) openSettings();
     if (state.history && !historyView.isOpen()) historyView.open();
+    if (state.watch && !watchPage.isOpen()) watchPage.open({ restore: true });
     if (detailItem) {
       const season = state.season !== null && state.season !== undefined ? String(state.season) : null;
       detailSeason = season !== null ? { key: titleKey(detailItem), season } : null;
@@ -2422,7 +2429,7 @@ const navHistory = createHistory({
   capture: () => ({
     tab, collection: openCollection, folder: folderFilter,
     detail: selected?.id || null, player: view === 'player' ? current?.id || null : null,
-    settings: !!settingsPage?.layer.isConnected, history: historyView.isOpen(), query: tab === 'search' ? query : '', filters: ['movie', 'show', 'audio', 'search'].includes(tab) ? filtersOf(tab) : null,
+    settings: !!settingsPage?.layer.isConnected, history: historyView.isOpen(), watch: watchPage.isOpen(), query: tab === 'search' ? query : '', filters: ['movie', 'show', 'audio', 'search'].includes(tab) ? filtersOf(tab) : null,
     season: selected?.kind === 'show' && detailSeason?.key === titleKey(selected) ? detailSeason.season : null
   }),
   apply: applyHistory,
