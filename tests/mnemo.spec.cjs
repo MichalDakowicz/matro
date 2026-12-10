@@ -345,11 +345,12 @@ test('What to watch shows a calm wait, then picks from the library and suggestio
     await page.getByRole('button', { name: 'Matro, back to landing' }).click();
     await page.getByRole('button', { name: 'What to watch', exact: true }).click();
     await sheet.locator('[data-watch-action=another]').waitFor({ timeout: 8000 });
-    // Another thinks again: the current picks stay on screen, dimmed, and Cancel puts things back.
+    // Re-roll thinks again: the drums spin up from where they are, the side column slides away, and Cancel puts things back.
     await sheet.getByRole('button', { name: 'Re-roll', exact: true }).click();
     await expect(sheet.getByRole('button', { name: 'Cancel', exact: true })).toBeVisible();
     await expect(sheet.locator('.watch-body')).toHaveAttribute('inert', '');
-    await expect(sheet.locator('.watch-pick')).toHaveCount(4);
+    await expect(sheet.locator('.watch-cards .watch-pick')).toHaveCount(3);
+    await expect(sheet.locator('.watch-pick.discover')).toHaveCount(0);
     await shot(page, '18-watch-another-thinking');
     await sheet.getByRole('button', { name: 'Cancel', exact: true }).click();
     await expect(sheet.locator('.watch-body.is-thinking')).toHaveCount(0);
@@ -638,28 +639,6 @@ test('the featured carousel opens What to watch as a page: reels spin, picks lan
     await page.goBack();
     await expect(view.getByRole('button', { name: 'Open Arrival', exact: true })).toBeVisible();
     await expect(view.locator('.watch-reel.spinning')).toHaveCount(0);
-  } finally { await h.close(); }
-});
-
-// shortcut: covers the temporary layout switcher; delete with it once one variation is chosen.
-test('each What to watch variation lands the same picks and opens them', async () => {
-  const h = await start();
-  try {
-    const { page } = h;
-    const pick = (key, itemId, title) => ({ key, itemId, title, year: 1999, reason: `Because you liked ${title}.` });
-    const data = { picks: [pick('movie:348', 'alien', 'Alien'), pick('movie:329865', 'arrival', 'Arrival'), pick('local:primer', 'primer', 'Primer')], discover: [], source: 'ollama', cached: false, generatedAt: new Date().toISOString(), canSearchDownloads: true, canRequest: false };
-    await page.route('**/api/what-to-watch', route => route.fulfill({ contentType: 'application/json', body: JSON.stringify(data) }));
-    await page.locator('#show-meta').getByRole('button', { name: 'What to watch', exact: true }).click();
-    const view = page.getByRole('dialog', { name: 'What to watch' });
-    for (const name of ['Variation B: One wheel', 'Variation C: Slot wall', 'Variation A: Three drums']) {
-      const button = view.getByRole('button', { name });
-      await button.click();
-      await expect(button).toHaveAttribute('aria-pressed', 'true');
-      await expect(view.locator('.watch-cards .watch-pick.landed')).toHaveCount(3, { timeout: 6000 });
-      await expect(view.locator('.watch-reel.spinning')).toHaveCount(0, { timeout: 4000 });
-    }
-    await view.getByRole('button', { name: 'Open Primer', exact: true }).click();
-    await expect(page.locator('#detail-title')).toHaveText('Primer');
   } finally { await h.close(); }
 });
 
