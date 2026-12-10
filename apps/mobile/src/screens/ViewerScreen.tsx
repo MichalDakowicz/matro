@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, AppState, BackHandler, Keyboard, Platform, StyleSheet, Text, View } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { createEditionPicks } from '../lib/edition-picks';
 import { accountChanged, changeProgress, changeProgressMany, inspect, legacyServer, library, mediaHeaders, request, resolveTitle, ServerError, syncDismissal, updateWatchOptions, type DiscoverPick, type Item, type Library, type MnemoStatus, type MovieRequest, type RequestDraft, type TrackDefaults, type TrackPreference } from '../lib/server';
 import { onPendingLink, takePendingLink } from '../lib/pending-link';
 import type { TitleLink } from '../lib/mnemo';
@@ -58,6 +59,7 @@ type Props = { base: string; onSignedOut: () => void; onChangeServer: () => void
 type Nav = { tab: string; folder: string | null };
 const friendly = (message: string) => /timed out/i.test(message) ? 'Can’t reach your server right now.' : plainNotice(message);
 type RemoteStart = { run: number; confirm: (ok: boolean) => void };
+const editionPicks = createEditionPicks();
 export default function ViewerScreen({ base, onSignedOut, onChangeServer, onSwitchServer }: Props) {
   const [data, setData] = useState<(Library & { catalogIds?: string[] }) | null>(null), [headers, setHeaders] = useState<Record<string, string>>({});
   const dataRef = useRef(data); dataRef.current = data; const [error, setError] = useState('');
@@ -234,7 +236,9 @@ export default function ViewerScreen({ base, onSignedOut, onChangeServer, onSwit
     changeSmart({ ...smart, rules });
   };
   const found = allGroups.find(items => titleKey(items[0]) === selected);
-  const detail = savedOnly ? found?.filter(item => savedIds.has(item.id)) : found;
+  // Saved view: only saved files exist, so the edition collapse and the resume choice are made among them.
+  const savedData = savedOnly && data ? { ...data, items: data.items.filter(item => savedIds.has(item.id)) } : undefined;
+  const detail = savedData ? groupLibrary(savedData.items, !offline && episodeEditionServer(savedData) ? savedData : undefined).find(items => titleKey(items[0]) === selected) : found;
   const art = { base, headers, offline };
   const [profileWriting, setProfileWriting] = useState(false), profileWrite = useRef(false);
   const changeProfile = async (preferences: { trackDefaults?: TrackDefaults; spoilerSafe?: boolean; nearEndMinutes?: number; tracks?: null }) => {
@@ -317,15 +321,17 @@ export default function ViewerScreen({ base, onSignedOut, onChangeServer, onSwit
   const chooseEdition = (item: Item) => {
     const key = editionKey(item);
     if (!data || !key) return;
-    const patch = rememberEdition(item), before = dataRef.current?.preferences.editions?.[key];
+    const patch = rememberEdition(item), scoped = data.user.id + ':' + key;
+    const token = editionPicks.start(scoped, dataRef.current?.preferences.editions?.[key]);
     setData(latest => latest?.user.id === data.user.id ? { ...latest, preferences: mergePreferences(latest.preferences, patch) } : latest);
-    // updateWatchOptions queues writes per account, so A then B reach the server in that order. A failed write puts the choice back, unless a later pick replaced it.
-    void updateWatchOptions(base, data, { preferences: patch }).catch(error => {
-      if (accountChanged(error)) return onSignedOut();
-      setData(latest => {
-        if (latest?.user.id !== data.user.id || latest.preferences.editions?.[key] !== item.id) return latest;
+    // Writes queue per account. A failure rolls back to the last value the server acknowledged, and only when no later pick is waiting.
+    updateWatchOptions(base, data, { preferences: patch }).then(() => void editionPicks.settle(scoped, token, item.id), error => {
+      if (accountChanged(error)) { editionPicks.settle(scoped, token, undefined); return onSignedOut(); }
+      const { rollback, to } = editionPicks.settle(scoped, token, undefined);
+      if (rollback) setData(latest => {
+        if (latest?.user.id !== data.user.id) return latest;
         const { [key]: _, ...rest } = latest.preferences.editions ?? {};
-        return { ...latest, preferences: { ...latest.preferences, editions: before ? { ...rest, [key]: before } : rest } };
+        return { ...latest, preferences: { ...latest.preferences, editions: to ? { ...rest, [key]: to } : rest } };
       });
       notify('Could not save the edition. Check the connection.');
     });
@@ -560,7 +566,7 @@ export default function ViewerScreen({ base, onSignedOut, onChangeServer, onSwit
       <Dock active={dockTab} onChange={jump} saving={saving} hidden={keyboard} />
     </View>
     {/* The title page is an overlay, so the list underneath stays mounted and keeps its scroll position. */}
-    {detail && data && <View style={s.overlay}><TitleScreen key={`${selected}:${openSeason ?? ''}`} {...art} subtitles={{ send: (item, file, label) => addSubtitle(base, data.user, offline, item.id, file, label), notify }} rate={rate} initialSeason={openSeason} opened={openedId} data={data} items={detail} onBack={() => setSelected(null)} onPlay={play} onEdition={offline || savedOnly || !editionServer(data) ? undefined : chooseEdition} smart={offline || savedOnly || !smartReady ? undefined : { rule: smart.rules[titleKey(detail[0])], onChange: rule => keepRule(detail, rule) }} onMark={(list, done) => void markMany(list, done)} online={offline || savedOnly ? undefined : { admin, tmdb: data.metadataEnabled === true, notify, onMetadata: metadata => setData(latest => latest && { ...latest, metadata }) }} onSave={offline || savedOnly ? undefined : item => openOfflineChoices([item])} onSaveMany={offline || savedOnly ? undefined : openOfflineChoices} onRemoveSaved={savedOnly ? removeSaved : undefined} savedIds={savedIds} savingIds={savingIds} unavailableIds={unavailableIds} /></View>}
+    {detail && data && <View style={s.overlay}><TitleScreen key={`${selected}:${openSeason ?? ''}`} {...art} subtitles={{ send: (item, file, label) => addSubtitle(base, data.user, offline, item.id, file, label), notify }} rate={rate} initialSeason={openSeason} opened={openedId} data={savedData ?? data} items={detail} onBack={() => setSelected(null)} onPlay={play} onEdition={offline || savedOnly || !editionServer(data) ? undefined : chooseEdition} smart={offline || savedOnly || !smartReady ? undefined : { rule: smart.rules[titleKey(detail[0])], onChange: rule => keepRule(detail, rule) }} onMark={(list, done) => void markMany(list, done)} online={offline || savedOnly ? undefined : { admin, tmdb: data.metadataEnabled === true, notify, onMetadata: metadata => setData(latest => latest && { ...latest, metadata }) }} onSave={offline || savedOnly ? undefined : item => openOfflineChoices([item])} onSaveMany={offline || savedOnly ? undefined : openOfflineChoices} onRemoveSaved={savedOnly ? removeSaved : undefined} savedIds={savedIds} savingIds={savingIds} unavailableIds={unavailableIds} /></View>}
     <Grain />
     <Toast notice={notice} bottom={toastBottom} onDismiss={dismiss} />
   </View>;

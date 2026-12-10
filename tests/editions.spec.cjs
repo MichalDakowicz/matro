@@ -76,6 +76,15 @@ test('a title with two editions asks which to play, remembers it, switches from 
     await expect(page.locator('.episode-entry')).toHaveCount(2);
     await expect(page.locator(`.episode-entry [data-play="${extended}"]`)).toBeVisible();
     await expect(page.locator(`.episode-entry [data-play="${regular}"]`)).toHaveCount(0);
+
+    // A file result plays that exact file and leaves the remembered edition alone.
+    await page.reload();
+    streamed.length = 0;
+    await page.locator('.dock [data-tab="search"]').click();
+    await page.getByRole('searchbox', { name: 'Search library' }).fill('Heat');
+    await page.locator('.file-row', { hasText: 'Director' }).click();
+    await expect.poll(() => streamed.includes(cut)).toBe(true);
+    expect((await preferences())[group]).toBe(standard);
   } finally {
     await browser?.close(); app.downloads.close(); app.closePlayback();
     server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); db.close();

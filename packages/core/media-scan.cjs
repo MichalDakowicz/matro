@@ -45,7 +45,7 @@ function episodeIdentity(name, episode = name.match(episodeCode) || name.match(/
   }
   const partPattern = /\b(?:part|pt)[ ._-]*(\d+)\b/gi;
   const parts = [...name.matchAll(partPattern)].map(match => Number(match[1]));
-  return { span, parts, name: squash(rest.replace(partPattern, '')) };
+  return { span, parts, name: squash(stripRelease(rest.replace(partPattern, ''))) };
 }
 
 function describe(file) {

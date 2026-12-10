@@ -487,7 +487,7 @@ test('edition tags, cut names and extended episodes group as editions without re
 test('distinct episode files stay apart and release encodes of one film still group', async t => {
   const root = path.join(await temporaryDirectory(t), 'Media'), show = path.join(root, 'Show', 'Season 3'), specials = path.join(root, 'Show', 'Specials'), films = path.join(root, 'Films');
   for (const folder of [show, specials, films]) await fs.mkdir(folder, { recursive: true });
-  const episodes = ['Show.S03E01.mkv', 'Show.S03E01E02.mkv', 'Show.S03E03.Part.1.mkv', 'Show.S03E03.Part.2.mkv', 'Show.S03E03.Part.2.Extended.mkv'];
+  const episodes = ['Show.S03E04.1080p.WEB-DL.Part.1.mkv', 'Show.S03E04.720p.WEB-DL.Part.2.mkv', 'Show.S03E01.mkv', 'Show.S03E01E02.mkv', 'Show.S03E03.Part.1.mkv', 'Show.S03E03.Part.2.mkv', 'Show.S03E03.Part.2.Extended.mkv'];
   for (const name of episodes) await fs.writeFile(path.join(show, name), name);
   for (const name of ['Show.S00E01.Pilot.mkv', 'Show.S00E01.Outtakes.mkv', 'Show.S00E01.Unrated.mkv']) await fs.writeFile(path.join(specials, name), name);
   const encodes = ['Film.1999.1080p.WEBRip.x264-GRP.mkv', 'Film.1999.720p.WEBRip.x264-OTHER.mkv', 'Film.2019.1080p.WEBRip.x264-GRP.mkv'];
@@ -497,6 +497,8 @@ test('distinct episode files stay apart and release encodes of one film still gr
   await createLibrary(db, { autoProbe: false }).addFolder(root);
   const rows = Object.fromEntries(db.prepare('SELECT * FROM active_items').all().map(row => [path.basename(row.path), row]));
   const group = name => rows[name].edition_group;
+  assert.equal(group('Show.S03E04.1080p.WEB-DL.Part.1.mkv'), null, 'parts after release tags stay apart');
+  assert.equal(group('Show.S03E04.720p.WEB-DL.Part.2.mkv'), null);
   assert.equal(group('Show.S03E01.mkv'), null, 'one episode and a double episode are different files');
   assert.equal(group('Show.S03E01E02.mkv'), null);
   assert.equal(group('Show.S03E03.Part.1.mkv'), null, 'part 1 is not an edition of part 2');

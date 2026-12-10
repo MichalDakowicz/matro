@@ -3,11 +3,11 @@ import { chosenEdition, compareEditions, editionKey, groupEpisodes } from './wat
 import { formatBytes, runtimeText } from './media-text.js';
 export { chosenEdition, editionKey };
 
-/** @param {{ api?: number } | null | undefined} server */
-export const editionServer = server => (server?.api ?? 0) >= 3;
+/** Film editions need a server that merges edition choices per key, or one pick would erase another. @param {{ features?: string[] } | null | undefined} server */
+export const editionServer = server => server?.features?.includes('editionPrefs') === true;
 
 /** @param {{ features?: string[] } | null | undefined} server */
-export const episodeEditionServer = server => server?.features?.includes('episodeEditions') === true;
+export const episodeEditionServer = server => server?.features?.includes('episodeEditions') === true && editionServer(server);
 
 /** @typedef {{ id: string, kind?: string, prelude?: boolean, path?: string, title?: string, editionGroup?: string, episodeEditionGroup?: string, editionLabel?: string, size?: number, duration?: number | null, format?: string }} Edition */
 

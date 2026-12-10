@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { compareEpisodes, dayLabel, markedProgress, sameRun, seasonKey, seasonKeys, seasonLabel, watchHistory } from '../../../../packages/core/client/watch-progress.js';
-import { continueItems, episodeCode, episodeHeading, episodeMeta, groupLibrary, initialTracks, isPrelude, matchTrack, metadataFor, offlineStart, offlineTrackPatch, resumeItem, savedServes, statusOf, subtitleTracks, trackKey } from '../../../../packages/core/client/library.ts';
+import { continueItems, episodeWatched, episodeCode, episodeHeading, episodeMeta, groupLibrary, initialTracks, isPrelude, matchTrack, metadataFor, offlineStart, offlineTrackPatch, resumeItem, savedServes, statusOf, subtitleTracks, trackKey } from '../../../../packages/core/client/library.ts';
 import { isTextCaption } from '../../../../packages/core/client/offline-rules.js';
 import { sidecarSubtitleIndex, subtitleRouteKey, uploadSubtitleIndex } from '../../../../packages/core/client/subtitle-index.js';
 import { parseVtt } from '../../../../packages/core/client/subtitles.ts';
@@ -263,4 +263,20 @@ test('show preludes label as Prelude, skip TMDB episode metadata, sort first and
   data.progress.pre = { position: 99, duration: 100, completed: true, updated: 10 };
   assert.equal(continueItems(data, [group])[0].id, 'one');
   assert.equal(resumeItem(data, group).id, 'one');
+});
+
+test('the saved view collapses and resumes among saved files only', () => {
+  const standard = { ...episode('one', 1), episodeEditionGroup: 'e1', editionLabel: 'one' }, extended = { ...episode('one-x', 1), episodeEditionGroup: 'e1', editionLabel: 'Extended' };
+  const data = { ...blank([standard, extended, episode('two', 2)]), features: ['episodeEditions', 'editionPrefs'], preferences: { editions: { e1: 'one-x' } } };
+  const saved = { ...data, items: data.items.filter(item => item.id !== 'one-x') };
+  assert.deepEqual(groupLibrary(saved.items, saved)[0].map(i => i.id), ['one', 'two'], 'the saved standard file stays listed though Extended is remembered');
+  assert.equal(resumeItem(saved, groupLibrary(saved.items, saved)[0]).id, 'one');
+});
+
+test('watched labels follow the episode, whichever edition finished', () => {
+  const standard = { ...episode('one', 1), episodeEditionGroup: 'e1' }, extended = { ...episode('one-x', 1), episodeEditionGroup: 'e1' };
+  const data = { ...blank([standard, extended, episode('two', 2)]), progress: { 'one-x': { position: 100, duration: 100, completed: true, updated: 3 } } };
+  assert.equal(episodeWatched(data, standard), true);
+  assert.equal(episodeWatched(data, data.items[2]), false);
+  assert.equal(data.progress.one, undefined, 'the standard file keeps its own, empty resume state');
 });

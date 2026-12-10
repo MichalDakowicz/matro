@@ -249,7 +249,7 @@ async function markComplete(id) {
     const patch = normalizeProgress(await api.setCompleted(id, done, old));
     if (!library.progress[id] || library.progress[id] === old) applyProgress(patch);
   } else {
-    const hidden = item.kind === 'show' && (!!old.hidden || isContinueDismissed(orderedEpisodes(item), library.progress));
+    const hidden = item.kind === 'show' && (!!old.hidden || isContinueDismissed(withEditions(orderedEpisodes(item)), library.progress));
     applyProgress({ [id]: { ...old, duration: playedLength(item, old), completed: done, hidden, manual: true, updated: Date.now() } }, true);
     await save();
   }
@@ -290,7 +290,7 @@ function applyProgress(patch, local = false) {
 }
 async function removeContinue(id) {
   const item = library.items.find(i => i.id === id); if (!item) return;
-  const siblings = item.kind === 'show' ? orderedEpisodes(item) : [item];
+  const siblings = item.kind === 'show' ? withEditions(orderedEpisodes(item)) : [item];
   const previous = { ...library.progress };
   const resolved = api.dismissContinue ? normalizeProgress(await api.dismissContinue(id, previous)) : {};
   const patch = dismissedProgress(siblings, previous, library.progress, resolved);
@@ -571,7 +571,7 @@ function searchPage() {
   const files = candidates.filter(i => fits.has(i.id)).slice(0, 12);
   const toolbar = browseToolbar({ kind: kind === 'audio' ? 'audio' : 'movie', genres, options: { ...options, kind, genre, short: options.short }, short: kind === 'movie', kinds: [['all', 'All'], ...present.map(([k, title]) => [k, title])] });
   const results = items.length ? `<section class="section"><div class="grid">${items.map(group => poster(group)).join('')}</div></section>` : '';
-  const fileSection = files.length ? `<section class="section"><div class="section-heading"><h2>Files</h2><span>${files.length}</span></div>${files.map(i => `<button class="file-row" data-play="${i.id}">${icon('file')}<span class="mono">${esc(sourcePath(i.path))}</span><small>${esc(i.format)}</small></button>`).join('')}</section>` : '';
+  const fileSection = files.length ? `<section class="section"><div class="section-heading"><h2>Files</h2><span>${files.length}</span></div>${files.map(i => `<button class="file-row" data-play-file="${i.id}">${icon('file')}<span class="mono">${esc(sourcePath(i.path))}</span><small>${esc(i.format)}</small></button>`).join('')}</section>` : '';
   return search.markup({ query, toolbar, results, files: fileSection, total: items.length + files.length, fileCount: library.items.length, filtered: !!words || status !== 'all' || kind !== 'all' || !!genre || short });
 }
 const scanErrorsMarkup = status => status.errors.map(row => `<li>${esc(row.folder)}: ${esc(row.error)}</li>`).join('');
@@ -1222,7 +1222,7 @@ async function play(id, compareEdition = false, remotePosition, fromHistory = fa
   current = item; savedAsset = saved || null; view = 'player'; sidePanel = null; subtitle = null; subtitleText = null; delay = 0; audioDelay = 0; playbackError = ''; markerDraft = null; segmentStatus = '';
   if (item.kind === 'show') {
     rewatchingShow = completed(id);
-    dismissedShow = isContinueDismissed(orderedEpisodes(item), library.progress);
+    dismissedShow = isContinueDismissed(withEditions(orderedEpisodes(item)), library.progress);
   }
   info = { duration: 0, audio: [], subtitles: [], chapters: [] }; renderPlayer(ready?.element);
   if (!fromHistory) { if (fromLibrary) navHistory.push(prevScroll); else navHistory.replace(); }
@@ -2276,6 +2276,8 @@ document.addEventListener('click', event => {
     if (btn.dataset.matchNone !== undefined) return assignMatch(null);
     if (btn.dataset.restart) { const id = btn.dataset.restart, old = library.progress[id]; if (old) applyProgress({ [id]: { ...old, position: 0, updated: Date.now() } }, true); return play(id, true); }
     if (btn.dataset.upgrade && api.canCompareEditions !== false) { await downloads.openUpgrade(btn.dataset.upgrade); goTab('downloads'); return; }
+    // A file result plays that exact file and leaves the remembered edition alone.
+    if (btn.dataset.playFile) return play(btn.dataset.playFile, true);
     if (btn.dataset.playEdition) return pickEdition(btn.dataset.playEdition);
     if (btn.dataset.play) return playOrAsk(btn.dataset.play);
     if (btn.dataset.detail) return openDetail(btn.dataset.detail, btn);

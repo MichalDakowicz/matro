@@ -16,7 +16,7 @@ function parseName(file) {
   const cuts = (words.match(CUT) || []).map(pretty), qualities = words.match(QUALITY) || [];
   const stem = stripRelease(words.replace(CUT, '')).replace(QUALITY, '').replace(/\(\s*\)|\[\s*\]/g, '').replace(/\s+/g, ' ').replace(/^[ ._-]+|[ ._-]+$/g, '');
   const labels = [...tags, ...cuts, ...qualities.map(q => q.trim())];
-  return { stem, labeled: labels.length > 0, explicit: tags.length + cuts.length > 0, label: labels.length ? [...new Set(labels)].join(' · ') : filename };
+  return { raw: words.replace(CUT, ' '), stem, labeled: labels.length > 0, explicit: tags.length + cuts.length > 0, label: labels.length ? [...new Set(labels)].join(' · ') : filename };
 }
 
 function movieEditions(entries, rows) {
@@ -24,9 +24,10 @@ function movieEditions(entries, rows) {
   for (const { file } of entries) {
     const row = rows.get(file);
     const folder = path.dirname(file);
-    const { stem, label, labeled, explicit } = parseName(file);
+    const { raw, stem, label, labeled, explicit } = parseName(file);
     if (row.kind === 'show') {
-      const identity = episodeIdentity(stem);
+      // The span and part are read before the release suffix is cut, so "1080p.WEB-DL.Part.2" keeps its part.
+      const identity = episodeIdentity(raw);
       if (!identity || identity.span[0] !== row.episode) continue;
       const key = JSON.stringify([row.groupKey, row.seasonGroup, row.season, identity.span, identity.parts]);
       if (!candidates.has(key)) candidates.set(key, []);

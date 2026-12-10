@@ -24,8 +24,11 @@ test('a title with editions plays the remembered one, then the one being watched
   assert.deepEqual([...editionNames(editions)], [['a', 'Standard'], ['b', "Director's Cut"]]);
   assert.equal(editionDetail(standard), '1h 40m · 4.0 GB · MKV');
   assert.deepEqual(rememberEdition(cut), { editions: { g: 'b' } });
-  assert.equal(editionServer({ api: 2 }), false);
-  assert.equal(editionServer({ api: 3 }), true);
+  assert.equal(editionServer({ api: 3 }), false);
+  assert.equal(editionServer({ api: 3, features: ['editionPrefs'] }), true);
+  const { episodeEditionServer } = await import('../packages/core/client/editions.js');
+  assert.equal(episodeEditionServer({ api: 3, features: ['episodeEditions'] }), false, 'episode editions need per-key preference merging too');
+  assert.equal(episodeEditionServer({ features: ['episodeEditions', 'editionPrefs'] }), true);
 
   const episodes = [{ id: 'e1', kind: 'show', path: '/s/E01.mkv', episodeEditionGroup: 'x', editionLabel: 'E01' }, { id: 'e1x', kind: 'show', path: '/s/E01 Extended.mkv', episodeEditionGroup: 'x', editionLabel: 'Extended' }, { id: 'e2', kind: 'show', path: '/s/E02.mkv' }];
   assert.deepEqual(collapseEpisodes(episodes, {}, {}).map(item => item.id), ['e1', 'e2'], 'an extended episode does not replace the standard one');
@@ -80,4 +83,15 @@ test('a reset is not a choice of edition', async () => {
   assert.deepEqual(chosenEdition(editions, {}, reset), { item: editions[0], ask: true });
   assert.equal(chosenEdition(editions, {}, { ...reset, a: { position: 5, duration: 100, updated: 1 } }).item.id, 'a', 'a position outranks a newer reset');
   assert.equal(chosenEdition(editions, {}, { a: { position: 5, duration: 100, updated: 1 }, b: { position: 9, duration: 100, updated: 2 } }).item.id, 'b', 'the timestamp only ranks real activity');
+});
+
+test('removing a show from Continue watching hides every edition that was watched', async () => {
+  const { dismissedProgress, includeEpisodeEditions, continueWatching } = await import('../packages/core/client/watch-progress.js');
+  const items = [episode('e1', 1, { episodeEditionGroup: 'x' }), episode('e1x', 1, { episodeEditionGroup: 'x' }), episode('e2', 2)];
+  const progress = { e1x: { position: 40, duration: 100, updated: 5 } };
+  // The list shows the standard file; the dismissal still has to reach the extended one that was started.
+  const patch = dismissedProgress(includeEpisodeEditions([items[0], items[2]], items), progress, progress);
+  assert.deepEqual(Object.keys(patch), ['e1x']);
+  assert.equal(patch.e1x.hidden, true);
+  assert.deepEqual(continueWatching([items], { ...progress, ...patch }, {}), []);
 });

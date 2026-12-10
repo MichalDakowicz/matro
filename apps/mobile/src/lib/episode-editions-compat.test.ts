@@ -16,7 +16,7 @@ const skip = (() => { try { execFileSync('git', ['cat-file', '-e', `${OLD}^{comm
 
 const file = (id: string, episode: number, extra: Partial<Item> = {}): Item => ({ id, title: id, groupId: 'show', group: 'Show', kind: 'show', season: 1, episode, format: 'MKV', ...extra });
 const payload: Library = {
-  user: { id: 1, username: 'viewer', role: 'viewer' }, api: 3, features: ['episodeEditions'], metadata: {}, preferences: {},
+  user: { id: 1, username: 'viewer', role: 'viewer' }, api: 3, features: ['episodeEditions', 'editionPrefs'], metadata: {}, preferences: {},
   items: [file('one', 1, { episodeEditionGroup: 'e1' }), file('one-x', 1, { episodeEditionGroup: 'e1', editionLabel: 'Extended' }), file('two', 2)],
   progress: { 'one-x': { position: 100, duration: 100, completed: true, updated: 5 } },
 };

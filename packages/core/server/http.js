@@ -8,7 +8,8 @@ const { pipeline } = require('node:stream');
 // clients fall back to per-title progress writes, whole-preference saves and hide the features those servers lack.
 // 3: an offline copy can keep several audio tracks (`?audio=3,1`) and be saved at 1440p; older servers take one track and no 1440p.
 const API_LEVEL = 3;
-const FEATURES = ['episodeEditions'];
+// episodeEditions: shows carry episodeEditionGroup. editionPrefs: a preferences write merges edition choices one key at a time.
+const FEATURES = ['episodeEditions', 'editionPrefs'];
 class HttpError extends Error { constructor(status, message, code) { super(message); this.status = status; this.code = code; } }
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml',
   '.woff2': 'font/woff2', '.txt': 'text/plain; charset=utf-8', '.png': 'image/png', '.ico': 'image/x-icon', '.json': 'application/json', '.webmanifest': 'application/manifest+json',

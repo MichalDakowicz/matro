@@ -29,7 +29,7 @@ test('the library payload keeps episode editions out of editionGroup and adverti
   const cookie = login.headers.get('set-cookie').split(';')[0];
   const data = await (await fetch(base + '/api/library', { headers: { 'x-matro': '1', cookie } })).json();
   assert.equal(data.api, 3, 'phones that read api 3 keep working');
-  assert.ok(data.features.includes('episodeEditions'));
+  assert.ok(data.features.includes('episodeEditions') && data.features.includes('editionPrefs'));
   const episodes = data.items.filter(item => item.kind === 'show'), films = data.items.filter(item => item.kind === 'movie');
   assert.ok(episodes.every(item => item.editionGroup === undefined), 'a show carries no editionGroup');
   assert.equal(episodes.filter(item => item.episodeEditionGroup).length, 2);
