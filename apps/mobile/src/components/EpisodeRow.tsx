@@ -15,7 +15,7 @@ type Props = ArtProps & { data: Library; ep: Item; save?: string; /** The episod
 /** One episode on a title page: still, number and name, then `{runtime} · {state}` and the save state. */
 export function EpisodeRow({ data, ep, save, current, onPlay, edition, ...art }: Props) {
   const e = episodeMeta(data, ep), progress = data.progress[ep.id], watched = episodeWatched(data, ep), label = episodeTitle(data, ep), hidden = hidesSpoilers(data, ep), length = playedLength(ep, progress);
-  const line = [hidden ? '' : runtimeText(e?.runtime), episodeState(watched && !progress?.completed ? { position: progress?.position ?? 0, duration: progress?.duration ?? 0, completed: true, updated: progress?.updated ?? 0 } : progress, formatTime), save].filter(Boolean).join(' · ');
+  const line = [hidden ? '' : runtimeText(e?.runtime), episodeState(progress, formatTime, watched), save].filter(Boolean).join(' · ');
   // The code sits on the cover only, so the heading drops the "1." prefix; each episode is its own hairline-bordered row.
   return <View style={[s.entry, current && s.current]}>
     <Pressable onPress={onPlay} accessibilityLabel={`Play ${label}${watched ? ', watched' : ''}`} style={s.row}>

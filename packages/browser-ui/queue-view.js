@@ -13,7 +13,7 @@ export function createQueueView({ getLibrary, getCurrent, completed, displayName
     const length = playedLength(item, progress), pct = !watched && length ? Math.min(100, (progress?.position || 0) / length * 100) : 0;
     const episode = episodeInfo(item);
     const still = episode?.still;
-    const duration = hideEpisodeSpoilers(item) ? episodeState(progress, fmt) :
+    const duration = hideEpisodeSpoilers(item) ? episodeState(progress, fmt, watched) :
       (!watched && timeLeftText(length, progress?.position, fmt)) || runtimeText(episode?.runtime);
     const kicker = itemKicker(item, { code: code(item), watched });
     const label = markLabel(watched);

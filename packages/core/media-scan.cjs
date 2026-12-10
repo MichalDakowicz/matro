@@ -11,7 +11,8 @@ const sortPaths = (a, b) => a.localeCompare(b, undefined, { numeric: true });
 const releaseTags = /\b(?:\d{3,4}p|\d{3,4}x\d{3,4}|Blu[ .-]?Ray|WEB[ .-]?(?:DL|Rip)|[xh][ .]?26[45]|HEVC|AV1)\b.*$/i;
 const stripRelease = name => name.replace(releaseTags, '').replace(/[\s._\[(]+$/, '');
 const episodeCode = /S(\d{1,2})[ ._-]*E(\d{1,4})(?!\d)|(?<!\d)(\d{1,2})x(\d{2,4})(?!\d)/i;
-const episodeTail = /^(?:[ ._]*E[P]?[ ._]*|[ ._]*-[ ._]*(?:E[P]?[ ._]*)?|[ ._]*x)(\d{1,4})(?!\d)/i;
+// A release token ("-1080p", ".x265", " 1920x1080") is not a second episode number.
+const episodeTail = /^(?![ ._-]*(?:\d{3,4}p|\d{3,4}x\d{3,4}|[xh][ .]?26[45]|hevc|av1)\b)(?:[ ._]*E[P]?[ ._]*|[ ._]*-[ ._]*(?:E[P]?[ ._]*)?|[ ._]*x)(\d{1,4})(?!\d)/i;
 const extraLabel = '(?:samples?|trailers?|extras?|featurettes?|behind[ ._-]+the[ ._-]+scenes)';
 const extraDirectory = new RegExp(`^${extraLabel}$`, 'i');
 const extraFile = new RegExp(`(?:^|[ ._\\[(\\-])${extraLabel}[)\\]]?$`, 'i');

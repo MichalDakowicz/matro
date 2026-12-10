@@ -268,10 +268,8 @@ function continuationForTitle(items, progress, preferences) {
   })[0];
   if (!anchor) return undefined;
   const updated = progress[anchor.id].updated || 0;
-  if (!done(anchor)) {
-    const group = episodes.find(files => files.includes(anchor));
-    return { item: group && group.length > 1 ? chosenEdition(group.sort(compareEditions), preferences, progress).item : anchor, updated };
-  }
+  // The file being watched stays the target: the remembered edition only decides a fresh episode.
+  if (!done(anchor)) return { item: anchor, updated };
   if (anchor.kind !== 'show') return undefined;
 
   const run = episodes.sort((a, b) => compareEpisodes(a[0], b[0]));

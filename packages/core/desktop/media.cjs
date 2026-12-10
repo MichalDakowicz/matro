@@ -34,8 +34,11 @@ const existingShowGroups = items => new Set(items.filter(item => item.kind === '
 function groupFolders(items, knownShows = existingShowGroups(items)) {
   const entries = items.filter(item => item.kind !== 'audio' && (item.titlePath || (item.root && !item.prelude && describeName(item.path).episode !== null)))
     .map(item => ({ file: item.path, folder: item.titlePath, root: item.root }));
-  const rows = groupVideos(entries, folder => knownShows.has(idFor(folder)));
-  const editions = movieEditions(entries, rows);
+  // Same order as the server scan: files that identify a movie with editions clear the folder's old show classification.
+  const current = groupVideos(entries);
+  const editions = movieEditions(entries, current);
+  const editionFolders = new Set(entries.filter(({ file }) => editions.has(file) && !editions.get(file).episode).map(({ folder }) => folder).filter(Boolean));
+  const rows = knownShows.size ? groupVideos(entries, folder => !editionFolders.has(folder) && knownShows.has(idFor(folder))) : current;
   for (const item of items) {
     if (!rows.has(item.path)) continue;
     const { groupKey, ...row } = rows.get(item.path);

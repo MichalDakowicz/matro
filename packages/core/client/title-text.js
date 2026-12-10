@@ -6,8 +6,9 @@ const plural = (count, noun) => `${count} ${noun}${count === 1 ? '' : 's'}`;
 export const resumeLabel = (code, time) => `Resume ${[code, time].filter(Boolean).join(' · ')}`;
 
 /** Episode row state: `Watched`, `{m:ss} watched`, or nothing. `format` turns seconds into a time. */
-export function episodeState(entry, format) {
-  if (isCompleted(entry)) return 'Watched';
+export function episodeState(entry, format, watched = false) {
+  // `watched`: another edition of the episode was finished; this file's own position still counts for resuming.
+  if (watched || isCompleted(entry)) return 'Watched';
   return entry?.position > 0 ? `${format(entry.position)} watched` : '';
 }
 

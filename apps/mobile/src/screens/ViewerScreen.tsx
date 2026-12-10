@@ -163,7 +163,7 @@ export default function ViewerScreen({ base, onSignedOut, onChangeServer, onSwit
   // Errors raised after the library is on screen (progress, saves) become a short toast instead of a stuck banner.
   useEffect(() => { if (error && data) { notify(friendly(error)); setError(''); } }, [error, data]);
   // shortcut: the episode editions follow the remembered choice and the progress at load; a later watch changes them on the next reload.
-  const allGroups = useMemo(() => groupLibrary(data?.items || [], data && !offline && episodeEditionServer(data) ? data : undefined), [data?.items, data?.preferences.editions, offline]);
+  const allGroups = useMemo(() => groupLibrary(data?.items || [], data && episodeEditionServer(data) ? data : undefined), [data?.items, data?.preferences.editions]);
   const folderGroups = useMemo(() => allGroups.filter(items => items[0].root === folder), [allGroups, folder]);
   const featured = useMemo(() => data ? [...allGroups].sort((a, b) => {
     const recent = (items: Item[]) => Math.max(0, ...items.map(i => data.progress[i.id]?.hidden ? 0 : data.progress[i.id]?.updated || 0));
@@ -238,7 +238,7 @@ export default function ViewerScreen({ base, onSignedOut, onChangeServer, onSwit
   const found = allGroups.find(items => titleKey(items[0]) === selected);
   // Saved view: only saved files exist, so the edition collapse and the resume choice are made among them.
   const savedData = savedOnly && data ? { ...data, items: data.items.filter(item => savedIds.has(item.id)) } : undefined;
-  const detail = savedData ? groupLibrary(savedData.items, !offline && episodeEditionServer(savedData) ? savedData : undefined).find(items => titleKey(items[0]) === selected) : found;
+  const detail = savedData ? groupLibrary(savedData.items, episodeEditionServer(savedData) ? savedData : undefined).find(items => titleKey(items[0]) === selected) : found;
   const art = { base, headers, offline };
   const [profileWriting, setProfileWriting] = useState(false), profileWrite = useRef(false);
   const changeProfile = async (preferences: { trackDefaults?: TrackDefaults; spoilerSafe?: boolean; nearEndMinutes?: number; tracks?: null }) => {
@@ -268,7 +268,8 @@ export default function ViewerScreen({ base, onSignedOut, onChangeServer, onSwit
     const checkpoint = data.progress[item.id], scope = recoveryScope(base, data.user);
     try {
       if (dismiss) {
-        const siblings = allGroups.find(items => titleKey(items[0]) === titleKey(item)) || [item];
+        // The list shows one file per episode; the dismissal covers every edition that was watched.
+        const siblings = includeEpisodeEditions(allGroups.find(items => titleKey(items[0]) === titleKey(item)) || [item], data.items);
         const operation = { id: item.id, at: siblings.reduce((at, sibling) => Math.max(at, data.progress[sibling.id]?.updated || 0), Date.now()) };
         await progressRecovery.dismiss(scope, operation);
         setData(latest => latest?.user.id === data.user.id ? { ...latest, progress: applyDismissals(siblings, latest.progress, { [item.id]: operation }) } : latest);
@@ -436,7 +437,7 @@ export default function ViewerScreen({ base, onSignedOut, onChangeServer, onSwit
   };
   const removeSaved = (list: Item[]) => Alert.alert('Remove from this device?', 'The saved files are deleted. They stay in your library on the server.', [
     { text: 'Cancel', style: 'cancel' },
-    { text: 'Remove', style: 'destructive', onPress: () => void Promise.all(list.map(item => removeOffline(base, data!.user, item.id))).then(() => { setSelected(null); setSavedOnly(false); }).catch(e => setError(failure(e))) },
+    { text: 'Remove', style: 'destructive', onPress: () => void Promise.all(list.filter(item => savedIds.has(item.id)).map(item => removeOffline(base, data!.user, item.id))).then(() => { setSelected(null); setSavedOnly(false); }).catch(e => setError(failure(e))) },
   ]);
   const resetView = () => { setSavedOnly(false); setSelected(null); setRequestSearch(null); setRequestDraft(null); };
   const jump = (value: string) => { if (value === 'search' && tab === 'search') return focusSearch(); resetView(); setTrail([]); setNav({ tab: value, folder: null }); };

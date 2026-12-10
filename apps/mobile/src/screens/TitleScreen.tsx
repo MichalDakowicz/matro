@@ -7,7 +7,7 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { File } from 'expo-file-system';
 import type { Item, Library, Metadata } from '../lib/server';
 import type { SubtitleKind } from '../lib/admin';
-import { compareEpisodes, episodeKey, seasonKey, seasonKeys, seasonLabel, seasonOf } from '../../../../packages/core/client/watch-progress.js';
+import { compareEpisodes, episodeKey, includeEpisodeEditions, seasonKey, seasonKeys, seasonLabel, seasonOf } from '../../../../packages/core/client/watch-progress.js';
 import { chosenEdition, editionDetail, editionKey, editionNames, editionsOf, episodeCode, episodeEditionServer, episodeWatched, formatTime, metadataFor, nameFor, resumeItem, titleKey } from '../../../../packages/core/client/library';
 import { markLabel, markSeasonLabel, markShowLabel, resumeLabel, saveFromLabel, saveLabel as saveText, savePace, saveSeasonLabel, seasonChip } from '../../../../packages/core/client/title-text.js';
 import { plural, titleFacts } from '../lib/text';
@@ -96,7 +96,7 @@ export default function TitleScreen({ data, items, onBack, onPlay, onEdition, on
         {onSave && (show ? onSaveMany && <Pill label="Save offline" icon="download" style={s.action} onPress={() => setMenu('save')} />
           : <Pill label={saveLabel(target.id)} icon={state(target.id) === 'saved' ? 'check' : 'download'} style={s.action} disabled={state(target.id) !== 'idle'} onPress={() => onSave(target)} />)}
         {canSubtitle(target) && !show && <Pill label="Add subtitles" icon="plus" style={s.action} onPress={() => void pickSubtitles(target)} />}
-        {onRemoveSaved && <Pill label="Remove from this device" icon="trash" style={s.action} onPress={() => onRemoveSaved(items)} />}
+        {onRemoveSaved && <Pill label="Remove from this device" icon="trash" style={s.action} onPress={() => onRemoveSaved(includeEpisodeEditions(items, data.items))} />}
         {/* A film's watched state is a quiet text action, not a pill. */}
         {!show && <Pressable accessibilityRole="button" onPress={() => onMark([target], !done([target]))} hitSlop={8} style={s.quiet}><Text style={s.quietLabel}>{markLabel(done([target]))}</Text></Pressable>}
       </View>

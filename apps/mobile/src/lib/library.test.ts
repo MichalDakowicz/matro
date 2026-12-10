@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { compareEpisodes, dayLabel, markedProgress, sameRun, seasonKey, seasonKeys, seasonLabel, watchHistory } from '../../../../packages/core/client/watch-progress.js';
+import { compareEpisodes, dayLabel, includeEpisodeEditions, markedProgress, sameRun, seasonKey, seasonKeys, seasonLabel, watchHistory } from '../../../../packages/core/client/watch-progress.js';
 import { continueItems, episodeWatched, episodeCode, episodeHeading, episodeMeta, groupLibrary, initialTracks, isPrelude, matchTrack, metadataFor, offlineStart, offlineTrackPatch, resumeItem, savedServes, statusOf, subtitleTracks, trackKey } from '../../../../packages/core/client/library.ts';
 import { isTextCaption } from '../../../../packages/core/client/offline-rules.js';
 import { sidecarSubtitleIndex, subtitleRouteKey, uploadSubtitleIndex } from '../../../../packages/core/client/subtitle-index.js';
@@ -279,4 +279,12 @@ test('watched labels follow the episode, whichever edition finished', () => {
   assert.equal(episodeWatched(data, standard), true);
   assert.equal(episodeWatched(data, data.items[2]), false);
   assert.equal(data.progress.one, undefined, 'the standard file keeps its own, empty resume state');
+});
+
+test('removing a saved title reaches every saved edition, and the dismissal covers every watched one', () => {
+  const standard = { ...episode('one', 1), episodeEditionGroup: 'e1' }, extended = { ...episode('one-x', 1), episodeEditionGroup: 'e1' };
+  const data = { ...blank([standard, extended, episode('two', 2)]), features: ['episodeEditions', 'editionPrefs'], preferences: { editions: { e1: 'one-x' } } };
+  const shown = groupLibrary(data.items, data)[0];
+  assert.deepEqual(shown.map(i => i.id), ['one-x', 'two']);
+  assert.deepEqual(includeEpisodeEditions(shown, data.items).map(i => i.id).sort(), ['one', 'one-x', 'two'], 'remove and dismiss start from every file of the title');
 });

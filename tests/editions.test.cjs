@@ -64,7 +64,11 @@ test('finishing one edition of an episode keeps the episode watched and Continue
   // Resume offsets belong to the file: the extended cut keeps its own place.
   const partial = { e1: { position: 30, duration: 100, updated: 3 }, e1x: { position: 70, duration: 100, updated: 8 } };
   assert.equal(resumeTarget(items, partial, undefined, {}).id, 'e1x');
-  assert.equal(resumeTarget(items, partial, undefined, { editions: { x: 'e1' } }).id, 'e1', 'a remembered edition decides which file an unfinished episode plays');
+  assert.equal(resumeTarget(items, partial, undefined, { editions: { x: 'e1' } }).id, 'e1x', 'the file in progress is the target, whatever edition is remembered');
+  assert.deepEqual(continueWatching([items], partial, { editions: { x: 'e1' } }).map(i => i.id), ['e1x']);
+  // A fresh episode takes the remembered edition.
+  const fresh = [episode('a', 1), episode('b', 2, { episodeEditionGroup: 'y' }), episode('bx', 2, { episodeEditionGroup: 'y' })];
+  assert.equal(continueWatching([fresh], { a: { position: 100, duration: 100, completed: true, updated: 4 } }, { editions: { y: 'bx' } })[0].id, 'bx');
 });
 
 test('marking an episode unwatched clears every edition of it', async () => {
@@ -94,4 +98,41 @@ test('removing a show from Continue watching hides every edition that was watche
   assert.deepEqual(Object.keys(patch), ['e1x']);
   assert.equal(patch.e1x.hidden, true);
   assert.deepEqual(continueWatching([items], { ...progress, ...patch }, {}), []);
+});
+
+test('release tokens after an episode number are not a second episode, but real ranges are', () => {
+  const { episodeIdentity } = require('../packages/core/media-scan.cjs');
+  const span = name => episodeIdentity(name).span;
+  assert.deepEqual(span('Show S01E01-1080p WEB-DL'), [1]);
+  assert.deepEqual(span('Show S01E01-720p WEB-DL'), [1]);
+  assert.deepEqual(span('Show S01E01 x265'), [1]);
+  assert.deepEqual(span('Show S01E01-E02'), [1, 2]);
+  assert.deepEqual(span('Show S01E01-02'), [1, 2]);
+  assert.deepEqual(span('Show S01E01E02'), [1, 2]);
+});
+
+test('desktop scan lets confirmed movie editions override a remembered show folder', async t => {
+  const fs = require('node:fs/promises'), os = require('node:os'), path = require('node:path');
+  const { scan, idFor } = require('../packages/core/desktop/media.cjs');
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'matro-desktop-editions-')), folder = path.join(root, 'Film');
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  await fs.mkdir(folder);
+  for (const name of ['Film (1999).mkv', 'Film (1999) Extended.mkv']) await fs.writeFile(path.join(folder, name), name);
+  const items = await scan(root, undefined, new Set([idFor(folder)]));
+  assert.ok(items.every(item => item.kind === 'movie' && item.editionGroup), 'both files are editions of one movie');
+  assert.equal(new Set(items.map(item => item.editionGroup)).size, 1);
+});
+
+test('rows say Watched for an episode finished in another edition, and a batch mark keeps a dismissed show dismissed', async () => {
+  const { episodeState } = await import('../packages/core/client/title-text.js');
+  const { markedProgress, includeEpisodeEditions } = await import('../packages/core/client/watch-progress.js');
+  const fmt = seconds => seconds + 's';
+  assert.equal(episodeState(undefined, fmt, true), 'Watched');
+  assert.equal(episodeState({ position: 30, duration: 100 }, fmt, false), '30s watched', 'resume offsets stay per file');
+  const items = [episode('e1', 1, { episodeEditionGroup: 'x' }), episode('e1x', 1, { episodeEditionGroup: 'x' }), episode('e2', 2)];
+  const progress = { e1x: { position: 100, duration: 100, completed: true, hidden: true, updated: 5 } };
+  const shown = [items[0], items[2]];
+  const marked = (episodesOf) => markedProgress([items[2]], progress, true, { now: 10, episodesOf });
+  assert.equal(marked(() => shown).e2.hidden, false, 'the collapsed list cannot see the dismissal');
+  assert.equal(marked(() => includeEpisodeEditions(shown, items)).e2.hidden, true);
 });
