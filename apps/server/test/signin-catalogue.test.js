@@ -7,6 +7,7 @@ const { execFileSync } = require('node:child_process');
 const { ffmpeg } = require('../../../packages/core/server/config');
 const { createApp } = require('../../../packages/core/server');
 const { createSigninCatalogue } = require('../../../packages/core/server/signin-catalogue');
+const { sendBytes } = require('../../../packages/core/server/http');
 
 const video = file => execFileSync(ffmpeg, ['-v', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc=size=160x120:rate=10:duration=1', '-pix_fmt', 'yuv420p', file]);
 const poster = (file, color) => execFileSync(ffmpeg, ['-v', 'error', '-y', '-f', 'lavfi', '-i', `color=c=${color}:s=600x900`, '-frames:v', '1', file]);
@@ -36,8 +37,8 @@ test('the sign-in catalogue is public, holds only snapshot facts and posters, an
   await library.addFolder(media);
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   const base = `http://127.0.0.1:${server.address().port}`, jar = {};
-  async function call(who, method, url, body) {
-    const res = await fetch(base + url, { method, headers: { 'x-matro': '1', ...(jar[who] ? { cookie: jar[who] } : {}), ...(body ? { 'content-type': 'application/json' } : {}) }, body: body && JSON.stringify(body) });
+  async function call(who, method, url, body, headers = {}) {
+    const res = await fetch(base + url, { method, headers: { 'x-matro': '1', ...(jar[who] ? { cookie: jar[who] } : {}), ...(body ? { 'content-type': 'application/json' } : {}), ...headers }, body: body && JSON.stringify(body) });
     const set = res.headers.get('set-cookie');
     if (set && who) jar[who] = set.split(';')[0];
     const type = res.headers.get('content-type') || '';
@@ -74,6 +75,15 @@ test('the sign-in catalogue is public, holds only snapshot facts and posters, an
   assert.equal(image.headers.get('content-type'), 'image/jpeg');
   assert.equal(image.headers.get('cache-control'), 'no-store');
   assert.ok(image.data.length > 100 && image.data.length < (await fs.stat(path.join(film, 'poster.jpg'))).size);
+  for (const range of ['bogus', 'bytes=-', `bytes=${image.data.length}-`]) {
+    const invalid = await call(null, 'GET', movie.poster, null, { range });
+    assert.equal(invalid.status, 416);
+    assert.equal(invalid.headers.get('cache-control'), 'no-store');
+    assert.equal(invalid.headers.get('content-range'), `bytes */${image.data.length}`);
+  }
+  const partial = await call(null, 'GET', movie.poster, null, { range: 'bytes=0-9' });
+  assert.equal(partial.status, 206);
+  assert.equal(partial.headers.get('cache-control'), 'no-store');
   // Only snapshot posters: not the art store, not other names, not path tricks.
   const art = (await fs.readdir(path.join(dataDir, 'tmdb', 'artwork'))).find(name => name.endsWith('.jpg'));
   assert.ok(art);
@@ -90,6 +100,7 @@ test('the sign-in catalogue is public, holds only snapshot facts and posters, an
   assert.deepEqual((await call('admin', 'PUT', '/api/admin/signin-catalogue', { enabled: false })).data, { enabled: false, titles: 2 });
   assert.deepEqual((await call(null, 'GET', '/api/public/catalogue')).data, { titles: [] });
   assert.equal((await call(null, 'GET', movie.poster)).status, 404);
+  assert.equal((await call(null, 'GET', movie.poster)).headers.get('cache-control'), 'no-store');
   assert.equal((await call('admin', 'PUT', '/api/admin/signin-catalogue', { enabled: true })).status, 200);
   assert.equal((await call(null, 'GET', '/api/public/catalogue')).data.titles.length, 2);
   // On again: the same posters load again.
@@ -174,4 +185,105 @@ test('closing stops a build before it writes', async t => {
   await running;
   assert.deepEqual(await fs.readdir(path.join(dataDir, 'signin')).catch(() => []), []);
   assert.deepEqual(await wall.list(), []);
+});
+
+test('five changes during a blocked build cancel old thumbnails and publish one follow-up', async t => {
+  const { dataDir, library, catalog, tmdb } = await standIn(t, ['Old first', 'Old second', 'Current']);
+  const [old, next, current] = library.groups;
+  library.groups = [old, next];
+  const lookedUp = [], originalArtworkFile = tmdb.artworkFile;
+  tmdb.artworkFile = name => { lookedUp.push(name); return originalArtworkFile(name); };
+  const started = Promise.withResolvers(), release = Promise.withResolvers();
+  const access = fs.access;
+  t.mock.method(fs, 'access', async (...args) => {
+    if (lookedUp.length === 1) { started.resolve(); await release.promise; }
+    return access(...args);
+  });
+  let publications = 0;
+  const rename = fs.rename;
+  t.mock.method(fs, 'rename', (source, target) => {
+    if (path.basename(target) === 'catalogue.json') publications++;
+    return rename(source, target);
+  });
+  const wall = createSigninCatalogue({ dataDir, catalog, tmdb, delay: 0 });
+  t.after(() => wall.close());
+  const running = wall.rebuild();
+  await started.promise;
+  try {
+    library.groups = [current];
+    for (let i = 0; i < 5; i++) {
+      wall.changed();
+      await new Promise(resolve => setTimeout(resolve, 15));
+    }
+    assert.equal(publications, 0);
+  } finally { release.resolve(); }
+  await running;
+  assert.deepEqual(lookedUp, ['Old second.jpg', 'Current.jpg']);
+  assert.equal(publications, 1);
+  assert.deepEqual((await wall.list()).map(row => row.title), ['Current']);
+  assert.equal((await fs.readdir(path.join(dataDir, 'signin'))).length, 2);
+});
+
+test('startup checks cached posters and title facts against loaded library metadata', async t => {
+  const options = await standIn(t, ['Removed', 'New poster', 'Updated']);
+  const initial = createSigninCatalogue(options);
+  await initial.rebuild();
+  const original = Object.fromEntries((await initial.list()).map(row => [row.title, row]));
+  await initial.close();
+  const metadata = Promise.withResolvers(), cached = Promise.withResolvers();
+  const readFile = fs.readFile;
+  t.mock.method(fs, 'readFile', async (file, ...args) => {
+    const data = await readFile(file, ...args);
+    if (path.basename(file) === 'catalogue.json') cached.resolve();
+    return data;
+  });
+  const wall = createSigninCatalogue({ ...options, tmdb: { ...options.tmdb, loaded: metadata.promise } });
+  t.after(() => wall.close());
+  const listing = wall.list();
+  await cached.promise;
+  await new Promise(resolve => setImmediate(resolve));
+  const [removed, newPoster, updated] = options.library.groups;
+  options.library.groups = [newPoster, updated];
+  newPoster.metadata.poster = 'artwork/replacement.jpg';
+  Object.assign(updated.metadata, { title: 'Current title', overview: 'Current overview', year: 2025, tmdbId: 123 });
+  metadata.resolve();
+  assert.deepEqual(await listing, [{ ...original.Updated, title: 'Current title', overview: 'Current overview', year: 2025, tmdb: 123 }]);
+  for (const title of [removed, newPoster]) assert.equal(await wall.poster(`${original[title.groupKey].id}.jpg`), null);
+});
+
+test('cached rows must be valid and public responses expose only allowed fields', async t => {
+  const options = await standIn(t, ['Valid', 'Mismatch', 'Malformed']);
+  const initial = createSigninCatalogue(options);
+  await initial.rebuild();
+  const original = await initial.list();
+  await initial.close();
+  const file = path.join(options.dataDir, 'signin', 'catalogue.json');
+  const saved = JSON.parse(await fs.readFile(file, 'utf8'));
+  const rows = Object.fromEntries(saved.titles.map(row => [row.title, row]));
+  rows.Valid.internalPath = options.dataDir;
+  rows.Mismatch.poster = rows.Valid.poster;
+  rows.Malformed.rating = '8.5';
+  saved.titles.push(null, { id: '0000000000000000' }, { ...rows.Valid });
+  await fs.writeFile(file, JSON.stringify(saved));
+  const wall = createSigninCatalogue(options);
+  t.after(() => wall.close());
+  const valid = original.find(row => row.title === 'Valid');
+  assert.deepEqual(await wall.list(), [valid]);
+  assert.ok(await wall.poster(`${valid.id}.jpg`));
+  for (const title of ['Mismatch', 'Malformed']) assert.equal(await wall.poster(`${rows[title].id}.jpg`), null);
+});
+
+test('empty and HEAD range responses preserve the supplied cache policy', async () => {
+  for (const [method, bytes, range, status] of [
+    ['GET', '', undefined, 200],
+    ['GET', '', 'bytes=0-', 416],
+    ['HEAD', 'poster', undefined, 200],
+    ['HEAD', 'poster', 'bytes=0-1', 206]
+  ]) {
+    const res = {
+      writeHead(code, headers) { assert.equal(code, status); assert.equal(headers['Cache-Control'], 'private, no-store'); return this; },
+      end(body) { assert.equal(body, undefined); }
+    };
+    await sendBytes({ method, headers: { range } }, res, Buffer.from(bytes), 'image/jpeg', { 'Cache-Control': 'private, no-store' });
+  }
 });
