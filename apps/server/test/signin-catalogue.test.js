@@ -101,7 +101,7 @@ async function standIn(t, names) {
   t.after(() => fs.rm(root, { recursive: true, force: true, maxRetries: 8, retryDelay: 100 }));
   const art = path.join(root, 'art');
   await fs.mkdir(art);
-  const group = (name, index) => ({ key: `local:${name}`, items: [{ kind: 'movie', group: name, year: 2000 + index, added: index }], metadata: { title: name, poster: `artwork/${name}.jpg` } });
+  const group = (name, index) => ({ key: `local:${name}`, groupKey: name, items: [{ kind: 'movie', group: name, year: 2000 + index, added: index }], metadata: { title: name, poster: `artwork/${name}.jpg` } });
   for (const name of names) poster(path.join(art, `${name}.jpg`), 'green');
   const library = { groups: names.map(group), onRead: null };
   const catalog = { read() { library.onRead?.(); return { groups: library.groups }; } };

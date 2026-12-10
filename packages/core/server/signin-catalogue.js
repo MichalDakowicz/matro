@@ -20,7 +20,8 @@ const cancelled = () => Object.assign(new Error('cancelled'), { cancelled: true 
 // `delay` waits for a burst of library changes to settle; `maxDelay` caps how long a steady stream can hold a rebuild back.
 function createSigninCatalogue({ dataDir, catalog, tmdb, delay = 5000, maxDelay = 60_000 }) {
   const dir = path.join(dataDir, 'signin'), file = path.join(dir, 'catalogue.json'), settingsFile = path.join(dir, 'settings.json');
-  // `keys` maps a served poster id to its library title, never sent to clients, so a removed title leaves the list at once.
+  // `keys` maps a served poster id to its title's library group (stable while metadata loads), never sent to clients,
+  // so a removed title leaves the list at once.
   let titles = [], keys = new Map(), enabled = true, closed = false, generation = 0;
   let timer, firstChange = 0, building = Promise.resolve(), settingsWrites = Promise.resolve();
   const abort = new AbortController();
@@ -59,6 +60,8 @@ function createSigninCatalogue({ dataDir, catalog, tmdb, delay = 5000, maxDelay 
   }
   async function build() {
     await ready;
+    // Before cached metadata is read every title looks posterless; building then would empty the wall at each start.
+    await tmdb.loaded?.catch(() => {});
     if (closed) return;
     const started = generation;
     const { groups } = catalog.read(), latest = group => Math.max(...group.items.map(item => item.added || 0));
@@ -72,7 +75,7 @@ function createSigninCatalogue({ dataDir, catalog, tmdb, delay = 5000, maxDelay 
       if (!source) continue;
       const id = createHash('sha256').update(path.basename(meta.poster)).digest('hex').slice(0, 16);
       if (ids.has(id) || !await thumbnail(source, path.join(dir, `${id}.jpg`))) continue;
-      ids.set(id, group.key);
+      ids.set(id, group.groupKey);
       const show = first.kind === 'show', seasons = new Set(group.items.map(item => item.season).filter(season => season !== null && season !== undefined));
       picked.push({ id, title: String(meta.title || first.group || first.title).slice(0, 200), year: number(meta.year ?? first.year), kind: first.kind,
         runtime: show ? null : number(meta.runtime), seasons: show ? seasons.size || number(meta.seasonCount) : null, episodes: show ? group.items.length : null,
@@ -93,7 +96,7 @@ function createSigninCatalogue({ dataDir, catalog, tmdb, delay = 5000, maxDelay 
       if (closed) return;
       generation++;
       try {
-        const live = new Set(catalog.read().groups.map(group => group.key));
+        const live = new Set(catalog.read().groups.map(group => group.groupKey));
         if ([...keys.values()].some(key => !live.has(key))) {
           keys = new Map([...keys].filter(([, key]) => live.has(key)));
           titles = titles.filter(title => keys.has(title.id));
