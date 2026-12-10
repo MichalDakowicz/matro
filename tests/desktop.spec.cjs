@@ -11,11 +11,15 @@ function launchOptions(profile) {
   return process.env.MATRO_EXECUTABLE ? { executablePath: process.env.MATRO_EXECUTABLE, args: [`--user-data-dir=${profile}`], env } : { args: [path.resolve(__dirname, '..')], env };
 }
 
+function writeDirectVideo(source, file, loops = 0) {
+  return run(ffmpeg, ['-y', '-v', 'error', '-stream_loop', String(loops), '-i', source, '-map', '0:v:0', '-map', '0:a:0', '-c', 'copy', '-movflags', '+faststart', file]);
+}
+
 test('desktop plays compatible files directly with MediaSource available and seeks on the same source', async ({}, testInfo) => {
   const profile = testInfo.outputPath('profile'), file = path.join(profile, 'Northbound.mp4');
   await fs.mkdir(profile, { recursive: true });
   const { mkv } = await fixtures();
-  await run(ffmpeg, ['-y', '-v', 'error', '-i', mkv, '-map', '0:v:0', '-map', '0:a:0', '-c', 'copy', '-movflags', '+faststart', file]);
+  await writeDirectVideo(mkv, file);
   const app = await electron.launch(launchOptions(profile));
   try {
     const page = await app.firstWindow();
@@ -151,18 +155,19 @@ test('the featured reel starts on a different title when reopened', async ({}, t
     await fs.writeFile(file, '');
     return describe(file);
   }));
-  await fs.writeFile(path.join(profile, 'library.json'), JSON.stringify({ libraryVersion: 2, items, folders: [] }));
+  await fs.writeFile(path.join(profile, 'library.json'), JSON.stringify({ libraryVersion: 2, items, folders: [], preferences: { motion: 'off' } }));
   const app = await electron.launch(launchOptions(profile));
   try {
     const page = await app.firstWindow();
     const title = page.locator('.show-title');
     await expect(title).toHaveText(/^(North|South)$/);
     const first = await title.textContent(), other = first === 'North' ? 'South' : 'North';
-    await page.emulateMedia({ reducedMotion: 'reduce' });
     await page.locator('#reel').press('ArrowRight');
     await expect(title).toHaveText(other);
     const movies = page.getByRole('button', { name: 'Movies 2', exact: true });
     await movies.click();
+    await expect(movies).toHaveAttribute('aria-current', 'page');
+    await expect(title).toHaveCount(0);
     await movies.click();
     await expect(title).toHaveText(other);
     await page.reload();
@@ -222,8 +227,11 @@ test('desktop update checks require opt-in and remember the setting across launc
 });
 
 test('desktop picture-in-picture keeps playback and watch progress on the same video', async ({}, testInfo) => {
-  const f = await fixtures(), profile = testInfo.outputPath('profile'), item = describe(f.mkv);
+  const { mkv } = await fixtures(), profile = testInfo.outputPath('profile');
+  const file = path.join(profile, `${path.parse(mkv).name}.mp4`), item = describe(file);
   await fs.mkdir(profile, { recursive: true });
+  // Keep the clip playing through both native PiP transitions and the progress checkpoint.
+  await writeDirectVideo(mkv, file, 2);
   await fs.writeFile(path.join(profile, 'library.json'), JSON.stringify({ libraryVersion: 2, items: [item], folders: [] }));
   const app = await electron.launch(launchOptions(profile));
   try {
@@ -231,10 +239,12 @@ test('desktop picture-in-picture keeps playback and watch progress on the same v
     const pip = page.getByRole('button', { name: 'Picture-in-picture', exact: true }), video = page.locator('video');
     await page.getByRole('button', { name: 'Open Northbound', exact: true }).click();
     await page.getByRole('button', { name: 'Play now', exact: true }).click();
+    await expect.poll(() => video.evaluate(v => v.currentTime)).toBeGreaterThan(.1);
     const supported = await page.evaluate(() => document.pictureInPictureEnabled && typeof HTMLVideoElement.prototype.requestPictureInPicture === 'function');
     if (!supported) { await expect(pip).toBeHidden(); return; }
     await expect(pip).toBeVisible();
-    const inPictureInPicture = () => video.evaluate(v => document.pictureInPictureElement === v);
+    const originalVideo = await video.elementHandle();
+    const inPictureInPicture = () => originalVideo.evaluate(v => document.pictureInPictureElement === v);
     const saved = () => page.evaluate(async id => (await window.matro.load()).progress[id]?.position || 0, item.id);
     const before = await saved();
     await pip.press('Enter');
@@ -245,11 +255,12 @@ test('desktop picture-in-picture keeps playback and watch progress on the same v
     await expect.poll(inPictureInPicture).toBe(false);
     await expect(pip).toHaveAttribute('aria-pressed', 'false');
     expect(await video.evaluate(v => v.currentTime)).toBeGreaterThan(before + 1);
+    await video.hover(); // Reveal controls if they idled while PiP was open.
     await pip.click();
     await expect.poll(inPictureInPicture).toBe(true);
     await page.getByRole('button', { name: 'Back to library (Esc)' }).click();
     await expect(video).toHaveCount(0);
-    expect(await page.evaluate(() => document.pictureInPictureElement)).toBeNull();
+    await expect.poll(() => page.evaluate(() => document.pictureInPictureElement === null)).toBe(true);
   } finally { await app.close(); }
 });
 test('the selected movie metadata language updates the grid title and poster', async ({}, testInfo) => {
@@ -1202,8 +1213,9 @@ test('movie browsing combines sorting, watch status and runtime with keyboard fo
 
 test('the sleep timer stops autoplay and Media Session controls the full timeline', async () => {
   const f = await fixtures(), folder = await fs.mkdtemp(path.join(f.dir, 'sleep-timer-'));
-  const files = [1, 2].map(n => path.join(folder, `Northbound.S01E0${n}.mkv`));
-  for (const file of files) await fs.copyFile(f.mkv, file);
+  const files = [1, 2].map(n => path.join(folder, `Northbound.S01E0${n}.mp4`));
+  await writeDirectVideo(f.mkv, files[0]);
+  await fs.copyFile(files[0], files[1]);
   const items = files.map(file => describe(file)), profile = path.join(folder, 'profile'); await fs.mkdir(profile);
   await fs.writeFile(path.join(profile, 'library.json'), JSON.stringify({ libraryVersion: 2, items, folders: [], preferences: { autoplay: true, volume: .3, motion: 'off' } }));
   const app = await electron.launch(launchOptions(profile)), page = await app.firstWindow();
@@ -1215,27 +1227,32 @@ test('the sleep timer stops autoplay and Media Session controls the full timelin
       session.setActionHandler = (action, handler) => { set(action, handler); window.testMediaActions[action] = handler; };
     });
     await page.getByRole('button', { name: 'Play now', exact: true }).click();
-    await expect.poll(() => page.locator('video').evaluate(v => v.currentTime)).toBeGreaterThan(.1);
-    expect(await page.evaluate(() => navigator.mediaSession.metadata.artist)).toBe('Northbound');
+    const video = page.locator('video');
+    await expect.poll(() => page.evaluate(() => navigator.mediaSession.metadata?.artist)).toBe('Northbound');
+    await expect.poll(() => video.evaluate(v => v.currentTime)).toBeGreaterThan(.1);
     const dispatch = (action, details = {}) => page.evaluate(({ action, details }) => window.testMediaActions[action](details), { action, details });
     await dispatch('pause');
+    await expect(video).toHaveJSProperty('paused', true);
     await expect(page.getByRole('button', { name: 'Play', exact: true })).toBeVisible();
     await page.getByRole('button', { name: 'Audio and subtitles', exact: true }).click();
     const timer = dropdown(page.locator('#sleep-timer'));
     await timer.pickValue('episode');
     await dispatch('seekto', { seekTime: 10 });
     await expect(page.locator('#position')).toHaveText('0:10');
+    await expect.poll(() => video.evaluate(v => !v.seeking && Math.abs(v.currentTime - 10) < .05)).toBe(true);
     await dispatch('play');
     await expect(timer.select).toHaveValue('off');
+    await expect(video).toHaveJSProperty('ended', true);
     await expect(page.locator('.player-heading p')).toHaveText('Northbound · S1 E1');
     await dispatch('nexttrack');
     await expect(page.locator('.player-heading p')).toHaveText('Northbound · S1 E2');
-    await expect.poll(() => page.locator('video').evaluate(v => v.currentTime)).toBeGreaterThan(.1);
+    await expect.poll(() => video.evaluate(v => v.currentTime)).toBeGreaterThan(.1);
     await page.getByRole('button', { name: 'Audio and subtitles', exact: true }).click();
     await page.clock.install();
     await timer.pickValue('15');
     await page.clock.fastForward(15 * 60_000);
     await expect(timer.select).toHaveValue('off');
+    await expect(video).toHaveJSProperty('paused', true);
     await expect(page.getByRole('button', { name: 'Play', exact: true })).toBeVisible();
     await page.getByRole('button', { name: 'Back to library (Esc)' }).click();
     expect(await page.evaluate(() => [navigator.mediaSession.metadata, window.testMediaActions.nexttrack])).toEqual([null, null]);
@@ -1332,7 +1349,9 @@ test('watch history says so when it is empty and keeps stills and lengths out of
   const f = await fixtures(), folder = await fs.mkdtemp(path.join(f.dir, 'history-quiet-')), file = path.join(folder, 'Quiet.S01E01.Pilot.mkv');
   await fs.copyFile(f.mkv, file);
   // Local artwork next to the show gives it a backdrop for the history row to use.
-  await run(ffmpeg, ['-y', '-i', f.mkv, '-frames:v', '1', path.join(folder, 'fanart.jpg')]);
+  const backdrop = path.join(folder, 'fanart.jpg');
+  await run(ffmpeg, ['-y', '-i', f.mkv, '-frames:v', '1', backdrop]);
+  await fs.copyFile(backdrop, path.join(folder, 'poster.jpg'));
   const episode = describe(file), played = { [episode.id]: { position: 5, duration: 12, completed: false, updated: Date.now() } };
   for (const [name, progress, preferences] of [['empty', {}, {}], ['art', played, {}], ['spoiler-safe', played, { spoilerSafe: true }]]) {
     const profile = await fs.mkdtemp(path.join(f.dir, 'history-states-'));
@@ -1340,6 +1359,8 @@ test('watch history says so when it is empty and keeps stills and lengths out of
     const launch = launchOptions(profile); launch.env.MATRO_METADATA = '';
     const app = await electron.launch(launch), page = await app.firstWindow();
     try {
+      // History builds its rows on open. Wait for the local art scan to reach the renderer first.
+      await expect(page.locator('#reel .reel-poster img')).toHaveCount(1);
       await page.getByRole('button', { name: 'Settings', exact: true }).click();
       await page.getByRole('dialog', { name: 'Settings' }).getByRole('button', { name: /^Watch history/ }).click();
       const dialog = page.getByRole('dialog', { name: 'Watch history' });

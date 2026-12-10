@@ -258,15 +258,19 @@ const twoSubtitles = async (media, f, root) => {
   for (const n of [1, 2, 3]) await run(ffmpeg, ['-y', '-v', 'error', '-i', f.mkv, '-i', path.join(root, 'eng.srt'), '-i', path.join(root, 'pol.srt'), '-map', '0:v', '-map', '0:a:0', '-map', '1', '-map', '2',
     '-vf', 'scale=1280:720', '-c:v', 'libx264', '-preset', 'ultrafast', '-c:a', 'copy', '-c:s', 'srt', '-metadata:s:s:0', 'language=eng', '-metadata:s:s:1', 'language=pol', path.join(media, `Pair.S01E0${n}.mkv`)]);
 };
-const savedOf = (page, name) => () => page.evaluate(async pattern => {
-  const items = (await window.matro.load()).items.filter(item => new RegExp(pattern).test(item.path));
+const savedOf = (page, name) => () => page.evaluate(async group => {
+  const items = (await window.matro.load()).items.filter(item => item.kind === 'show' && item.group === group);
   const out = {};
-  for (const item of items) { const copy = await window.matro.savedPlayback(item.id); if (copy) out[item.path.match(/E\d+/)[0]] = { subtitles: copy.info.subtitles.length, quality: copy.info.offlineQuality }; }
+  for (const item of items) {
+    const copy = await window.matro.savedPlayback(item.id);
+    if (copy) out[`E${String(item.episode).padStart(2, '0')}`] = { subtitles: copy.info.subtitles.length, quality: copy.info.offlineQuality };
+  }
   return out;
 }, name);
 
 test('Save offline keeps the picked subtitles on every episode, none when none are picked, and reopens after a partial save', async () => {
-  const { page, close } = await start('save-pairs', twoSubtitles);
+  // Temporary directories can contain episode-like text before the file name.
+  const { page, close } = await start('save-pairs-E3', twoSubtitles);
   try {
     await page.evaluate(() => window.matroTheme.set('dark'));
     await page.getByRole('button', { name: 'Shows', exact: true }).click();
