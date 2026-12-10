@@ -610,10 +610,19 @@ test('the dock opens What to watch as a page: reels spin, cards land with a reas
     await expect(view.getByRole('heading', { name: 'What to watch', level: 1 })).toBeFocused();
     await expect(view.locator('.watch-reel').first()).toBeVisible();
     await shot(page, '21-watch-reels');
+    // While the cards land nothing in them can take focus or a click; the side column waits too.
+    await expect(view.locator('.watch-cards [data-detail]').first()).toBeAttached();
+    await expect(view.locator('.watch-body')).toHaveAttribute('inert', '');
     await expect(view.locator('.watch-cards .card.landed')).toHaveCount(3, { timeout: 5000 });
     await expect(view.locator('.watch-reel')).toHaveCount(0);
-    await expect(view.getByRole('button', { name: 'Open Alien', exact: true })).toContainText('Because you liked Alien.');
-    await expect(view.getByRole('button', { name: 'Search downloads for Blade Runner 2049 (2017)' })).toBeVisible();
+    await expect(view.locator('.watch-body')).not.toHaveAttribute('inert', '', { timeout: 3000 });
+    const alien = view.getByRole('button', { name: 'Open Alien', exact: true });
+    await expect(alien).toContainText('Because you liked Alien.');
+    await expect(alien).toHaveAccessibleDescription('Because you liked Alien.');
+    const search = view.getByRole('button', { name: 'Search downloads for Blade Runner 2049 (2017)' });
+    await expect(search).toHaveAccessibleDescription('Close in tone.');
+    await search.focus();
+    await expect(search).toBeFocused();
     await expect(view.getByRole('button', { name: /^Play/ })).toHaveCount(0);
     await shot(page, '22-watch-page');
     await page.keyboard.press('Escape');
@@ -628,6 +637,78 @@ test('the dock opens What to watch as a page: reels spin, cards land with a reas
     await page.goBack();
     await expect(view.getByRole('button', { name: 'Open Arrival', exact: true })).toBeVisible();
     await expect(view.locator('.watch-reel')).toHaveCount(0);
+  } finally { await h.close(); }
+});
+
+test('Back brings each What to watch visit back with its own picks, and a reload does not reopen it', async () => {
+  const h = await start();
+  try {
+    const { page } = h;
+    const pick = (key, itemId, title) => ({ key, itemId, title, year: 1999, reason: `Because you liked ${title}.` });
+    const answer = picks => ({ picks, discover: [], source: 'ollama', cached: false, generatedAt: new Date().toISOString(), canSearchDownloads: true, canRequest: false });
+    const bodies = [];
+    await page.route('**/api/what-to-watch', async route => {
+      bodies.push(route.request().postDataJSON());
+      await route.fulfill({ contentType: 'application/json', body: JSON.stringify(bodies.length === 1 ? answer([pick('movie:348', 'alien', 'Alien')]) : answer([pick('local:primer', 'primer', 'Primer')])) });
+    });
+    const dockButton = page.getByRole('navigation', { name: 'Library' }).getByRole('button', { name: 'What to watch', exact: true });
+    const view = page.getByRole('dialog', { name: 'What to watch' });
+    await dockButton.click();
+    await expect(view.getByRole('button', { name: 'Open Alien', exact: true })).toBeVisible();
+    await page.keyboard.press('Control+k');
+    await expect(view).toBeHidden();
+    await dockButton.click();
+    await expect(view.getByRole('button', { name: 'Open Primer', exact: true })).toBeVisible();
+    await page.goBack();
+    await expect(view).toBeHidden();
+    await page.goBack();
+    await expect(view.getByRole('button', { name: 'Open Alien', exact: true })).toBeVisible();
+    await expect(view.getByRole('button', { name: 'Open Primer', exact: true })).toHaveCount(0);
+    expect(bodies).toHaveLength(2);
+    await page.reload();
+    await expect(page.getByRole('button', { name: /^Profile:/ })).toBeVisible();
+    await expect(view).toHaveCount(0);
+  } finally { await h.close(); }
+});
+
+test('closing What to watch mid-spin stops the reels and the slow-answer timer', async () => {
+  const h = await start();
+  try {
+    const { page } = h;
+    await page.route('**/api/what-to-watch', async route => { await sleep(3000); await route.continue().catch(() => {}); });
+    await expect(page.getByRole('navigation', { name: 'Library' }).getByRole('button', { name: 'What to watch', exact: true })).toBeVisible();
+    const result = await page.evaluate(async () => {
+      const set = window.setTimeout, clear = window.clearTimeout, waits = new Set(), fired = [];
+      window.setTimeout = (fn, ms, ...rest) => { const id = set((...args) => { if (waits.delete(id)) fired.push(ms); fn(...args); }, ms, ...rest); if (ms === 250) waits.add(id); return id; };
+      window.clearTimeout = id => { waits.delete(id); clear(id); };
+      document.querySelector('[data-action=what-to-watch]').click();
+      // The dock's click handler opens the page a moment later, well inside the 250 ms before the slow-answer note.
+      await new Promise(resolve => requestAnimationFrame(resolve));
+      const reels = document.getAnimations().filter(animation => animation.effect?.target?.closest?.('.watch-reel'));
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      await new Promise(resolve => set(resolve, 600));
+      window.setTimeout = set; window.clearTimeout = clear;
+      return { reels: reels.length, running: reels.filter(animation => animation.playState !== 'idle').length, pending: waits.size, fired, open: !!document.querySelector('.watch-layer') };
+    });
+    expect(result.reels).toBeGreaterThan(0);
+    expect(result).toMatchObject({ running: 0, pending: 0, fired: [], open: false });
+  } finally { await h.close(); }
+});
+
+test('a request suggestion opened from the Requests tab stays on Requests with the form filled in', async () => {
+  const ollama = { url: 'http://ollama.example', timeoutMs: 8000, fetchImpl: async () => { await sleep(300); throw new Error('model down'); } };
+  const h = await start({ ollama, who: 'viewer' });
+  try {
+    const { page } = h;
+    await watched(h);
+    await page.reload();
+    const requests = page.locator('.dock [data-tab="movie-requests"]');
+    await requests.click();
+    await expect(requests).toHaveAttribute('aria-current', 'page');
+    await page.getByRole('navigation', { name: 'Library' }).getByRole('button', { name: 'What to watch', exact: true }).click();
+    await page.getByRole('dialog', { name: 'What to watch' }).getByRole('button', { name: 'Request Blade Runner 2049 (2017)' }).click();
+    await expect(requests).toHaveAttribute('aria-current', 'page');
+    await expect(page.getByLabel('Movie title')).toHaveValue('Blade Runner 2049');
   } finally { await h.close(); }
 });
 

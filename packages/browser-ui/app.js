@@ -356,7 +356,7 @@ function poster(items, pack = '', note = '') {
   // A show's bar is the episode that would resume, not a share of the whole show.
   const at = item.kind === 'show' ? resumeTarget(items, library.progress) : item, saved = library.progress[at.id], p = saved && !saved.completed ? saved : null;
   const length = playedLength(at, p), bar = status === 'progress' && length && p?.position ? `<span class="progress-track"><span class="progress-fill" data-progress="${Math.min(100, p.position / length * 100)}"></span></span>` : '';
-  return `<button class="card" data-detail="${item.id}"${pack ? ` data-pack="${esc(pack)}"` : ''} aria-label="Open ${esc(displayName(item))}">${cover(item, bar)}<span class="card-name">${esc(displayName(item))}</span><span class="card-meta${note ? ' card-why' : ''}">${esc(note || groupMeta(items))}</span></button>`;
+  return `<button class="card" data-detail="${item.id}"${pack ? ` data-pack="${esc(pack)}"` : ''} aria-label="Open ${esc(displayName(item))}"${note ? ` aria-describedby="why-${esc(item.id)}"` : ''}>${cover(item, bar)}<span class="card-name">${esc(displayName(item))}</span><span class="card-meta${note ? ' card-why' : ''}"${note ? ` id="why-${esc(item.id)}"` : ''}>${esc(note || groupMeta(items))}</span></button>`;
 }
 const hideEpisodeSpoilers = item => library.preferences.spoilerSafe === true && item.kind === 'show' && !completed(item.id);
 function continueCard(i) {
@@ -648,7 +648,7 @@ window.addEventListener('matro-theme', event => {
   document.querySelectorAll('[data-theme-mode]').forEach(chip => chip.setAttribute('aria-pressed', String(chip.dataset.themeMode === window.matroTheme.get())));
   if (document.querySelector('.reel')) updateReel();
 });
-function applyMotion() { document.body.classList.toggle('reduce-motion', motionReduced()); }
+function applyMotion() { document.body.classList.toggle('reduce-motion', motionReduced()); watchPage.motion(); }
 wireWindowStrip();
 reduceMotion.addEventListener('change', () => { applyMotion(); if (view === 'library') renderLibrary(); });
 // The reel is driven frame by frame: mode is 'idle', 'drag' (follows the pointer), 'wheel' (follows trackpad deltas),
@@ -915,13 +915,16 @@ function showSeasons(items, m) {
 }
 const textCover = (key, title) => `<span class="cover ${artForKey(key)}"><span class="cover-title">${esc(title)}</span></span>`;
 const pickGroup = id => groupTitles(library.items).find(items => items.some(item => item.id === id));
-const pickCard = (id, reason) => { const group = pickGroup(id); return group ? poster(group, '', reason) : ''; };
-const watchPage = createWatchPage({ api, el, esc, icon, textCover, applyStyles, card: pickCard, pickCover: id => { const group = pickGroup(id); return group ? cover(group[0]) : ''; }, reduced: motionReduced,
+// The card stands for the whole title but opens the file that was picked, so an edition or episode is not swapped for another.
+const pickCard = (id, reason) => { const group = pickGroup(id); return group ? poster([group.find(item => item.id === id), ...group.filter(item => item.id !== id)], '', reason) : ''; };
+const watchPage = createWatchPage({ api, el, esc, icon, textCover, applyStyles, card: pickCard, pickCover: id => { const item = library.items.find(entry => entry.id === id); return item ? cover(item) : ''; }, reduced: motionReduced,
   // Reels spin through the library's own covers, posters first.
   reelCovers: () => groupTitles(library.items).filter(items => items[0].kind !== 'audio').sort((a, b) => !!meta(b[0])?.poster - !!meta(a[0])?.poster).slice(0, 40).map(items => cover(items[0])),
   onOpen: id => void attempt(async () => openDetail(id)),
   onSearch: pick => { downloads.openTitleSearch(pick.title, pick.year ? String(pick.year) : '', pick.key.startsWith('tv:')); openHostDownloads(); },
-  onRequest: pick => { api.movieRequests.prefill?.({ title: pick.title, year: pick.year ? String(pick.year) : '', kind: pick.key.startsWith('tv:') ? 'series' : 'movie', tmdbId: Number(pick.key.split(':')[1]) }); goTab('movie-requests'); },
+  onRequest: pick => { api.movieRequests.prefill?.({ title: pick.title, year: pick.year ? String(pick.year) : '', kind: pick.key.startsWith('tv:') ? 'series' : 'movie', tmdbId: Number(pick.key.split(':')[1]) }); 
+    // Already on Requests, goTab would read this as a second click on the dock and go Home; render the tab again so the form takes the prefill.
+    if (tab === 'movie-requests' && !api.openMovieRequests) goTabNow('movie-requests'); else goTab('movie-requests'); },
   nav: () => navHistory, layers: syncLayers });
 const openTitlePage = site => { const m = selected && meta(selected); if (m) void api.openTitlePage({ site, type: m.type || (selected.kind === 'show' ? 'tv' : 'movie'), tmdbId: m.tmdbId, imdbId: m.imdbId }); };
 // Opening and closing a title hands focus to the Back button or the card so the keyboard keeps its place, without the
@@ -2412,11 +2415,11 @@ async function applyHistory(state, withoutPush) {
     const detailItem = state.detail ? library.items.find(item => item.id === state.detail) : null;
     if (!detailItem && selected) closeDetail(true);
     if (!state.history && historyView.isOpen()) historyView.close(true);
-    if (!state.watch && watchPage.isOpen()) watchPage.close(true);
+    if (state.watch !== watchPage.visit()) watchPage.close(true);
     if (!nextSettings && settingsPage?.layer.isConnected) settingsPage.close();
     if (nextSettings && !settingsPage?.layer.isConnected) openSettings();
     if (state.history && !historyView.isOpen()) historyView.open();
-    if (state.watch && !watchPage.isOpen()) watchPage.open({ restore: true });
+    if (state.watch && !watchPage.isOpen()) watchPage.open({ visit: state.watch });
     if (detailItem) {
       const season = state.season !== null && state.season !== undefined ? String(state.season) : null;
       detailSeason = season !== null ? { key: titleKey(detailItem), season } : null;
@@ -2429,7 +2432,7 @@ const navHistory = createHistory({
   capture: () => ({
     tab, collection: openCollection, folder: folderFilter,
     detail: selected?.id || null, player: view === 'player' ? current?.id || null : null,
-    settings: !!settingsPage?.layer.isConnected, history: historyView.isOpen(), watch: watchPage.isOpen(), query: tab === 'search' ? query : '', filters: ['movie', 'show', 'audio', 'search'].includes(tab) ? filtersOf(tab) : null,
+    settings: !!settingsPage?.layer.isConnected, history: historyView.isOpen(), watch: watchPage.visit(), query: tab === 'search' ? query : '', filters: ['movie', 'show', 'audio', 'search'].includes(tab) ? filtersOf(tab) : null,
     season: selected?.kind === 'show' && detailSeason?.key === titleKey(selected) ? detailSeason.season : null
   }),
   apply: applyHistory,

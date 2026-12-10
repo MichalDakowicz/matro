@@ -7,10 +7,20 @@ const SEEN_LIMIT = 200;
 const CURVE = 'cubic-bezier(.2,.75,.15,1)';
 const LAND = [1100, 1400, 1700];
 const GHOSTS = 3;
+// Each open is a visit with its own picks and exclusions, so Back and Forward bring back the right ones. A few are kept.
+const VISITS = 20;
 
 export function createWatchPage({ api, el, esc, card, pickCover, reelCovers, textCover, icon, applyStyles, reduced, onOpen, onSearch, onRequest, nav, layers }) {
   let layer = null, opener = null, onKey = null, closing = false, sub = null, wait = null, actions = null, body = null;
   let run = 0, seen = new Set(), current = null, before = null, controller = null;
+  // Spins and landings in flight, the slow-answer timer, and a token so a landing that ends after a newer paint changes nothing.
+  let reels = [], waitTimer = 0, painted = 0, visit = 0, nextVisit = Date.now();
+  const visits = new Map();
+  function stopReels() {
+    for (const animation of reels) animation.cancel();
+    reels = [];
+    clearTimeout(waitTimer); waitTimer = 0;
+  }
 
   const shuffled = list => { const out = [...list]; for (let i = out.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [out[i], out[j]] = [out[j], out[i]]; } return out; };
   // A strip of random posters to spin through, ending on `last` when there is one.
@@ -32,23 +42,25 @@ export function createWatchPage({ api, el, esc, card, pickCover, reelCovers, tex
       if (frames < 1) return;
       cover.append(node);
       const height = cover.offsetHeight;
-      band.animate([{ transform: 'translateY(0)' }, { transform: `translateY(${-frames * height}px)` }], { duration: frames * (95 + index * 12), iterations: Infinity });
+      reels.push(band.animate([{ transform: 'translateY(0)' }, { transform: `translateY(${-frames * height}px)` }], { duration: frames * (95 + index * 12), iterations: Infinity }));
     });
   }
   // Landing: each reel runs through a fresh strip that ends on its pick, slowing to a stop; the card's text follows it in.
   function land(cards, covers) {
-    cards.forEach((node, index) => {
+    return Promise.all(cards.map((node, index) => {
       const cover = node.querySelector('.cover');
       cover.querySelector('.watch-reel')?.remove();
-      if (reduced()) { node.classList.add('landed'); return; }
+      if (reduced()) { node.classList.add('landed'); return null; }
       // The last frame is the pick's own cover, from its markup: copying the live node would carry inline styles the web CSP refuses.
       const count = 10 + index * 4, picture = covers[index] || '';
       const box = reel(strip(count, picture)), band = box.firstChild, frames = band.children.length - 1;
       cover.append(box);
       const done = () => { box.remove(); node.classList.add('landed'); };
-      if (!frames) { done(); return; }
-      band.animate([{ transform: 'translateY(0)' }, { transform: `translateY(${-frames * cover.offsetHeight}px)` }], { duration: LAND[index] || LAND.at(-1) + 300 * (index - 2), easing: CURVE, fill: 'forwards' }).finished.then(done, done);
-    });
+      if (!frames) { done(); return null; }
+      const animation = band.animate([{ transform: 'translateY(0)' }, { transform: `translateY(${-frames * cover.offsetHeight}px)` }], { duration: LAND[index] || LAND.at(-1) + 300 * (index - 2), easing: CURVE, fill: 'forwards' });
+      reels.push(animation);
+      return animation.finished.then(done, done);
+    }));
   }
 
   const ago = iso => {
@@ -57,10 +69,10 @@ export function createWatchPage({ api, el, esc, card, pickCover, reelCovers, tex
   };
   const discoverAction = data => data.canSearchDownloads && !api.hiddenTabs?.includes('downloads') ? 'search' : data.canRequest && api.movieRequests ? 'request' : '';
   // Not in the library: quieter rows to the side. The whole row is the action, so there are no buttons to aim for.
-  function discoverRow(pick, action) {
+  function discoverRow(pick, action, index) {
     const label = `${pick.title}${pick.year ? ` (${pick.year})` : ''}`;
-    const inner = `<span class="watch-thumb">${textCover(pick.key, pick.title)}</span><span class="watch-text"><span class="watch-name">${esc(pick.title)}${pick.year ? ` <span class="dim">${esc(pick.year)}</span>` : ''}</span><span class="watch-why">${esc(pick.reason)}</span>${action ? `<span class="watch-go">${action === 'search' ? 'Search downloads' : 'Request'}</span>` : ''}</span>`;
-    return `<li class="watch-pick discover">${action ? `<button type="button" class="watch-row" data-watch-${action}="${esc(pick.key)}" aria-label="${action === 'search' ? 'Search downloads for' : 'Request'} ${esc(label)}">${inner}</button>` : `<div class="watch-row">${inner}</div>`}</li>`;
+    const inner = `<span class="watch-thumb">${textCover(pick.key, pick.title)}</span><span class="watch-text"><span class="watch-name">${esc(pick.title)}${pick.year ? ` <span class="dim">${esc(pick.year)}</span>` : ''}</span><span class="watch-why" id="watch-why-${index}">${esc(pick.reason)}</span>${action ? `<span class="watch-go">${action === 'search' ? 'Search downloads' : 'Request'}</span>` : ''}</span>`;
+    return `<li class="watch-pick discover">${action ? `<button type="button" class="watch-row" data-watch-${action}="${esc(pick.key)}" aria-label="${action === 'search' ? 'Search downloads for' : 'Request'} ${esc(label)}" aria-describedby="watch-why-${index}">${inner}</button>` : `<div class="watch-row">${inner}</div>`}</li>`;
   }
 
   function setActions(html) {
@@ -73,10 +85,14 @@ export function createWatchPage({ api, el, esc, card, pickCover, reelCovers, tex
 
   // `spinning`: the current picks spin again in place, inert, until the new ones arrive; Cancel puts them back.
   function show(data, { animate = false, notice = '' } = {}) {
+    stopReels();
+    const token = ++painted;
     current = data;
+    visits.delete(visit); visits.set(visit, { current, seen });
+    if (visits.size > VISITS) visits.delete(visits.keys().next().value);
     const action = discoverAction(data);
     const picks = data.picks.map(pick => ({ pick, html: card(pick.itemId, pick.reason) })).filter(entry => entry.html);
-    const more = data.discover.map(pick => discoverRow(pick, action));
+    const more = data.discover.map((pick, index) => discoverRow(pick, action, index));
     const empty = !picks.length && !more.length;
     for (const pick of [...data.picks, ...data.discover]) seen.add(pick.key);
     status(data.source === 'fallback' ? 'Picked by simple rules this time. The suggestion model was not available.' : data.cached && data.generatedAt ? `Prepared ${ago(data.generatedAt)}.` : '');
@@ -87,18 +103,26 @@ export function createWatchPage({ api, el, esc, card, pickCover, reelCovers, tex
       ${more.length ? `<section class="watch-more" aria-labelledby="watch-more"><h2 class="watch-heading" id="watch-more">Not in your library yet</h2><ul class="watch-rows">${more.join('')}</ul></section>` : ''}`;
     applyStyles(body);
     const cards = [...body.querySelectorAll('.watch-cards .card')];
-    if (animate && !reduced()) { body.classList.add('is-landing'); land(cards, picks.map(({ pick }) => pickCover(pick.itemId))); body.querySelector('.watch-more')?.style.setProperty('--after', `${LAND[Math.min(cards.length, LAND.length) - 1] || 0}ms`); }
-    else cards.forEach(node => node.classList.add('landed'));
+    if (animate && !reduced()) {
+      // Nothing takes focus or a click until it can be seen: the cards and the side column stay inert until they have landed.
+      body.classList.add('is-landing'); body.inert = true;
+      body.querySelector('.watch-more')?.style.setProperty('--after', `${LAND[Math.min(cards.length, LAND.length) - 1] || 0}ms`);
+      void land(cards, picks.map(({ pick }) => pickCover(pick.itemId)))
+        .then(() => body?.querySelector('.watch-more')?.getAnimations()[0]?.finished).catch(() => {})
+        .then(() => { if (token === painted && body) body.inert = false; });
+    } else cards.forEach(node => node.classList.add('landed'));
     setActions(empty && seen.size > 1 ? '<button class="pill" data-watch-action="again">Start over</button>' : empty ? '' : reroll);
   }
 
   // The first wait: three blank cards spinning, so the page has its shape before the answer.
   function ghosts() {
+    stopReels();
     body.innerHTML = reduced() ? '' : `<section class="watch-owned"><h2 class="watch-heading">In your library</h2><ul class="watch-cards" aria-hidden="true">${'<li class="watch-pick"><span class="card"><span class="cover"></span><span class="card-name">&nbsp;</span></span></li>'.repeat(GHOSTS)}</ul></section>`;
     spin([...body.querySelectorAll('.cover')]);
   }
 
   function unavailable(message, stopped) {
+    stopReels(); painted++;
     body.removeAttribute('inert'); body.classList.remove('is-thinking');
     body.innerHTML = `<p class="hist-empty watch-empty" role="${stopped ? 'status' : 'alert'}">${message}</p>`;
     status('');
@@ -117,19 +141,22 @@ export function createWatchPage({ api, el, esc, card, pickCover, reelCovers, tex
     controller?.abort(); controller = new AbortController();
     const { signal } = controller;
     // The reels are the wait. Picks already on screen spin again where they are; only a slow answer earns the longer note.
-    const cards = previous ? [...body.querySelectorAll('.watch-cards .card')] : [];
-    if (cards.length) { body.setAttribute('inert', ''); body.classList.add('is-thinking'); cards.forEach(node => node.classList.remove('landed')); spin(cards.map(node => node.querySelector('.cover'))); }
-    else ghosts();
+    // Suggestions only from outside the library stay where they are, dimmed; there is nothing of yours to spin.
+    if (previous) {
+      const cards = [...body.querySelectorAll('.watch-cards .card')];
+      stopReels(); painted++;
+      body.setAttribute('inert', ''); body.classList.add('is-thinking');
+      cards.forEach(node => node.classList.remove('landed'));
+      spin(cards.map(node => node.querySelector('.cover')));
+    } else ghosts();
     status(another ? 'Thinking of something else…' : 'Looking through your library…');
     setActions('<button class="pill" data-watch-action="cancel">Cancel</button>');
-    const later = setTimeout(() => { if (id === run) status(sub.textContent, true); }, another ? 0 : 250);
+    waitTimer = setTimeout(() => { if (id === run && sub) status(sub.textContent, true); }, another ? 0 : 250);
     try {
       const data = await api.mnemo.whatToWatch(another && !reset ? [...seen].slice(-SEEN_LIMIT) : [], another, signal);
-      clearTimeout(later);
       if (reset && id === run) seen = new Set();
       if (id === run && layer) show(data, { animate: true });
     } catch (error) {
-      clearTimeout(later);
       if (id !== run || !layer) return;
       // A newer request, from another tab or device, replaced this one: its answer is the cache now, so say nothing.
       const stopped = error.name === 'AbortError' || error.code === 'suggestions-superseded';
@@ -152,9 +179,11 @@ export function createWatchPage({ api, el, esc, card, pickCover, reelCovers, tex
     if (watchAction === 'again') void load(true, true);
   }
 
-  // `restore`: a Back or Forward step brings the page back as it was left, without asking again.
-  function open({ restore = false } = {}) {
+  // `visit`: a Back or Forward step names the visit it recorded; one still kept comes back as it was left, without asking again.
+  function open({ visit: step = 0 } = {}) {
     if (layer?.isConnected) return;
+    const kept = step && visits.get(step);
+    visit = step || ++nextVisit;
     opener = document.activeElement;
     const title = el('h1', { class: 'page-title', id: 'watch-title', tabindex: -1 }, 'What to watch');
     sub = el('p', { class: 'page-sub', role: 'status' });
@@ -172,7 +201,7 @@ export function createWatchPage({ api, el, esc, card, pickCover, reelCovers, tex
     document.body.append(layer); document.body.classList.add('web-layer-open'); layers();
     nav()?.push();
     title.focus({ preventScroll: true });
-    if (restore && current) { show(current); return; }
+    if (kept) { seen = kept.seen; before = null; show(kept.current); return; }
     seen = new Set(); current = null; before = null;
     void load(false);
   }
@@ -182,9 +211,9 @@ export function createWatchPage({ api, el, esc, card, pickCover, reelCovers, tex
     if (!layer) return;
     if (!internal && closing) return;
     if (!internal && nav()?.backIf(state => state.watch)) { closing = true; return; }
-    closing = false; run++; controller?.abort();
+    closing = false; run++; controller?.abort(); stopReels(); painted++;
     document.removeEventListener('keydown', onKey, true);
-    layer.remove(); layer = null;
+    layer.remove(); layer = null; body = actions = sub = wait = null; visit = 0;
     if (!document.querySelector('.web-layer')) document.body.classList.remove('web-layer-open');
     layers();
     if (!internal) { if (nav()?.stateMatches(state => state.watch)) nav().replace(); else nav()?.push(); }
@@ -192,5 +221,15 @@ export function createWatchPage({ api, el, esc, card, pickCover, reelCovers, tex
     opener = null;
   }
 
-  return { open, close, isOpen: () => !!layer?.isConnected };
+  // Reduce motion turned on mid-spin: stop the reels and show what is there.
+  function motion() {
+    if (!body || !reduced()) return;
+    stopReels();
+    body.querySelectorAll('.watch-reel').forEach(node => node.remove());
+    body.querySelector('.watch-cards[aria-hidden]')?.closest('section')?.remove();
+    body.querySelectorAll('.watch-cards .card').forEach(node => node.classList.add('landed'));
+    if (!body.classList.contains('is-thinking')) body.inert = false;
+  }
+
+  return { open, close, motion, isOpen: () => !!layer?.isConnected, visit: () => layer ? visit : false };
 }

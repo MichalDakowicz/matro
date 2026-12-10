@@ -11,7 +11,7 @@ const same = (a, b) => !!a && !!b
   && a.player === b.player
   && a.settings === b.settings
   && !!a.history === !!b.history
-  && !!a.watch === !!b.watch
+  && (a.watch || false) === (b.watch || false)
   && a.query === b.query
   && a.season === b.season
   && JSON.stringify(a.filters ?? null) === JSON.stringify(b.filters ?? null);
@@ -65,7 +65,7 @@ export function createHistory({ capture, apply, getScroll }) {
     const saved = history.state;
     if (restoreSaved && saved?.[KEY]) {
       // Restore library view (tab, collection, folder, query, scroll) on reload; never auto-restart playback or reopen transient overlays.
-      const target = { ...saved, player: null, detail: null, settings: false, history: false };
+      const target = { ...saved, player: null, detail: null, settings: false, history: false, watch: false };
       try { await apply(target, withoutPush); }
       finally { history.replaceState(entry(saved.idx ?? 0), ''); }
     } else {
