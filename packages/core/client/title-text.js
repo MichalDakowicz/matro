@@ -32,9 +32,9 @@ export const saveSeasonLabel = key => `Save ${typeof key === 'string' ? key : ke
 export const saveFromLabel = (code, group) => `Save from ${code} to ${group ? `the end of ${group}` : 'season end'}`;
 export const savePace = count => `${plural(count, 'episode')} · saved two at a time`;
 
-/** Line above a history or Up next entry: `Show · S1 E2` (just `S1 E2` without a `name`), `Movie · 2024`; watched entries are prefixed.
+/** Line above a history or Up next entry: `Show · S1 E2` (just `S1 E2` without a `name`), `Movie · 2024`, `Audio`; watched entries are prefixed.
  * @param {{ kind?: string }} item @param {{ name?: string, code?: string, year?: string | number, watched?: boolean }} [info] */
 export function itemKicker(item, { name, code, year, watched } = {}) {
-  const line = item.kind === 'show' ? [name, code].filter(Boolean).join(' · ') : year ? `Movie · ${year}` : 'Movie';
+  const line = item.kind === 'show' ? [name, code].filter(Boolean).join(' · ') : item.kind === 'audio' ? 'Audio' : year ? `Movie · ${year}` : 'Movie';
   return watched ? `Watched · ${line}` : line;
 }

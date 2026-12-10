@@ -1273,24 +1273,86 @@ test('watch history lists what was played with dates and opens the title', async
   const app = await electron.launch(launchOptions(profile)), page = await app.firstWindow();
   try {
     await page.getByRole('button', { name: 'Settings', exact: true }).click();
-    await page.getByRole('dialog', { name: 'Settings' }).getByRole('button', { name: /^Watch history/ }).click();
+    const settings = page.getByRole('dialog', { name: 'Settings' });
+    await settings.getByRole('button', { name: /^Watch history/ }).click();
+    // A page, not a dialog box: the title, how many were played, a period, then each day with its rows.
     const dialog = page.getByRole('dialog', { name: 'Watch history' });
-    await expect(dialog.getByRole('heading', { name: 'Today' })).toBeVisible();
+    await expect(dialog.getByRole('heading', { name: 'Watch history', level: 1 })).toBeFocused();
+    await expect(dialog.getByRole('heading', { name: 'Today', level: 2 })).toBeVisible();
     await expect(dialog.locator('[data-history-item]')).toHaveCount(1);
     await expect(dialog.getByText('1 item played', { exact: true })).toBeVisible();
-    await expect(dialog).toContainText('Stopped at 0:05 of 0:12');
+    const first = dialog.locator(`[data-history-item="${one.id}"]`);
+    await expect(first.locator('.hist-kicker')).toHaveText('Historian · S1 E1');
+    await expect(first.locator('.hist-title')).toHaveText('One');
+    await expect(first.locator('.hist-state')).toContainText('Stopped at 0:05 of 0:12');
+    await expect(first).toHaveAccessibleName(/^Open Historian, S1 E1, One\. .+\. Stopped at 0:05 of 0:12$/);
+    await expect(first.locator('.hist-art')).toBeVisible();
     await dialog.getByRole('button', { name: 'Last 30 days' }).click();
+    await expect(dialog.getByRole('button', { name: 'Last 30 days' })).toBeFocused();
+    await expect(dialog.getByRole('button', { name: 'Last 30 days' })).toHaveAttribute('aria-pressed', 'true');
     await expect(dialog.locator('[data-history-item]')).toHaveCount(2);
+    await expect(dialog.getByRole('heading', { level: 2 })).toHaveCount(2);
     await expect(dialog.getByText('2 items played', { exact: true })).toBeVisible();
     await expect(dialog).toContainText('Finished');
     // A title that was only marked watched has no played position, so it is not history.
     await expect(dialog.locator(`[data-history-item="${three.id}"]`)).toHaveCount(0);
+    // Back to the shortest period.
+    await dialog.getByRole('button', { name: 'Last 7 days' }).click();
+    await expect(dialog.locator('[data-history-item]')).toHaveCount(1);
+    // Esc steps back out of the history page only; Settings underneath stays. Browser Back and Forward do the same.
     await page.keyboard.press('Escape');
     await expect(dialog).toBeHidden();
-    await page.getByRole('dialog', { name: 'Settings' }).getByRole('button', { name: /^Watch history/ }).click();
+    await expect(settings).toBeVisible();
+    await page.goForward();
+    await expect(dialog).toBeVisible();
+    await page.goBack();
+    await expect(dialog).toBeHidden();
+    await expect(settings).toBeVisible();
+    await settings.getByRole('button', { name: /^Watch history/ }).click();
     await page.locator(`[data-history-item="${one.id}"]`).click();
     await expect(page.locator('#detail-overlay')).toBeVisible();
+    await expect(dialog).toBeHidden();
+    await expect(settings).toBeHidden();
+    // Back from the title returns to the history it was opened from.
+    await page.goBack();
+    await expect(dialog).toBeVisible();
+    await expect(page.locator('#detail-overlay')).toHaveCount(0);
+    await expect(dialog.getByRole('heading', { name: 'Watch history', level: 1 })).toBeFocused();
+    // A second Esc in the same breath, before the browser's Back step lands, must not pop Settings as well.
+    await page.evaluate(() => { for (let i = 0; i < 2; i++) document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); });
+    await expect(dialog).toBeHidden();
+    await expect(settings).toBeVisible();
   } finally { await app.close(); }
+});
+
+test('watch history says so when it is empty and keeps stills and lengths out of spoiler-safe rows', async () => {
+  const f = await fixtures(), folder = await fs.mkdtemp(path.join(f.dir, 'history-quiet-')), file = path.join(folder, 'Quiet.S01E01.Pilot.mkv');
+  await fs.copyFile(f.mkv, file);
+  // Local artwork next to the show gives it a backdrop for the history row to use.
+  await run(ffmpeg, ['-y', '-i', f.mkv, '-frames:v', '1', path.join(folder, 'fanart.jpg')]);
+  const episode = describe(file), played = { [episode.id]: { position: 5, duration: 12, completed: false, updated: Date.now() } };
+  for (const [name, progress, preferences] of [['empty', {}, {}], ['art', played, {}], ['spoiler-safe', played, { spoilerSafe: true }]]) {
+    const profile = await fs.mkdtemp(path.join(f.dir, 'history-states-'));
+    await fs.writeFile(path.join(profile, 'library.json'), JSON.stringify({ libraryVersion: 2, folders: [folder], items: [episode], queue: [], progress, preferences: { autoplay: false, volume: .3, motion: 'off', ...preferences } }));
+    const launch = launchOptions(profile); launch.env.MATRO_METADATA = '';
+    const app = await electron.launch(launch), page = await app.firstWindow();
+    try {
+      await page.getByRole('button', { name: 'Settings', exact: true }).click();
+      await page.getByRole('dialog', { name: 'Settings' }).getByRole('button', { name: /^Watch history/ }).click();
+      const dialog = page.getByRole('dialog', { name: 'Watch history' });
+      if (name === 'empty') {
+        await expect(dialog.getByText('Nothing played in this period.', { exact: true })).toBeVisible();
+        await expect(dialog.locator('[data-history-item]')).toHaveCount(0);
+        await dialog.getByRole('button', { name: 'All time' }).click();
+        await expect(dialog.getByText('Your watch history is empty.', { exact: true })).toBeVisible();
+      } else {
+        await expect(dialog.locator('[data-history-item]')).toHaveCount(1);
+        // The same episode: its backdrop and length show, until spoiler-safe hides both.
+        await expect(dialog.locator('.hist-art img')).toHaveCount(name === 'art' ? 1 : 0);
+        await expect(dialog.locator('.hist-state')).toHaveText(name === 'art' ? /Stopped at 0:05 of 0:12$/ : /Stopped at 0:05$/);
+      }
+    } finally { await app.close(); }
+  }
 });
 
 test('local settings page opens from the gear, has no account or host sections, and closes with back and Escape', async () => {

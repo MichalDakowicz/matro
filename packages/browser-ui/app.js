@@ -28,7 +28,7 @@ import { createSearch } from './search-page.js';
 import { letterRail, wireLetterRail } from './letter-rail.js';
 import { createHistory } from './history.js';
 import { wireWindowStrip } from './window-strip.js';
-import { el, note, openSettingsPage, panelRow, pill, row } from './settings-page.js';
+import { el, note, openSettingsPage, panelRow, pill, row, syncLayers } from './settings-page.js';
 const api = window.matro;
 if (api?.chooseSource && !document.querySelector('.desktop-source-button')) {
   const button = document.createElement('button'); button.className = 'pill desktop-source-button'; button.textContent = 'Server'; button.setAttribute('aria-label', 'Change server');
@@ -473,7 +473,11 @@ function openHostDownloads() {
   openSettings('host').push('Download to the server', mountHostDownloads, { wide: true, onLeave: leaveHostDownloads });
 }
 // Leaving settings for somewhere else: the caller records the next history step, so closing adds none of its own.
-function closeSettingsQuietly() { if (settingsPage?.layer.isConnected) navHistory.withoutPush(() => settingsPage.close()); }
+function closeSettingsQuietly() {
+  const open = historyView.isOpen() || !!settingsPage?.layer.isConnected;
+  navHistory.withoutPush(() => { historyView.close(true); if (settingsPage?.layer.isConnected) settingsPage.close(); });
+  return open;
+}
 window.matroSettings = { open: start => void openSettings(start) };
 // A server has no gear: the profile avatar opens the same page. Without one, the gear sits where the old footer button did.
 const settingsButton = () => api.settings ? '' : `<button class="help-button ${settingsPage ? 'turned' : ''}" data-action="settings" aria-label="Settings" aria-haspopup="dialog" aria-expanded="${!!settingsPage}">${GEAR}</button>`;
@@ -1033,7 +1037,10 @@ function showSeason(season) {
   if (slot && detailContext) { slot.innerHTML = titleActions.save(detailContext.items, saveTarget(detailContext.items, detailContext.target, season)); titleActions.paint($('#detail-overlay')); }
   navHistory.replace();
 }
-const historyView = createHistoryView({ $, getLibrary: () => library, esc, displayName, episodeName, code, fmt });
+// A show's still, then the title's backdrop, then its poster; none while spoilers are hidden, so the generated cover shows.
+const historyView = createHistoryView({ el, getLibrary: () => library, displayName, episodeName, code, fmt, artKey: metaKey, hidden: hideEpisodeSpoilers, year: item => meta(item)?.year,
+  image: item => hideEpisodeSpoilers(item) ? '' : listedEpisode(item)?.still || meta(item)?.backdrop || meta(item)?.poster || '',
+  openTitle: id => { closeSettingsQuietly(); if (library.items.some(item => item.id === id)) openDetail(id); else navHistory.replace(); }, nav: () => navHistory, layers: syncLayers });
 // Manual TMDB matching: search, then pin a result (or none) to the title.
 let matchItem = null, matchTimer, matchRun = 0;
 const cleanName = text => String(text).replace(/[._]+/g, ' ').replace(/\s*[[(]?\b(?:19|20)\d{2}\b[\])]?.*$/, '').trim() || String(text);
@@ -2065,7 +2072,7 @@ const actions = {
     const control = document.querySelector('[data-action=spoiler-safe]');
     control?.classList.toggle('on', library.preferences.spoilerSafe); control?.setAttribute('aria-checked', String(library.preferences.spoilerSafe)); control?.focus();
   },
-  history: historyView.open, 'close-history': () => $('#history-dialog')?.close(),
+  history: historyView.open,
   shortcuts: () => $('#shortcuts').showModal(), library: () => backToLibrary(),
   devices: () => openDevices(),
   toggle, backward: () => seek(offset + video.currentTime - SKIP), forward: () => seek(offset + video.currentTime + SKIP),
@@ -2182,8 +2189,6 @@ document.addEventListener('click', event => {
       catch (error) { if (error.name !== 'AbortError') throw error; }
       return;
     }
-    if (btn.dataset.historyDays) return historyView.setDays(Number(btn.dataset.historyDays));
-    if (btn.dataset.historyItem) { $('#history-dialog')?.close(); settingsPage?.close(); return openDetail(btn.dataset.historyItem); }
     if (btn.dataset.complete) return markComplete(btn.dataset.complete);
     if (btn.dataset.removeContinue) return removeContinue(btn.dataset.removeContinue);
     if (btn.dataset.markerStart) { markerDraft = { type: btn.dataset.markerStart, start: offset + video.currentTime }; renderTracks(); return; }
@@ -2287,8 +2292,9 @@ document.addEventListener('keydown', event => {
   if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'o') { event.preventDefault(); void attempt(actions.files); return; }
   if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k' && view === 'library' && stateLoaded) {
     if ($('dialog[open]')) return;
-    event.preventDefault(); closeSettingsQuietly();
-    if (tab !== 'search') { focusWanted = true; goTab('search'); } else { if (selected) closeDetail(); focusSearch(true); }
+    event.preventDefault(); const closed = closeSettingsQuietly();
+    // Closing a layer records no step of its own: when Search is already showing, the entry that still says "settings" is brought up to date.
+    if (tab !== 'search') { focusWanted = true; goTab('search'); } else { if (selected) closeDetail(); focusSearch(true); if (closed) navHistory.replace(); }
     return;
   }
   if (event.key === 'Escape') { if ($('dialog[open]')) return; if (fullscreenActive) { void api.window('fullscreen'); return; } if (selected) { if (!document.querySelector('.web-layer') && mnemoUi.fold()) return; closeDetail(); } else if (openCollection && view === 'library') setCollection(null, true); else if (sidePanel) { sidePanel = null; renderTracks(); } else if (view === 'player') void attempt(backToLibrary); return; }
@@ -2362,23 +2368,25 @@ async function applyHistory(state, withoutPush) {
       if (nextTab === 'search') query = nextQuery;
       if (selected) { $('#detail-overlay')?.remove(); selected = null; }
       renderLibrary();
-      if (nextTab === 'search' && prevTab !== 'search' && !state.settings && !state.detail && !$('dialog[open]')) focusSearch();
+      if (nextTab === 'search' && prevTab !== 'search' && !state.settings && !state.history && !state.detail && !$('dialog[open]')) focusSearch();
       if ($('.shell')) $('.shell').scrollTop = state.scroll || 0;
       if (prevCollection && !nextCollection && (nextTab === 'movie' || nextTab === 'home')) root.querySelector(`[data-collection="${CSS.escape(prevCollection)}"]`)?.focus({ preventScroll: true });
     } else {
       if (typeof state.scroll === 'number' && $('.shell') && !state.detail && !selected) $('.shell').scrollTop = state.scroll;
     }
-    // Back closes the settings page, Forward opens it again.
-    if (nextSettings && !settingsPage?.layer.isConnected) openSettings();
-    else if (!nextSettings && settingsPage?.layer.isConnected) settingsPage.close();
+    // Layers that are leaving close first (title, history, settings), then the ones that are entering open (settings, history, title), so the
+    // page that ends up on top takes focus and remembers the right opener. Back closes a layer, Forward opens it again.
     const detailItem = state.detail ? library.items.find(item => item.id === state.detail) : null;
+    if (!detailItem && selected) closeDetail(true);
+    if (!state.history && historyView.isOpen()) historyView.close(true);
+    if (!nextSettings && settingsPage?.layer.isConnected) settingsPage.close();
+    if (nextSettings && !settingsPage?.layer.isConnected) openSettings();
+    if (state.history && !historyView.isOpen()) historyView.open();
     if (detailItem) {
       const season = state.season !== null && state.season !== undefined ? String(state.season) : null;
       detailSeason = season !== null ? { key: titleKey(detailItem), season } : null;
       if (selected?.id !== detailItem.id) openDetail(detailItem.id);
       else if (season !== null) showSeason(season);
-    } else if (selected) {
-      closeDetail(true);
     }
   });
 }
@@ -2386,7 +2394,7 @@ const navHistory = createHistory({
   capture: () => ({
     tab, collection: openCollection, folder: folderFilter,
     detail: selected?.id || null, player: view === 'player' ? current?.id || null : null,
-    settings: !!settingsPage?.layer.isConnected, query: tab === 'search' ? query : '', filters: ['movie', 'show', 'audio', 'search'].includes(tab) ? filtersOf(tab) : null,
+    settings: !!settingsPage?.layer.isConnected, history: historyView.isOpen(), query: tab === 'search' ? query : '', filters: ['movie', 'show', 'audio', 'search'].includes(tab) ? filtersOf(tab) : null,
     season: selected?.kind === 'show' && detailSeason?.key === titleKey(selected) ? detailSeason.season : null
   }),
   apply: applyHistory,
