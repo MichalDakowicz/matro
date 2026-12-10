@@ -1,9 +1,10 @@
-// The sign-in page's library wall: a tilted, slowly moving set of poster columns beyond a diagonal edge.
+// The sign-in page's library wall: a tilted, slowly moving set of poster columns beyond a soft diagonal edge.
 // It is decoration only (hidden from assistive tech, never focusable); pointing at a poster pauses the wall and shows the title.
 // An older server without /api/public/catalogue, or one with the setting off, leaves the plain sign-in page.
 import { h } from './dom.js';
 
-const COLUMNS = 10, PER_COLUMN = 10;
+// Enough columns and posters per column to cover a tilted 2560×1440 wall at every point of the loop; a small library repeats.
+const COLUMNS = 18, PER_COLUMN = 16;
 const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 const duration = minutes => (minutes >= 60 ? `${Math.floor(minutes / 60)}h${minutes % 60 ? ` ${minutes % 60}m` : ''}` : `${minutes}m`);
 function facts(title) {
@@ -21,10 +22,11 @@ export async function catalogueWall(page) {
     titles = response.ok ? (await response.json()).titles : null;
   } catch { return; }
   if (!Array.isArray(titles) || titles.length < 4 || !page.isConnected) return;
-  titles = titles.filter(title => typeof title?.poster === 'string' && title.poster.startsWith('/api/public/catalogue/'));
+  titles = titles.filter(title => typeof title?.poster === 'string' && /^\/api\/public\/catalogue\/[a-f0-9]{16}\.jpg$/.test(title.poster));
   for (let i = titles.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [titles[i], titles[j]] = [titles[j], titles[i]]; }
   const n = titles.length, length = Math.max(PER_COLUMN, Math.ceil(n / COLUMNS));
-  const poster = index => h('span', { class: 'signin-poster', 'data-index': String(index) }, h('img', { src: titles[index].poster, alt: '', draggable: false, decoding: 'async' }));
+  // `--art` feeds the blurred halo of the poster's own artwork behind it.
+  const poster = index => h('span', { class: 'signin-poster', 'data-index': String(index), style: { '--art': `url("${titles[index].poster}")` } }, h('img', { src: titles[index].poster, alt: '', draggable: false, decoding: 'async' }));
   const columns = Array.from({ length: COLUMNS }, (_, c) => {
     const picks = Array.from({ length }, (_, k) => (c * 3 + k * COLUMNS) % n);
     // Two copies: the track moves by half its height and starts again without a jump.
@@ -44,8 +46,8 @@ export async function catalogueWall(page) {
     name.textContent = title.title; meta.textContent = facts(title); about.textContent = title.overview || ''; about.hidden = !title.overview;
     detail.hidden = false;
     const box = target.getBoundingClientRect(), width = detail.offsetWidth, height = detail.offsetHeight, gap = 20;
-    // Beside the poster, never across the slit into the form (the edge sits at about two fifths of the width).
-    const left = box.left - width - gap > innerWidth * .4 ? box.left - width - gap : Math.min(box.right + gap, innerWidth - width - 16);
+    // Beside the poster, never across the soft edge into the form.
+    const left = box.left - width - gap > wall.getBoundingClientRect().left + innerWidth * .12 ? box.left - width - gap : Math.min(box.right + gap, innerWidth - width - 16);
     detail.style.left = `${left}px`;
     detail.style.top = `${Math.max(16, Math.min(box.top + box.height / 2 - height / 2, innerHeight - height - 16))}px`;
   }

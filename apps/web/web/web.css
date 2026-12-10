@@ -208,31 +208,45 @@ body.no-fullscreen [data-action="fullscreen"]{display:none!important}
 .set-stack.wide{width:100%;align-items:stretch}.set-stack.wide .search-field{height:48px}
 .set-server .mono{font-size:12px}
 
-/* Sign-in library wall (signin-wall.js): the form keeps the left two fifths; past a hard diagonal edge, tilted poster
-   columns drift up and down. Posters are the only colour. Pointing at one pauses the wall and shows the title beside it. */
-.signin .welcome{max-width:calc(34vw - 72px)}.signin .welcome h1{font-size:clamp(40px,3.4vw,56px)}
-.signin-wall{position:fixed;top:0;bottom:0;right:0;left:34vw;overflow:hidden;background:rgb(var(--ink) / .05);clip-path:polygon(12vw 0,100% 0,100% 100%,0 100%)}
-.signin-tilt{position:absolute;inset:-30% -24%;display:flex;justify-content:center;gap:14px;transform:rotate(-11deg)}
+/* Sign-in library wall (signin-wall.js): the form keeps the left two fifths; past a soft, blurred edge on the same slant,
+   tilted poster columns drift up and down. The tilted columns are oversized so no corner of the wall is ever empty. Posters are the only colour. Pointing at one pauses the wall and shows the title beside it. */
+.signin .welcome{position:relative;z-index:1;max-width:calc(34vw - 72px)}.signin .welcome h1{font-size:clamp(40px,3.4vw,56px)}
+/* A slanted gradient starts on the line through the wall's top-left corner, so every stop carries the slant's height
+   (19.1vh = tan 11° of the height) to stay clear at the bottom; the wall's left puts the start of the fade just past the form at mid-height.
+   --form-end: where the form's text ends (the page is centred and capped at 1720px), so on big screens the wall sits beside it.
+   --slant: the edge leans like '/', from about 46% of the width at the top to 34% at the bottom. --tilt: the columns lean the same way, less. */
+.signin{--slant:11deg;--tilt:6deg;--form-end:calc(max(0px,(100vw - 1720px) / 2) + 56px + min(520px,34vw - 72px))}
+.signin-wall{position:fixed;top:0;bottom:0;right:0;left:calc(var(--form-end) + 24px - 4vw - 9.7vh);overflow:hidden;--edge:linear-gradient(calc(90deg + var(--slant)),transparent calc(19.1vh + 4vw),#000 calc(19.1vh + 18vw));-webkit-mask-image:var(--edge);mask-image:var(--edge)}
+/* The blur under moving posters is redrawn every frame, so it covers only the strip along the edge. */
+.signin-wall::after{content:'';position:absolute;top:0;bottom:0;left:0;width:calc(20vh + 28vw);pointer-events:none;-webkit-backdrop-filter:blur(16px);backdrop-filter:blur(16px);--soft:linear-gradient(calc(90deg + var(--slant)),#000 calc(19.1vh + 8vw),transparent calc(19.1vh + 24vw));-webkit-mask-image:var(--soft);mask-image:var(--soft)}
+.signin-tilt{position:absolute;inset:-25% -20%;display:flex;justify-content:center;gap:14px;transform:rotate(var(--tilt))}
 .signin-col{flex:none;width:clamp(104px,7.6vw,156px)}.signin-col:nth-child(odd) .signin-track{animation-direction:reverse}
-.signin-track{display:flex;flex-direction:column;gap:14px;animation:signin-drift var(--dur,60s) linear infinite}
+.signin-track{display:flex;flex-direction:column;gap:14px;will-change:transform;animation:signin-drift var(--dur,60s) linear infinite}
 @keyframes signin-drift{to{transform:translateY(calc(-50% - 7px))}}
-.signin-poster{display:block;aspect-ratio:2/3;border-radius:6px;overflow:hidden;background:rgb(var(--ink) / .06);transition:opacity .4s cubic-bezier(.2,.75,.15,1),transform .4s cubic-bezier(.2,.75,.15,1)}
-.signin-poster img{display:block;width:100%;height:100%;object-fit:cover;user-select:none}
+/* Each poster's art blurs out around it, as the library reel's glow does (blur, .36 dark / .18 light). The moving track is its own
+   compositor layer, so the blur is drawn once, not every frame. */
+/* Halos sit at z-index -1 in the track's own layer, behind every poster, so a halo only tints the background between posters.
+   That holds only while a poster makes no stacking context of its own: dimming and lifting act on the image and halo, not the poster. */
+.signin-poster{position:relative;display:block;aspect-ratio:2/3}
+.signin-poster img{position:relative;display:block;width:100%;height:100%;object-fit:cover;user-select:none;border-radius:6px;background:rgb(var(--bg-rgb));transition:opacity .4s cubic-bezier(.2,.75,.15,1),transform .4s cubic-bezier(.2,.75,.15,1)}
+.signin-poster::before{content:'';position:absolute;inset:-12%;z-index:-1;background:var(--art) center/cover;filter:blur(28px);opacity:.36;transition:opacity .4s cubic-bezier(.2,.75,.15,1)}
+:root[data-theme=light] .signin-poster::before{opacity:.18}
 .signin-wall.paused .signin-track{animation-play-state:paused}
-.signin-wall.paused .signin-poster{opacity:.4}.signin-wall.paused .signin-poster.lit{opacity:1;transform:scale(1.04)}
+.signin-wall.paused .signin-poster:not(.lit) img{opacity:.4}.signin-wall.paused .signin-poster:not(.lit)::before{opacity:.14}:root[data-theme=light] .signin-wall.paused .signin-poster:not(.lit)::before{opacity:.07}.signin-wall.paused .signin-poster.lit img{transform:scale(1.04)}
 .signin-detail{position:fixed;z-index:20;width:320px;padding:18px 20px 20px;border-radius:18px;background:rgb(var(--glass) / .82);border:1px solid var(--line);backdrop-filter:blur(18px);box-shadow:0 24px 60px #0008;pointer-events:none}
 .signin-detail h2{font-size:24px;line-height:1.1;letter-spacing:-.04em;margin-top:6px}
 .signin-meta{font-size:12px;color:var(--dim)}
 .signin-about{margin-top:10px;font-size:13.5px;line-height:1.55;color:var(--muted);display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
 :root[data-theme=light] .signin-detail{box-shadow:0 24px 60px #0003}
-@media(prefers-reduced-motion:reduce){.signin-track{animation:none}.signin-poster{transition:none}}
+@media(prefers-reduced-motion:reduce){.signin-track{animation:none}.signin-poster img,.signin-poster::before{transition:none}}
 body.reduce-motion .signin-track{animation:none}
 /* Narrower windows and phones: a short band above the form, edge cut on the slant. */
 @media(max-width:980px){
   .signin .welcome{max-width:640px}
   .signin{padding-top:236px}
-  .signin-wall{position:absolute;left:0;bottom:auto;height:210px;clip-path:polygon(0 0,100% 0,100% 74%,0 100%)}
-  .signin-tilt{inset:-90% -10%}
+  .signin-wall{position:absolute;left:0;bottom:auto;height:210px;--edge:linear-gradient(calc(180deg - var(--tilt)),#000 55%,transparent 98%)}
+  .signin-wall::after{width:auto;right:0;--soft:linear-gradient(calc(180deg - var(--tilt)),transparent 40%,#000 85%)}
+  .signin-tilt{inset:-60% -20%}
   .signin-col{width:92px}
   .signin-detail{display:none}
 }

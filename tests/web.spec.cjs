@@ -204,6 +204,22 @@ test('receiver shows local title, artwork and plot without TMDB', async () => {
   }
 });
 
+// Points along the sign-in wall's edges and corners, at several points of its loop, must land on a poster column, never on an empty corner.
+const wallHoles = page => page.evaluate(() => {
+  const box = document.querySelector('.signin-wall').getBoundingClientRect(), holes = [];
+  for (const fraction of [0, .25, .5, .75, .999]) {
+    for (const animation of document.getAnimations()) animation.currentTime = animation.effect.getTiming().duration * fraction;
+    for (const [fx, fy] of [[0, 0], [1, 0], [0, 1], [1, 1], [.5, 0], [.5, 1], [0, .5], [1, .5]]) {
+      const x = box.left + 2 + fx * (box.width - 4), y = box.top + 2 + fy * (box.height - 4);
+      // Nudge sideways past the narrow gap between two columns.
+      const covered = [0, 4, -4, 8, -8, 12, -12, 16, -16, 20, -20].some(dx => document.elementsFromPoint(Math.min(Math.max(x + dx, box.left + 1), box.right - 1), y).some(el => el.closest('.signin-poster, .signin-track')));
+      if (!covered) holes.push([fraction, fx, fy]);
+    }
+  }
+  for (const animation of document.getAnimations()) animation.play();
+  return holes;
+});
+
 test('the sign-in page shows the library wall from the server and still signs in', async () => {
   const f = await fixtures(), root = await fs.mkdtemp(path.join(f.dir, 'signin-wall-'));
   const names = ['Harbour Lights', 'Paper Moons', 'The Long Thaw', 'Quiet Engines', 'Salt Road', 'Glasshouse'];
@@ -226,10 +242,11 @@ test('the sign-in page shows the library wall from the server and still signs in
     browser = await electron.launch({ args: [path.resolve(__dirname, 'web-host.cjs')], env });
     const page = await browser.firstWindow();
     await browser.evaluate(({ BrowserWindow }) => { BrowserWindow.getAllWindows()[0].show(); });
-    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.setViewportSize({ width: 1440, height: 900 });
     const wall = page.locator('.signin-wall');
     await expect(wall).toHaveAttribute('aria-hidden', 'true');
     await expect.poll(() => wall.locator('img').evaluateAll(images => images.filter(img => img.naturalWidth > 0).length)).toBeGreaterThan(names.length);
+    expect(await wallHoles(page)).toEqual([]);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     // Pointing at a poster pauses the wall and names the title beside it.
     await page.screenshot({ path: path.join(f.dir, 'signin-wall-dark.png') });
@@ -252,6 +269,7 @@ test('the sign-in page shows the library wall from the server and still signs in
     await page.setViewportSize({ width: 390, height: 800 });
     await expect(wall).toBeVisible();
     await page.screenshot({ path: path.join(f.dir, 'signin-wall-light-narrow.png') });
+    expect(await wallHoles(page)).toEqual([]);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     await page.getByRole('textbox', { name: 'Username', exact: true }).fill('head');
     await page.getByLabel('Password', { exact: true }).fill('signin-wall-pass');
