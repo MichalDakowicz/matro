@@ -68,7 +68,7 @@ export default function ViewerScreen({ base, onSignedOut, onChangeServer, onSwit
   const [openSeason, setOpenSeason] = useState<number | undefined>(), [watchOpen, setWatchOpen] = useState(false), [linkChoices, setLinkChoices] = useState<{ groups: Item[][]; season?: number } | null>(null), [linkTick, setLinkTick] = useState(0);
   const [selected, setSelected] = useState<string | null>(null), [playing, setPlaying] = useState<{ item: Item; start?: number; saved?: SavedMedia; remoteStart?: RemoteStart } | null>(null);
   const [offline, setOffline] = useState(false), playRun = useRef(0);
-  const [offlineChoices, setOfflineChoices] = useState<Item[] | null>(null);
+  const [offlineChoices, setOfflineChoices] = useState<{ items: Item[]; wanted: Item[] } | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const revision = useRef<string | undefined>(undefined), loading = useRef(false);
   const alerts = useMovieRequestAlerts(base, !offline && data?.movieRequestPushEnabled === true, data?.user.role === 'admin');
@@ -369,9 +369,9 @@ export default function ViewerScreen({ base, onSignedOut, onChangeServer, onSwit
     void saveOffline(base, data.user, item, saveName(item)).catch(error => notify(`Couldn’t save “${saveName(item)}”. ${friendly(error.message)}`));
     notify(savingOne(saveName(item)), savedLink);
   };
-  const openOfflineChoices = (list: Item[]) => {
-    const pending = list.filter(item => !savedIds.has(item.id));
-    if (pending.length) setOfflineChoices(pending);
+  // `list`: every file the dialog can offer; `wanted`: what starts ticked.
+  const openOfflineChoices = (list: Item[], wanted = list) => {
+    if (list.some(item => !savedIds.has(item.id))) setOfflineChoices({ items: list, wanted });
     else Alert.alert('Already saved', 'These titles are saved on this device.');
   };
   // Marks a season, a whole show or earlier episodes in one request (or one local change when offline).
@@ -530,7 +530,7 @@ export default function ViewerScreen({ base, onSignedOut, onChangeServer, onSwit
       <Dock active={dockTab} onChange={jump} saving={saving} hidden={keyboard} />
     </View>
     {/* The title page is an overlay, so the list underneath stays mounted and keeps its scroll position. */}
-    {detail && data && <View style={s.overlay}><TitleScreen key={`${selected}:${openSeason ?? ''}`} {...art} subtitles={{ send: (item, file, label) => addSubtitle(base, data.user, offline, item.id, file, label), notify }} rate={rate} initialSeason={openSeason} opened={openedId} data={data} items={detail} onBack={() => setSelected(null)} onPlay={play} smart={offline || savedOnly || !smartReady ? undefined : { rule: smart.rules[titleKey(detail[0])], onChange: rule => keepRule(detail, rule) }} onMark={(list, done) => void markMany(list, done)} online={offline || savedOnly ? undefined : { admin, tmdb: data.metadataEnabled === true, notify, onMetadata: metadata => setData(latest => latest && { ...latest, metadata }) }} onSave={offline || savedOnly ? undefined : item => openOfflineChoices([item])} onSaveMany={offline || savedOnly ? undefined : openOfflineChoices} onRemoveSaved={savedOnly ? removeSaved : undefined} savedIds={savedIds} savingIds={savingIds} unavailableIds={unavailableIds} /></View>}
+    {detail && data && <View style={s.overlay}><TitleScreen key={`${selected}:${openSeason ?? ''}`} {...art} subtitles={{ send: (item, file, label) => addSubtitle(base, data.user, offline, item.id, file, label), notify }} rate={rate} initialSeason={openSeason} opened={openedId} data={data} items={detail} onBack={() => setSelected(null)} onPlay={play} onMark={(list, done) => void markMany(list, done)} online={offline || savedOnly ? undefined : { admin, tmdb: data.metadataEnabled === true, notify, onMetadata: metadata => setData(latest => latest && { ...latest, metadata }) }} onSave={offline || savedOnly ? undefined : item => openOfflineChoices([item])} onSaveMany={offline || savedOnly ? undefined : openOfflineChoices} onRemoveSaved={savedOnly ? removeSaved : undefined} savedIds={savedIds} savingIds={savingIds} unavailableIds={unavailableIds} /></View>}
     <Grain />
     <Toast notice={notice} bottom={toastBottom} onDismiss={dismiss} />
   </View>;
@@ -543,9 +543,9 @@ export default function ViewerScreen({ base, onSignedOut, onChangeServer, onSwit
       {player && isAndroidTv ? null : kept.current}
     </View>
     {!player && <>
-      {!offline && data && offlineChoices && <OfflineChoices base={base} items={offlineChoices} preferences={data.preferences} legacy={legacyServer(data)} multiAudio={multiAudioServer(data)} close={() => setOfflineChoices(null)} onTracks={rememberSavedTracks}
-        save={async choices => {
-          const skipped = (await saveOfflineBatch(base, data.user, offlineChoices, saveName, { choices })).length, started = offlineChoices.length - skipped;
+      {!offline && data && offlineChoices && <OfflineChoices base={base} items={offlineChoices.items} wanted={offlineChoices.wanted} data={data} savedIds={savedIds} savingIds={savingIds} smart={offlineChoices.items[0].kind !== 'show' || savedOnly || !smartReady ? undefined : { rule: smart.rules[titleKey(offlineChoices.items[0])], onChange: rule => keepRule(offlineChoices.items, rule) }} legacy={legacyServer(data)} multiAudio={multiAudioServer(data)} close={() => setOfflineChoices(null)} onTracks={rememberSavedTracks}
+        save={async (picked, choices) => {
+          const skipped = (await saveOfflineBatch(base, data.user, picked, saveName, { choices })).length, started = picked.length - skipped;
           setOfflineChoices(null);
           notify([started ? savingMany(started) : '', skipped ? `${plural(skipped, 'title')} can’t be saved on this version.` : ''].filter(Boolean).join(' '), savedLink);
         }} />}
