@@ -57,10 +57,12 @@ export const panelRow = ({ label, hint, push, build, wide, onLeave, terms }) => 
 export const pill = (label, onclick, props = {}) => el('button', { type: 'button', class: `pill small ${props.primary ? 'primary' : ''}`.trim(), onclick, ...props.attrs }, label);
 export const note = text => el('p', { class: 'set-note' }, text);
 
-// While a full-page layer is up, the app beneath it and every layer below the top one are inert: the keyboard and screen readers stay on the page in front.
+// While a full-page layer is up, the app beneath it (bar the dock) and every layer below the top one are inert: the keyboard and screen readers stay on the page in front.
 export function syncLayers() {
   const top = [...document.querySelectorAll('.web-layer')].at(-1);
-  for (const node of document.querySelectorAll('#app, .web-layer')) node.inert = !!top && node !== top;
+  for (const node of document.querySelectorAll('.web-layer')) node.inert = !!top && node !== top;
+  // The dock is the one part of the app left live: it rides above the layer, beside its back arrow.
+  for (const node of document.querySelectorAll('#app > :not(.shell), #app > .shell > :not(.dock-wrap)')) node.inert = !!top;
 }
 export function openSettingsPage({ sections, title = 'Settings', sub = '', start, label = 'Settings', onClose, closeLabel = 'Close settings' }) {
   const reduced = () => document.body.classList.contains('reduce-motion') || matchMedia('(prefers-reduced-motion: reduce)').matches;

@@ -586,7 +586,7 @@ function renderLibrary() {
   // Background polls re-render the page; an unchanged dock stays mounted so its backdrop blur and view transition do not flash.
   const oldDock = $('.dock-wrap'), focused = oldDock?.contains(document.activeElement) ? document.activeElement : null, focusVisible = focused?.matches(':focus-visible');
   root.innerHTML = `<div class="shell">${dock()}<main class="page">${page}</main>${settingsButton()}</div>`;
-  const newDock = $('.dock-wrap');
+  const newDock = $('.dock-wrap'); syncLayers();
   if (oldDock && oldDock.outerHTML === newDock.outerHTML) { newDock.replaceWith(oldDock); focused?.focus({ preventScroll: true, focusVisible }); }
   applyStyles(root);
   if (tab === 'search') search.wire($('.page'), { search: updateSearch });
@@ -2032,8 +2032,10 @@ const TAB_ORDER = ['home', 'movie', 'show', 'audio', 'search', 'folders', 'downl
 function goTab(next) {
   if (next === 'movie-requests' && api.openMovieRequests) return api.openMovieRequests();
   if (api.hiddenTabs?.includes(next)) return;
+  // The dock stays reachable over a settings or history page: picking a tab leaves the page first, and is then not a second click on the tab beneath it.
+  const left = closeSettingsQuietly();
   // Clicking the selected dock item again deselects it, which is the landing page.
-  if (next === tab && next !== 'home' && !folderFilter && !selected) next = 'home';
+  if (next === tab && next !== 'home' && !folderFilter && !selected && !left) next = 'home';
   // Back to the landing page slides vertically; moving between tabs slides in the dock's direction.
   const from = TAB_ORDER.indexOf(folderFilter ? 'home' : tab), to = TAB_ORDER.indexOf(next);
   if (from === to && !selected) return goTabNow(next);
