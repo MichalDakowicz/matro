@@ -24,11 +24,15 @@ export async function catalogueWall(page) {
   if (!Array.isArray(titles) || titles.length < 4 || !page.isConnected) return;
   titles = titles.filter(title => typeof title?.poster === 'string' && /^\/api\/public\/catalogue\/[a-f0-9]{16}\.jpg$/.test(title.poster));
   for (let i = titles.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [titles[i], titles[j]] = [titles[j], titles[i]]; }
-  const n = titles.length, length = Math.max(PER_COLUMN, Math.ceil(n / COLUMNS));
+  const n = titles.length, base = Math.max(PER_COLUMN, Math.ceil(n / COLUMNS));
+  // Where the loop joins, a column's last poster meets its first: keep them different.
+  const length = (base - 1) % n === 0 ? base + 1 : base;
   // `--art` feeds the blurred halo of the poster's own artwork behind it.
   const poster = index => h('span', { class: 'signin-poster', 'data-index': String(index), style: { '--art': `url("${titles[index].poster}")` } }, h('img', { src: titles[index].poster, alt: '', draggable: false, decoding: 'async' }));
   const columns = Array.from({ length: COLUMNS }, (_, c) => {
-    const picks = Array.from({ length }, (_, k) => (c * 3 + k * COLUMNS) % n);
+    // Consecutive titles down a column; each column starts about 0.38 of the list further on, so every title shows up
+    // and side-by-side posters differ for any library of three or more.
+    const picks = Array.from({ length }, (_, k) => (k + c * Math.max(1, Math.round(n * .38))) % n);
     // Two copies: the track moves by half its height and starts again without a jump.
     return h('div', { class: 'signin-col', style: { '--dur': `${length * (5 + (c % 3))}s` } }, h('div', { class: 'signin-track' }, picks.map(poster), picks.map(poster)));
   });
@@ -47,7 +51,7 @@ export async function catalogueWall(page) {
     detail.hidden = false;
     const box = target.getBoundingClientRect(), width = detail.offsetWidth, height = detail.offsetHeight, gap = 20;
     // Beside the poster, never across the soft edge into the form.
-    const left = box.left - width - gap > wall.getBoundingClientRect().left + innerWidth * .12 ? box.left - width - gap : Math.min(box.right + gap, innerWidth - width - 16);
+    const left = box.left - width - gap > wall.getBoundingClientRect().left + innerWidth * .14 + innerHeight * .2 ? box.left - width - gap : Math.min(box.right + gap, innerWidth - width - 16);
     detail.style.left = `${left}px`;
     detail.style.top = `${Math.max(16, Math.min(box.top + box.height / 2 - height / 2, innerHeight - height - 16))}px`;
   }

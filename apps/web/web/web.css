@@ -214,8 +214,8 @@ body.no-fullscreen [data-action="fullscreen"]{display:none!important}
 /* A slanted gradient starts on the line through the wall's top-left corner, so every stop carries the slant's height
    (19.1vh = tan 11° of the height) to stay clear at the bottom; the wall's left puts the start of the fade just past the form at mid-height.
    --form-end: where the form's text ends (the page is centred and capped at 1720px), so on big screens the wall sits beside it.
-   --slant: the edge leans like '/', from about 46% of the width at the top to 34% at the bottom. --tilt: the columns lean the same way, less. */
-.signin{--slant:11deg;--tilt:6deg;--form-end:calc(max(0px,(100vw - 1720px) / 2) + 56px + min(520px,34vw - 72px))}
+   --slant: the edge leans like '/', from about 46% of the width at the top to 34% at the bottom. --tilt: the columns (the way the posters scroll) lean the other way, like '\', less. */
+.signin{--slant:11deg;--tilt:-6deg;--form-end:calc(max(0px,(100vw - 1720px) / 2) + 56px + min(520px,34vw - 72px))}
 .signin-wall{position:fixed;top:0;bottom:0;right:0;left:calc(var(--form-end) + 24px - 4vw - 9.7vh);overflow:hidden;--edge:linear-gradient(calc(90deg + var(--slant)),transparent calc(19.1vh + 4vw),#000 calc(19.1vh + 18vw));-webkit-mask-image:var(--edge);mask-image:var(--edge)}
 /* The blur under moving posters is redrawn every frame, so it covers only the strip along the edge. */
 .signin-wall::after{content:'';position:absolute;top:0;bottom:0;left:0;width:calc(20vh + 28vw);pointer-events:none;-webkit-backdrop-filter:blur(16px);backdrop-filter:blur(16px);--soft:linear-gradient(calc(90deg + var(--slant)),#000 calc(19.1vh + 8vw),transparent calc(19.1vh + 24vw));-webkit-mask-image:var(--soft);mask-image:var(--soft)}
@@ -245,8 +245,8 @@ body.reduce-motion .signin-track{animation:none}body.reduce-motion .signin-hold{
 @media(max-width:980px){
   .signin .welcome{max-width:640px}
   .signin{padding-top:236px}
-  .signin-wall{position:absolute;left:0;bottom:auto;height:210px;--edge:linear-gradient(calc(180deg - var(--tilt)),#000 55%,transparent 98%)}
-  .signin-wall::after{width:auto;right:0;--soft:linear-gradient(calc(180deg - var(--tilt)),transparent 40%,#000 85%)}
+  .signin-wall{position:absolute;left:0;bottom:auto;height:210px;--edge:linear-gradient(174deg,#000 55%,transparent 98%)}
+  .signin-wall::after{width:auto;right:0;--soft:linear-gradient(174deg,transparent 40%,#000 85%)}
   .signin-tilt{inset:-60% -20%}
   .signin-col{width:92px}
   .signin-detail{display:none}
