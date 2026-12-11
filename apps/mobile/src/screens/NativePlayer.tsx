@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Alert, Animated, AppState, BackHandler, Platform, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import { Alert, Animated, AppState, BackHandler, Platform, StatusBar, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { FocusPressable as Pressable, isAndroidTv } from '../components/TvFocus';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { isPictureInPictureSupported, VideoView } from 'expo-video';
@@ -87,6 +87,9 @@ export default function NativePlayer({ base, headers, item, data, initialPositio
   const bitmap = !!p.info?.embedded.some(track => track.index === p.subtitle && track.bitmap);
   const { fit, indicator, stageTouches } = usePinchToFill(!!p.info?.video, bitmap, () => tapRef.current());
   const insets = useSafeAreaInsets(), { width, height } = useWindowDimensions(), landscape = width > height;
+  // Portrait shows the status bar again, but the inset measured while landscape hid it can stay 0 (seen after closing a panel
+  // and rotating back), so the bar's own height is the floor. Landscape keeps the bar hidden and uses the cutout inset.
+  const topInset = landscape ? insets.top : Math.max(insets.top, StatusBar.currentHeight ?? 0);
   const [subtitlePosition, setSubtitlePosition] = useSubtitlePosition();
   const [captionSize, setCaptionSize] = useState({ width: 0, height: 0 });
   const [floating, setFloating] = useState(false), [headerEnd, setHeaderEnd] = useState(0), [controlsTop, setControlsTop] = useState<number | null>(null);
@@ -144,7 +147,7 @@ export default function NativePlayer({ base, headers, item, data, initialPositio
   // Captions and the Skip pill keep one place. They rise only when the controls (or the pills) would cover them, and glide on the player's curve.
   const controlsHeight = controlsTop !== null ? height - controlsTop : insets.bottom + 100;
   const pills = (segment ? 1 : 0) + (creditsNext ? 1 : 0), skipBottom = controlsHeight + 12, skipTop = height - skipBottom - pills * 50 - (pills > 1 ? 8 : 0);
-  const captionTop = Math.max(insets.top + 12, controls ? headerEnd + 8 : 0);
+  const captionTop = Math.max(topInset + 12, controls ? headerEnd + 8 : 0);
   const pictureBottom = (height - pictureHeight) / 2 + pictureHeight * .06;
   const captionBottom = Math.max(insets.bottom + 16, pictureBottom);
   const captionLeft = insets.left + 12, captionRight = insets.right + 12;
@@ -172,8 +175,8 @@ export default function NativePlayer({ base, headers, item, data, initialPositio
         }]}>{p.caption.trim()}</Text>
     </Animated.View>}
     {(!isAndroidTv || controls) && <Animated.View pointerEvents={controls ? 'box-none' : 'none'} style={[StyleSheet.absoluteFill, { opacity: isAndroidTv ? 1 : fade }]}>
-      <LinearGradient pointerEvents="none" colors={[chrome.fadeStart, 'transparent']} style={[s.topFade, { height: insets.top + 120 }]} />
-      <View onLayout={({ nativeEvent: { layout } }) => setHeaderEnd(layout.y + layout.height)} style={[s.top, { top: landscape ? 8 : insets.top + 12, left: Math.max(14, insets.left), right: Math.max(14, insets.right) }]}>
+      <LinearGradient pointerEvents="none" colors={[chrome.fadeStart, 'transparent']} style={[s.topFade, { height: topInset + 120 }]} />
+      <View onLayout={({ nativeEvent: { layout } }) => setHeaderEnd(layout.y + layout.height)} style={[s.top, { top: landscape ? 8 : topInset + 12, left: Math.max(14, insets.left), right: Math.max(14, insets.right) }]}>
         <IconButton name="back" label="Back to library" onPress={() => void leave()} />
         <View style={s.heading}><Text numberOfLines={1} style={s.playerTitle}>{title}</Text><Text numberOfLines={1} style={s.playerSubtitle}>{subtitle}</Text></View>
         {onDevices && <IconButton name="devices" label="Connected devices" onPress={() => { setControls(true); onDevices(); }} />}
@@ -201,7 +204,7 @@ export default function NativePlayer({ base, headers, item, data, initialPositio
       </View></> : null}
     </Animated.View>}
     <PlayerStatus busy={p.busy} error={p.error} notice={p.notice} onRetry={p.retry} onCancel={() => void leave()} />
-    {indicator || gestures.label ? <View pointerEvents="none" style={[s.fitIndicator, { top: landscape ? 62 : insets.top + 68 }]}>
+    {indicator || gestures.label ? <View pointerEvents="none" style={[s.fitIndicator, { top: landscape ? 62 : topInset + 68 }]}>
       <Text accessibilityLiveRegion="polite" style={s.indicatorLabel}>{indicator || gestures.label}</Text>
     </View> : null}
     {pills ? <View style={{ position: 'absolute', right: Math.max(18, insets.right), bottom: skipBottom, gap: 8, alignItems: 'flex-end' }}>
