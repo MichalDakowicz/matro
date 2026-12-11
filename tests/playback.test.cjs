@@ -47,12 +47,20 @@ test('a save offers Original and only the tiers below the picture, with a size f
   // A scope film fits the 1080p box already, so 1080p is not offered twice.
   assert.deepEqual(qualityOptions({ width: 1920, height: 800 }).map(q => q.id), ['original', '720p', '480p']);
   assert.deepEqual(qualityOptions({ width: 1280, height: 534 }).map(q => q.id), ['original', '480p']);
-  // The player's menu names Original by its size, lists it once and first, keeps the tier at the picture's size (a bitrate cap) and Auto last.
+  // The player's menu names Original by its size, lists it once and first, leaves out the tier at the picture's own size
+  // (no "Original · 1080p" + "1080p" pair) and keeps Auto last.
   const menu = titleQualities({ width: 1920, height: 1080 });
-  assert.deepEqual(menu.map(q => q.id), ['original', '1080p', '720p', '480p', 'auto']);
+  assert.deepEqual(menu.map(q => q.id), ['original', '720p', '480p', 'auto']);
   assert.equal(menu.filter(q => q.id === 'original').length, 1);
-  assert.deepEqual(titleQualities({ width: 1280, height: 720 }).map(q => q.id), ['original', '720p', '480p', 'auto']);
-  assert.deepEqual(titleQualities({ width: 1920, height: 800 }).map(q => q.id), ['original', '1080p', '720p', '480p', 'auto']);
+  assert.deepEqual(titleQualities({ width: 1280, height: 720 }).map(q => q.id), ['original', '480p', 'auto']);
+  assert.deepEqual(titleQualities({ width: 1920, height: 800 }).map(q => q.id), ['original', '720p', '480p', 'auto']);
+  // Unless that tier is the current choice: then it is listed, with its cap note, so the menu matches what plays.
+  const capped = titleQualities({ width: 1280, height: 720 }, '720p');
+  assert.deepEqual(capped.map(q => q.id), ['original', '720p', '480p', 'auto']);
+  assert.equal(capped[1].detail, 'Up to 4 Mbit/s');
+  assert.deepEqual(titleQualities({ width: 1920, height: 800 }, '1080p').map(q => q.id), ['original', '1080p', '720p', '480p', 'auto']);
+  // A tier above the picture never appears, chosen or not.
+  assert.deepEqual(titleQualities({ width: 1280, height: 720 }, '1080p').map(q => q.id), ['original', '480p', 'auto']);
   assert.equal(menu[0].label, 'Original · 1080p');
   assert.equal(titleQualities({ width: 3840, height: 2160 })[0].label, 'Original · 4K');
   assert.deepEqual(titleQualities({ width: 3840, height: 2160 }).map(q => q.id), ['original', '1080p', '720p', '480p', 'auto']);
