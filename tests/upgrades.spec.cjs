@@ -79,8 +79,11 @@ test('higher resolution download preserves original, filters files, compares edi
     await restored.locator(`[data-detail="${old.id}"]`).first().click();
     await restored.locator('#detail-overlay').getByRole('button', { name: /^(Play now|Resume)/ }).click();
     await expect.poll(() => restored.locator('video').evaluate(v => v.currentTime)).toBeGreaterThan(.1);
+    // The old edition was already in progress, so Resume continues that file; the favourite only decides a fresh Play.
+    const before = (await restored.evaluate(id => window.matro.load().then(data => data.progress[id]?.updated || 0), old.id));
     await restored.getByRole('button', { name: 'Back to library (Esc)' }).click();
-    await expect.poll(() => restored.evaluate(async id => Boolean((await window.matro.load()).progress[id]), favorite)).toBe(true);
+    await expect.poll(() => restored.evaluate(async id => (await window.matro.load()).progress[id]?.updated || 0, old.id)).toBeGreaterThan(before);
+    expect((await restored.evaluate(async id => (await window.matro.load()).progress[id], favorite))?.position || 0).toBe(0);
     expect(errors).toEqual([]);
   } finally { if (app) await app.close(); server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); }
 });
