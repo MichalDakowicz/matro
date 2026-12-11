@@ -175,7 +175,7 @@ export function createAdapter(session, remote = null) {
   const inspectOnline = id => session.offline ? Promise.resolve(null) : details.has(id) ? Promise.resolve(details.get(id)) : inspectRemote(id, { signal: AbortSignal.timeout(4000), deadline: true });
   async function inspectRemote(id, { signal, deadline } = {}) {
     const info = await api('GET', `/api/items/${id}/info`, undefined, { signal, deadline });
-    const result = { duration: info.duration, bitrate: info.bitrate, video: info.video, audio: info.audio, chapters: info.chapters, directPlay: info.directPlay, hdrDirectMime: info.hdrDirectMime, hdrToneMap: info.hdrToneMap, qualities: titleQualities(info.video),
+    const result = { duration: info.duration, bitrate: info.bitrate, video: info.video, audio: info.audio, chapters: info.chapters, directPlay: info.directPlay, hdrDirectMime: info.hdrDirectMime, hdrToneMap: info.hdrToneMap, qualities: titleQualities(info.video, quality),
       subtitles: [...info.embedded, ...info.uploaded.map(u => track(u)), ...(info.files || []).map(f => ({ index: sidecarSubtitleIndex(f.id), language: f.language, title: f.title, codec: f.codec, text: true, bitmap: false, sidecar: true, forced: f.forced, sdh: f.sdh }))] };
     details.set(id, result);
     return result;

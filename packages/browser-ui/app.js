@@ -21,7 +21,7 @@ import { compareEditions, compareEpisodes, continueWatching, dismissedProgress, 
 import { initialTracks, LANGUAGES, savedServes, SUBTITLE_MODES, trackDefaults } from '../core/client/track-preferences.js';
 import { createAutoSkip } from '../core/client/auto-skip.js';
 import { channelLabel, flagLabels, groupTracks, matchesTrack, trackFlags } from '../core/client/track-groups.js';
-import { resolutionLabel } from '../core/client/quality.js';
+import { resolutionLabel, titleQualities } from '../core/client/quality.js';
 import { createMnemoUi } from './mnemo-ui.js';
 import { createWatchSheet } from './watch-sheet.js';
 import { createPlayerStatus } from './player-status.js';
@@ -1765,10 +1765,11 @@ function timingView() {
     ${bitmap ? '<p class="panel-note">Bitmap subtitles are part of the picture. Track or delay changes briefly reload playback.</p>' : ''}</div>`, 'panel-menu wide');
 }
 // A saved tier this title does not list (it would not shrink the picture) plays as Original.
-const shownQuality = () => { const chosen = api.quality?.(); return info.qualities?.some(q => q.id === chosen) ? chosen : 'original'; };
+// The menu is built from the current choice, so a chosen tier is listed (and checked) even at or above the picture's size.
+const menuQualities = () => info.qualities?.length ? titleQualities(info.video, api.quality?.()) : [];
 function qualityText() {
-  const chosen = shownQuality(), now = $('#quality-badge')?.textContent || '';
-  const tier = info.qualities?.find(q => q.id === chosen);
+  const chosen = api.quality?.(), now = $('#quality-badge')?.textContent || '';
+  const tier = menuQualities().find(q => q.id === chosen);
   return chosen === 'auto' && now ? `Auto · ${now}` : tier?.label || now;
 }
 const playhead = () => pendingStream?.id === current?.id ? pendingStream.position : offset + (video?.currentTime || 0);
@@ -1787,7 +1788,7 @@ function markChapter(position) {
 function settingsView() {
   const sleep = SLEEP_CHOICES.find(([id]) => id === sleepMode)?.[1] || 'Off';
   const rows = [
-    info.qualities?.length > 1 && menuRow({ attrs: 'data-panel="settings/quality"', label: 'Quality', meta: esc(qualityText()), next: true }),
+    menuQualities().length > 1 && menuRow({ attrs: 'data-panel="settings/quality"', label: 'Quality', meta: esc(qualityText()), next: true }),
     menuRow({ attrs: 'data-panel="settings/speed"', label: 'Speed', meta: rateText(video.playbackRate), next: true }),
     menuRow({ attrs: 'data-panel="settings/sleep"', label: 'Sleep timer', meta: esc(sleep), next: true }),
     info.chapters.length > 0 && menuRow({ attrs: 'data-panel="settings/chapters"', label: 'Chapters', meta: esc(chapterAt(playhead())?.title || ''), next: true }),
@@ -1797,7 +1798,7 @@ function settingsView() {
 }
 const settingsChoice = (view, title, rows) => panelShell(view, title, `${panelHead(title, 'settings', 'Close playback settings')}<div class="panel-list">${rows}</div>`, 'panel-menu');
 const SETTINGS_VIEWS = {
-  'settings/quality': () => { const chosen = shownQuality(); return settingsChoice('settings/quality', 'Quality', (info.qualities || []).map(q => menuRow({ attrs: `data-quality="${q.id}"`, pressed: chosen === q.id, label: esc(q.label), meta: esc(q.id === 'auto' && chosen === 'auto' ? $('#quality-badge')?.textContent || q.detail : q.detail) })).join('')); },
+  'settings/quality': () => { const chosen = api.quality?.(); return settingsChoice('settings/quality', 'Quality', menuQualities().map(q => menuRow({ attrs: `data-quality="${q.id}"`, pressed: chosen === q.id, label: esc(q.label), meta: esc(q.id === 'auto' && chosen === 'auto' ? $('#quality-badge')?.textContent || q.detail : q.detail) })).join('')); },
   'settings/speed': () => settingsChoice('settings/speed', 'Speed', RATES.map(rate => menuRow({ attrs: `data-speed="${rate}"`, pressed: video.playbackRate === rate, label: rateText(rate) })).join('')),
   'settings/sleep': () => settingsChoice('settings/sleep', 'Sleep timer', SLEEP_CHOICES.filter(([id]) => id !== 'episode' || current.kind === 'show').map(([id, label]) => menuRow({ attrs: `data-sleep="${id}"`, pressed: sleepMode === id, label })).join('')),
   'settings/chapters': () => { const now = shownChapter = chapterAt(playhead()) || null; return settingsChoice('settings/chapters', 'Chapters', info.chapters.map((c, index) => menuRow({ attrs: `data-chapter="${index}"`, cls: 'chapter-button', pressed: c === now, label: esc(c.title), meta: `<span class="mono">${fmt(c.start)}</span>` })).join('')); },
@@ -2450,7 +2451,7 @@ document.addEventListener('click', event => {
     }
     if (btn.dataset.audio && savedAsset && canSwitchSavedAudio()) { audio = Number(btn.dataset.audio); rememberTracks(['audio']); updateMetadata(); renderTracks(); applySavedAudio(); return; }
     if (btn.dataset.audio) { const position = offset + video.currentTime, playing = playIntent; audio = Number(btn.dataset.audio); rememberTracks(['audio']); updateMetadata(); renderTracks(); const token = ++generation; await loadStream(position, playing, token); return; }
-    if (btn.dataset.quality) { if (btn.dataset.quality === shownQuality()) return; api.setQuality(btn.dataset.quality); discardPrepared(); renderTracks(); await restartStream(); return; }
+    if (btn.dataset.quality) { if (btn.dataset.quality === api.quality()) return; api.setQuality(btn.dataset.quality); discardPrepared(); renderTracks(); await restartStream(); return; }
     if (btn.dataset.panel) { showView(btn.dataset.panel); return; }
     // defaultPlaybackRate is what load() restores after a seek or track change.
     if (btn.dataset.speed) { video.defaultPlaybackRate = video.playbackRate = Number(btn.dataset.speed); renderTracks(); return; }
