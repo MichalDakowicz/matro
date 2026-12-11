@@ -7,7 +7,8 @@ import { sidecarSubtitleIndex, subtitleRouteKey, uploadSubtitleIndex } from '../
 import { parseVtt } from '../../../../packages/core/client/subtitles.ts';
 import { randomReelStart } from '../../../../packages/core/client/reel-start.js';
 import type { Item, Library } from '../../../../packages/core/client/server.ts';
-import { offlineView, showEpisodes } from './offline-view.ts';
+import { dismissalScope, offlineView, showEpisodes, showIndex } from './offline-view.ts';
+import { applyDismissals } from '../../../../packages/core/client/recovery.ts';
 const episode = (id: string, number: number): Item => ({ id, title: id, groupId: 'show', group: 'Show', kind: 'show', season: 1, episode: number, format: 'MKV' });
 const blank = (items: Item[]): Library => ({ user: { id: 1, username: 'viewer', role: 'viewer' }, items, progress: {}, preferences: {}, metadata: {} });
 
@@ -303,4 +304,27 @@ test('marking offline keeps a show dismissed when the dismissal sits on a file t
   assert.equal(marked.e2.hidden, true, 'E01 is hidden, so the mark must not bring the show back');
   const saved = markedProgress([view.items[0]], view.progress, true, { now: 50, episodesOf: item => view.items.filter(other => other.groupId === item.groupId) });
   assert.equal(saved.e2.hidden, false, 'what the old saved-only catalogue did');
+});
+
+test('dismissing a show offline and then marking another saved episode keeps it dismissed within one session', () => {
+  const file = (id: string, episode: number) => ({ id, title: id, groupId: 'show', group: 'Show', kind: 'show', season: 1, episode, format: 'MKV' }) as Item;
+  const server = { items: [file('e1', 1), file('e2', 2), file('e3', 3)], progress: {} } as never as Library;
+  // E01 streamed earlier and is visible in Continue watching; only E02 and E03 are saved.
+  const view = offlineView(server, new Set(['e2', 'e3']), { e1: { position: 5, duration: 10, completed: false, updated: 10 } });
+  // The dismissal covers every file of the show, saved or not, so the progress it writes reaches E01 too.
+  const scope = dismissalScope(view, view.items[0], view.items);
+  const dismissed = applyDismissals(scope, view.progress, { e2: { id: 'e2', at: 20 } });
+  assert.equal(dismissed.e1.hidden, true, 'the unsaved file is dismissed in memory as well');
+  const episodesOf = showIndex(view);
+  const marked = markedProgress([view.items[0]], dismissed, true, { now: 50, episodesOf });
+  assert.equal(marked.e2.hidden, true, 'marking E02 does not write hidden:false');
+  const before = applyDismissals(view.items, view.progress, { e2: { id: 'e2', at: 20 } });
+  assert.equal(markedProgress([view.items[0]], before, true, { now: 50, episodesOf }).e2.hidden, false, 'what dismissing only the saved files did');
+});
+
+test('the show index collects each show once for a whole marking batch', () => {
+  const file = (id: string, group: string) => ({ id, title: id, groupId: group, group, kind: 'show', season: 1, episode: 1, format: 'MKV' }) as Item;
+  const episodesOf = showIndex({ items: [file('a1', 'a'), file('a2', 'a'), file('b1', 'b')] } as never as Library);
+  assert.equal(episodesOf(file('a1', 'a')), episodesOf(file('a2', 'a')), 'the same list, built once');
+  assert.deepEqual(episodesOf(file('a1', 'a')).map(item => item.id), ['a1', 'a2']);
 });

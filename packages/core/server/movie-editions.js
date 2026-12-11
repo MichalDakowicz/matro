@@ -1,5 +1,5 @@
 const path = require('node:path');
-const { describe, episodeIdentity, idFor, stripRelease } = require('../media-scan.cjs');
+const { describe, episodeIdentity, idFor, releaseStart, stripRelease } = require('../media-scan.cjs');
 
 const CUT = /\b(?:director['’]?s[ ._-]+cut|(?:the[ ._-]+)?(?:final|alternate|special|collector['’]?s)[ ._-]+(?:cut|edition|version)|(?:theatrical|extended)(?:[ ._-]+(?:cut|edition|version))?|unrated|remastered|restored|imax)\b/gi;
 // Plex and Jellyfin name an edition in braces: "Film (1999) {edition-Director's Cut}".
@@ -9,12 +9,13 @@ const separator = /^[ ._[\]()-]+|[ ._[\]()-]+$/g;
 const normalized = name => name.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
 const pretty = label => label.replace(/[._]+/g, ' ').replace(/\s+/g, ' ').trim().replace(/(^|\s)\p{L}/gu, letter => letter.toUpperCase()).replace(/\bImax\b/g, 'IMAX');
 
+// The quality labels come from the release part of the name only, as the scanner reads it; "4K" or "UHD" inside a title stays a title word.
 // One file's edition facts: the stem that names the title, and the labels the name carries.
 function parseName(file) {
   const filename = path.basename(file, path.extname(file)), tags = [];
   const words = filename.replace(TAG, (_, tag) => { tags.push(tag.trim()); return ' '; }).replace(/[._]/g, ' ');
-  const cuts = (words.match(CUT) || []).map(pretty), qualities = words.match(QUALITY) || [];
-  const stem = stripRelease(words.replace(CUT, '')).replace(QUALITY, '').replace(/\(\s*\)|\[\s*\]/g, '').replace(/\s+/g, ' ').replace(/^[ ._-]+|[ ._-]+$/g, '');
+  const cuts = (words.match(CUT) || []).map(pretty), tail = releaseStart(words) < 0 ? '' : words.slice(releaseStart(words)), qualities = tail.match(QUALITY) || [];
+  const stem = stripRelease(words.replace(CUT, '')).replace(/\(\s*\)|\[\s*\]/g, '').replace(/\s+/g, ' ').replace(/^[ ._-]+|[ ._-]+$/g, '');
   const labels = [...tags, ...cuts, ...qualities.map(q => q.trim())];
   return { raw: words.replace(CUT, ' '), stem, labeled: labels.length > 0, explicit: tags.length + cuts.length > 0, label: labels.length ? [...new Set(labels)].join(' · ') : filename };
 }
@@ -35,7 +36,7 @@ function movieEditions(entries, rows) {
       continue;
     }
     const parsed = describe(stem + path.extname(file)), directory = describe(folder + '.mkv');
-    const title = parsed.title.replace(QUALITY, '').replace(separator, '').replace(/\s+/g, ' ').trim() || directory.title;
+    const title = parsed.title.replace(separator, '').replace(/\s+/g, ' ').trim() || directory.title;
     const year = parsed.year ?? (normalized(title) === normalized(directory.title) ? directory.year : null);
     const key = path.resolve(folder) + ':' + normalized(title) + ':' + (year || '');
     if (!candidates.has(key)) candidates.set(key, []);

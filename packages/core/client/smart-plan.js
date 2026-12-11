@@ -64,7 +64,9 @@ export function planSmart({ shows, progress, settings, held, skipped = new Set()
       if (!episode.watched) continue;
       for (const edition of episode.editions) {
         const record = have.get(edition.id);
-        if (!record?.complete || !isSmartBatch(record.batch)) continue;
+        // A file with its own unfinished checkpoint is being watched: it stays, whatever the other editions did.
+        const own = progress[edition.id];
+        if (!record?.complete || !isSmartBatch(record.batch) || (own && !own.completed && own.position > 0)) continue;
         remove.push(edition.id);
         used -= record.bytes || typical;
       }

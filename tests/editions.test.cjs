@@ -106,26 +106,43 @@ test('release tokens after an episode number are not a second episode, but real 
   assert.deepEqual(span('Show S01E01-1080p WEB-DL'), [1]);
   assert.deepEqual(span('Show S01E01-720p WEB-DL'), [1]);
   assert.deepEqual(span('Show S01E01 x265'), [1]);
-  for (const suffix of ['-4K', '-4K.WEB-DL', ' - 4K', '-UHD', '-BluRay', '-WEB-DL']) assert.deepEqual(span('Show.S01E01' + suffix), [1], suffix);
-  assert.deepEqual(span('Show.S01E01-04.4K'), [1, 4]);
-  assert.deepEqual(span('Show.S01E01E02-4K'), [1, 2]);
-  assert.deepEqual(span('Show S01E01-E02'), [1, 2]);
-  assert.deepEqual(span('Show S01E01-02'), [1, 2]);
-  assert.deepEqual(span('Show S01E01E02'), [1, 2]);
 });
 
-test('4K and UHD are release tags only in tag position, never title words', () => {
-  const { describe, stripRelease } = require('../packages/core/media-scan.cjs');
+test('4K and UHD are release tags only in tag position, and the scanner and the edition grouping agree', async t => {
+  const fs = require('node:fs/promises'), os = require('node:os'), path = require('node:path');
+  const { describe, stripRelease, episodeIdentity } = require('../packages/core/media-scan.cjs');
+  const { movieEditions } = require('../packages/core/server/movie-editions.js');
+  const { scan } = require('../packages/core/desktop/media.cjs');
   const parsed = name => { const { title, year } = describe('/media/' + name + '.mkv'); return [title, year]; };
-  assert.deepEqual(parsed('The 4K Murders (2020)'), ['The 4K Murders', 2020]);
-  assert.deepEqual(parsed('The UHD Files (2020)'), ['The UHD Files', 2020]);
-  assert.deepEqual(parsed('4K Detectives (2020)'), ['4K Detectives', 2020]);
-  assert.deepEqual(parsed('Movie.2020.4K.WEB-DL'), ['Movie', 2020]);
-  assert.deepEqual(parsed('Movie (2020) 4K'), ['Movie', 2020]);
-  assert.deepEqual(parsed('Movie.4K.2160p'), ['Movie', null]);
+  const titles = [
+    ['The 4K Murders (2020)', ['The 4K Murders', 2020]], ['The UHD Files (2020)', ['The UHD Files', 2020]], ['The Files (2020)', ['The Files', 2020]],
+    ['4K Detectives (2020)', ['4K Detectives', 2020]], ['4K (2023)', ['4K', 2023]], ['Blade Runner 2049 (2017)', ['Blade Runner 2049', 2017]],
+    ['2001 A Space Odyssey (1968)', ['2001 A Space Odyssey', 1968]], ['Movie.2020.UHD.BluRay', ['Movie', 2020]], ['Movie.2020.4K.WEB-DL', ['Movie', 2020]],
+    ['Movie (2020) 4K', ['Movie', 2020]], ['Movie.4K.2160p', ['Movie', null]],
+  ];
+  for (const [name, expected] of titles) assert.deepEqual(parsed(name), expected, name);
+  assert.notDeepEqual(parsed('The Files (2020)'), parsed('The UHD Files (2020)'), 'different movies');
   assert.equal(stripRelease('Show.S01E01-4K.WEB-DL'), 'Show.S01E01');
-  const { episodeIdentity } = require('../packages/core/media-scan.cjs');
-  assert.notEqual(episodeIdentity('Show.S01E01.The 4K Murders').name, episodeIdentity('Show.S01E01.The UHD Files').name, 'two differently named files are not editions of each other');
+  const span = name => episodeIdentity(name).span;
+  for (const [name, expected] of [['Show S01E01-E02', [1, 2]], ['Show S01E01-02', [1, 2]], ['Show S01E01E02', [1, 2]], ['Show.S01E01-04.4K', [1, 4]], ['Show.S01E01E02-4K', [1, 2]], ['Show.S01E01-4K', [1]], ['Show.S01E01-UHD', [1]]]) assert.deepEqual(span(name), expected, name);
+  assert.notEqual(episodeIdentity('Show.S01E01.The 4K Murders').name, episodeIdentity('Show.S01E01.The UHD Files').name);
+
+  // Everything after the episode code is tags: a 4K HDR file and a 1080p file are two editions of one episode, as the grouping sees them.
+  const rows = new Map(), entries = [];
+  for (const name of ['Show.S01E01.4K.HDR.mkv', 'Show.S01E01.1080p.mkv']) { const file = '/media/Show/' + name; entries.push({ file }); rows.set(file, { kind: 'show', groupKey: 'show', seasonGroup: null, season: 1, episode: 1, title: 'Show', year: null }); }
+  const groups = movieEditions(entries, rows);
+  assert.equal(groups.size, 2);
+  assert.equal(new Set([...groups.values()].map(edition => edition.group)).size, 1, 'one episode, two editions');
+  // Films: a title word is not a quality label, and two differently named films are not one.
+  const films = new Map(), filmEntries = [];
+  for (const name of ['The Files (2020).mkv', 'The UHD Files (2020).mkv']) { const file = '/media/Films/' + name; filmEntries.push({ file }); films.set(file, { kind: 'movie' }); }
+  assert.equal(movieEditions(filmEntries, films).size, 0, 'The Files and The UHD Files are different movies');
+
+  // A show folder keeps its name unless it is clearly a release folder.
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'matro-folder-')); t.after(() => fs.rm(root, { recursive: true, force: true }));
+  for (const folder of ['Project UHD', 'Release 2160p']) { await fs.mkdir(path.join(root, folder), { recursive: true }); await fs.writeFile(path.join(root, folder, 'S01E01.mkv'), 'x'); }
+  const found = await scan(root);
+  assert.ok(found.some(item => item.group === 'Project UHD'), 'Project UHD keeps its name: ' + JSON.stringify(found.map(item => item.group)));
 });
 
 test('desktop scan lets confirmed movie editions override a remembered show folder', async t => {

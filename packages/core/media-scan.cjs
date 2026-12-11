@@ -9,20 +9,22 @@ const isContainer = folder => /^(?:media|movies?|shows?|tv|tv[ ._-]*shows?|video
 const clean = value => value.replace(/[._]/g, ' ').replace(/\s+/g, ' ').trim();
 const sortPaths = (a, b) => a.localeCompare(b, undefined, { numeric: true });
 // What marks the start of the release part of a name. Suffix stripping and episode ranges must agree on it.
-const releaseWords = String.raw`\d{3,4}p|\d{3,4}x\d{3,4}|Blu[ .-]?Ray|WEB[ .-]?(?:DL|Rip)|[xh][ .]?26[45]|HEVC|AV1`;
+const releaseWords = String.raw`\d{3,4}p|\d{3,4}x\d{3,4}|Blu[ .-]?Ray|WEB[ .-]?(?:DL|Rip)|[xh][ .]?26[45]|HEVC|AV1|HDR(?:10)?|REMUX|HDTV`;
 const releaseToken = String.raw`(?:${releaseWords})\b`;
 const releaseTags = new RegExp(String.raw`\b${releaseToken}.*$`, 'i');
-// "4K" and "UHD" are release tags only in tag position: straight after a year or an episode code, or last before the other tags.
-// "The 4K Murders (2020)" and "4K Detectives" keep them as title words.
-function releaseStart(name) {
+// The one place that decides where a name's release part starts; the scanner and the edition grouping both use it.
+// "4K" and "UHD" are release tags only in tag position: after a year or an episode code, or last before the other tags. In a
+// folder name (`folder`) they are a title unless other release tokens sit with them ("Project UHD"), and `anchored` says a
+// title or episode code already precedes the text ("The 4K Murders (2020)" and "4K Detectives" keep them as title words).
+function releaseStart(name, { folder = false, anchored = false } = {}) {
   const found = name.search(releaseTags), limit = found < 0 ? name.length : found;
-  for (const match of name.slice(0, limit).matchAll(/(?<=[ ._(\[-])(?:4K|UHD)\b/gi)) {
+  if (!folder) for (const match of name.slice(0, limit).matchAll(/(?<=[ ._(\[-])(?:4K|UHD)\b/gi)) {
     const before = name.slice(0, match.index), after = name.slice(match.index + match[0].length, limit);
-    if (/^[ ._\])-]*$/.test(after) && /[^ ._(\[-]/.test(before)) return match.index;
+    if (/^[ ._\])-]*$/.test(after) && (anchored || /[^ ._(\[-]/.test(before))) return match.index;
   }
   return found;
 }
-const stripRelease = name => { const at = releaseStart(name); return (at < 0 ? name : name.slice(0, at)).replace(/[\s._\[(-]+$/, ''); };
+const stripRelease = (name, options) => { const at = releaseStart(name, options); return (at < 0 ? name : name.slice(0, at)).replace(/[\s._\[(-]+$/, ''); };
 const episodeCode = /S(\d{1,2})[ ._-]*E(\d{1,4})(?!\d)|(?<!\d)(\d{1,2})x(\d{2,4})(?!\d)/i;
 // A release token ("-1080p", ".x265", " 1920x1080") is not a second episode number.
 const episodeTail = new RegExp(String.raw`^(?![ ._-]*(?:${releaseWords}|4K|UHD)\b)(?:[ ._]*E[P]?[ ._]*|[ ._]*-[ ._]*(?:E[P]?[ ._]*)?|[ ._]*x)(\d{1,4})(?!\d)`, 'i');
@@ -34,13 +36,13 @@ const squash = value => value.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
 // ("Show.S01.1080p", "Show Complete") and bare numbers stay in the numbered seasons.
 function seasonGroupOf(directory, show) {
   const name = clean(directory);
-  if (!name || /^\d+$/.test(name) || releaseStart(name) >= 0 || /\b(?:s\d{1,2}(?:e\d+)?|seasons?|complete)\b/i.test(name)) return null;
+  if (!name || /^\d+$/.test(name) || releaseStart(name, { folder: true }) >= 0 || /\b(?:s\d{1,2}(?:e\d+)?|seasons?|complete)\b/i.test(name)) return null;
   const title = squash(show);
   return title && squash(name).includes(title) ? null : name;
 }
 
-function titleOf(name) {
-  const release = stripRelease(name);
+function titleOf(name, folder = false) {
+  const release = stripRelease(name, { folder });
   const year = release.match(/\s*[[(]((?:19|20)\d{2})[)\]]$/) || release.match(/[ ._]((?:19|20)\d{2})$/);
   if (year && Number(year[1]) <= new Date().getFullYear() + 1) {
     const title = clean(release.slice(0, year.index));
@@ -59,7 +61,7 @@ function episodeIdentity(name, episode = name.match(episodeCode) || name.match(/
   }
   const partPattern = /\b(?:part|pt)[ ._-]*(\d+)\b/gi;
   const parts = [...name.matchAll(partPattern)].map(match => Number(match[1]));
-  return { span, parts, name: squash(stripRelease(rest.replace(partPattern, ''))) };
+  return { span, parts, name: squash(stripRelease(rest.replace(partPattern, ''), { anchored: true })) };
 }
 
 function describe(file) {
@@ -67,7 +69,7 @@ function describe(file) {
   const episode = name.match(episodeCode);
   const title = titleOf(name);
   // A release year or a name that repeats its folder's ("28 Days Later/28.Days.Later.2002") marks a feature, not an episode.
-  const parent = squash(titleOf(path.basename(path.dirname(file))).title);
+  const parent = squash(titleOf(path.basename(path.dirname(file)), true).title);
   const leading = !(/\D/.test(parent) && squash(title.title).startsWith(parent)) && name.match(/^(?!(?:19|20)\d{2}[ ._-])(\d+)[ ._-]/);
   const numbered = title.year === null && (name.match(/(?:^|[ ._-])(?:chapter|episode|ep)[ ._-]*(\d+)/i) || name.match(/^e(\d+)(?:[ ._-]|$)/i) || leading);
   return {
@@ -148,13 +150,13 @@ function groupVideos(entries, wasShow = () => false) {
       const directories = folder ? path.relative(folder, path.dirname(file)).split(path.sep) : [];
       const season = directories.map(seasonNumber).find(value => value !== undefined) ?? seasonNumber(path.basename(folder || ''));
       const seasonGroup = directories[0] && seasonNumber(directories[0]) === undefined
-        ? seasonGroupOf(directories[0], titleOf(path.basename(folder)).title) : null;
+        ? seasonGroupOf(directories[0], titleOf(path.basename(folder), true).title) : null;
       return { file, info, season, seasonGroup };
     });
     const isShow = described.some(({ info, season }) => info.episode !== null || season !== undefined || (folder && info.folderEpisode !== null))
       || Boolean(folder && group.length > 1 && wasShow(folder));
     const first = group[0].info;
-    const groupName = folder || first.group ? titleOf(folder ? path.basename(folder) : first.group) : first;
+    const groupName = folder || first.group ? titleOf(folder ? path.basename(folder) : first.group, !!folder) : first;
     const seasons = new Map();
     for (const { file, info, season, seasonGroup } of described) {
       const separateMovie = !isShow && group.length > 1;
@@ -206,4 +208,4 @@ function applyPreludes(items, preludes = {}, { key = 'path', createMissing } = {
   return items;
 }
 
-module.exports = { VIDEO, idFor, describe, stripRelease, episodeIdentity, walk, locateTitles, groupVideos, firstSeasonOf, applyPreludes };
+module.exports = { VIDEO, idFor, describe, stripRelease, releaseStart, episodeIdentity, walk, locateTitles, groupVideos, firstSeasonOf, applyPreludes };

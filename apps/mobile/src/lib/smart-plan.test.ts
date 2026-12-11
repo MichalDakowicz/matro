@@ -76,3 +76,10 @@ test('an episode watched in any edition counts as watched for Smart Keep', () =>
   assert.deepEqual(plan.remove.sort(), ['show-1', 'show-1-cut']);
   assert.deepEqual(ids(plan.save), ['show-2', 'show-3'], 'standard E01 is not queued after the extended cut was watched, so the next episodes are');
 });
+
+test('Smart Keep never deletes a kept file that has its own unfinished checkpoint', () => {
+  const list = withCuts(1);
+  const progress = { 'show-1': { position: 1, duration: 1, completed: true, updated: 1 }, 'show-1-cut': { position: 120, duration: 3000, completed: false, updated: 2 } };
+  const plan = planSmart({ shows: show(list), progress, settings: keep(2, true), held: [held('show-1'), held('show-1-cut')] });
+  assert.deepEqual(plan.remove, ['show-1'], 'the watched standard file goes; the extended cut 120 s in stays');
+});
