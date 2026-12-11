@@ -312,7 +312,7 @@ test('device and change time changes preserve an existing probe', async t => {
   const fileStat = await fs.stat(file, { bigint: true });
   const legacy = [fileStat.dev, fileStat.ino, fileStat.size, fileStat.mtimeNs, fileStat.ctimeNs].join(':');
   let attempts = 0;
-  const probeFile = async () => { attempts++; return { duration: 20 }; };
+  const probeFile = async () => { attempts++; return { duration: 20, trackVersion: 2 }; };
   let library = createLibrary(db, { autoProbe: false, probeFile });
   const folder = await library.addFolder(root);
   await library.info(library.item(id));
@@ -407,7 +407,7 @@ test('an older probe is kept while its HDR refresh fails or backs off', async t 
   const library = createLibrary(db, { autoProbe: false, probeFile: async () => {
     attempts++;
     if (fail) throw new Error('Temporary I/O error');
-    return { duration: 30, video: { codec: 'hevc' }, colorVersion: 2 };
+    return { duration: 30, video: { codec: 'hevc' }, colorVersion: 2, trackVersion: 2 };
   } });
   await library.addFolder(root);
   db.prepare('UPDATE items SET probe = ? WHERE id = ?').run(JSON.stringify({ duration: 20, video: { codec: 'h264' }, colorVersion: 1 }), id);

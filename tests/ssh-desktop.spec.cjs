@@ -92,6 +92,7 @@ test('SSH subtitles upload beside the video, avoid collisions and persist with c
     await page.getByRole('button', { name: 'Load subtitle file…', exact: true }).click();
     await expect(page.locator('#toast')).toContainText('Subtitles saved next to the video.');
     await expect.poll(() => page.locator('video').evaluate(v => v.textTracks[0]?.cues?.length || 0)).toBeGreaterThan(0);
+    await page.getByRole('button', { name: /^Timing & style/ }).click();
     await page.locator('[data-action="delay-up"]').click();
     await page.locator('#sub-size').evaluate(el => { el.value = '1.5'; el.dispatchEvent(new Event('input', { bubbles: true })); });
     const state = await page.evaluate(() => window.matro.load());
