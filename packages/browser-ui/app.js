@@ -1293,13 +1293,15 @@ function renderPlayer(adopt = null) {
   document.body.classList.add('in-player');
   const heading = current.kind === 'show' ? `${displayName(current)} · ${code(current)}` : current.kind === 'movie' ? [meta(current)?.year, runtimeText(meta(current)?.runtime)].filter(Boolean).join(' · ') : itemMeta(current);
   const isShow = current.kind === 'show';
-  root.innerHTML = `<div class="player-layout"><main class="stage"><video id="video" playsinline crossorigin="anonymous"></video><div id="subtitle-overlay" class="subtitle-overlay"><div id="subtitle-caption" class="subtitle-caption"></div></div><div class="player-top">${ib('back', 'Back to library (Esc)', 'library')}<div class="player-heading"><h1>${esc(isShow ? episodeName(current) : displayName(current))}</h1><p>${esc(heading)}</p></div><div class="player-actions" id="player-actions"></div></div><div class="stage-message" id="stage-message"></div><div class="player-controls"><div class="timeline"><span class="time time-pair"><span id="position">0:00</span><span class="time-sep" aria-hidden="true">/</span><span id="duration">0:00</span></span><div class="seek-area"><div class="seek-marks" id="seek-marks" aria-hidden="true"></div><input class="seek" id="seek" type="range" min="0" max="1" step=".1" value="0" aria-label="Seek"><div id="seek-preview" class="seek-preview" role="tooltip" aria-label="Seek preview" hidden><img id="seek-preview-image" alt="Frame preview" hidden><span id="seek-preview-status">Loading preview…</span><strong id="seek-preview-section" hidden></strong><output id="seek-preview-time"></output></div></div><span class="time" id="remaining" title="Time left">-0:00</span></div><div class="control-row"><div class="control-group">${ib('prev', 'Previous episode', 'previous')}<button class="icon-button skip-button" data-action="backward" aria-label="Back ${SKIP} seconds" title="Back ${SKIP} seconds (←)">${skipIcon(true, SKIP)}</button><button class="icon-button play-toggle" id="play-toggle" data-action="toggle" aria-label="Play">${icon('play')}</button><button class="icon-button skip-button" data-action="forward" aria-label="Forward ${SKIP} seconds" title="Forward ${SKIP} seconds (→)">${skipIcon(false, SKIP)}</button>${ib('next', 'Next episode', 'next')}${ib('volume', 'Mute (M)', 'mute')}<input id="volume" class="volume" type="range" min="0" max="${MAX_VOLUME}" step=".01" value="${library.preferences.volume}" aria-label="Volume"><output class="volume-value" id="volume-value"></output></div><div class="control-group"><button class="icon-button" id="tracks-button" data-action="tracks" aria-label="Audio and subtitles" title="Audio and subtitles" aria-expanded="false">${icon('tracks')}</button><button class="icon-button settings-button" id="settings-button" data-action="player-settings" aria-label="Playback settings" title="Playback settings" aria-expanded="false">${icon('settings')}<span class="quality-badge" id="quality-badge"></span></button>${isShow ? ib('queue', 'Up next', 'queue', queueOpen ? 'active' : '') : ''}<button class="icon-button" data-action="picture-in-picture" aria-label="Picture-in-picture" aria-pressed="false" title="Picture-in-picture" hidden>${icon('pictureInPicture')}</button><button class="icon-button" id="fullscreen-button" data-action="fullscreen"></button></div></div></div><div id="segment-tools" class="segment-tools"></div><div id="tracks"></div></main><aside id="queue" class="queue-panel" aria-label="Up next" ${isShow && queueOpen ? '' : 'hidden'}></aside></div>`;
+  root.innerHTML = `<div class="player-layout"><main class="stage"><video id="video" playsinline crossorigin="anonymous"></video><div id="subtitle-overlay" class="subtitle-overlay"><div id="subtitle-caption" class="subtitle-caption"></div></div><div class="player-top">${ib('back', 'Back to library (Esc)', 'library')}<div class="player-heading"><h1><span>${esc(isShow ? episodeName(current) : displayName(current))}</span></h1><p>${esc(heading)}</p></div><div class="player-actions" id="player-actions"></div></div><div class="stage-message" id="stage-message"></div><div class="player-controls"><div class="timeline"><span class="time time-pair"><span id="position">0:00</span><span class="time-sep" aria-hidden="true">/</span><span id="duration">0:00</span></span><div class="seek-area"><div class="seek-marks" id="seek-marks" aria-hidden="true"></div><input class="seek" id="seek" type="range" min="0" max="1" step=".1" value="0" aria-label="Seek"><div id="seek-preview" class="seek-preview" role="tooltip" aria-label="Seek preview" hidden><img id="seek-preview-image" alt="Frame preview" hidden><span id="seek-preview-status">Loading preview…</span><strong id="seek-preview-section" hidden></strong><output id="seek-preview-time"></output></div></div><span class="time" id="remaining" title="Time left">-0:00</span></div><div class="control-row"><div class="control-group">${ib('prev', 'Previous episode', 'previous')}<button class="icon-button skip-button" data-action="backward" aria-label="Back ${SKIP} seconds" title="Back ${SKIP} seconds (←)">${skipIcon(true, SKIP)}</button><button class="icon-button play-toggle" id="play-toggle" data-action="toggle" aria-label="Play">${icon('play')}</button><button class="icon-button skip-button" data-action="forward" aria-label="Forward ${SKIP} seconds" title="Forward ${SKIP} seconds (→)">${skipIcon(false, SKIP)}</button>${ib('next', 'Next episode', 'next')}${ib('volume', 'Mute (M)', 'mute')}<input id="volume" class="volume" type="range" min="0" max="${MAX_VOLUME}" step=".01" value="${library.preferences.volume}" aria-label="Volume"><output class="volume-value" id="volume-value"></output></div><div class="control-group"><button class="icon-button" id="tracks-button" data-action="tracks" aria-label="Audio and subtitles" title="Audio and subtitles" aria-expanded="false">${icon('tracks')}</button><button class="icon-button settings-button" id="settings-button" data-action="player-settings" aria-label="Playback settings" title="Playback settings" aria-expanded="false">${icon('settings')}<span class="quality-badge" id="quality-badge"></span></button>${isShow ? ib('queue', 'Up next', 'queue', queueOpen ? 'active' : '') : ''}<button class="icon-button" data-action="picture-in-picture" aria-label="Picture-in-picture" aria-pressed="false" title="Picture-in-picture" hidden>${icon('pictureInPicture')}</button><button class="icon-button" id="fullscreen-button" data-action="fullscreen"></button></div></div></div><div id="segment-tools" class="segment-tools"></div><div id="tracks"></div></main><aside id="queue" class="queue-panel" aria-label="Up next" ${isShow && queueOpen ? '' : 'hidden'}></aside></div>`;
   if (adopt) { $('#video').replaceWith(adopt); adopt.id = 'video'; adopt.dataset.preloaded = String(adopt.readyState); }
   video = $('#video'); applyVolume(library.preferences.volume); updateVolume(); applySubStyle(); updateFullscreenButton();
   trackFilter = ''; unfolded = new Set(); panelView = null;
   $('#tracks').addEventListener('keydown', panelKeys); $('#tracks').addEventListener('input', panelInput);
   const player = video, events = playerEvents = new AbortController();
   setupSubtitleOverlay(events.signal);
+  // The stage narrows when Up next docks beside it (and with the window): an open panel follows its button and stays inside.
+  const stageSize = new ResizeObserver(() => { if (sidePanel) anchorPanel($('#tracks .tracks-panel')); }); stageSize.observe($('.stage')); events.signal.addEventListener('abort', () => stageSize.disconnect());
   startMediaSession();
   let skipping = false;
   let recoveryTimer, recoveryAttempts = 0;
@@ -1408,6 +1410,8 @@ function applySavedAudio() {
 function updateMetadata() {
   updateQualityBadge();
   $('#seek').max = info.duration || 1; $('#duration').textContent = fmt(info.duration); showTimes(offset + (video?.currentTime || 0)); renderSeekMarks();
+  // A panel opened while the file was still being inspected fills in now, keeping its focus.
+  if (sidePanel) renderTracks();
 }
 async function loadStream(position, shouldPlay = true, token = generation, savedUrl) {
   playIntent = shouldPlay; loading = true; playbackError = ''; showMessage(); updateToggle(); pendingStream = { id: current.id, position };
@@ -1508,7 +1512,7 @@ function updateTime() {
   showTimes(position); if (document.activeElement !== seek) seek.value = position;
   const loaded = video.dataset.bufferComplete === 'true' ? info.duration : offset + (video.buffered.length ? video.buffered.end(video.buffered.length - 1) : 0);
   seek.style.setProperty('--buffered', `${info.duration ? Math.min(100, loaded / info.duration * 100) : 0}%`);
-  fillRange(seek); updateSkip(position);
+  fillRange(seek); updateSkip(position); markChapter(playhead());
   if (Number.isFinite(info.duration) && info.duration > 0) navigator.mediaSession?.setPositionState?.({
     duration: info.duration, position: Math.min(info.duration, Math.max(0, pendingStream?.position ?? position)), playbackRate: video.playbackRate
   });
@@ -1644,9 +1648,9 @@ async function detectMarkers(id, force = false) {
 function renderSegments() {
   const actionsPanel = $('#player-actions'), tools = $('#segment-tools'); if (!actionsPanel || !tools || !current) return;
   const done = completed(current.id), scanning = isScanning(current.id), focused = actionsPanel.contains(document.activeElement) && document.activeElement.dataset.action;
-  const chip = (action, label, name, { id = '', on = false, aria = label, expanded, keep = false } = {}) => `<button class="action-chip ${on ? 'on' : ''} ${keep ? 'keep' : ''}" ${id ? `id="${id}"` : ''} data-action="${action}" aria-label="${aria}" ${expanded === undefined ? '' : `aria-expanded="${expanded}"`}><span class="action-label" aria-hidden="true">${label}</span>${icon(name)}</button>`;
+  const chip = (action, label, name, { id = '', on = false, aria = label, expanded } = {}) => `<button class="action-chip ${on ? 'on' : ''}" ${id ? `id="${id}"` : ''} data-action="${action}" aria-label="${aria}" ${expanded === undefined ? '' : `aria-expanded="${expanded}"`}><span class="action-label" aria-hidden="true">${label}</span><span class="action-icon">${icon(name)}</span></button>`;
   actionsPanel.innerHTML = (api.remote ? chip('devices', 'Devices', 'devices') : '')
-    + chip('segments', scanning ? 'Scanning for skips…' : 'Skip segments', 'segments', { id: 'segments-button', on: sidePanel === 'segments', aria: 'Skip segment settings', expanded: panelRoot(sidePanel) === 'segments', keep: scanning })
+    + chip('segments', scanning ? 'Scanning for skips…' : 'Skip segments', 'segments', { id: 'segments-button', on: sidePanel === 'segments', aria: scanning ? 'Skip segment settings, scanning for skips' : 'Skip segment settings', expanded: panelRoot(sidePanel) === 'segments' })
     + chip('complete-current', markLabel(done), 'check', { on: done });
   if (focused) actionsPanel.querySelector(`[data-action="${focused}"]`)?.focus({ preventScroll: true });
   if (!$('#skip-segment')) tools.innerHTML = '<button class="pill" id="skip-segment" data-action="skip-segment" aria-keyshortcuts="Enter" hidden></button><button class="pill" id="credits-next" data-action="next" hidden>Next episode</button>';
@@ -1711,11 +1715,11 @@ function menuRow({ attrs = '', label, meta = '', pressed, next = false, disabled
 }
 const signed = value => `${value > 0 ? '+' : ''}${value.toFixed(1)} s`;
 function subtitleRow(group) {
-  return ({ track, title, labels, usable, position }) => {
+  return ({ track, title, labels, usable, position, detail }) => {
     const name = group.language === 'und' ? `Track ${position}` : group.name;
     const note = track.sidecar ? 'File next to video' : track.bitmap ? 'Image' : usable ? '' : 'Can’t play';
     return menuRow({ attrs: `data-subtitle="${track.index}"`, cls: 'track-option', pressed: track.index === subtitle, disabled: !usable,
-      label: `<span class="track-heading"><strong>${esc(name)}</strong>${title ? `<span class="track-title">${esc(title)}</span>` : ''}</span>`, meta: esc([...labels, note].filter(Boolean).join(' · ')) });
+      label: `<span class="track-heading"><strong>${esc(name)}</strong>${title ? `<span class="track-title">${esc(title)}</span>` : ''}</span>`, meta: esc([...labels, detail, note].filter(Boolean).join(' · ')) });
   };
 }
 // Subtitles grouped by language, the account's and the audio's languages first; repeats and unplayable tracks fold under
@@ -1760,29 +1764,43 @@ function timingView() {
     ${subStylePanel(bitmap)}
     ${bitmap ? '<p class="panel-note">Bitmap subtitles are part of the picture. Track or delay changes briefly reload playback.</p>' : ''}</div>`, 'panel-menu wide');
 }
+// A saved tier this title does not list (it would not shrink the picture) plays as Original.
+const shownQuality = () => { const chosen = api.quality?.(); return info.qualities?.some(q => q.id === chosen) ? chosen : 'original'; };
 function qualityText() {
-  const chosen = api.quality?.(), now = $('#quality-badge')?.textContent || '';
+  const chosen = shownQuality(), now = $('#quality-badge')?.textContent || '';
   const tier = info.qualities?.find(q => q.id === chosen);
   return chosen === 'auto' && now ? `Auto · ${now}` : tier?.label || now;
 }
+const playhead = () => pendingStream?.id === current?.id ? pendingStream.position : offset + (video?.currentTime || 0);
 const chapterAt = position => [...(info.chapters || [])].reverse().find(c => position >= c.start);
+// Keeps the open chapter list's check (and the settings row's chapter name) on the chapter playing now, or on a restart's target.
+let shownChapter = null;
+function markChapter(position) {
+  const now = chapterAt(position) || null; if (now === shownChapter) return; shownChapter = now;
+  if (panelView === 'settings') { renderTracks(); return; }
+  if (panelView !== 'settings/chapters') return;
+  for (const row of document.querySelectorAll('#tracks [data-chapter]')) {
+    const on = info.chapters[row.dataset.chapter] === now;
+    row.classList.toggle('selected', on); row.setAttribute('aria-pressed', String(on)); row.querySelector('.row-check').innerHTML = on ? icon('check') : '';
+  }
+}
 function settingsView() {
   const sleep = SLEEP_CHOICES.find(([id]) => id === sleepMode)?.[1] || 'Off';
   const rows = [
     info.qualities?.length > 1 && menuRow({ attrs: 'data-panel="settings/quality"', label: 'Quality', meta: esc(qualityText()), next: true }),
     menuRow({ attrs: 'data-panel="settings/speed"', label: 'Speed', meta: rateText(video.playbackRate), next: true }),
     menuRow({ attrs: 'data-panel="settings/sleep"', label: 'Sleep timer', meta: esc(sleep), next: true }),
-    info.chapters.length > 0 && menuRow({ attrs: 'data-panel="settings/chapters"', label: 'Chapters', meta: esc(chapterAt(offset + video.currentTime)?.title || ''), next: true }),
+    info.chapters.length > 0 && menuRow({ attrs: 'data-panel="settings/chapters"', label: 'Chapters', meta: esc(chapterAt(playhead())?.title || ''), next: true }),
     diagnostics && menuRow({ attrs: 'data-panel="settings/info"', label: 'Playback info', meta: esc(diagnostics.mode), next: true }),
   ].filter(Boolean).join('');
   return panelShell('settings', 'Playback settings', `${panelHead('Playback settings')}<div class="panel-list">${rows}</div>`, 'panel-menu');
 }
 const settingsChoice = (view, title, rows) => panelShell(view, title, `${panelHead(title, 'settings', 'Close playback settings')}<div class="panel-list">${rows}</div>`, 'panel-menu');
 const SETTINGS_VIEWS = {
-  'settings/quality': () => { const chosen = api.quality?.(); return settingsChoice('settings/quality', 'Quality', (info.qualities || []).map(q => menuRow({ attrs: `data-quality="${q.id}"`, pressed: chosen === q.id, label: esc(q.label), meta: esc(q.id === 'auto' && chosen === 'auto' ? $('#quality-badge')?.textContent || q.detail : q.detail) })).join('')); },
+  'settings/quality': () => { const chosen = shownQuality(); return settingsChoice('settings/quality', 'Quality', (info.qualities || []).map(q => menuRow({ attrs: `data-quality="${q.id}"`, pressed: chosen === q.id, label: esc(q.label), meta: esc(q.id === 'auto' && chosen === 'auto' ? $('#quality-badge')?.textContent || q.detail : q.detail) })).join('')); },
   'settings/speed': () => settingsChoice('settings/speed', 'Speed', RATES.map(rate => menuRow({ attrs: `data-speed="${rate}"`, pressed: video.playbackRate === rate, label: rateText(rate) })).join('')),
   'settings/sleep': () => settingsChoice('settings/sleep', 'Sleep timer', SLEEP_CHOICES.filter(([id]) => id !== 'episode' || current.kind === 'show').map(([id, label]) => menuRow({ attrs: `data-sleep="${id}"`, pressed: sleepMode === id, label })).join('')),
-  'settings/chapters': () => { const now = chapterAt(offset + video.currentTime); return settingsChoice('settings/chapters', 'Chapters', info.chapters.map((c, index) => menuRow({ attrs: `data-chapter="${index}"`, cls: 'chapter-button', pressed: c === now, label: esc(c.title), meta: `<span class="mono">${fmt(c.start)}</span>` })).join('')); },
+  'settings/chapters': () => { const now = shownChapter = chapterAt(playhead()) || null; return settingsChoice('settings/chapters', 'Chapters', info.chapters.map((c, index) => menuRow({ attrs: `data-chapter="${index}"`, cls: 'chapter-button', pressed: c === now, label: esc(c.title), meta: `<span class="mono">${fmt(c.start)}</span>` })).join('')); },
   'settings/info': () => panelShell('settings/info', 'Playback info', `${panelHead('Playback info', 'settings', 'Close playback settings')}<div class="panel-body"><p class="panel-lead">${esc(diagnostics?.mode || '')}</p><p class="panel-note">${esc(diagnostics?.reason || '')}</p></div>`, 'panel-menu'),
 };
 const PANEL_VIEWS = { tracks: tracksView, 'tracks/timing': timingView, settings: settingsView, segments: segmentsPanel, ...SETTINGS_VIEWS };
@@ -2432,7 +2450,7 @@ document.addEventListener('click', event => {
     }
     if (btn.dataset.audio && savedAsset && canSwitchSavedAudio()) { audio = Number(btn.dataset.audio); rememberTracks(['audio']); updateMetadata(); renderTracks(); applySavedAudio(); return; }
     if (btn.dataset.audio) { const position = offset + video.currentTime, playing = playIntent; audio = Number(btn.dataset.audio); rememberTracks(['audio']); updateMetadata(); renderTracks(); const token = ++generation; await loadStream(position, playing, token); return; }
-    if (btn.dataset.quality) { if (btn.dataset.quality === api.quality()) return; api.setQuality(btn.dataset.quality); discardPrepared(); renderTracks(); await restartStream(); return; }
+    if (btn.dataset.quality) { if (btn.dataset.quality === shownQuality()) return; api.setQuality(btn.dataset.quality); discardPrepared(); renderTracks(); await restartStream(); return; }
     if (btn.dataset.panel) { showView(btn.dataset.panel); return; }
     // defaultPlaybackRate is what load() restores after a seek or track change.
     if (btn.dataset.speed) { video.defaultPlaybackRate = video.playbackRate = Number(btn.dataset.speed); renderTracks(); return; }
@@ -2480,6 +2498,8 @@ document.addEventListener('keydown', event => {
   }
   if (event.key === 'Escape') { if ($('dialog[open]')) return; if (fullscreenActive) { void api.window('fullscreen'); return; } if (selected) { if (!document.querySelector('.web-layer') && mnemoUi.fold()) return; closeDetail(); } else if (openCollection && view === 'library') setCollection(null, true); else if (sidePanel) { sidePanel = null; renderTracks(); } else if (view === 'player') void attempt(backToLibrary); return; }
   if (typing || $('dialog[open]') || view !== 'player') return;
+  // A panel's buttons and steppers keep their keys: no seeking, volume, fullscreen or mute from inside one.
+  if (event.target.closest?.('#tracks')) return;
   // Enter takes a visible skip (intro, recap, outro) unless a control has focus and Enter belongs to it.
   if (event.key === 'Enter' && !$('#skip-segment')?.hidden && !event.target.closest('button, a, input, select, textarea')) { event.preventDefault(); void attempt(actions['skip-segment']); return; }
   const key = event.key.toLowerCase(); const keyActions = { ' ': toggle, arrowleft: actions.backward, arrowright: actions.forward, arrowup: () => setVolume(currentVolume() + .05), arrowdown: () => setVolume(currentVolume() - .05), f: actions.fullscreen, m: actions.mute };
@@ -2490,7 +2510,6 @@ document.addEventListener('dragenter', event => { event.preventDefault(); if (!e
 document.addEventListener('dragover', event => event.preventDefault());
 document.addEventListener('dragleave', event => { event.preventDefault(); if (--dragDepth <= 0) { dragDepth = 0; $('#drop-overlay')?.remove(); } });
 document.addEventListener('drop', event => { event.preventDefault(); dragDepth = 0; $('#drop-overlay')?.remove(); const files = Array.from(event.dataTransfer.files); void attempt(async () => { const before = new Set(library.items.map(i => i.id)); library = await api.importDrop(files); const item = library.items.find(i => !before.has(i.id)); if (item) await play(item.id); else toast('No new supported media files found. Use Add folder for directories.'); }); });
-window.addEventListener('resize', () => { if (sidePanel) anchorPanel($('#tracks .tracks-panel')); });
 window.addEventListener('beforeunload', () => { remember(true); void save({ keepalive: true }).catch(() => {}); });
 window.addEventListener('pagehide', () => { if (video) { void api.playbackHeartbeat?.(false); releaseBuffer(video); } discardPrepared(); });
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') { remember(); void attempt(save); } });

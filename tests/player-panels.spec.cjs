@@ -32,13 +32,22 @@ test('player panels: fullscreen icon, quality menu, long subtitle lists, actions
     await page.getByLabel('Password', { exact: true }).fill('fixture-panels');
     await page.getByRole('button', { name: 'Sign in', exact: true }).click();
     await page.getByRole('button', { name: 'Open Babel Archive', exact: true }).click();
+    // A panel opened while the file is still being inspected fills in once its tracks are known.
+    let release; const held = new Promise(resolve => { release = resolve; });
+    await page.route(/\/api\/items\/[^/]+\/info/, async route => { await held; await route.continue(); });
     await page.getByRole('button', { name: 'Play now', exact: true }).click();
+    await page.getByRole('button', { name: 'Audio and subtitles', exact: true }).click();
+    await expect(page.locator('.tracks-panel [data-audio]')).toHaveCount(0);
+    release();
+    await expect(page.locator('.tracks-panel [data-audio]')).toHaveCount(2);
+    await expect(page.locator('#subtitle-list [data-subtitle="off"]')).toBeVisible();
+    await page.keyboard.press('Escape');
     const video = page.locator('video');
     await expect.poll(() => video.evaluate(v => v.videoWidth)).toBeGreaterThan(0);
 
     // No container or codec in the chrome: the settings button names the picture size as it plays.
     await expect(page.locator('.player-top')).not.toContainText(/MKV|AAC|H264|HEVC/i);
-    await expect(page.locator('#quality-badge')).toHaveText('SD');
+    await expect(page.locator('#quality-badge')).toHaveText('720p');
 
     // Fullscreen swaps to the exit icon and label, and back on Escape.
     const fullscreen = page.locator('#fullscreen-button');
@@ -52,14 +61,16 @@ test('player panels: fullscreen icon, quality menu, long subtitle lists, actions
     await expect(fullscreen).toHaveAttribute('aria-label', 'Fullscreen (F)');
     expect(await fullscreen.innerHTML()).not.toBe(exitIcon);
 
-    // Settings: quality, speed and the sleep timer; every row runs the full width of the panel.
+    // Settings: quality, speed and the sleep timer; every row spans the panel at one inset.
     await page.getByRole('button', { name: 'Playback settings', exact: true }).click();
     const panel = page.locator('.tracks-panel');
     await expect(panel).toHaveAttribute('aria-label', 'Playback settings');
-    const rowsFill = () => panel.evaluate(el => [...el.querySelectorAll('.menu-row')].every(row => Math.abs(row.getBoundingClientRect().width - el.clientWidth) < 1));
+    const rowsFill = () => panel.evaluate(el => [...el.querySelectorAll('.menu-row')].every(row => { const r = row.getBoundingClientRect(), p = el.getBoundingClientRect(); return Math.abs(r.width - (el.clientWidth - 12)) < 1 && Math.abs(r.left - p.left - 7) < 1.5 && getComputedStyle(row).borderRadius === '10px'; }));
     expect(await rowsFill()).toBe(true);
     await page.getByRole('button', { name: /^Quality/ }).click();
     await expect(page.locator('[data-quality="auto"]')).toHaveAttribute('aria-pressed', 'true');
+    // Original names its size and leads; no tier repeats it; Auto comes last.
+    await expect(panel.locator('[data-quality] .row-label')).toHaveText(['Original · 720p', '480p', 'Auto']);
     expect(await rowsFill()).toBe(true);
     const source = await video.getAttribute('src');
     await page.locator('[data-quality="480p"]').click();
@@ -107,15 +118,52 @@ test('player panels: fullscreen icon, quality menu, long subtitle lists, actions
     await expect(page.locator('.tracks-panel')).toHaveCount(0);
     await expect(page.getByRole('button', { name: 'Audio and subtitles', exact: true })).toBeFocused();
 
-    // Top-right actions are equal round icons whose label opens on keyboard focus.
+    // Panel buttons keep their keys: arrows, F and M from a stepper neither seek, go fullscreen nor mute.
+    await page.getByRole('button', { name: 'Audio and subtitles', exact: true }).click();
+    await page.getByRole('button', { name: /^Timing & style/ }).click();
+    const later = page.getByRole('button', { name: 'Subtitles later by 0.1 seconds' });
+    await later.focus();
+    const before = await video.evaluate(v => v.currentTime);
+    for (const key of ['ArrowRight', 'ArrowLeft', 'f', 'm']) await page.keyboard.press(key);
+    expect(Math.abs(await video.evaluate(v => v.currentTime) - before)).toBeLessThan(1.5);
+    await expect(page.locator('body')).not.toHaveClass(/fullscreen/);
+    expect(await video.evaluate(v => v.muted)).toBe(false);
+    await expect(later).toBeFocused();
+    await page.keyboard.press('Escape'); await page.keyboard.press('Escape');
+    await expect(page.locator('.tracks-panel')).toHaveCount(0);
+
+    // A narrow stage (Up next docked beside it) keeps the whole Audio & subtitles panel inside it, re-anchored as it narrows.
+    await page.setViewportSize({ width: 1024, height: 700 });
+    await page.getByRole('button', { name: 'Audio and subtitles', exact: true }).click();
+    await page.locator('.stage').evaluate(stage => { stage.style.transition = 'none'; stage.style.right = '376px'; });
+    await expect.poll(() => page.evaluate(() => {
+      const s = document.querySelector('.stage').getBoundingClientRect(), p = document.querySelector('.tracks-panel').getBoundingClientRect(), a = document.querySelector('[data-audio]').getBoundingClientRect();
+      return p.left >= s.left + 8 && p.right <= s.right && a.left >= p.left && a.right <= p.right && a.width > 200;
+    })).toBe(true);
+    await page.locator('.stage').evaluate(stage => { stage.style.right = ''; });
+    await page.keyboard.press('Escape');
+    await page.setViewportSize({ width: 1280, height: 800 });
+
+    // Top-right actions are equal round icons that never move: a label opens over the space to the left of its icon on
+    // hover or keyboard focus, and only one shows at a time.
     const actions = page.locator('.player-actions .action-chip');
-    const sizes = await actions.evaluateAll(buttons => buttons.map(b => [Math.round(b.getBoundingClientRect().width), Math.round(b.getBoundingClientRect().height)]));
-    expect(new Set(sizes.map(String)).size).toBe(1);
+    const icons = () => page.locator('.player-actions .action-icon').evaluateAll(spans => spans.map(s => { const r = s.getBoundingClientRect(); return [Math.round(r.left), Math.round(r.top), Math.round(r.width), Math.round(r.height)].join(); }));
+    const rest = await icons();
+    expect(new Set(rest.map(r => r.split(',').slice(2).join())).size).toBe(1);
+    const shown = () => page.locator('.player-actions .action-label').evaluateAll(labels => labels.filter(l => getComputedStyle(l).opacity !== '0').length);
+    for (const index of [2, 1, 0, 2]) {
+      const box = await actions.nth(index).locator('.action-icon').boundingBox();
+      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+      await expect(actions.nth(index).locator('.action-label')).toHaveCSS('opacity', '1');
+      expect(await shown()).toBe(1);
+      expect(await icons()).toEqual(rest);
+    }
+    await page.mouse.move(640, 400);
     const mark = page.getByRole('button', { name: 'Mark watched', exact: true });
     await page.keyboard.press('Shift+Tab');
     await mark.focus();
-    await expect.poll(() => mark.evaluate(b => b.matches(':focus-visible') && b.getBoundingClientRect().width)).toBeGreaterThan(sizes[0][0] + 20);
     await expect(mark.locator('.action-label')).toHaveCSS('opacity', '1');
+    expect(await icons()).toEqual(rest);
     await page.screenshot({ path: 'test-results/player-panels.png' });
   } finally {
     await browser?.close();

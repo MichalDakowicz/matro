@@ -43,7 +43,7 @@ async function manySubtitles() {
   const { sub } = await fixtures(), file = path.join(dir, 'Babel.Archive.2021.mkv');
   const inputs = MANY_SUBTITLES.flatMap(() => ['-i', sub]), maps = MANY_SUBTITLES.flatMap((_, i) => ['-map', `${3 + i}:s`]);
   const meta = MANY_SUBTITLES.flatMap(([language, title, disposition], i) => [`-metadata:s:s:${i}`, `language=${language}`, ...(title ? [`-metadata:s:s:${i}`, `title=${title}`] : []), `-disposition:s:${i}`, disposition || '0']);
-  await run(ffmpeg, ['-y', '-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=640x360:rate=24', '-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=48000', '-f', 'lavfi', '-i', 'sine=frequency=660:sample_rate=48000', ...inputs,
+  await run(ffmpeg, ['-y', '-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=1280x720:rate=24', '-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=48000', '-f', 'lavfi', '-i', 'sine=frequency=660:sample_rate=48000', ...inputs,
     '-map', '0:v', '-map', '1:a', '-map', '2:a', ...maps, '-metadata:s:a:0', 'language=eng', '-metadata:s:a:1', 'language=pol', '-metadata:s:a:1', 'title=Lektor', ...meta,
     '-t', '12', '-c:v', 'libx264', '-preset', 'ultrafast', '-c:a', 'aac', '-c:s', 'srt', file]);
   return { file, count: MANY_SUBTITLES.length };

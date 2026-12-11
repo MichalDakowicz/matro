@@ -21,6 +21,7 @@ function parseProbe(data) {
   const dovi = !!video?.side_data_list?.some(d => d.side_data_type === 'DOVI configuration record');
   return {
     colorVersion: 2,
+    trackVersion: 2, // subtitle default and SDH flags; older cached probes are refreshed for them
     duration: mediaDuration(data),
     videoStreams: videos.length,
     video: video ? { codec: video.codec_name, width: video.width, height: video.height, pixelFormat: video.pix_fmt, ...(hdr ? { hdr } : {}), ...(dovi ? { dovi: true } : {}) } : null,

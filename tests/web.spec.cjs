@@ -788,8 +788,10 @@ test('Vite production UI signs in, plays through the HTTP adapter and saves prog
     await page.getByRole('button', { name: 'Close audio and subtitles' }).click();
     await page.getByRole('button', { name: 'Playback settings', exact: true }).click();
     await page.getByRole('button', { name: /^Quality/ }).click();
-    const tier = page.getByRole('button', { name: /^480p/ });
-    const switched = page.waitForResponse(response => response.url().includes('/transcode?') && new URL(response.url()).searchParams.get('quality') === '480p');
+    // A 360p source lists no smaller tier: Original (named by its size) and Auto. Choosing Original restarts the stream uncapped.
+    await expect(page.locator('[data-quality] .row-label')).toHaveText(['Original · SD', 'Auto']);
+    const tier = page.getByRole('button', { name: /^Original/ });
+    const switched = page.waitForResponse(response => /\/(transcode|direct)\?/.test(response.url()) && !new URL(response.url()).searchParams.has('quality'));
     await tier.press('Enter');
     expect((await switched).ok()).toBe(true);
     await expect(tier).toHaveAttribute('aria-pressed', 'true');
@@ -807,7 +809,7 @@ test('Vite production UI signs in, plays through the HTTP adapter and saves prog
     await expect(y).toHaveValue('1');
     await page.getByRole('button', { name: 'Close audio and subtitles' }).click();
     await page.getByRole('button', { name: 'Playback settings', exact: true }).click();
-    await page.getByRole('button', { name: /^Quality 480p/ }).click();
+    await page.getByRole('button', { name: /^Quality Original · SD/ }).click();
     await expect(tier).toHaveAttribute('aria-pressed', 'true');
     expect(errors).toEqual([]);
   } finally {

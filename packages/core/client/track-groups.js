@@ -28,8 +28,20 @@ export function trackTitle(track) {
 const usable = track => !('text' in track || 'bitmap' in track) || !!track.text || !!track.bitmap;
 const kindRank = flags => flags.commentary ? 3 : flags.forced ? 2 : flags.sdh ? 1 : 0;
 
-/** Tracks grouped by language. Each group: { language, name, preferred, tracks, folded }, where `folded` holds repeats and
- * unplayable tracks that a list hides behind a "more" row. `selected` (a track index) is never folded.
+const FORMATS = { subrip: 'SRT', srt: 'SRT', ass: 'ASS', ssa: 'SSA', webvtt: 'WebVTT', vtt: 'WebVTT', mov_text: 'MP4 text', hdmv_pgs_subtitle: 'PGS', dvd_subtitle: 'VobSub', dvb_subtitle: 'DVB' };
+// Tracks that would read the same (same title and flags) get `detail`: their format, or their track number when that repeats too.
+function nameRepeats(entries) {
+  const same = new Map();
+  for (const entry of entries) { const key = [entry.title.toLowerCase(), ...entry.labels].join('|'); same.set(key, [...same.get(key) || [], entry]); }
+  for (const list of same.values()) {
+    if (list.length < 2) continue;
+    const formats = list.map(entry => FORMATS[entry.track.codec] || '');
+    list.forEach((entry, i) => { entry.detail = formats[i] && formats.filter(f => f === formats[i]).length === 1 ? formats[i] : `Track ${entry.position}`; });
+  }
+}
+
+/** Tracks grouped by language. Each group: { language, name, preferred, tracks, folded }; an entry whose label repeats
+ * another in its group carries `detail` to tell them apart. `folded` holds repeats and unplayable tracks that a list hides behind a "more" row. `selected` (a track index) is never folded.
  * @param {object[]} tracks @param {{ preferences?: object, audioLanguage?: string, selected?: number|null }} [options] */
 export function groupTracks(tracks, { preferences, audioLanguage, selected = null } = {}) {
   const defaults = trackDefaults(preferences);
@@ -50,6 +62,7 @@ export function groupTracks(tracks, { preferences, audioLanguage, selected = nul
       const keep = entry.track.index === selected || (entry.usable && !seen.has(key));
       if (keep) { group.tracks.push(entry); seen.add(key); } else group.folded.push(entry);
     }
+    if (group.language !== 'und') nameRepeats([...group.tracks, ...group.folded]);
   }
   return [...groups.values()].sort((a, b) => {
     const rank = g => g.preferred ? preferred.indexOf(g.language) : g.language === 'und' ? 1e6 : 1e3;

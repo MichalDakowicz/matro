@@ -56,3 +56,15 @@ test('titles keep their own punctuation', async () => {
   assert.equal(trackTitle({ language: 'spa', title: 'Español (España)' }), 'Español (España)');
   assert.equal(trackTitle({ language: 'eng', title: 'English (SDH)' }), '');
 });
+
+test('tracks that would read the same get their format, or their number when the format repeats too', async () => {
+  const { groupTracks } = await load();
+  const spanish = groupTracks([
+    { index: 2, language: 'spa', title: '', codec: 'subrip', text: true },
+    { index: 3, language: 'spa', title: '', codec: 'hdmv_pgs_subtitle', bitmap: true },
+    { index: 4, language: 'spa', title: '', codec: 'subrip', text: true },
+    { index: 5, language: 'spa', title: 'Latino', codec: 'subrip', text: true },
+  ]).find(g => g.language === 'es');
+  const detail = Object.fromEntries([...spanish.tracks, ...spanish.folded].map(e => [e.track.index, e.detail]));
+  assert.deepEqual(detail, { 2: 'Track 1', 3: 'PGS', 4: 'Track 3', 5: undefined });
+});

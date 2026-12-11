@@ -13,7 +13,7 @@ import { dismissedProgress, isCompleted, isContinueDismissed, playedLength } fro
 import { KEEP_CHOICES } from '../../../packages/core/client/smart-plan.js';
 import { describePlayback, savedPlayback as savedDiagnostics } from '../../../packages/core/client/playback-info.js';
 
-import { playbackQualities, qualityPreference, streamQuality } from '../../../packages/core/client/quality.js';
+import { qualityPreference, streamQuality, titleQualities } from '../../../packages/core/client/quality.js';
 import { saveDialog } from './save-dialog.js';
 import { matchOfflineTrack, multiAudioServer } from '../../../packages/core/client/offline-rules.js';
 import { initialTracks, offlineStart, offlineTrackPatch } from '../../../packages/core/client/track-preferences.js';
@@ -175,7 +175,7 @@ export function createAdapter(session, remote = null) {
   const inspectOnline = id => session.offline ? Promise.resolve(null) : details.has(id) ? Promise.resolve(details.get(id)) : inspectRemote(id, { signal: AbortSignal.timeout(4000), deadline: true });
   async function inspectRemote(id, { signal, deadline } = {}) {
     const info = await api('GET', `/api/items/${id}/info`, undefined, { signal, deadline });
-    const result = { duration: info.duration, bitrate: info.bitrate, video: info.video, audio: info.audio, chapters: info.chapters, directPlay: info.directPlay, hdrDirectMime: info.hdrDirectMime, hdrToneMap: info.hdrToneMap, qualities: playbackQualities(info.video),
+    const result = { duration: info.duration, bitrate: info.bitrate, video: info.video, audio: info.audio, chapters: info.chapters, directPlay: info.directPlay, hdrDirectMime: info.hdrDirectMime, hdrToneMap: info.hdrToneMap, qualities: titleQualities(info.video),
       subtitles: [...info.embedded, ...info.uploaded.map(u => track(u)), ...(info.files || []).map(f => ({ index: sidecarSubtitleIndex(f.id), language: f.language, title: f.title, codec: f.codec, text: true, bitmap: false, sidecar: true, forced: f.forced, sdh: f.sdh }))] };
     details.set(id, result);
     return result;
