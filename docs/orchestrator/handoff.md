@@ -1,6 +1,6 @@
 # Matro handoff
 
-Updated 2026-12-10. Goal: `goal.md` (visual audit, items in `audit-2026-12-09.md`). Branch `feat/visual-audit`, pushed, no PR yet. 52 of 67 audit items merged.
+Updated 2026-12-11. Goal: `goal.md` (visual audit, items in `audit-2026-12-09.md`). Branch `feat/visual-audit` (6367c8d), pushed, no PR yet.
 
 ## Merged and reviewed
 - #1, #19, #58 desktop window chrome: drag band, corner window strip, dock kept across rerender.
@@ -15,17 +15,23 @@ Updated 2026-12-10. Goal: `goal.md` (visual audit, items in `audit-2026-12-09.md
 - #45 web watch history page like mobile (user approved).
 - #26, #30, #59 save offline dialog, custom dropdowns, page inputs, multi-audio saves and a 1440p save tier (both gated on server `api` 3, so the server must be deployed with the app).
 
+- Sign-in poster wall (user request): merged 8ad92b9 + follow-ups 8ed8d16. Public catalogue snapshot, admin switch (release notes: public by default).
+- Dock stays on back-arrow pages (user request): merged 9f617a9.
+- #4, #5 What to watch web (user approved): merged 6367c8d.
+- e2e flake fixes 5894c78; Android phone-pass fixes 8778e84.
+
 ## In flight
-- Sign-in page poster wall (user request, not in the audit list): branch `t3/sign-in-catalogue`, preview 5699. Public `/api/public/catalogue` snapshot + admin switch. Sol security findings being fixed.
-- What to watch web page (#4, #5): branch `t3/what-to-watch`, preview 5799. Mobile #6 after approval.
-- Full-run e2e flakes (sleep timer, featured reel, PiP, save-offline subtitles, downloads): branch `t3/e2e-flakes` on Sol.
-- Phone pass of f54c4e9 (versionCode 26 test APK) on Hydrogen.
+- e2e regression after the WTW merge: mnemo.spec.cjs:316, the watch layer stays open after the discovery action and Escape twice. Fix on `t3/wtw-esc-fix` (Sol).
+- #32 edition chooser: `t3/edition-chooser-fixes` (4a1c8d3), Sol final review findings being fixed (Sonnet). Then user review at preview 5899.
+- #46–55, #57 web/desktop player: `t3/player-audit` (5c26696), waiting on user verdict at preview 5999.
+- Mobile player (#46, #49–52, mobile side of #47/48/54/57): `t3/mobile-player-audit` (Opus), plan first.
+- #6 What to watch Android: `t3/what-to-watch-mobile` (958315a), Sol fixes in. Merge after the web fix, then phone check.
+- Phone: last APK installed is versionCode 27 (8778e84). Next build needs 28; the user unlocks the phone by hand.
 
 ## Still to do (one prototype at a time, user approves each in the browser)
-- Edition chooser (#32), player (#46–55, #57 + Up next look).
 - Goal review, then PR into `main` (ask before merging). The next real release needs versionCode ≥ 27; app.json still says 24.
 
 ## Working rules learned this run
 - Prototypes in the real app, opened in the browser, one screen at a time. No mockups, no radial backgrounds.
 - Typography and positioning, not card-per-group.
-- agy Claude's weekly quota ran out on 2026-12-09 evening (resets ~2026-12-16): Claude work goes to native Claude, max 2 at once. Codex is back.
+- agy Claude weekly quota out until ~2026-12-16. Native Claude limit hit 2026-12-11; the user switched accounts. Max 2–3 native Claude at once.
