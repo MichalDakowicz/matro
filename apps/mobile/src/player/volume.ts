@@ -18,3 +18,8 @@ export const volumeLabel = (volume: number) => `${Math.round(volume * 100)}%`;
 
 export const VOLUME_STEP = .01;
 export const stepVolume = (volume: number, direction: number, max: number) => clampVolume(volume + direction * VOLUME_STEP, max);
+
+/** One-tap volumes where boost is supported: 100%, then the boost steps up to the limit. None without boost. */
+export const volumePresets = (max: number) => max > 1 ? [1, 1.25, 1.5].filter(value => value <= max) : [];
+/** The volume button's badge: the boosted level ("130%"), nothing at 100% or below or while muted. */
+export const boostBadge = (volume: number, muted: boolean) => !muted && isBoosted(volume) ? volumeLabel(volume) : '';
