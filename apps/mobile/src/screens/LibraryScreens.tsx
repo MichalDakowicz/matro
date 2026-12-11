@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import type { ReactNode, Ref } from 'react';
 import { RefreshControl, ScrollView, Text, View } from 'react-native';
 import { FadeRow } from '../components/EdgeFade';
 import { isAndroidTv } from '../components/TvFocus';
@@ -15,11 +15,11 @@ import { emptyState, welcomeBody } from '../lib/browse';
 const kindNames = { show: ['Shows', 'show'], movie: ['Movies', 'title'] } as const;
 
 /** Library / Movies / Shows: the artboard's chips, one level above the dock, then What to watch where the server has it. */
-export function LibraryChips({ tab, onPick, onWhatToWatch }: { tab: string; onPick: (tab: string) => void; onWhatToWatch?: () => void }) {
+export function LibraryChips({ tab, onPick, onWhatToWatch, watchRef }: { tab: string; onPick: (tab: string) => void; onWhatToWatch?: () => void; watchRef?: Ref<View> }) {
   const chips = [['home', 'All'], ['movie', 'Movies'], ['show', 'Shows']];
   return <FadeRow style={{ marginHorizontal: -18 }} contentContainerStyle={{ paddingHorizontal: 18, gap: 8 }}>
     {chips.map(([id, label]) => <Chip key={id} label={label} selected={tab === id} onPress={() => onPick(id)} />)}
-    {onWhatToWatch && <Pill compact label="What to watch" icon="dice" onPress={onWhatToWatch} style={{ height: 40 }} />}
+    {onWhatToWatch && <Pill ref={watchRef} compact label="What to watch" icon="dice" onPress={onWhatToWatch} style={{ height: 40 }} />}
   </FadeRow>;
 }
 

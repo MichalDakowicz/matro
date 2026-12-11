@@ -1,12 +1,13 @@
 import { browseIdentity } from '../lib/browse-identity';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, AppState, BackHandler, Keyboard, Platform, StyleSheet, Text, View } from 'react-native';
+import { AccessibilityInfo, Alert, AppState, BackHandler, Keyboard, Platform, StyleSheet, Text, View } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { accountChanged, changeProgress, changeProgressMany, inspect, legacyServer, library, mediaHeaders, request, resolveTitle, ServerError, syncDismissal, updateWatchOptions, type DiscoverPick, type Item, type Library, type MnemoStatus, type MovieRequest, type RequestDraft, type TrackDefaults, type TrackPreference } from '../lib/server';
 import { onPendingLink, takePendingLink } from '../lib/pending-link';
 import type { TitleLink } from '../lib/mnemo';
 import { WatchPage } from '../components/WatchPage';
+import { whatToWatchAvailable } from '../lib/watch-session';
 import type { RateProps } from '../components/TitleLinks';
 import { progressRecovery, recoveryScope, rememberProgress } from '../lib/storage';
 import { savesNeedingAttention } from '../lib/offline-storage';
@@ -443,15 +444,21 @@ export default function ViewerScreen({ base, onSignedOut, onChangeServer, onSwit
   const libraryTab = ['home', 'movie', 'show'].includes(tab);
   const requestsLabel = !offline && data?.movieRequestsEnabled ? (data.user.role === 'admin' ? 'Movie requests' : 'Request a movie') : undefined;
   const dockTab: DockTab = tab === 'search' ? 'search' : tab === 'offline' ? 'offline' : ['settings', 'server', 'password', 'subtitles', 'people', 'folders', 'downloads', 'movie-requests', 'history'].includes(tab) ? 'settings' : 'home';
-  const chips = data && libraryTab && !folder ? <LibraryChips tab={tab} onPick={jump} onWhatToWatch={!offline && data.whatToWatchEnabled ? () => setWatchOpen(true) : undefined} /> : null;
+  // One check for the pill and the open page: going offline or the server turning the feature off closes it.
+  const watchable = whatToWatchAvailable(data, offline), watchPill = useRef<View>(null);
+  useEffect(() => { if (!watchable) setWatchOpen(false); }, [watchable]);
+  // Closed with Back: TalkBack goes back to the pill that opened it, once the page has faded.
+  const watchClosed = (back: boolean) => { setWatchOpen(false); if (back) setTimeout(() => { if (watchPill.current) AccessibilityInfo.sendAccessibilityEvent(watchPill.current, 'focus'); }, 450); };
+  const chips = data && libraryTab && !folder ? <LibraryChips tab={tab} onPick={jump} onWhatToWatch={watchable ? () => setWatchOpen(true) : undefined} watchRef={watchPill} /> : null;
   const [openedId, setOpenedId] = useState<string>();
   // `opened` is the file the person chose (a history row); Play falls back to it when nothing is in progress.
   const open = (items: Item[], opened?: Item) => { setOpenSeason(undefined); setOpenedId(opened?.id); setSelected(titleKey(items[0])); };
   // matro://title/<type>/<tmdbId>[/sN] from Mnemo: find the library title(s) behind the TMDB id. Several (separate copies) get a choice; none gets a plain message.
   const groupsRef = useRef(allGroups); groupsRef.current = allGroups;
-  const showTitle = (items: Item[], season?: number) => {
+  // `opened`: the file to play when nothing is in progress, e.g. the edition or episode What to watch suggested.
+  const showTitle = (items: Item[], season?: number, opened?: string) => {
     const missing = season !== undefined && !items.some(item => seasonOf(item) === season);
-    setSavedOnly(false); setWatchOpen(false); setOpenSeason(missing ? undefined : season); setSelected(titleKey(items[0]));
+    setSavedOnly(false); setWatchOpen(false); setOpenedId(opened); setOpenSeason(missing ? undefined : season); setSelected(titleKey(items[0]));
     if (missing) notify(`Season ${season} isn’t in your library. Showing the whole show.`);
   };
   // A resolve that is still out when a newer link arrives, or when the person goes somewhere else, must not open its title afterwards.
@@ -504,7 +511,7 @@ export default function ViewerScreen({ base, onSignedOut, onChangeServer, onSwit
   const common = { ...art, layout, refreshing, onRefresh: () => void load(), onOpen: open };
   const screen = !data ? (refreshing || !error ? <LibrarySkeleton layout={layout} /> : <View style={[s.center, { padding: 24 }]}><Text style={t.heading}>Your library</Text><Text style={[t.muted, { marginVertical: 16 }]}>{error || 'Could not load your library.'}</Text><View style={{ gap: 10, alignItems: 'flex-start' }}><Pill label="Try again" onPress={() => void load()} /><Pill label="Change server" onPress={onChangeServer} /><Pill label="Sign out" onPress={() => Alert.alert(ACCOUNT_COPY.signOutTitle, ACCOUNT_COPY.signOutBody, [{ text: 'Cancel', style: 'cancel' }, { text: ACCOUNT_COPY.signOut, style: 'destructive', onPress: onSignedOut }], { cancelable: true })} /></View></View>)
     : tab === 'offline' ? <View style={{ flex: 1, paddingTop: offline ? 44 : 0 }}><OfflineScreen {...art} data={data} offline={offline} smart={{ settings: smart, capped, onCap: capBytes => changeSmart({ ...smart, capBytes }), onStop: key => { const rules = { ...smart.rules }; delete rules[key]; changeSmart({ ...smart, rules }); } }}
-      onOpenTitle={items => { setSavedOnly(true); setSelected(titleKey(items[0])); }}
+      onOpenTitle={items => { setSavedOnly(true); setOpenedId(undefined); setSelected(titleKey(items[0])); }}
       onResume={id => { const item = data.items.find(item => item.id === id); if (item) resumeSave(item); }}
       onRemoved={() => { if (offline) void load(); }} /></View>
     : tab === 'movie-requests' && !offline && data.movieRequestsEnabled ? top(<MovieRequestsScreen key={alerts.opened} {...art} admin={data.user.role === 'admin'} legacy={legacyServer(data)} alerts={alerts} onSearch={request => { push('downloads'); setRequestSearch(request); }} draft={requestDraft} />)
@@ -549,7 +556,7 @@ export default function ViewerScreen({ base, onSignedOut, onChangeServer, onSwit
           setOfflineChoices(null);
           notify([started ? savingMany(started) : '', skipped ? `${plural(skipped, 'title')} can’t be saved on this version.` : ''].filter(Boolean).join(' '), savedLink);
         }} />}
-      {data && !offline && <WatchPage {...art} visible={watchOpen} onClose={() => setWatchOpen(false)} data={data} onOpen={id => { const group = allGroups.find(items => items.some(item => item.id === id)); if (group) showTitle(group); }}
+      {data && <WatchPage {...art} visible={watchOpen && watchable} onClose={watchClosed} data={data} onOpen={id => { const group = allGroups.find(items => items.some(item => item.id === id)); if (group) showTitle(group, undefined, id); }}
         onSearch={admin ? searchPick : undefined} onRequest={data.movieRequestsEnabled ? requestPick : undefined} />}
       {data && <Sheet visible={!!linkChoices} onClose={() => setLinkChoices(null)} title="Which one?">
         <Text style={[t.muted, { marginBottom: 8 }]}>Your library has more than one title for this.</Text>
