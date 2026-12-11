@@ -68,7 +68,7 @@ export function createHistoryView({ el, getLibrary, displayName, episodeName, co
     // One listener for every row, whichever page of them is showing.
     list.addEventListener('click', event => { const id = event.target.closest('[data-history-item]')?.dataset.historyItem; if (id) { close(true); openTitle(id); } });
     const back = el('button', { class: 'web-back', type: 'button', 'aria-label': 'Close watch history', title: 'Back (Esc)', onclick: () => close() }, '←');
-    layer = el('div', { class: 'web-layer set-layer hist-layer', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Watch history' }, back,
+    layer = el('div', { class: 'web-layer set-layer hist-layer', role: 'dialog', 'aria-label': 'Watch history' }, back,
       el('div', { class: 'page hist-page' }, el('header', { class: 'page-head' }, el('div', {}, title, status)), periods, empty, list));
     paint();
     // Esc steps back out of this page only. Like Settings it answers only while it is the top layer, so a Settings page underneath stays open.

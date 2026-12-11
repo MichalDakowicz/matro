@@ -1100,6 +1100,105 @@ test('the profile page opens the watch history of the signed-in account', async 
   }
 });
 
+test('the dock stays visible, clickable and clear of the back arrow on every page that has one', async () => {
+  const f = await fixtures(), root = await fs.mkdtemp(path.join(f.dir, 'web-dock-back-'));
+  const media = path.join(root, 'media'); await fs.mkdir(media);
+  await fs.copyFile(f.mkv, path.join(media, 'Northbound.mkv'));
+  const { app, server, db, library } = createApp({ dataDir: path.join(root, 'data'), tmdb: { env: {} } });
+  let browser;
+  try {
+    await app.createUser('head', 'dock-back-test', 'admin');
+    await library.addFolder(media);
+    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+    const env = { ...process.env, MATRO_USER_DATA: path.join(root, 'profile'), MATRO_WEB_URL: `http://127.0.0.1:${server.address().port}`, MATRO_METADATA: 'off' }; delete env.ELECTRON_RUN_AS_NODE;
+    browser = await electron.launch({ args: [path.resolve(__dirname, 'web-host.cjs')], env });
+    const page = await browser.firstWindow();
+    await page.getByRole('textbox', { name: 'Username', exact: true }).fill('head');
+    await page.getByLabel('Password', { exact: true }).fill('dock-back-test');
+    await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+    await page.getByRole('button', { name: 'Open Northbound', exact: true }).waitFor();
+    // The dock's Search button is visible, takes a click at its centre (nothing sits over it), and clears the page's back arrow.
+    const clear = backSelector => expect.poll(() => page.evaluate(sel => {
+      const rect = node => node.getBoundingClientRect();
+      const back = rect(document.querySelector(sel)), dock = rect(document.querySelector('.dock')), item = rect(document.querySelector('.dock-item[data-tab="search"]'));
+      const hit = document.elementFromPoint(item.x + item.width / 2, item.y + item.height / 2);
+      const apart = back.right <= dock.left + 1 || back.left >= dock.right - 1 || back.bottom <= dock.top + 1 || back.top >= dock.bottom - 1;
+      // On a phone the dock keeps its centred bottom row; wide, it sits right of the back arrow.
+      const centred = innerWidth > 720 || Math.abs(dock.left + dock.width / 2 - innerWidth / 2) <= 2;
+      return apart && centred && !!hit?.closest('.dock-item[data-tab="search"]') && dock.right <= innerWidth && item.width > 0;
+    }, backSelector)).toBe(true);
+    for (const [width, height, theme] of [[1280, 840, 'dark'], [390, 844, 'light']]) {
+      await browser.evaluate(({ BrowserWindow }, [w, h]) => { const win = BrowserWindow.getAllWindows()[0]; win.setMinimumSize(300, 300); win.setContentSize(w, h); }, [width, height]);
+      await page.evaluate(mode => window.matroTheme.set(mode), theme);
+      await expect.poll(() => page.evaluate(() => innerWidth)).toBe(width);
+      // Settings, then Watch history over it: the dock rides above both and answers the keyboard.
+      await page.getByRole('button', { name: 'Profile: head' }).press('Enter');
+      const settings = page.getByRole('dialog', { name: 'Profile and settings' });
+      await expect(settings).toBeVisible();
+      await clear('.set-layer .web-back');
+      await settings.getByRole('button', { name: /^Watch history/ }).press('Enter');
+      const history = page.getByRole('dialog', { name: 'Watch history' });
+      await expect(history).toBeVisible();
+      await clear('.hist-layer .web-back');
+      await page.locator('.dock-item[data-tab="search"]').focus();
+      await page.keyboard.press('Enter');
+      await expect(history).toBeHidden(); await expect(settings).toBeHidden();
+      await expect(page.locator('.dock-item[data-tab="search"]')).toHaveAttribute('aria-current', 'page');
+      // Focus lands on the destination: the search field here, and the selected dock item for an ordinary tab.
+      await expect(page.locator('#search')).toBeFocused();
+      await page.evaluate(() => window.matroSettings.open());
+      await expect(settings).toBeVisible();
+      await page.locator('.dock-item[data-tab="movie"]').focus();
+      await page.keyboard.press('Enter');
+      await expect(settings).toBeHidden();
+      await expect(page.locator('.dock-item[data-tab="movie"]')).toBeFocused();
+      // Search from Settings, then Back, then Forward: Search ends up focused once the layer has gone.
+      await page.evaluate(() => window.matroSettings.open());
+      await expect(settings).toBeVisible();
+      await page.locator('.dock-item[data-tab="search"]').click();
+      await expect(settings).toBeHidden();
+      await expect(page.locator('.dock-item[data-tab="search"]')).toHaveAttribute('aria-current', 'page');
+      await expect(page.locator('#search')).toBeFocused();
+      await page.goBack();
+      await expect(settings).toBeVisible();
+      await page.goForward();
+      await expect(settings).toBeHidden();
+      await expect(page.locator('#search')).toBeFocused();
+      await page.locator('.dock-item[data-tab="search"]').click();
+      await expect(page.locator('.dock-item[data-tab="search"]')).not.toHaveAttribute('aria-current', 'page');
+      // A title page, the reference, passes the same check. On a phone its dock is hidden by design, so only the wide window is asked.
+      if (width > 720) {
+        await page.getByRole('button', { name: 'Open Northbound', exact: true }).click();
+        await clear('.dock-back');
+        // A background redraw of the title page while Settings is up must not leave the new page reachable behind it.
+        await page.evaluate(() => { window.matroSettings.open(); window.__title = document.querySelector('#detail-overlay'); });
+        await expect(settings).toBeVisible();
+        // A new file makes the next library check redraw the page behind Settings.
+        await fs.copyFile(f.mkv, path.join(media, 'Southbound.mkv')); await library.rescanAll();
+        await expect.poll(() => page.evaluate(() => { const now = document.querySelector('#detail-overlay'); return [now !== window.__title, now.inert].join(); }), { timeout: 20000 }).toBe('true,true');
+        await page.keyboard.press('Escape');
+        await expect(settings).toBeHidden();
+        await expect.poll(() => page.evaluate(() => document.querySelector('#detail-overlay').inert)).toBe(false);
+        // Esc on the title closes the title and does not bring back the Settings page that was already closed.
+        await page.keyboard.press('Escape');
+        await expect(page.locator('#detail-overlay')).toHaveCount(0);
+        await page.waitForTimeout(500);
+        await expect(settings).toBeHidden();
+        await page.getByRole('button', { name: 'Open Northbound', exact: true }).click();
+        // Leave through the dock, twice: the first click opens Search over the title, the second returns home.
+        await page.locator('.dock-item[data-tab="search"]').click();
+        await expect(page.locator('#detail-overlay')).toHaveCount(0);
+        await page.locator('.dock-item[data-tab="search"]').click();
+        await expect(page.locator('.dock-item[data-tab="search"]')).not.toHaveAttribute('aria-current', 'page');
+      }
+    }
+  } finally {
+    await browser?.close(); app.downloads.close(); app.closePlayback();
+    server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); db.close();
+    await fs.rm(root, { recursive: true, force: true });
+  }
+});
+
 test('the settings page keeps its column and title whatever the search finds, and "/" focuses without typing', async () => {
   const f = await fixtures(), root = await fs.mkdtemp(path.join(f.dir, 'web-settings-search-'));
   const { app, server, db } = createApp({ dataDir: path.join(root, 'data'), tmdb: { env: {} } });

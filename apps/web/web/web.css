@@ -93,7 +93,7 @@ body.no-fullscreen [data-action="fullscreen"]{display:none!important}
   /* Dock moves to the bottom as an icon-only pill. */
   .dock-wrap{top:auto;left:14px;right:14px;margin:0 auto;bottom:calc(14px + env(safe-area-inset-bottom));max-width:420px}
   .dock{width:100%;justify-content:space-between;padding:4px}.dock-item{flex:1;justify-content:center;height:46px;padding:0}.dock-item svg{width:20px;height:20px}.dock-label{display:none}
-  body:has(#detail-overlay) .dock,body:has(#detail-overlay) .help-button{display:none}
+  body:has(#detail-overlay):not(.web-layer-open) .dock,body:has(#detail-overlay) .help-button{display:none}
   .dock-back{position:fixed;top:12px;left:14px;z-index:90;width:44px;height:44px;margin:0}
   body:not(:has(#detail-overlay)) .dock-back{position:absolute}
   .help-button{right:14px;bottom:calc(80px + env(safe-area-inset-bottom));width:40px;height:40px}
