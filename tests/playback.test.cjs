@@ -9,7 +9,7 @@ const { execFile } = require('node:child_process');
 const { PassThrough } = require('node:stream');
 const { createPlaybackCache } = require('../packages/core/playback/cache.cjs');
 const { copiesVideo, describePlayback } = require('../packages/core/client/playback-info.js');
-const { estimateSaveBytes, playbackQualities, qualityOptions, qualityPreference, streamQuality } = require('../packages/core/client/quality.js');
+const { estimateSaveBytes, playbackQualities, qualityOptions, qualityPreference, streamQuality, titleQualities } = require('../packages/core/client/quality.js');
 const { argumentsFor, SOFTWARE } = require('../packages/core/playback/encoding.cjs');
 const { fixtures } = require('./fixtures.cjs');
 const { ffmpeg, probe, run } = require('../packages/core/desktop/media.cjs');
@@ -44,6 +44,18 @@ test('a save offers Original and only the tiers below the picture, with a size f
   assert.deepEqual(ids(2160), ['original', '1440p', '1080p', '720p', '480p']);
   assert.deepEqual(ids(1440), ['original', '1080p', '720p', '480p']);
   assert.deepEqual(qualityOptions({ height: 2160 }, false).map(q => q.id), ['original', '1080p', '720p', '480p']);
+  // A scope film fits the 1080p box already, so 1080p is not offered twice.
+  assert.deepEqual(qualityOptions({ width: 1920, height: 800 }).map(q => q.id), ['original', '720p', '480p']);
+  assert.deepEqual(qualityOptions({ width: 1280, height: 534 }).map(q => q.id), ['original', '480p']);
+  // The player's menu names Original by its size, lists it first and keeps Auto last.
+  const menu = titleQualities({ width: 1920, height: 1080 });
+  assert.deepEqual(menu.map(q => q.id), ['original', '720p', '480p', 'auto']);
+  assert.equal(menu[0].label, 'Original · 1080p');
+  assert.equal(titleQualities({ width: 3840, height: 2160 })[0].label, 'Original · 4K');
+  assert.deepEqual(titleQualities({ width: 3840, height: 2160 }).map(q => q.id), ['original', '1080p', '720p', '480p', 'auto']);
+  // A saved tier the picture already fits plays as Original.
+  assert.equal(streamQuality('1080p', { video: { width: 1920, height: 1080 } }, 'matro.example'), 'original');
+  assert.equal(streamQuality('720p', { video: { width: 1920, height: 1080 } }, 'matro.example'), '720p');
   assert.ok(!playbackQualities(true).some(q => q.id === '1440p') && !playbackQualities(false).some(q => q.id === '1440p'), 'playback never lists the save-only tier');
   // A 2-hour 4K file of 38 GB: 1440p sits between Original and 1080p.
   const uhd = { size: 38e9, duration: 7200 };
