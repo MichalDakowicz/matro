@@ -1,6 +1,6 @@
 import { channelLabel, flagLabels, groupTracks, matchesTrack, trackFlags, trackTitle } from '../../../../packages/core/client/track-groups.js';
 import type { Track } from '../lib/server';
-import { delayLabel } from './playerView.ts';
+import { delayLabel, trackName } from './playerView.ts';
 
 /** Matches the web player: a filter from 9 usable subtitles, "Your languages" / "Other languages" sections from 7 tracks. */
 export const SUBTITLE_FILTER_AT = 8, SUBTITLE_GROUP_AT = 6;
@@ -52,6 +52,12 @@ export const codecLabel = (codec?: string) => !codec ? '' : CODECS[codec.toLower
 /** "5.1 · AC-3 · Commentary" beside an audio track; its title only when it adds to the language. */
 export const audioMeta = (track: Track) => [channelLabel(track.channels), codecLabel(track.codec), ...flagLabels(trackFlags(track as Flagged))].filter(Boolean).join(' · ');
 export const audioTitle = (track: Track) => trackTitle(track);
+/** The audio list's rows. Tracks that would read the same ("English · Stereo · AAC" twice) add "Track N", as subtitles do. */
+export function audioRows(audio: Track[], nameOf: (language: string) => string) {
+  const rows = audio.map((track, i) => ({ track, name: trackName(track.language, i + 1, nameOf), title: audioTitle(track), meta: audioMeta(track) }));
+  const same = (a: typeof rows[number], b: typeof rows[number]) => a.name === b.name && a.title.toLowerCase() === b.title.toLowerCase() && a.meta === b.meta;
+  return rows.map((row, i) => rows.some((other, j) => j !== i && same(row, other)) ? { ...row, meta: [row.meta, `Track ${i + 1}`].filter(Boolean).join(' · ') } : row);
+}
 
 /** What the Timing & style row shows: the delays that are set, "Subtitles +0.4 s · Audio −0.2 s". */
 export const timingMeta = (delay: number, audioDelay: number) =>

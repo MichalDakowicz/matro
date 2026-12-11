@@ -6,9 +6,8 @@ import { languageName } from '../../../../packages/core/client/library';
 import type { Track } from '../lib/server';
 import { colors, fonts, themed } from '../theme';
 import { chrome } from './playerTheme';
-import { trackName } from './playerView';
 import { Label, MenuRow } from './sheetParts';
-import { audioMeta, audioTitle, filterPlaceholder, subtitleFilterShown, subtitleItems } from './trackList';
+import { audioRows, filterPlaceholder, subtitleFilterShown, subtitleItems } from './trackList';
 
 type Props = {
   audio: Track[]; audioIndex: number | null; onAudio: (index: number) => void;
@@ -31,7 +30,7 @@ export function TracksSheet({ audio, audioIndex, onAudio, subtitles, subtitleInd
   const sticky: number[] = [], children: React.ReactNode[] = [];
   const head = (key: string, label: string) => { sticky.push(children.length); children.push(<View key={key} style={s.sticky}><Label>{label}</Label></View>); };
   head('audio-label', 'Audio');
-  audio.forEach((track, i) => children.push(<MenuRow key={`audio-${track.index}`} label={trackName(track.language, i + 1, languageName)} title={audioTitle(track)} meta={audioMeta(track)}
+  audioRows(audio, languageName).forEach(({ track, name, title, meta }) => children.push(<MenuRow key={`audio-${track.index}`} label={name} title={title} meta={meta}
     selected={audioIndex === track.index} onPress={() => onAudio(track.index)} />));
   if (!audio.length) children.push(<Text key="no-audio" style={s.note}>No audio tracks.</Text>);
   head('subtitles-label', 'Subtitles');

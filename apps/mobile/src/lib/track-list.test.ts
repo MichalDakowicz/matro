@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { audioMeta, filterPlaceholder, shownQuality, subtitleFilterShown, subtitleItems, timingMeta } from '../player/trackList.ts';
+import { audioMeta, audioRows, filterPlaceholder, shownQuality, subtitleFilterShown, subtitleItems, timingMeta } from '../player/trackList.ts';
 import { boostBadge, volumePresets } from '../player/volume.ts';
 
 const sub = (index: number, language: string, title = '', extra = {}) => ({ index, language, title, codec: 'subrip', text: true, ...extra });
@@ -51,6 +51,12 @@ test('track, timing and quality labels', () => {
   const menu = [{ id: 'original' }, { id: '720p' }, { id: 'auto' }];
   assert.equal(shownQuality(menu, '1080p'), 'original');
   assert.equal(shownQuality(menu, '720p'), '720p');
+});
+
+test('identical audio tracks are told apart by track number', () => {
+  const name = (language: string) => ({ en: 'English', pl: 'Polish' })[language] || language;
+  const rows = audioRows([{ index: 1, language: 'en', title: '', channels: 2, codec: 'aac' }, { index: 2, language: 'en', title: '', channels: 2, codec: 'aac' }, { index: 3, language: 'pl', title: '', channels: 6, codec: 'ac3' }], name);
+  assert.deepEqual(rows.map(row => `${row.name} | ${row.meta}`), ['English | Stereo · AAC · Track 1', 'English | Stereo · AAC · Track 2', 'Polish | 5.1 · AC-3']);
 });
 
 test('volume presets only where boost works, and the boost badge', () => {

@@ -88,7 +88,7 @@ export function PlayerSheets({ base, headers, panel, show, close, landscape, wid
     : panel === 'upNext' ? (item.kind === 'show' ? <UpNextSheet base={base} headers={headers} data={data} episodes={episodes} autoplay={p.settings.autoplay !== false} canEdit={!offline}
       onAutoplay={value => setPreference({ autoplay: value })} onPlay={onSelect} onComplete={onComplete} /> : null)
     : panel ? <PlaybackSheet view={panel} show={show} isShow={item.kind === 'show'} position={p.position}
-      qualities={p.qualities} quality={quality} onQuality={id => { if (id !== quality) p.chooseQuality(id); }} rate={p.rate} onRate={p.setSpeed} diagnostics={p.diagnostics}
+      qualities={p.qualities} quality={quality} onQuality={id => { if (id !== p.quality) p.chooseQuality(id); }} rate={p.rate} onRate={p.setSpeed} diagnostics={p.diagnostics}
       chapters={p.info?.chapters} markers={p.markers} canEdit={p.online} editing={editing} scan={p.scan}
       autoSkip={p.settings.autoSkip === true} onAutoSkip={value => setPreference({ autoSkip: value })} sleep={sleep.mode} onSleep={sleep.choose}
       background={background} onBackground={setBackground} onSeek={time => { close(); p.seek(time); }} /> : null;
