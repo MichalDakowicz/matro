@@ -473,10 +473,10 @@ function openSettings(start) {
   applyStyles(settingsPage.layer); renderScannerStatus(); navHistory.push();
   return settingsPage;
 }
-function openHostDownloads() {
+function openHostDownloads(returnTo) {
   if (!api.settings) return goTab('downloads');
   if (!api.settings.admin) return;
-  openSettings('host').push('Download to the server', mountHostDownloads, { wide: true, onLeave: leaveHostDownloads });
+  openSettings('host').push('Download to the server', mountHostDownloads, { wide: true, onLeave: leaveHostDownloads, returnTo });
 }
 // Leaving settings for somewhere else: the caller records the next history step, so closing adds none of its own.
 function closeSettingsQuietly() {
@@ -922,7 +922,7 @@ const watchPage = createWatchPage({ api, el, esc, icon, textCover, applyStyles, 
   reelCovers: () => groupTitles(library.items).filter(items => items[0].kind !== 'audio').sort((a, b) => !!meta(b[0])?.poster - !!meta(a[0])?.poster).slice(0, 40).map(items => cover(items[0])),
   homeEntry: () => tab === 'home' ? $('[data-action=what-to-watch]') : null,
   onOpen: id => void attempt(async () => openDetail(id)),
-  onSearch: pick => { downloads.openTitleSearch(pick.title, pick.year ? String(pick.year) : '', pick.key.startsWith('tv:')); openHostDownloads(); },
+  onSearch: pick => { downloads.openTitleSearch(pick.title, pick.year ? String(pick.year) : '', pick.key.startsWith('tv:')); openHostDownloads('What to watch'); },
   onRequest: pick => { api.movieRequests.prefill?.({ title: pick.title, year: pick.year ? String(pick.year) : '', kind: pick.key.startsWith('tv:') ? 'series' : 'movie', tmdbId: Number(pick.key.split(':')[1]) });
     // Already on Requests, goTab would read this as a second click on the dock and go Home; render the tab again so the form takes the prefill.
     if (tab === 'movie-requests' && !api.openMovieRequests) goTabNow('movie-requests'); else goTab('movie-requests'); },
