@@ -18,7 +18,7 @@ import { createDownloadBrowser } from './downloads.js';
 import { bufferPlayback, releaseBuffer } from './playback-buffer.js';
 import { createRecovery } from './recovery.js';
 import { randomReelStart } from '../core/client/reel-start.js';
-import { compareEditions, compareEpisodes, continueWatching, dismissedProgress, episodeCompleted, episodeKey, groupTitles, includeEpisodeEditions, isCompleted, isContinueDismissed, markedProgress, NEAR_END_CHOICES, nearEndMinutes, nearEndSeconds, normalizeProgress, playedLength, reconcileProgress, savedDuration, reachedCompletion, reachedOutro, reachedPlaybackEnd, resumeTarget, seasonKey, seasonKeys, seasonLabel } from '../core/client/watch-progress.js';
+import { compareEditions, compareEpisodes, continueWatching, dismissedProgress, episodeCompleted, episodeKey, episodeWatcher, groupTitles, includeEpisodeEditions, isCompleted, isContinueDismissed, markedProgress, NEAR_END_CHOICES, nearEndMinutes, nearEndSeconds, normalizeProgress, playedLength, reconcileProgress, savedDuration, reachedCompletion, reachedOutro, reachedPlaybackEnd, resumeTarget, seasonKey, seasonKeys, seasonLabel } from '../core/client/watch-progress.js';
 import { initialTracks, LANGUAGES, savedServes, SUBTITLE_MODES, trackDefaults } from '../core/client/track-preferences.js';
 import { chosenEdition, collapseEpisodes, editionDetail, editionKey, editionNames, editionServer, episodeEditionServer, editionsOf, rememberEdition } from '../core/client/editions.js';
 import { askEdition } from './edition-dialog.js';
@@ -263,7 +263,8 @@ async function markComplete(id) {
 // Marks several episodes watched or unwatched. A server takes one batch request; standalone builds the same change and saves it once.
 async function markMany(list, done) {
   // Unmarking clears every edition of an episode; marking is complete as soon as one edition is.
-  const todo = (done ? list : includeEpisodeEditions(list, library.items)).filter(i => done ? !completed(i.id) : isCompleted(library.progress[i.id]));
+  const watched = episodeWatcher(library.items, library.progress);
+  const todo = (done ? list : includeEpisodeEditions(list, library.items)).filter(i => done ? !watched(i) : isCompleted(library.progress[i.id]));
   if (!todo.length) return;
   const result = await api.setCompletedMany?.(todo.map(i => i.id), done);
   if (result) {

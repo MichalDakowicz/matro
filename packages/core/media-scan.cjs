@@ -8,26 +8,33 @@ const seasonNumber = folder => /^specials$/i.test(folder) ? '0' : numberedSeason
 const isContainer = folder => /^(?:media|movies?|shows?|tv|tv[ ._-]*shows?|videos?|library|collection)$/i.test(folder);
 const clean = value => value.replace(/[._]/g, ' ').replace(/\s+/g, ' ').trim();
 const sortPaths = (a, b) => a.localeCompare(b, undefined, { numeric: true });
-// What marks the start of the release part of a name. Suffix stripping and episode ranges must agree on it.
-const releaseWords = String.raw`\d{3,4}p|\d{3,4}x\d{3,4}|Blu[ .-]?Ray|WEB[ .-]?(?:DL|Rip)|[xh][ .]?26[45]|HEVC|AV1|HDR(?:10)?|REMUX|HDTV`;
-const releaseToken = String.raw`(?:${releaseWords})\b`;
-const releaseTags = new RegExp(String.raw`\b${releaseToken}.*$`, 'i');
-// The one place that decides where a name's release part starts; the scanner and the edition grouping both use it.
-// "4K" and "UHD" are release tags only in tag position: after a year or an episode code, or last before the other tags. In a
-// folder name (`folder`) they are a title unless other release tokens sit with them ("Project UHD"), and `anchored` says a
-// title or episode code already precedes the text ("The 4K Murders (2020)" and "4K Detectives" keep them as title words).
-function releaseStart(name, { folder = false, anchored = false } = {}) {
-  const found = name.search(releaseTags), limit = found < 0 ? name.length : found;
-  if (!folder) for (const match of name.slice(0, limit).matchAll(/(?<=[ ._(\[-])(?:4K|UHD)\b/gi)) {
-    const before = name.slice(0, match.index), after = name.slice(match.index + match[0].length, limit);
-    if (/^[ ._\])-]*$/.test(after) && (anchored || /[^ ._(\[-]/.test(before))) return match.index;
+// Where a name's title ends and its release tail begins, decided by structure rather than a growing word list:
+//  - a year marker "(2019)", ".2019." or a trailing " 2019" ends the title, and everything after it is tail;
+//  - otherwise the first resolution, source or codec token (1080p, BluRay, WEB-DL, x265 ...) starts the tail;
+//  - a run of loose tag words (4K, UHD, REMUX, HDR, HDTV ...) right before that token goes with it, and with no such token
+//    a trailing run of two or more is tail only when it holds a 4K, UHD or REMUX. One such word on its own is a title word.
+// Folder names keep that except for the lone-run case, so "Project UHD" and "Show REMUX" stay as they are.
+const tokenWords = String.raw`\d{3,4}p|\d{3,4}x\d{3,4}|Blu[ .-]?Ray|WEB[ .-]?(?:DL|Rip)|[xh][ .]?26[45]|HEVC|AV1`;
+const releaseTags = new RegExp(String.raw`\b(?:${tokenWords})\b.*$`, 'i');
+const tagRun = /(?:[ ._-]+(?:4K|UHD|REMUX|HDR(?:10)?|HDTV|10bit))+[ ._-]*$/i;
+const yearMarker = /[ ._]*[(\[]((?:19|20)\d{2})[)\]]|[._]((?:19|20)\d{2})(?=[._\-\[( ]|$)|[ ._]((?:19|20)\d{2})$/g;
+// Index where the tail starts, or -1 when the name has none.
+function releaseStart(name, { folder = false } = {}) {
+  const token = name.search(releaseTags), pre = token < 0 ? name : name.slice(0, token);
+  let year = -1;
+  for (const found of pre.matchAll(yearMarker)) if (found.index > 0 && Number(found[1] ?? found[2] ?? found[3]) <= new Date().getFullYear() + 1) year = found.index + found[0].length;
+  if (year >= 0) return year < name.length ? year : -1;
+  const run = pre.match(tagRun);
+  if (run) {
+    const words = run[0].match(/[A-Za-z0-9]+/g).length, strong = /\b(?:4K|UHD|REMUX)\b/i.test(run[0]);
+    if (token >= 0 || (!folder && words >= 2 && strong)) return run.index;
   }
-  return found;
+  return token;
 }
 const stripRelease = (name, options) => { const at = releaseStart(name, options); return (at < 0 ? name : name.slice(0, at)).replace(/[\s._\[(-]+$/, ''); };
 const episodeCode = /S(\d{1,2})[ ._-]*E(\d{1,4})(?!\d)|(?<!\d)(\d{1,2})x(\d{2,4})(?!\d)/i;
 // A release token ("-1080p", ".x265", " 1920x1080") is not a second episode number.
-const episodeTail = new RegExp(String.raw`^(?![ ._-]*(?:${releaseWords}|4K|UHD)\b)(?:[ ._]*E[P]?[ ._]*|[ ._]*-[ ._]*(?:E[P]?[ ._]*)?|[ ._]*x)(\d{1,4})(?!\d)`, 'i');
+const episodeTail = new RegExp(String.raw`^(?![ ._-]*(?:${tokenWords}|4K|UHD)\b)(?:[ ._]*E[P]?[ ._]*|[ ._]*-[ ._]*(?:E[P]?[ ._]*)?|[ ._]*x)(\d{1,4})(?!\d)`, 'i');
 const extraLabel = '(?:samples?|trailers?|extras?|featurettes?|behind[ ._-]+the[ ._-]+scenes)';
 const extraDirectory = new RegExp(`^${extraLabel}$`, 'i');
 const extraFile = new RegExp(`(?:^|[ ._\\[(\\-])${extraLabel}[)\\]]?$`, 'i');
@@ -36,7 +43,7 @@ const squash = value => value.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
 // ("Show.S01.1080p", "Show Complete") and bare numbers stay in the numbered seasons.
 function seasonGroupOf(directory, show) {
   const name = clean(directory);
-  if (!name || /^\d+$/.test(name) || releaseStart(name, { folder: true }) >= 0 || /\b(?:s\d{1,2}(?:e\d+)?|seasons?|complete)\b/i.test(name)) return null;
+  if (!name || /^\d+$/.test(name) || releaseTags.test(name) || /\b(?:s\d{1,2}(?:e\d+)?|seasons?|complete)\b/i.test(name)) return null;
   const title = squash(show);
   return title && squash(name).includes(title) ? null : name;
 }
@@ -61,7 +68,7 @@ function episodeIdentity(name, episode = name.match(episodeCode) || name.match(/
   }
   const partPattern = /\b(?:part|pt)[ ._-]*(\d+)\b/gi;
   const parts = [...name.matchAll(partPattern)].map(match => Number(match[1]));
-  return { span, parts, name: squash(stripRelease(rest.replace(partPattern, ''), { anchored: true })) };
+  return { span, parts, name: squash(stripRelease(rest.replace(partPattern, ''))) };
 }
 
 function describe(file) {

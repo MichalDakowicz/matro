@@ -1,10 +1,11 @@
 const path = require('node:path');
-const { describe, episodeIdentity, idFor, releaseStart, stripRelease } = require('../media-scan.cjs');
+const { describe, episodeIdentity, idFor, releaseStart } = require('../media-scan.cjs');
 
 const CUT = /\b(?:director['’]?s[ ._-]+cut|(?:the[ ._-]+)?(?:final|alternate|special|collector['’]?s)[ ._-]+(?:cut|edition|version)|(?:theatrical|extended)(?:[ ._-]+(?:cut|edition|version))?|unrated|remastered|restored|imax)\b/gi;
 // Plex and Jellyfin name an edition in braces: "Film (1999) {edition-Director's Cut}".
 const TAG = /\{edition-([^}]+)\}/gi;
-const QUALITY = /\b(?:\d{3,4}p|4k|uhd|x26[45]|h[ .]?[ ]?26[45]|hevc|av1)\b/gi;
+// Quality labels are read from the name's tail only, where the scanner says the release part starts.
+const QUALITY = /\b(?:\d{3,4}p|4k|uhd|remux|hdr(?:10)?|hdtv|x26[45]|h[ .]?[ ]?26[45]|hevc|av1)\b/gi;
 const separator = /^[ ._[\]()-]+|[ ._[\]()-]+$/g;
 const normalized = name => name.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
 const pretty = label => label.replace(/[._]+/g, ' ').replace(/\s+/g, ' ').trim().replace(/(^|\s)\p{L}/gu, letter => letter.toUpperCase()).replace(/\bImax\b/g, 'IMAX');
@@ -13,9 +14,10 @@ const pretty = label => label.replace(/[._]+/g, ' ').replace(/\s+/g, ' ').trim()
 // One file's edition facts: the stem that names the title, and the labels the name carries.
 function parseName(file) {
   const filename = path.basename(file, path.extname(file)), tags = [];
-  const words = filename.replace(TAG, (_, tag) => { tags.push(tag.trim()); return ' '; }).replace(/[._]/g, ' ');
-  const cuts = (words.match(CUT) || []).map(pretty), tail = releaseStart(words) < 0 ? '' : words.slice(releaseStart(words)), qualities = tail.match(QUALITY) || [];
-  const stem = stripRelease(words.replace(CUT, '')).replace(/\(\s*\)|\[\s*\]/g, '').replace(/\s+/g, ' ').replace(/^[ ._-]+|[ ._-]+$/g, '');
+  const tagged = filename.replace(TAG, (_, tag) => { tags.push(tag.trim()); return ' '; }), words = tagged.replace(/[._]/g, ' ');
+  const cuts = (words.match(CUT) || []).map(pretty), start = releaseStart(tagged), qualities = (start < 0 ? '' : tagged.slice(start)).match(QUALITY) || [];
+  // The dots stay in for the tokenizer: ".2019." marks a year, and "The.Files" is a title, not a tail.
+  const stem = tagged.replace(CUT, ' ').replace(/\(\s*\)|\[\s*\]/g, '').replace(/\s+/g, ' ').replace(/^[ ._-]+|[ ._-]+$/g, '');
   const labels = [...tags, ...cuts, ...qualities.map(q => q.trim())];
   return { raw: words.replace(CUT, ' '), stem, labeled: labels.length > 0, explicit: tags.length + cuts.length > 0, label: labels.length ? [...new Set(labels)].join(' · ') : filename };
 }
@@ -29,10 +31,12 @@ function movieEditions(entries, rows) {
     if (row.kind === 'show') {
       // The span and part are read before the release suffix is cut, so "1080p.WEB-DL.Part.2" keeps its part.
       const identity = episodeIdentity(raw);
-      if (!identity || identity.span[0] !== row.episode) continue;
+      // Specials number unrelated extras from 1, so a shared code there is not a shared episode.
+      if (!identity || identity.span[0] !== row.episode || row.season === 0) continue;
+      // Everything after the episode code is release tail: an episode's editions are told apart by code, span and part alone.
       const key = JSON.stringify([row.groupKey, row.seasonGroup, row.season, identity.span, identity.parts]);
       if (!candidates.has(key)) candidates.set(key, []);
-      candidates.get(key).push({ file, title: row.title, year: row.year, label, labeled, explicit, name: identity.name, season: row.season, episode: true });
+      candidates.get(key).push({ file, title: row.title, year: row.year, label, labeled, explicit, season: row.season, episode: true });
       continue;
     }
     const parsed = describe(stem + path.extname(file)), directory = describe(folder + '.mkv');
@@ -47,17 +51,7 @@ function movieEditions(entries, rows) {
     const group = idFor('editions:' + key);
     for (const member of members) editions.set(member.file, { ...member, group });
   }
-  for (const [key, members] of candidates) {
-    if (!members[0].episode) { addGroup(key, members); continue; }
-    const names = new Set(members.map(member => member.name).filter(Boolean));
-    // A missing name can match a single named episode with an explicit cut label. Specials and conflicting names stay distinct.
-    const named = names.size === 1 && members[0].season !== 0 ? [...names][0] : '';
-    const inferName = named && members.some(member => member.explicit) ? named : '';
-    for (const name of ['', ...names]) {
-      const versions = members.filter(member => (member.name || inferName) === name);
-      addGroup(JSON.stringify([key, name]), versions);
-    }
-  }
+  for (const [key, members] of candidates) addGroup(key, members);
   return editions;
 }
 module.exports = { movieEditions };

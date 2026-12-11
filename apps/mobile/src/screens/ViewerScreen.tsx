@@ -15,7 +15,7 @@ import { progressRecovery, recoveryScope, rememberProgress } from '../lib/storag
 import { savesNeedingAttention } from '../lib/offline-storage';
 import { chosenEdition, continueItems, editionKey, editionServer, episodeEditionServer, editionsOf, episodeWatched, groupLibrary, rememberEdition, metadataFor, nameFor, savedServes, titleKey, trackKey } from '../../../../packages/core/client/library';
 import { failure, plainNotice } from '../lib/network-errors';
-import { includeEpisodeEditions, markedProgress, normalizeProgress, playedLength, seasonOf } from '../../../../packages/core/client/watch-progress.js';
+import { episodeWatcher, includeEpisodeEditions, markedProgress, normalizeProgress, playedLength, seasonOf } from '../../../../packages/core/client/watch-progress.js';
 import { nextEpisode } from '../../../../packages/core/client/up-next.js';
 import { multiAudioServer } from '../../../../packages/core/client/offline-rules.js';
 import { applyDismissals } from '../../../../packages/core/client/recovery';
@@ -419,7 +419,8 @@ export default function ViewerScreen({ base, onSignedOut, onChangeServer, onSwit
     // Unmarking clears every edition of an episode; marking is complete as soon as one edition is.
     const pool = done || !dataRef.current ? list : includeEpisodeEditions(list, dataRef.current.items);
     if (!done && !confirmed && pool.some(item => dataRef.current?.progress[item.id]?.completed) && !await confirmUnwatched()) return;
-    const current = dataRef.current, todo = pool.filter(item => done ? !!current && !episodeWatched(current, item) : !!current?.progress[item.id]?.completed);
+    const current = dataRef.current, watched = current && episodeWatcher(current.catalog ?? current.items, current.progress);
+    const todo = pool.filter(item => done ? !!watched && !watched(item) : !!current?.progress[item.id]?.completed);
     if (!current || !todo.length) return;
     try {
       const episodesOf = showIndex(current);

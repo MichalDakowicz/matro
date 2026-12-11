@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { compareEpisodes, dayLabel, includeEpisodeEditions, markedProgress, sameRun, seasonKey, seasonKeys, seasonLabel, watchHistory } from '../../../../packages/core/client/watch-progress.js';
+import { compareEpisodes, dayLabel, episodeCompleted, episodeWatcher, includeEpisodeEditions, markedProgress, sameRun, seasonKey, seasonKeys, seasonLabel, watchHistory } from '../../../../packages/core/client/watch-progress.js';
 import { continueItems, episodeWatched, episodeCode, episodeHeading, episodeMeta, groupLibrary, initialTracks, isPrelude, matchTrack, metadataFor, offlineStart, offlineTrackPatch, resumeItem, savedServes, statusOf, subtitleTracks, trackKey } from '../../../../packages/core/client/library.ts';
 import { isTextCaption } from '../../../../packages/core/client/offline-rules.js';
 import { sidecarSubtitleIndex, subtitleRouteKey, uploadSubtitleIndex } from '../../../../packages/core/client/subtitle-index.js';
@@ -327,4 +327,16 @@ test('the show index collects each show once for a whole marking batch', () => {
   const episodesOf = showIndex({ items: [file('a1', 'a'), file('a2', 'a'), file('b1', 'b')] } as never as Library);
   assert.equal(episodesOf(file('a1', 'a')), episodesOf(file('a2', 'a')), 'the same list, built once');
   assert.deepEqual(episodesOf(file('a1', 'a')).map(item => item.id), ['a1', 'a2']);
+});
+
+test('a bulk mark reads the catalogue and each show once, however many episodes it marks', () => {
+  const file = (id: string, episode: number, extra = {}) => ({ id, title: id, groupId: 'show', group: 'Show', kind: 'show', season: 1, episode, format: 'MKV', episodeEditionGroup: 'e' + episode, ...extra }) as Item;
+  const items = [...Array.from({ length: 60 }, (_, index) => file('f' + index, index + 1)), file('f0-cut', 1)];
+  const progress = { 'f0-cut': { position: 1, duration: 1, completed: true, updated: 1 } };
+  const watched = episodeWatcher(items, progress);
+  for (const item of items) assert.equal(watched(item), episodeCompleted(item, items, progress), item.id);
+  let looked = 0;
+  const marked = markedProgress(items.slice(1, 61), progress, true, { now: 5, episodesOf: () => { looked++; return items; } });
+  assert.equal(Object.keys(marked).length, 59);
+  assert.equal(looked, 1, 'the show is checked once for the whole batch');
 });

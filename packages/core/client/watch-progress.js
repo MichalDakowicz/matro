@@ -68,6 +68,12 @@ export function includeEpisodeEditions(items, catalog) {
   return [...items, ...catalog.filter(item => keys.has(episodeKey(item)) && !ids.has(item.id))];
 }
 
+/** The same answer as episodeCompleted for many items at once: the catalogue is read one time, not once per item. @param {Item[]} catalog @param {ProgressMap} progress */
+export function episodeWatcher(catalog, progress) {
+  const done = new Set(catalog.filter(item => item.episodeEditionGroup && !item.prelude && isCompleted(progress[item.id])).map(episodeKey));
+  return /** @param {Item} item */ item => isCompleted(progress[item.id]) || Boolean(item.episodeEditionGroup && !item.prelude && done.has(episodeKey(item)));
+}
+
 /** @param {Item} item @param {Item[]} catalog @param {ProgressMap} progress */
 export function episodeCompleted(item, catalog, progress) {
   return isCompleted(progress[item.id]) || Boolean(item.episodeEditionGroup && !item.prelude
@@ -221,10 +227,17 @@ export function dismissedProgress(items, previous, current, resolved = {}) {
 export function markedProgress(items, progress, completed, { now = Date.now(), episodesOf = item => [item], durationOf = () => 0 } = {}) {
   /** @type {ProgressMap} */
   const patch = {};
+  /** A show is dismissed or not for the whole batch, so it is worked out once per show. @type {Map<string, boolean>} */
+  const dismissed = new Map();
+  const showDismissed = (/** @type {Item} */ item) => {
+    const key = item.groupId || item.group;
+    if (!dismissed.has(key)) dismissed.set(key, isContinueDismissed(episodesOf(item), progress));
+    return dismissed.get(key);
+  };
   for (const item of items) {
     const previous = progress[item.id];
     if (isCompleted(previous) === completed) continue;
-    const hidden = item.kind === 'show' && (!!previous?.hidden || isContinueDismissed(episodesOf(item), progress));
+    const hidden = item.kind === 'show' && (!!previous?.hidden || showDismissed(item));
     patch[item.id] = { ...previous, position: completed ? previous?.position ?? 0 : 0, duration: previous?.duration || durationOf(item) || 0, completed, hidden, manual: true,
       updated: Math.max(now, (previous?.updated || 0) + 1) };
   }
