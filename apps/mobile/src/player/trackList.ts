@@ -46,8 +46,11 @@ export function subtitleItems(tracks: Track[], { preferences, audioLanguage, sel
   return items;
 }
 
-/** "5.1 · Commentary" beside an audio track; its title only when it adds to the language. */
-export const audioMeta = (track: Track) => [channelLabel(track.channels), ...flagLabels(trackFlags(track as Flagged))].filter(Boolean).join(' · ');
+const CODECS: Record<string, string> = { aac: 'AAC', ac3: 'AC-3', eac3: 'E-AC-3', dts: 'DTS', truehd: 'TrueHD', flac: 'FLAC', opus: 'Opus', mp3: 'MP3', vorbis: 'Vorbis', alac: 'ALAC' };
+/** AAC, AC-3, DTS: always shown, so two "English · Stereo" tracks still read apart. */
+export const codecLabel = (codec?: string) => !codec ? '' : CODECS[codec.toLowerCase()] || (codec.toLowerCase().startsWith('pcm') ? 'PCM' : codec.toUpperCase());
+/** "5.1 · AC-3 · Commentary" beside an audio track; its title only when it adds to the language. */
+export const audioMeta = (track: Track) => [channelLabel(track.channels), codecLabel(track.codec), ...flagLabels(trackFlags(track as Flagged))].filter(Boolean).join(' · ');
 export const audioTitle = (track: Track) => trackTitle(track);
 
 /** What the Timing & style row shows: the delays that are set, "Subtitles +0.4 s · Audio −0.2 s". */

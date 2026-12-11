@@ -32,6 +32,7 @@ test('unfolding, the selected track and the filter', () => {
   assert.ok(picked.some(item => item.kind === 'track' && item.index === 3), 'the current track never folds');
   const filtered = subtitleItems(many, { preferences: prefs, selected: null, query: 'japan' });
   assert.deepEqual(filtered.map(item => item.kind), ['track']);
+  assert.equal(filtered[0].kind === 'track' && filtered[0].index, 10 + others.indexOf('ja'), 'the row keeps its stream index');
   assert.deepEqual(subtitleItems(many, { selected: null, query: 'klingon' }).map(item => item.kind === 'empty' && item.text), ['No subtitles match “klingon”.']);
 });
 
@@ -43,6 +44,8 @@ test('short lists stay flat', () => {
 
 test('track, timing and quality labels', () => {
   assert.equal(audioMeta({ index: 1, language: 'en', title: 'Director commentary', channels: 6 }), '5.1 · Commentary');
+  assert.equal(audioMeta({ index: 2, language: 'en', title: '', channels: 2, codec: 'aac' }), 'Stereo · AAC');
+  assert.equal(audioMeta({ index: 3, language: 'en', title: '', channels: 2, codec: 'ac3' }), 'Stereo · AC-3');
   assert.equal(timingMeta(0, 0), '');
   assert.equal(timingMeta(.4, -.2), 'Subtitles +0.4 s · Audio -0.2 s');
   const menu = [{ id: 'original' }, { id: '720p' }, { id: 'auto' }];

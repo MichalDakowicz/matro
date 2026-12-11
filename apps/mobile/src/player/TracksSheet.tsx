@@ -26,12 +26,15 @@ export function TracksSheet({ audio, audioIndex, onAudio, subtitles, subtitleInd
   const toggle = (language: string) => setUnfolded(open => { const next = new Set(open); if (!next.delete(language)) next.add(language); return next; });
   // Opening the panel brings the current subtitle into view, once.
   const reveal = (y: number) => { if (scrolled.current) return; scrolled.current = true; if (y > 240) scroll.current?.scrollTo({ y: y - 160, animated: false }); };
-  const sticky: number[] = [0];
-  const children: React.ReactNode[] = [<Label key="audio-label">Audio</Label>];
+  // One stable element per row, keyed by what it shows (a track's stream index), so a selection, the filter or unfolding
+  // never remounts the row that has focus on Android TV. Labels are wrapped once, where they are added, to stick.
+  const sticky: number[] = [], children: React.ReactNode[] = [];
+  const head = (key: string, label: string) => { sticky.push(children.length); children.push(<View key={key} style={s.sticky}><Label>{label}</Label></View>); };
+  head('audio-label', 'Audio');
   audio.forEach((track, i) => children.push(<MenuRow key={`audio-${track.index}`} label={trackName(track.language, i + 1, languageName)} title={audioTitle(track)} meta={audioMeta(track)}
     selected={audioIndex === track.index} onPress={() => onAudio(track.index)} />));
   if (!audio.length) children.push(<Text key="no-audio" style={s.note}>No audio tracks.</Text>);
-  sticky.push(children.length); children.push(<Label key="subtitles-label">Subtitles</Label>);
+  head('subtitles-label', 'Subtitles');
   if (subtitleFilterShown(subtitles)) children.push(<View key="filter" style={s.filter}>
     <Icon name="search" size={15} color={colors.dim} />
     <FocusInput value={query} onChangeText={setQuery} placeholder={filterPlaceholder(subtitles)} placeholderTextColor={colors.dim} accessibilityLabel="Filter subtitles"
@@ -39,13 +42,12 @@ export function TracksSheet({ audio, audioIndex, onAudio, subtitles, subtitleInd
   </View>);
   children.push(<MenuRow key="off" label="Off" selected={subtitleIndex === null} onPress={() => onSubtitle(null)} />);
   for (const item of items) {
-    if (item.kind === 'section') { sticky.push(children.length); children.push(<Label key={item.key}>{item.label}</Label>); }
+    if (item.kind === 'section') head(item.key, item.label);
     else if (item.kind === 'empty') children.push(<Text key={item.key} style={s.note}>{item.text}</Text>);
     else if (item.kind === 'more') children.push(<MenuRow key={item.key} quiet label={item.label} accessibilityLabel={item.label} onPress={() => toggle(item.language)} />);
-    else {
-      const row = <MenuRow key={item.key} label={item.name} title={item.title} meta={item.meta} disabled={!item.usable} selected={subtitleIndex === item.index} onPress={() => onSubtitle(item.index)} />;
-      children.push(subtitleIndex === item.index ? <View key={item.key} onLayout={({ nativeEvent }) => reveal(nativeEvent.layout.y)}>{row}</View> : row);
-    }
+    else children.push(<View key={item.key} onLayout={subtitleIndex === item.index ? ({ nativeEvent }) => reveal(nativeEvent.layout.y) : undefined}>
+      <MenuRow label={item.name} title={item.title} meta={item.meta} disabled={!item.usable} selected={subtitleIndex === item.index} onPress={() => onSubtitle(item.index)} />
+    </View>);
   }
   if (!subtitles.length) children.push(<Text key="no-subtitles" style={s.note}>No subtitles in this file.</Text>);
   children.push(<View key="foot" style={s.foot}>
@@ -54,7 +56,7 @@ export function TracksSheet({ audio, audioIndex, onAudio, subtitles, subtitleInd
     {onFind && <MenuRow label="Find subtitles…" onPress={onFind} />}
   </View>);
   return <ScrollView ref={scroll} style={{ flexGrow: 0, flexShrink: 1 }} stickyHeaderIndices={sticky} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
-    {children.map((child, i) => sticky.includes(i) ? <View key={`sticky-${i}`} style={s.sticky}>{child}</View> : child)}
+    {children}
   </ScrollView>;
 }
 

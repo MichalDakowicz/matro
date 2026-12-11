@@ -36,7 +36,6 @@ export const Label = ({ children }: { children: string }) => <Text accessibility
 /** Content that is not a row (sliders, steppers, notes) lines up with the rows' text. */
 export const Pad = ({ children, gap = 10 }: { children: React.ReactNode; gap?: number }) => <View style={[s.pad, { gap }]}>{children}</View>;
 
-export const Section = ({ title, children }: { title: string; children: React.ReactNode }) => <View style={s.section}><Text style={s.sectionLabel}>{title}</Text>{children}</View>;
 export const ChipRow = ({ children }: { children: React.ReactNode }) => <View style={s.chips}>{children}</View>;
 
 const s = themed(() => StyleSheet.create({
@@ -53,5 +52,4 @@ const s = themed(() => StyleSheet.create({
   rowMeta: { flexShrink: 0, maxWidth: '55%', color: colors.dim, fontFamily: fonts.regular, fontSize: 12 },
   label: { paddingHorizontal: 12, paddingTop: 14, paddingBottom: 4, color: colors.dim, fontFamily: fonts.medium, fontSize: 12 },
   pad: { paddingHorizontal: 12, paddingVertical: 6 },
-  section: { gap: 10, paddingTop: 14, marginTop: 14, borderTopWidth: 1, borderTopColor: colors.hairline }, sectionLabel: { color: colors.text, fontFamily: fonts.semibold, fontSize: 14 },
 }));

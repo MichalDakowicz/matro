@@ -1,4 +1,4 @@
-import { StyleSheet, Text, View } from 'react-native';
+import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import Slider from '@react-native-community/slider';
 import { isAndroidTv } from '../components/TvFocus';
 import { colors, fonts, themed } from '../theme';
@@ -12,7 +12,8 @@ import { isBoosted, stepVolume, volumeLabel, volumePresets, VOLUME_STEP } from '
 export function VolumeControl({ volume, max, onChange, muted, onMute }: { volume: number; max: number; muted: boolean; onMute: () => void; onChange: (volume: number, save: boolean) => void }) {
   const boosted = isBoosted(volume), readout = muted ? 'Muted' : `${volumeLabel(volume)}${boosted ? ' · Boost' : ''}`;
   const presets = volumePresets(max);
-  return <Pad gap={12}>
+  // Scrolls like the other views, so a short landscape screen with large text never clips the presets or Mute.
+  return <ScrollView style={{ flexGrow: 0, flexShrink: 1 }} showsVerticalScrollIndicator={false}><Pad gap={12}>
     <View style={s.sizeRow}>
       {isAndroidTv ? <HoldStepper label="Volume" value={readout} minusLabel="Lower volume" plusLabel="Raise volume" onStep={direction => onChange(stepVolume(volume, direction, max), true)} onReset={boosted ? () => onChange(1, true) : undefined} /> : <><Slider accessibilityLabel="Volume" accessibilityValue={{ text: readout }} style={{ flex: 1, height: 44 }} minimumValue={0} maximumValue={max} step={VOLUME_STEP} value={volume} minimumTrackTintColor={colors.primary} maximumTrackTintColor={chrome.track} thumbTintColor={colors.primary}
         onValueChange={value => onChange(value, false)} onSlidingComplete={value => onChange(value, true)} />
@@ -28,7 +29,7 @@ export function VolumeControl({ volume, max, onChange, muted, onMute }: { volume
       <Chip label={muted ? 'Unmute' : 'Mute'} selected={muted} onPress={onMute} />
     </ChipRow>
     {max > 1 && <Text style={s.note}>Above 100% lifts quiet dialogue. Peaks are limited, so loud scenes may sound compressed.</Text>}
-  </Pad>;
+  </Pad></ScrollView>;
 }
 
 const s = themed(() => StyleSheet.create({

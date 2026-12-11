@@ -30,7 +30,7 @@ function Preparing({ text, onCancel }: { text: string; onCancel: () => void }) {
   }, [reduce, fade]);
   const [label, clock] = text.split(' · ');
   return <Animated.View style={[s.preparing, { opacity: fade }]}>
-    <ActivityIndicator color={colors.muted} />
+    {reduce ? <View accessibilityElementsHidden importantForAccessibility="no" style={s.still} /> : <ActivityIndicator color={colors.muted} />}
     <Text accessibilityRole="text" accessibilityLiveRegion="polite" style={s.preparingLabel}>{label}</Text>
     {clock ? <Text accessibilityElementsHidden importantForAccessibility="no" style={s.clock}>{clock}</Text> : null}
     <Pressable accessibilityRole="button" accessibilityLabel="Cancel and go back" onPress={onCancel} style={({ pressed }) => [s.cancel, s.preparingCancel, pressed && { backgroundColor: chrome.fillOn }]}><Text style={s.cancelLabel}>Cancel</Text></Pressable>
@@ -62,6 +62,8 @@ const s = themed(() => StyleSheet.create({
   cancel: { minHeight: 44, minWidth: 44, paddingHorizontal: 16, borderRadius: 999, borderWidth: 1, borderColor: chrome.line, alignItems: 'center', justifyContent: 'center' },
   cancelLabel: { color: colors.text, fontFamily: fonts.medium, fontSize: 13 },
   preparing: { alignItems: 'center', gap: 6 },
+  // With Reduce Motion (Matro's own setting or the system's) the spinner stands still: a ring with one bright quarter.
+  still: { width: 20, height: 20, borderRadius: 10, borderWidth: 2, borderColor: chrome.line, borderTopColor: colors.muted },
   preparingLabel: { marginTop: 10, color: colors.text, fontFamily: fonts.medium, fontSize: 15, letterSpacing: -.2 },
   clock: { color: colors.dim, fontFamily: fonts.mono, fontSize: 12.5 },
   preparingCancel: { marginTop: 14, backgroundColor: chrome.glass },
