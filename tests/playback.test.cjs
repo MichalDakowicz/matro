@@ -10,7 +10,7 @@ const { PassThrough } = require('node:stream');
 const { createPlaybackCache } = require('../packages/core/playback/cache.cjs');
 const { copiesVideo, describePlayback } = require('../packages/core/client/playback-info.js');
 const { estimateSaveBytes, playbackQualities, qualityOptions, qualityPreference, streamQuality, titleQualities } = require('../packages/core/client/quality.js');
-const { argumentsFor, SOFTWARE } = require('../packages/core/playback/encoding.cjs');
+const { argumentsFor, QUALITIES: ENCODER_TIERS, SOFTWARE } = require('../packages/core/playback/encoding.cjs');
 const { fixtures } = require('./fixtures.cjs');
 const { ffmpeg, probe, run } = require('../packages/core/desktop/media.cjs');
 const ffprobe = require('ffprobe-static').path;
@@ -59,8 +59,17 @@ test('a save offers Original and only the tiers below the picture, with a size f
   assert.deepEqual(capped.map(q => q.id), ['original', '720p', '480p', 'auto']);
   assert.equal(capped[1].detail, 'Up to 4 Mbit/s');
   assert.deepEqual(titleQualities({ width: 1920, height: 800 }, '1080p').map(q => q.id), ['original', '1080p', '720p', '480p', 'auto']);
-  // A tier above the picture never appears, chosen or not.
-  assert.deepEqual(titleQualities({ width: 1280, height: 720 }, '1080p').map(q => q.id), ['original', '480p', 'auto']);
+  // A chosen tier above the picture (a 1080p setting on a 720p title) is listed too, as it streams capped at that tier.
+  const above = titleQualities({ width: 1280, height: 720 }, '1080p');
+  assert.deepEqual(above.map(q => q.id), ['original', '1080p', '480p', 'auto']);
+  assert.equal(above[1].detail, 'Up to 8 Mbit/s');
+  assert.equal(streamQuality('1080p', { video: { width: 1280, height: 720 } }, 'matro.example'), '1080p');
+  // A picture exactly the encoder's frame for a tier (854×480 for 480p) gets no second row of that size.
+  for (const [id, { width, height }] of Object.entries(ENCODER_TIERS)) {
+    assert.ok(!titleQualities({ width, height }).some(q => q.id === id), `${width}×${height} lists ${id} beside Original`);
+    assert.ok(!qualityOptions({ width, height }).some(q => q.id === id), `${width}×${height} offers a ${id} save`);
+  }
+  assert.deepEqual(titleQualities({ width: 854, height: 480 }).map(q => q.id), ['original', 'auto']);
   assert.equal(menu[0].label, 'Original · 1080p');
   assert.equal(titleQualities({ width: 3840, height: 2160 })[0].label, 'Original · 4K');
   assert.deepEqual(titleQualities({ width: 3840, height: 2160 }).map(q => q.id), ['original', '1080p', '720p', '480p', 'auto']);
