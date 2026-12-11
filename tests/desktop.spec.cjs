@@ -2,7 +2,7 @@ const { test, expect, _electron: electron } = require('@playwright/test');
 const fs = require('node:fs/promises');
 const http = require('node:http');
 const path = require('node:path');
-const { fixtures, bitmapFixture } = require('./fixtures.cjs');
+const { fixtures, bitmapFixture, narrowRows } = require('./fixtures.cjs');
 const { dropdown } = require('./dropdown.cjs');
 const { describe, ffmpeg, probe, run } = require('../packages/core/desktop/media.cjs');
 
@@ -403,21 +403,24 @@ test('desktop library, MKV playback, tracks, seeking, Up next and persistence', 
     await page.keyboard.press('Escape'); await expect(page.locator('body')).not.toHaveClass(/fullscreen/);
     await expect(page.locator('.titlebar')).toBeVisible(); await expect(page.locator('#queue')).toBeHidden();
     await page.getByRole('button', { name: 'Play', exact: true }).click();
+    // Playback info sits in the settings menu with quality, speed, the sleep timer and chapters.
+    await page.getByRole('button', { name: 'Playback settings', exact: true }).click();
+    await page.getByRole('button', { name: /^Playback info Transcode/ }).click();
+    await expect(page.getByText(/Video is encoded from the exact start time/)).toBeVisible();
+    await page.getByRole('button', { name: 'Close playback settings' }).click();
     await page.getByRole('button', { name: 'Audio and subtitles', exact: true }).click();
     await expect(page.getByRole('heading', { name: 'Audio', exact: true })).toBeVisible();
-    const diagnostics = page.getByText('Playback info · Transcode', { exact: true });
-    await diagnostics.click();
-    await expect(page.getByText(/Video is encoded from the exact start time/)).toBeVisible();
     await expect(page.locator('[data-audio="1"] strong')).toHaveText('English');
     await expect(page.locator('[data-audio="1"] .track-title')).toHaveText('Original mix');
     await expect(page.locator('[data-audio="2"] strong')).toHaveText('Polish');
     await page.locator('[data-subtitle="3"]').click();
     await expect.poll(() => page.locator('video').evaluate(v => v.textTracks[0]?.cues?.length || 0)).toBeGreaterThan(0);
     await page.screenshot({ path: 'test-results/player-tracks.png' });
-    await page.locator('[data-action="delay-up"]').click();
-    await expect(page.locator('.delay-controls output')).toHaveText('+0.1 s');
     await page.locator('[data-audio="2"]').click();
     await expect.poll(() => page.locator('video').evaluate(v => v.currentTime)).toBeGreaterThan(.1);
+    await page.getByRole('button', { name: /^Timing & style/ }).click();
+    await page.locator('[data-action="delay-up"]').click();
+    await expect(page.locator('.delay-controls output')).toHaveText('+0.1 s');
     await page.getByRole('button', { name: 'Close audio and subtitles' }).click();
     await page.getByRole('button', { name: 'Pause', exact: true }).click();
     await expect.poll(() => page.locator('video').evaluate(v => v.paused)).toBe(true);
@@ -475,13 +478,16 @@ test('bitmap subtitle selection, delay, and Off reload video while keeping pause
     await expect(page.locator('video')).not.toHaveAttribute('src', source);
     await expect.poll(() => page.locator('video').evaluate(v => v.readyState)).toBeGreaterThanOrEqual(2);
     await expect(page.locator('[data-subtitle="1"]')).toHaveAttribute('aria-pressed', 'true');
+    await page.getByRole('button', { name: /^Timing & style/ }).click();
     await expect(page.locator('#sub-size')).toBeDisabled();
     expect(await page.locator('video').evaluate(v => v.paused)).toBe(true);
     source = await page.locator('video').getAttribute('src');
     await page.locator('[data-action="delay-up"]').click(); await expect(page.locator('video')).not.toHaveAttribute('src', source);
     await expect(page.locator('.delay-controls output')).toHaveText('+0.1 s');
+    await page.getByRole('button', { name: 'Back', exact: true }).click();
     source = await page.locator('video').getAttribute('src');
     await page.locator('[data-subtitle="off"]').click(); await expect(page.locator('video')).not.toHaveAttribute('src', source);
+    await page.getByRole('button', { name: /^Timing & style/ }).click();
     await expect(page.locator('#sub-size')).toBeEnabled();
     expect(await page.locator('video').evaluate(v => v.paused)).toBe(true);
   } finally { await app.close(); }
@@ -584,8 +590,8 @@ test('show tracking, early progress, completion, season groups, skip markers and
 test('show Up next lists remaining episodes by season, autoplays next episode, and stays hidden for movies', async () => {
   const f = await fixtures();
   const second = path.join(f.dir, 'Northbound.S01E04.Queue.mkv'), last = path.join(f.dir, 'Northbound.S02E01.Queue.mkv');
-  const other = path.join(f.dir, 'Elsewhere.S01E01.Queue.mkv'), movie = path.join(f.dir, 'QueueMovie.mkv');
-  for (const file of [second, last, other, movie]) await fs.copyFile(f.mkv, file);
+  const other = path.join(f.dir, 'Elsewhere.S01E01.Queue.mkv'), movie = path.join(f.dir, 'QueueMovie.mkv'), arriving = path.join(f.dir, 'Northbound.S01E05.Arrival.mkv');
+  for (const file of [second, last, other, movie, arriving]) await fs.copyFile(f.mkv, file);
   const items = [f.mkv, second, last, other, movie].map(file => describe(file));
   const profile = path.join(f.dir, `up-next-profile-${Date.now()}`); await fs.mkdir(profile, { recursive: true });
   await fs.writeFile(path.join(profile, 'library.json'), JSON.stringify({ libraryVersion: 2, folders: [], items, progress: {}, preferences: { autoplay: true, volume: .3 } }));
@@ -598,10 +604,51 @@ test('show Up next lists remaining episodes by season, autoplays next episode, a
     await page.getByRole('button', { name: 'Up next', exact: true }).click();
     await expect(page.locator('#queue')).toBeVisible();
     await expect(page.locator('#queue h2')).toHaveText('Up next');
+    // Up next runs the player's full height: its top is in view at a short and a tall window, 24px from each edge.
+    for (const size of [{ width: 1280, height: 720 }, { width: 1920, height: 1080 }]) {
+      await page.setViewportSize(size);
+      await expect.poll(() => page.locator('#queue').evaluate(el => { const r = el.getBoundingClientRect(); return [Math.round(r.top), Math.round(innerHeight - r.bottom)]; })).toEqual([24, 24]);
+    }
     await expect(page.locator('#queue .season-heading')).toHaveText(['Northbound · Season 1', 'Northbound · Season 2']);
     await expect(page.locator('#queue .queue-row')).toHaveCount(2);
     await expect(page.locator('#queue .qplay')).toHaveCount(2);
+    expect(await narrowRows(page)).toEqual([]);
     await expect(page.locator('#queue [data-remove-queue]')).toHaveCount(0);
+    // A download that lands during playback joins Up next in place: the count and rows update, and focus stays on the same
+    // episode's button although a row was inserted before it. Taking it away again restores the list.
+    const send = list => app.evaluate(({ BrowserWindow }, items) => BrowserWindow.getAllWindows()[0].webContents.send('library:downloads', { items }), list);
+    const known = (await page.evaluate(() => window.matro.load())).items, lastMark = page.locator('#queue [data-complete]').last();
+    const lastId = await lastMark.getAttribute('data-complete');
+    await lastMark.focus();
+    await page.evaluate(() => { window.queueRows = [...document.querySelectorAll('#queue .queue-row')]; });
+    await send([...known, describe(arriving)]);
+    await expect(page.locator('#queue .queue-row')).toHaveCount(3);
+    await expect(page.locator('#queue .queue-header p')).toHaveText('3 episodes');
+    await expect(page.locator('#queue .qplay').nth(1)).toHaveAccessibleName(/S01E05/);
+    expect(await page.evaluate(() => document.activeElement?.dataset.complete)).toBe(lastId);
+    expect(await page.evaluate(() => window.queueRows.every(row => row.isConnected))).toBe(true);
+    // Taking away the focused episode moves focus to the episode that takes its place, not to the page.
+    await page.locator('#queue [data-complete]').nth(1).focus();
+    await send(known);
+    await expect(page.locator('#queue .queue-row')).toHaveCount(2);
+    expect(await page.evaluate(() => document.activeElement?.dataset.complete)).toBe(lastId);
+    // The keyed patch keeps a list that gains a sibling before it (the subtitle filter appearing at the ninth track): the
+    // same node, its scroll and its rows.
+    expect(await page.evaluate(async () => {
+      const { patchInner } = await import('matro://app/morph.js');
+      const host = document.createElement('div'), rows = Array.from({ length: 40 }, (_, i) => `<button data-key="r${i}" >${i}</button>`).join('');
+      const sheet = new CSSStyleSheet(); sheet.replaceSync('#morph-host #list{height:120px;overflow:auto} #morph-host #list button{display:block;height:30px}');
+      document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet]; host.id = 'morph-host';
+      host.innerHTML = `<h4>Subtitles</h4><div id="list">${rows}</div>`; document.body.append(host);
+      const list = host.querySelector('#list'), row = list.children[20]; list.scrollTop = 400;
+      patchInner(host, `<h4>Subtitles</h4><label><input id="filter"></label><div id="list">${rows}</div>`);
+      const kept = host.querySelector('#list') === list && list.scrollTop === 400 && list.children[20] === row && !!host.querySelector('#filter');
+      // A key repeated by mistake keeps the first node and drops the stale copy.
+      host.innerHTML = '<i data-key="a">1</i><i data-key="a">2</i><i data-key="b">3</i>'; const first = host.firstChild;
+      patchInner(host, '<i data-key="a">x</i><i data-key="b">y</i>');
+      const deduped = host.textContent === 'xy' && host.firstChild === first;
+      host.remove(); document.adoptedStyleSheets = document.adoptedStyleSheets.filter(item => item !== sheet); return kept && deduped;
+    })).toBe(true);
     await page.getByRole('button', { name: 'Next episode', exact: true }).click();
     await expect(page.locator('.player-heading p')).toHaveText('Northbound · S1 E4');
     await expect(page.locator('#queue .queue-row')).toHaveCount(1);
@@ -859,6 +906,7 @@ test('subtitles stay right after seeks and 5-second skips, paused or playing', a
     await page.getByRole('button', { name: 'Audio and subtitles', exact: true }).click();
     await page.locator('[data-subtitle="3"]').click();
     await expect.poll(active).toBe('A place for your collection.');
+    await page.getByRole('button', { name: /^Timing & style/ }).click();
     const caption = page.locator('#subtitle-caption'), top = page.getByRole('button', { name: 'Top', exact: true });
     await expect(caption).toHaveText('A place for your collection.');
     const bottom = await caption.boundingBox();
@@ -1044,6 +1092,7 @@ test('a loaded subtitle file is copied next to the video and offered again next 
     await page.getByRole('button', { name: 'Audio and subtitles', exact: true }).click();
     await expect(page.locator('[data-subtitle="10000"]')).toHaveAttribute('aria-pressed', 'true');
     await expect(page.locator('[data-subtitle="10000"] small')).toContainText('File next to video');
+    await page.getByRole('button', { name: /^Timing & style/ }).click();
     // Subtitle look: size, font, background and text style are one global preference applied through CSS variables.
     await page.locator('#sub-size').evaluate(el => { el.value = '1.5'; el.dispatchEvent(new Event('input', { bubbles: true })); });
     await expect(page.locator('.sub-style-row output')).toHaveText('150%');
@@ -1135,6 +1184,7 @@ test('audio delay is independent of the subtitle delay, reloads the stream and i
     await page.getByRole('button', { name: 'Play now', exact: true }).click();
     await expect.poll(() => page.locator('video').evaluate(v => v.currentTime)).toBeGreaterThan(.1);
     await page.getByRole('button', { name: 'Audio and subtitles', exact: true }).click();
+    await page.getByRole('button', { name: /^Timing & style/ }).click();
     const source = await page.locator('video').getAttribute('src');
     for (let i = 0; i < 3; i++) await page.getByRole('button', { name: 'Audio later by 0.1 seconds', exact: true }).click();
     await expect(page.locator('.audio-delay output')).toHaveText('+0.3 s');
@@ -1234,28 +1284,31 @@ test('the sleep timer stops autoplay and Media Session controls the full timelin
     await dispatch('pause');
     await expect(video).toHaveJSProperty('paused', true);
     await expect(page.getByRole('button', { name: 'Play', exact: true })).toBeVisible();
-    await page.getByRole('button', { name: 'Audio and subtitles', exact: true }).click();
-    const timer = dropdown(page.locator('#sleep-timer'));
-    await timer.pickValue('episode');
+    await page.getByRole('button', { name: 'Playback settings', exact: true }).click();
+    await page.getByRole('button', { name: /^Sleep timer/ }).click();
+    await page.getByRole('button', { name: 'End of episode', exact: true }).click();
+    await expect(page.getByRole('button', { name: 'End of episode', exact: true })).toHaveAttribute('aria-pressed', 'true');
     await dispatch('seekto', { seekTime: 10 });
     await expect(page.locator('#position')).toHaveText('0:10');
     await expect.poll(() => video.evaluate(v => !v.seeking && Math.abs(v.currentTime - 10) < .05)).toBe(true);
     await dispatch('play');
-    await expect(timer.select).toHaveValue('off');
+    await expect(page.getByRole('button', { name: 'Off', exact: true })).toHaveAttribute('aria-pressed', 'true');
     await expect(video).toHaveJSProperty('ended', true);
     await expect(page.locator('.player-heading p')).toHaveText('Northbound · S1 E1');
     await dispatch('nexttrack');
     await expect(page.locator('.player-heading p')).toHaveText('Northbound · S1 E2');
     await expect.poll(() => video.evaluate(v => v.currentTime)).toBeGreaterThan(.1);
-    await page.getByRole('button', { name: 'Audio and subtitles', exact: true }).click();
     await page.clock.install();
-    await timer.pickValue('15');
+    await page.getByRole('button', { name: 'Playback settings', exact: true }).click();
+    await page.getByRole('button', { name: /^Sleep timer/ }).click();
+    await page.getByRole('button', { name: '15 minutes', exact: true }).click();
     await page.clock.fastForward(15 * 60_000);
-    await expect(timer.select).toHaveValue('off');
+    await expect(page.getByRole('button', { name: 'Off', exact: true })).toHaveAttribute('aria-pressed', 'true');
     await expect(video).toHaveJSProperty('paused', true);
     await expect(page.getByRole('button', { name: 'Play', exact: true })).toBeVisible();
     await page.getByRole('button', { name: 'Back to library (Esc)' }).click();
-    expect(await page.evaluate(() => [navigator.mediaSession.metadata, window.testMediaActions.nexttrack])).toEqual([null, null]);
+    // Leaving awaits the progress save before Media Session is cleared.
+    await expect.poll(() => page.evaluate(() => [navigator.mediaSession.metadata, window.testMediaActions.nexttrack])).toEqual([null, null]);
   } finally { await app.close(); }
 });
 
@@ -1423,17 +1476,24 @@ test('player keeps the speed over a reload and stops at the ends of a show', asy
     await expect.poll(() => video.evaluate(v => v.currentTime)).toBeGreaterThan(.2);
     await expect(page.getByRole('button', { name: 'Previous episode' })).toBeDisabled();
     await expect(page.getByRole('button', { name: 'Next episode' })).toBeEnabled();
-    await page.getByRole('button', { name: 'Change playback speed' }).press('Enter');
+    // Speed and chapters live in the settings menu; each choice is a full-width row.
+    await page.getByRole('button', { name: 'Playback settings', exact: true }).click();
+    await page.getByRole('button', { name: /^Speed Normal/ }).press('Enter');
+    await page.getByRole('button', { name: '1.25×', exact: true }).press('Enter');
     await expect.poll(() => video.evaluate(v => v.playbackRate)).toBe(1.25);
-
-    await page.getByRole('button', { name: 'Audio and subtitles', exact: true }).click();
-    await expect(page.locator('.track-option[data-audio]').first()).toContainText('1 channel');
-    await expect(page.locator('.sub-sample, [data-action="size-reset"], [data-action="delay-reset"]')).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await page.getByRole('button', { name: /^Chapters/ }).click();
     const chapter = page.locator('.chapter-button');
     await expect(chapter).toHaveCount(2);
-    await expect(chapter.nth(1)).toHaveText('The thaw · 0:06');
+    await expect(chapter.nth(1)).toHaveText('The thaw0:06');
     await chapter.nth(1).press('Enter');
-    await expect(chapter.nth(1)).not.toHaveAttribute('aria-current', 'true');
+    await expect(chapter.nth(1)).toHaveAttribute('aria-pressed', 'true');
+    expect(await narrowRows(page)).toEqual([]);
+    await page.getByRole('button', { name: 'Close playback settings' }).click();
+
+    await page.getByRole('button', { name: 'Audio and subtitles', exact: true }).click();
+    await expect(page.locator('.track-option[data-audio]').first()).toContainText('Mono');
+    await expect(page.locator('.sub-sample, [data-action="size-reset"], [data-action="delay-reset"]')).toHaveCount(0);
 
     // A new audio track loads a new stream into the same element.
     const source = await video.getAttribute('src');
