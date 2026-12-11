@@ -128,6 +128,8 @@ export const playerChrome = {
   // Translucent glass: Matro's #1a1a1c at about 80 %. No backdrop blur here: expo-video draws into a SurfaceView, which a blur cannot sample.
   glass: '#1a1a1ccc',
   glassLine: dark.hairline,
+  // Player panels: the web's denser glass, readable over a bright frame.
+  panel: '#141416eb',
   line: '#ffffff24',
   fill: '#ffffff0e',
   fillOn: '#ffffff1f',

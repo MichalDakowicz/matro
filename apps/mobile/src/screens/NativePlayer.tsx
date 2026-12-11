@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Alert, Animated, AppState, BackHandler, Platform, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import { Alert, Animated, AppState, BackHandler, Platform, StatusBar, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { FocusPressable as Pressable, isAndroidTv } from '../components/TvFocus';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { isPictureInPictureSupported, VideoView } from 'expo-video';
@@ -29,7 +29,9 @@ import { PlayerSheets, type PlayerPanel } from '../player/PlayerSheets';
 import { usePlayerGestures } from '../player/usePlayerGestures';
 import { useSkipEditing } from '../player/useSkipEditing';
 import { useSleepTimer } from '../player/useSleepTimer';
-import { IconButton, Pill, ProgressBar } from '../components/Matro';
+import { Icon, IconButton, Pill, ProgressBar } from '../components/Matro';
+import { useMarkWatched } from '../player/useMarkWatched';
+import { boostBadge } from '../player/volume';
 import type { ArtProps } from '../components/LibraryParts';
 import { colors, fonts } from '../theme';
 import type { SavedMedia } from '../lib/offline';
@@ -85,6 +87,9 @@ export default function NativePlayer({ base, headers, item, data, initialPositio
   const bitmap = !!p.info?.embedded.some(track => track.index === p.subtitle && track.bitmap);
   const { fit, indicator, stageTouches } = usePinchToFill(!!p.info?.video, bitmap, () => tapRef.current());
   const insets = useSafeAreaInsets(), { width, height } = useWindowDimensions(), landscape = width > height;
+  // Portrait shows the status bar again, but the inset measured while landscape hid it can stay 0 (seen after closing a panel
+  // and rotating back), so the bar's own height is the floor. Landscape keeps the bar hidden and uses the cutout inset.
+  const topInset = landscape ? insets.top : Math.max(insets.top, StatusBar.currentHeight ?? 0);
   const [subtitlePosition, setSubtitlePosition] = useSubtitlePosition();
   const [captionSize, setCaptionSize] = useState({ width: 0, height: 0 });
   const [floating, setFloating] = useState(false), [headerEnd, setHeaderEnd] = useState(0), [controlsTop, setControlsTop] = useState<number | null>(null);
@@ -142,7 +147,7 @@ export default function NativePlayer({ base, headers, item, data, initialPositio
   // Captions and the Skip pill keep one place. They rise only when the controls (or the pills) would cover them, and glide on the player's curve.
   const controlsHeight = controlsTop !== null ? height - controlsTop : insets.bottom + 100;
   const pills = (segment ? 1 : 0) + (creditsNext ? 1 : 0), skipBottom = controlsHeight + 12, skipTop = height - skipBottom - pills * 50 - (pills > 1 ? 8 : 0);
-  const captionTop = Math.max(insets.top + 12, controls ? headerEnd + 8 : 0);
+  const captionTop = Math.max(topInset + 12, controls ? headerEnd + 8 : 0);
   const pictureBottom = (height - pictureHeight) / 2 + pictureHeight * .06;
   const captionBottom = Math.max(insets.bottom + 16, pictureBottom);
   const captionLeft = insets.left + 12, captionRight = insets.right + 12;
@@ -151,7 +156,8 @@ export default function NativePlayer({ base, headers, item, data, initialPositio
   const captionY = subtitleOffset(subtitlePosition.y, captionHeight, captionSize.height);
   const lift = captionLift(captionTop + captionY + captionSize.height, [controls && controlsTop !== null ? controlsTop - 8 : null, pills ? skipTop - 8 : null]);
   const captionShift = useGlide(-lift, motion.base), fade = useGlide(controls ? 1 : 0, motion.quick);
-  const open = (panel: NonNullable<typeof sheet>) => { setControls(true); setSheet(panel); };
+  const open = (panel: PlayerPanel) => { setControls(true); setSheet(current => current?.split('/')[0] === panel ? null : panel); };
+  const watched = useMarkWatched({ item, data, p, onComplete });
   const meta = metadataFor(data, item);
   const subtitle = item.kind === 'show' ? `${nameFor(data, item)} · ${episodeCode(item)}` : movieFacts({ year: meta.year, runtime: meta.runtime, duration, kind: item.kind });
   return <View style={s.fill}>
@@ -169,17 +175,21 @@ export default function NativePlayer({ base, headers, item, data, initialPositio
         }]}>{p.caption.trim()}</Text>
     </Animated.View>}
     {(!isAndroidTv || controls) && <Animated.View pointerEvents={controls ? 'box-none' : 'none'} style={[StyleSheet.absoluteFill, { opacity: isAndroidTv ? 1 : fade }]}>
-      <LinearGradient pointerEvents="none" colors={[chrome.fadeStart, 'transparent']} style={[s.topFade, { height: insets.top + 120 }]} />
-      <View onLayout={({ nativeEvent: { layout } }) => setHeaderEnd(layout.y + layout.height)} style={[s.top, { top: landscape ? 8 : insets.top + 12, left: Math.max(14, insets.left), right: Math.max(14, insets.right) }]}>
+      <LinearGradient pointerEvents="none" colors={[chrome.fadeStart, 'transparent']} style={[s.topFade, { height: topInset + 120 }]} />
+      <View onLayout={({ nativeEvent: { layout } }) => setHeaderEnd(layout.y + layout.height)} style={[s.top, { top: landscape ? 8 : topInset + 12, left: Math.max(14, insets.left), right: Math.max(14, insets.right) }]}>
         <IconButton name="back" label="Back to library" onPress={() => void leave()} />
-        <View style={{ flex: 1, gap: 4 }}><Text numberOfLines={1} style={s.playerTitle}>{title}</Text><Text numberOfLines={1} style={s.playerSubtitle}>{subtitle}</Text></View>
-        {onDevices && <IconButton name="network" label="Connected devices" onPress={() => { setControls(true); onDevices(); }} />}
-        {isAndroidTv ? <Pill label="Hide controls" compact onPress={() => setControls(false)} />
-          : <IconButton name="fullscreen" label={landscape ? 'Exit fullscreen' : 'Fullscreen'} onPress={toggleFullscreen} />}
+        <View style={s.heading}><Text numberOfLines={1} style={s.playerTitle}>{title}</Text><Text numberOfLines={1} style={s.playerSubtitle}>{subtitle}</Text></View>
+        {onDevices && <IconButton name="devices" label="Connected devices" onPress={() => { setControls(true); onDevices(); }} />}
+        {!offline && <IconButton label={watched.completed ? 'Marked complete. Mark unwatched' : 'Mark complete'} disabled={watched.busy} onPress={() => { setControls(true); watched.toggle(); }}>
+          {watched.completed ? <View style={s.done}><Icon name="check" size={18} color={colors.onPrimary} stroke={2} /></View> : <Icon name="check" />}
+        </IconButton>}
+        <IconButton name="more" label="Playback settings" active={sheet?.startsWith('settings')} onPress={() => open('settings')} />
+        {isAndroidTv && <Pill label="Hide controls" compact onPress={() => setControls(false)} />}
       </View>
       {!p.busy && !p.error ? <View pointerEvents="box-none" style={s.center}>
         <Transport playing={p.playing} hasPrevious={hasPrevious} hasNext={hasNext} landscape={landscape} onPrevious={() => { if (previous) void select(previous); }} onNext={() => { if (next) void select(next); }} onSkip={skip} onToggle={() => { setControls(true); p.toggle(); }} />
       </View> : null}
+      {!p.busy || p.error ? <>
       <LinearGradient pointerEvents="none" colors={['transparent', chrome.fadeEnd]} style={[s.bottomFade, { height: (landscape ? 120 : 150) + insets.bottom }]} />
       <View onLayout={({ nativeEvent }) => setControlsTop(nativeEvent.layout.y)} style={[s.controls, { left: Math.max(14, insets.left), right: Math.max(14, insets.right), bottom: landscape ? Math.max(6, insets.bottom) : insets.bottom + 8 }]}>
         {isAndroidTv ? <View style={s.tvSeek}>
@@ -189,25 +199,29 @@ export default function NativePlayer({ base, headers, item, data, initialPositio
           <Pill label={`+${DOUBLE_TAP_SECONDS} s`} compact disabled={!duration} onPress={() => skip(DOUBLE_TAP_SECONDS)} />
         </View> : <SeekBar duration={duration} position={p.position} buffered={p.buffered} scrub={scrub} chapters={p.info?.chapters} markers={p.markers} hideDuration={spoilerSafe} frames={!spoilerSafe && !offline && p.info?.video ? { base, headers, id: item.id } : null}
           onScrubStart={() => setControls(true)} onScrub={setScrub} onSeek={p.seek} />}
-        <UtilityRow rate={p.rate} panel={sheet} landscape={landscape} showUpNext={item.kind === 'show'} onPanel={open} onPiP={p.allowPiP ? enterPictureInPicture : undefined} pipDisabled={p.busy || !!p.error} />
-      </View>
+        <UtilityRow panel={sheet} landscape={landscape} showUpNext={item.kind === 'show'} boost={boostBadge(p.volume, p.muted)} muted={p.muted} onPanel={open}
+          onFullscreen={isAndroidTv ? undefined : toggleFullscreen} onPiP={p.allowPiP ? enterPictureInPicture : undefined} pipDisabled={p.busy || !!p.error} />
+      </View></> : null}
     </Animated.View>}
     <PlayerStatus busy={p.busy} error={p.error} notice={p.notice} onRetry={p.retry} onCancel={() => void leave()} />
-    {indicator || gestures.label ? <View pointerEvents="none" style={[s.fitIndicator, { top: landscape ? 62 : insets.top + 68 }]}>
+    {indicator || gestures.label ? <View pointerEvents="none" style={[s.fitIndicator, { top: landscape ? 62 : topInset + 68 }]}>
       <Text accessibilityLiveRegion="polite" style={s.indicatorLabel}>{indicator || gestures.label}</Text>
     </View> : null}
     {pills ? <View style={{ position: 'absolute', right: Math.max(18, insets.right), bottom: skipBottom, gap: 8, alignItems: 'flex-end' }}>
       {creditsNext && next ? <Pill label="Next episode" primary onPress={() => void select(next)} /> : null}
       {segment ? <Pill label={`Skip ${segment.type}`} onPress={() => { setControls(true); p.seek(segment.end); }} /> : null}
     </View> : null}
-    <PlayerSheets base={base} headers={headers} panel={sheet} close={() => setSheet(null)} landscape={landscape} height={height}
+    <PlayerSheets base={base} headers={headers} panel={sheet} show={setSheet} close={() => setSheet(null)} landscape={landscape} width={width} height={height}
       data={data} item={item} episodes={upcoming} p={p} offline={offline} bitmap={bitmap} subtitlePosition={subtitlePosition} setSubtitlePosition={setSubtitlePosition}
       subStyle={subStyle} changeSubtitleStyle={changeSubtitleStyle} editing={editing} sleep={sleep} background={background} setBackground={setBackground}
       setPreference={setPreference} onSelect={entry => void select(entry)} onComplete={onComplete} />
   </View>;
 }
 const s = StyleSheet.create({
-  fill: { flex: 1, backgroundColor: chrome.video }, topFade: { position: 'absolute', top: 0, left: 0, right: 0 }, top: { position: 'absolute', flexDirection: 'row', alignItems: 'center', gap: 8 }, playerTitle: { color: colors.text, fontFamily: fonts.medium, fontSize: 15, lineHeight: 21 }, playerSubtitle: { color: colors.dim, fontFamily: fonts.regular, fontSize: 12 },
+  fill: { flex: 1, backgroundColor: chrome.video }, topFade: { position: 'absolute', top: 0, left: 0, right: 0 }, top: { position: 'absolute', flexDirection: 'row', alignItems: 'flex-start', gap: 4 },
+  // The title's first line sits on the back arrow's line, at the arrow's size; the facts hang below it.
+  heading: { flex: 1, minWidth: 0, paddingTop: 11, paddingLeft: 4, gap: 2 }, playerTitle: { color: colors.text, fontFamily: fonts.medium, fontSize: 17, lineHeight: 22, letterSpacing: -.3 }, playerSubtitle: { color: colors.dim, fontFamily: fonts.regular, fontSize: 12 },
+  done: { width: 32, height: 32, borderRadius: 16, backgroundColor: colors.primary, alignItems: 'center', justifyContent: 'center' },
   showControls: { position: 'absolute', alignSelf: 'center', zIndex: 2 },
   tvSeek: { flexDirection: "row", alignItems: "center", gap: 12 },
   bottomFade: { position: 'absolute', bottom: 0, left: 0, right: 0 }, controls: { position: 'absolute' }, center: { ...StyleSheet.absoluteFill, alignItems: 'center', justifyContent: 'center' },
