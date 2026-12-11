@@ -72,8 +72,11 @@ body.reduce-motion .set-layer{animation:none}body.reduce-motion .set-thumb.on,bo
 @media(prefers-reduced-motion:reduce){.set-layer{animation:none}.set-thumb.on,.set-tab,.set-chevron,.set-link .set-label,.set-row .chip,.set-row .switch,.set-row .switch:after{transition:none}}
 @media(pointer:coarse){.set-row .chip{min-height:38px}.set-row .dd-trigger{height:44px}}
 @media(max-width:1100px){.set-section{grid-template-columns:minmax(0,1fr)}.set-heading{padding:0 0 4px}}
+/* Beside the layer's back arrow; the phone layout below puts the dock back in its own bottom row. */
+body.web-layer-open .dock-wrap{z-index:122;left:88px}
 @media(max-width:720px),(pointer:coarse) and (max-height:480px){
   .web-back{left:12px}
+  body.web-layer-open .dock-wrap{left:14px}
   .set-wrap{display:block;padding:0 16px}
   .set-rail{top:0;margin:0 -16px;z-index:5;flex-direction:row;overflow-x:auto;gap:0;padding:18px 16px 6px 72px;border:0;border-radius:0;border-bottom:1px solid var(--line);background:var(--bg);scrollbar-width:none}
   .set-rail::-webkit-scrollbar{display:none}
@@ -90,4 +93,9 @@ body.reduce-motion .set-layer{animation:none}body.reduce-motion .set-thumb.on,bo
 }
 /* On desktop the page sits under the drag band: it is no-drag itself, and the window strip stays reachable above it. */
 .set-layer{-webkit-app-region:no-drag}
+/* A back arrow never hides the dock. Over a layer the dock rides above it and slides aside to sit beside the layer's back arrow, as it does on a title page (the dock's own back stays folded: the layer has its own). */
+.dock-wrap{transition:left .45s cubic-bezier(.2,.75,.15,1)}
+body.web-layer-open .dock-back{display:none}
+body.reduce-motion .dock-wrap{transition:none}
+@media(prefers-reduced-motion:reduce){.dock-wrap{transition:none}}
 body.web-layer-open .corner-hot,body.web-layer-open .edge-meter{z-index:125}body.web-layer-open .win-strip{z-index:126}

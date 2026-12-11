@@ -57,15 +57,17 @@ export const panelRow = ({ label, hint, push, build, wide, onLeave, terms }) => 
 export const pill = (label, onclick, props = {}) => el('button', { type: 'button', class: `pill small ${props.primary ? 'primary' : ''}`.trim(), onclick, ...props.attrs }, label);
 export const note = text => el('p', { class: 'set-note' }, text);
 
-// While a full-page layer is up, the app beneath it and every layer below the top one are inert: the keyboard and screen readers stay on the page in front.
+// While a full-page layer is up, the app beneath it (bar the dock) and every layer below the top one are inert: the keyboard and screen readers stay on the page in front.
 export function syncLayers() {
   const top = [...document.querySelectorAll('.web-layer')].at(-1);
-  for (const node of document.querySelectorAll('#app, .web-layer')) node.inert = !!top && node !== top;
+  for (const node of document.querySelectorAll('.web-layer')) node.inert = !!top && node !== top;
+  // The dock is the one part of the app left live: it rides above the layer, beside its back arrow.
+  for (const node of document.querySelectorAll('#app > :not(.shell), #app > .shell > :not(.dock-wrap)')) node.inert = !!top;
 }
 export function openSettingsPage({ sections, title = 'Settings', sub = '', start, label = 'Settings', onClose, closeLabel = 'Close settings' }) {
   const reduced = () => document.body.classList.contains('reduce-motion') || matchMedia('(prefers-reduced-motion: reduce)').matches;
-  const layer = el('div', { class: 'web-layer set-layer', role: 'dialog', 'aria-modal': 'true', 'aria-label': label });
-  let sub1 = null, leave = null, opener = null, closed = false, mainScroll = 0;
+  const layer = el('div', { class: 'web-layer set-layer', role: 'dialog', 'aria-label': label });
+  let sub1 = null, backFromSub = null, leave = null, opener = null, closed = false, mainScroll = 0;
   const closers = [];
   const ctx = { close, push, onClose: fn => { closers.push(fn); } };
   // A section with nothing to show for this person is left out, and so is its place on the rail.
@@ -83,7 +85,7 @@ export function openSettingsPage({ sections, title = 'Settings', sub = '', start
     el('header', { class: 'page-head' }, el('div', {}, el('h1', { class: 'page-title', tabindex: -1 }, title), sub ? el('p', { class: 'page-sub' }, sub) : null)),
     el('label', { class: 'search-field small set-search' }, el('span', { 'aria-hidden': 'true', html: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4 4"/></svg>' }), search, el('kbd', { 'aria-hidden': 'true' }, '/')),
     empty, blocks));
-  const back = el('button', { class: 'web-back', type: 'button', 'aria-label': closeLabel, title: 'Back (Esc)', onclick: () => (sub1 ? pop() : close()) }, '←');
+  const back = el('button', { class: 'web-back', type: 'button', 'aria-label': closeLabel, title: 'Back (Esc)', onclick: () => (backFromSub || close)() }, '←');
   layer.append(back, main);
 
   // Filtering: every row, the account and sign out are items; a match on the section name keeps the whole section.
@@ -163,22 +165,24 @@ export function openSettingsPage({ sections, title = 'Settings', sub = '', start
 
   // A sub-panel replaces the column until its back pill (or Esc) brings the settings back.
   // Only one sub-panel at a time: a second one replaces the first. The column's scroll comes back when it closes.
-  function push(heading, build, { wide = false, onLeave, from } = {}) {
+  function push(heading, build, { wide = false, onLeave, from, returnTo } = {}) {
     const origin = from || document.activeElement;
     pop();
     opener = origin?.isConnected ? origin : document.activeElement; leave = onLeave || null; mainScroll = layer.scrollTop;
+    // A sub-panel opened from another page returns there by closing the layer.
+    backFromSub = returnTo ? close : pop;
     const body = el('div', { class: 'set-sub-body' });
     sub1 = el('main', { class: `page set-page set-sub${wide ? ' wide' : ''}` },
-      el('button', { type: 'button', class: 'pill small set-back', onclick: pop }, '‹ Settings'),
+      el('button', { type: 'button', class: 'pill small set-back', onclick: backFromSub }, `‹ ${returnTo || 'Settings'}`),
       el('header', { class: 'page-head' }, el('h1', { class: 'page-title', tabindex: -1 }, heading)), body);
     main.hidden = true; layer.append(sub1); layer.scrollTop = 0;
     body.append(fragment(build({ ...ctx, push: undefined, body })));
-    back.setAttribute('aria-label', 'Back to settings');
+    back.setAttribute('aria-label', `Back to ${returnTo || 'settings'}`);
     sub1.querySelector('.set-back').focus();
   }
   function pop() {
     if (!sub1) return;
-    leave?.(); leave = null; sub1.remove(); sub1 = null; main.hidden = false; layer.scrollTop = mainScroll;
+    leave?.(); leave = null; sub1.remove(); sub1 = null; backFromSub = null; main.hidden = false; layer.scrollTop = mainScroll;
     back.setAttribute('aria-label', closeLabel);
     if (opener?.isConnected) opener.focus({ preventScroll: true });
     opener = null; spy();
@@ -188,7 +192,7 @@ export function openSettingsPage({ sections, title = 'Settings', sub = '', start
   // Esc steps back one level: out of a sub-panel, then out of a search, then out of settings. "/" and Ctrl/Cmd+F search.
   const onKey = event => {
     if (document.querySelector('dialog[open]') || [...document.querySelectorAll('.web-layer')].at(-1) !== layer) return;
-    if (event.key === 'Escape') { event.stopPropagation(); if (sub1) pop(); else if (search.value) { search.value = ''; find(''); search.focus(); } else close(); return; }
+    if (event.key === 'Escape') { event.stopPropagation(); if (backFromSub) backFromSub(); else if (search.value) { search.value = ''; find(''); search.focus(); } else close(); return; }
     if ((event.key === '/' && !typing(event.target) && !event.ctrlKey && !event.metaKey && !event.altKey) || ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === 'f')) {
       event.preventDefault(); event.stopPropagation(); pop(); search.focus(); search.select();
     }

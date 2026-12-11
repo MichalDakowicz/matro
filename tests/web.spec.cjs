@@ -205,6 +205,156 @@ test('receiver shows local title, artwork and plot without TMDB', async () => {
   }
 });
 
+// Points along the sign-in wall's edges and corners, at several points of its loop, must land on a poster column, never on an empty corner.
+const wallHoles = page => page.evaluate(() => {
+  const box = document.querySelector('.signin-wall').getBoundingClientRect(), holes = [];
+  for (const fraction of [0, .25, .5, .75, .999]) {
+    for (const animation of document.getAnimations()) animation.currentTime = animation.effect.getTiming().duration * fraction;
+    for (const [fx, fy] of [[0, 0], [1, 0], [0, 1], [1, 1], [.5, 0], [.5, 1], [0, .5], [1, .5]]) {
+      const x = box.left + 2 + fx * (box.width - 4), y = box.top + 2 + fy * (box.height - 4);
+      // Nudge sideways past the narrow gap between two columns.
+      const covered = [0, 4, -4, 8, -8, 12, -12, 16, -16, 20, -20].some(dx => document.elementsFromPoint(Math.min(Math.max(x + dx, box.left + 1), box.right - 1), y).some(el => el.closest('.signin-poster, .signin-track')));
+      if (!covered) holes.push([fraction, fx, fy]);
+    }
+  }
+  for (const animation of document.getAnimations()) animation.play();
+  return holes;
+});
+
+test('the sign-in page shows the library wall from the server and still signs in', async () => {
+  const f = await fixtures(), root = await fs.mkdtemp(path.join(f.dir, 'signin-wall-'));
+  const names = ['Harbour Lights', 'Paper Moons', 'The Long Thaw', 'Quiet Engines', 'Salt Road', 'Glasshouse'];
+  for (const [index, name] of names.entries()) {
+    const media = path.join(root, 'Movies', name);
+    await fs.mkdir(media, { recursive: true });
+    await fs.copyFile(f.mkv, path.join(media, `${name}.mkv`));
+    await run(ffmpeg, ['-y', '-v', 'error', '-f', 'lavfi', '-i', `color=c=0x${(0x305070 + index * 0x201008).toString(16)}:s=500x750`, '-frames:v', '1', path.join(media, 'poster.jpg')]);
+    await fs.writeFile(path.join(media, 'movie.nfo'), `<movie><title>${name}</title><year>${2010 + index}</year><plot>A synopsis for ${name}.</plot><tmdbid>${9100 + index}</tmdbid></movie>`);
+  }
+  const { app, server, db, library } = createApp({ dataDir: path.join(root, 'data'), tmdb: { env: { MATRO_METADATA: 'off' } } });
+  let browser;
+  try {
+    await app.createUser('head', 'signin-wall-pass', 'admin');
+    await library.addFolder(path.join(root, 'Movies'));
+    await expect.poll(async () => { await app.signinCatalogue.rebuild(); return (await app.signinCatalogue.list()).length; }, { timeout: 30000 }).toBe(names.length);
+    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+    const env = { ...process.env, MATRO_USER_DATA: path.join(root, 'profile'), MATRO_WEB_URL: `http://127.0.0.1:${server.address().port}` };
+    delete env.ELECTRON_RUN_AS_NODE;
+    browser = await electron.launch({ args: [path.resolve(__dirname, 'web-host.cjs')], env });
+    const page = await browser.firstWindow();
+    await browser.evaluate(({ BrowserWindow }) => { BrowserWindow.getAllWindows()[0].show(); });
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const wall = page.locator('.signin-wall');
+    await expect(wall).toHaveAttribute('aria-hidden', 'true');
+    await expect.poll(() => wall.locator('img').evaluateAll(images => images.filter(img => img.naturalWidth > 0).length)).toBeGreaterThan(names.length);
+    expect(await wallHoles(page)).toEqual([]);
+    // Every column drifts the same way, at its own slow pace.
+    expect(new Set(await wall.locator('.signin-track').evaluateAll(tracks => tracks.map(track => getComputedStyle(track).animationDirection)))).toEqual(new Set(['normal']));
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    // Pointing at a poster pauses the wall and names the title beside it.
+    await page.screenshot({ path: path.join(f.dir, 'signin-wall-dark.png') });
+    const spot = await page.evaluate(() => {
+      for (let x = innerWidth * .6; x < innerWidth - 20; x += 23) for (let y = 120; y < innerHeight - 120; y += 31) {
+        if (document.elementFromPoint(x, y)?.closest('.signin-poster')) return { x, y };
+      }
+      return null;
+    });
+    expect(spot).not.toBeNull();
+    await page.mouse.move(spot.x, spot.y);
+    await expect(wall).toHaveClass(/paused/);
+    const detail = page.locator('.signin-detail');
+    await expect(detail).toBeVisible();
+    await expect(detail.locator('h2')).toHaveText(new RegExp(`^(${names.join('|')})$`));
+    await expect(detail.locator('.signin-meta')).toContainText(/^Movie · 20\d\d/);
+    // The card links to TMDB and stays open while the pointer moves from the poster into it.
+    const tmdbLink = detail.locator('a.signin-link');
+    await expect(tmdbLink).toHaveAttribute('href', /^https:\/\/www\.themoviedb\.org\/movie\/91\d\d$/);
+    await expect(tmdbLink).toHaveAttribute('target', '_blank');
+    await expect(tmdbLink).toHaveAttribute('rel', 'noopener noreferrer');
+    const card = await detail.boundingBox();
+    const hoveredTitle = await detail.locator('h2').textContent();
+    for (let step = 1; step <= 20; step++) {
+      await page.mouse.move(spot.x + (card.x + card.width / 2 - spot.x) * step / 20, spot.y + (card.y + card.height / 2 - spot.y) * step / 20);
+      await page.waitForTimeout(30);
+      await expect(detail.locator('h2')).toHaveText(hoveredTitle);
+    }
+    await page.waitForTimeout(500);
+    await expect(detail).toBeVisible();
+    await expect(wall).toHaveClass(/paused/);
+    await page.keyboard.press('Escape');
+    await expect(detail).toBeHidden();
+    await page.mouse.move(spot.x, spot.y);
+    await expect(detail).toBeVisible();
+    await page.evaluate(() => window.dispatchEvent(new Event('blur')));
+    await expect(detail).toBeHidden();
+    await page.mouse.move(spot.x + 1, spot.y);
+    await expect(detail).toBeVisible();
+    await page.mouse.move(40, 760);
+    await expect(detail).toBeHidden();
+    await expect(wall).not.toHaveClass(/paused/);
+    // Keyboard and touch users stop the wall with the pause control, which sits outside the hidden wall.
+    const hold = page.getByRole('button', { name: 'Pause posters', exact: true });
+    for (let i = 0; i < 8 && !await hold.evaluate(button => button === document.activeElement); i++) await page.keyboard.press('Tab');
+    await expect(hold).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(wall).toHaveClass(/held/);
+    expect(await wall.locator('.signin-track').first().evaluate(track => getComputedStyle(track).animationPlayState)).toBe('paused');
+    await expect(hold.or(page.getByRole('button', { name: 'Play posters', exact: true }))).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+    await page.getByRole('button', { name: 'Play posters', exact: true }).press('Enter');
+    await expect(wall).not.toHaveClass(/held/);
+    const browse = page.getByRole('button', { name: 'Browse posters', exact: true });
+    await expect(browse).toHaveCSS('clip-path', 'inset(50%)');
+    await page.keyboard.press('Tab');
+    await expect(browse).toBeFocused();
+    await expect(browse).toHaveCSS('clip-path', 'none');
+    await expect(browse).toBeVisible();
+    await page.keyboard.press('Enter');
+    const firstTitle = await detail.locator('h2').textContent();
+    await expect(browse).toHaveAttribute('aria-expanded', 'true');
+    await expect(page.getByRole('region', { name: firstTitle })).toBeVisible();
+    await expect(page.getByRole('status')).toHaveText(firstTitle);
+    await page.keyboard.press('Enter');
+    await expect(detail.locator('h2')).not.toHaveText(firstTitle);
+    await page.keyboard.press('Tab');
+    await expect(page.getByRole('link', { name: 'Open on TMDB' })).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(browse).toBeFocused();
+    await expect(browse).toHaveAttribute('aria-expanded', 'false');
+    await expect(detail).toBeHidden();
+    await page.evaluate(() => window.matroTheme.set('light'));
+    await page.setViewportSize({ width: 390, height: 800 });
+    await expect(wall).toBeVisible();
+    await page.screenshot({ path: path.join(f.dir, 'signin-wall-light-narrow.png') });
+    expect(await wallHoles(page)).toEqual([]);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    await browse.press('Enter');
+    await expect(detail).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(detail).toBeHidden();
+    // A landscape phone: no band, and the page scrolls so both forms can be finished.
+    await page.setViewportSize({ width: 667, height: 375 });
+    await expect(wall).toBeHidden();
+    const reachable = async locator => {
+      await locator.scrollIntoViewIfNeeded();
+      const box = await locator.boundingBox();
+      return box.y >= 0 && box.y + box.height <= 375;
+    };
+    await page.getByRole('button', { name: 'Have an invite code?', exact: true }).click();
+    expect(await reachable(page.getByRole('button', { name: 'Create account', exact: true }))).toBe(true);
+    await page.getByRole('button', { name: 'Already have an account? Sign in', exact: true }).click();
+    expect(await reachable(page.getByRole('button', { name: 'Sign in', exact: true }))).toBe(true);
+    await page.getByRole('textbox', { name: 'Username', exact: true }).fill('head');
+    await page.getByLabel('Password', { exact: true }).fill('signin-wall-pass');
+    await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+    await expect(page.locator('.dock')).toBeVisible();
+    await expect(wall).toHaveCount(0);
+  } finally {
+    await browser?.close();
+    server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); db.close();
+    await fs.rm(root, { recursive: true, force: true, maxRetries: 8, retryDelay: 100 });
+  }
+});
+
 test('viewers request a movie and the owner searches for a release without starting a transfer', async () => {
   const root = await fs.mkdtemp(path.join(require('node:os').tmpdir(), 'matro-request-ui-'));
   const queries = [], hash = 'a'.repeat(40);
@@ -957,6 +1107,105 @@ test('the profile page opens the watch history of the signed-in account', async 
       await expect(settings).toBeVisible();
       await page.keyboard.press('Escape');
       await expect(settings).toBeHidden();
+    }
+  } finally {
+    await browser?.close(); app.downloads.close(); app.closePlayback();
+    server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); db.close();
+    await fs.rm(root, { recursive: true, force: true });
+  }
+});
+
+test('the dock stays visible, clickable and clear of the back arrow on every page that has one', async () => {
+  const f = await fixtures(), root = await fs.mkdtemp(path.join(f.dir, 'web-dock-back-'));
+  const media = path.join(root, 'media'); await fs.mkdir(media);
+  await fs.copyFile(f.mkv, path.join(media, 'Northbound.mkv'));
+  const { app, server, db, library } = createApp({ dataDir: path.join(root, 'data'), tmdb: { env: {} } });
+  let browser;
+  try {
+    await app.createUser('head', 'dock-back-test', 'admin');
+    await library.addFolder(media);
+    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+    const env = { ...process.env, MATRO_USER_DATA: path.join(root, 'profile'), MATRO_WEB_URL: `http://127.0.0.1:${server.address().port}`, MATRO_METADATA: 'off' }; delete env.ELECTRON_RUN_AS_NODE;
+    browser = await electron.launch({ args: [path.resolve(__dirname, 'web-host.cjs')], env });
+    const page = await browser.firstWindow();
+    await page.getByRole('textbox', { name: 'Username', exact: true }).fill('head');
+    await page.getByLabel('Password', { exact: true }).fill('dock-back-test');
+    await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+    await page.getByRole('button', { name: 'Open Northbound', exact: true }).waitFor();
+    // The dock's Search button is visible, takes a click at its centre (nothing sits over it), and clears the page's back arrow.
+    const clear = backSelector => expect.poll(() => page.evaluate(sel => {
+      const rect = node => node.getBoundingClientRect();
+      const back = rect(document.querySelector(sel)), dock = rect(document.querySelector('.dock')), item = rect(document.querySelector('.dock-item[data-tab="search"]'));
+      const hit = document.elementFromPoint(item.x + item.width / 2, item.y + item.height / 2);
+      const apart = back.right <= dock.left + 1 || back.left >= dock.right - 1 || back.bottom <= dock.top + 1 || back.top >= dock.bottom - 1;
+      // On a phone the dock keeps its centred bottom row; wide, it sits right of the back arrow.
+      const centred = innerWidth > 720 || Math.abs(dock.left + dock.width / 2 - innerWidth / 2) <= 2;
+      return apart && centred && !!hit?.closest('.dock-item[data-tab="search"]') && dock.right <= innerWidth && item.width > 0;
+    }, backSelector)).toBe(true);
+    for (const [width, height, theme] of [[1280, 840, 'dark'], [390, 844, 'light']]) {
+      await browser.evaluate(({ BrowserWindow }, [w, h]) => { const win = BrowserWindow.getAllWindows()[0]; win.setMinimumSize(300, 300); win.setContentSize(w, h); }, [width, height]);
+      await page.evaluate(mode => window.matroTheme.set(mode), theme);
+      await expect.poll(() => page.evaluate(() => innerWidth)).toBe(width);
+      // Settings, then Watch history over it: the dock rides above both and answers the keyboard.
+      await page.getByRole('button', { name: 'Profile: head' }).press('Enter');
+      const settings = page.getByRole('dialog', { name: 'Profile and settings' });
+      await expect(settings).toBeVisible();
+      await clear('.set-layer .web-back');
+      await settings.getByRole('button', { name: /^Watch history/ }).press('Enter');
+      const history = page.getByRole('dialog', { name: 'Watch history' });
+      await expect(history).toBeVisible();
+      await clear('.hist-layer .web-back');
+      await page.locator('.dock-item[data-tab="search"]').focus();
+      await page.keyboard.press('Enter');
+      await expect(history).toBeHidden(); await expect(settings).toBeHidden();
+      await expect(page.locator('.dock-item[data-tab="search"]')).toHaveAttribute('aria-current', 'page');
+      // Focus lands on the destination: the search field here, and the selected dock item for an ordinary tab.
+      await expect(page.locator('#search')).toBeFocused();
+      await page.evaluate(() => window.matroSettings.open());
+      await expect(settings).toBeVisible();
+      await page.locator('.dock-item[data-tab="movie"]').focus();
+      await page.keyboard.press('Enter');
+      await expect(settings).toBeHidden();
+      await expect(page.locator('.dock-item[data-tab="movie"]')).toBeFocused();
+      // Search from Settings, then Back, then Forward: Search ends up focused once the layer has gone.
+      await page.evaluate(() => window.matroSettings.open());
+      await expect(settings).toBeVisible();
+      await page.locator('.dock-item[data-tab="search"]').click();
+      await expect(settings).toBeHidden();
+      await expect(page.locator('.dock-item[data-tab="search"]')).toHaveAttribute('aria-current', 'page');
+      await expect(page.locator('#search')).toBeFocused();
+      await page.goBack();
+      await expect(settings).toBeVisible();
+      await page.goForward();
+      await expect(settings).toBeHidden();
+      await expect(page.locator('#search')).toBeFocused();
+      await page.locator('.dock-item[data-tab="search"]').click();
+      await expect(page.locator('.dock-item[data-tab="search"]')).not.toHaveAttribute('aria-current', 'page');
+      // A title page, the reference, passes the same check. On a phone its dock is hidden by design, so only the wide window is asked.
+      if (width > 720) {
+        await page.getByRole('button', { name: 'Open Northbound', exact: true }).click();
+        await clear('.dock-back');
+        // A background redraw of the title page while Settings is up must not leave the new page reachable behind it.
+        await page.evaluate(() => { window.matroSettings.open(); window.__title = document.querySelector('#detail-overlay'); });
+        await expect(settings).toBeVisible();
+        // A new file makes the next library check redraw the page behind Settings.
+        await fs.copyFile(f.mkv, path.join(media, 'Southbound.mkv')); await library.rescanAll();
+        await expect.poll(() => page.evaluate(() => { const now = document.querySelector('#detail-overlay'); return [now !== window.__title, now.inert].join(); }), { timeout: 20000 }).toBe('true,true');
+        await page.keyboard.press('Escape');
+        await expect(settings).toBeHidden();
+        await expect.poll(() => page.evaluate(() => document.querySelector('#detail-overlay').inert)).toBe(false);
+        // Esc on the title closes the title and does not bring back the Settings page that was already closed.
+        await page.keyboard.press('Escape');
+        await expect(page.locator('#detail-overlay')).toHaveCount(0);
+        await page.waitForTimeout(500);
+        await expect(settings).toBeHidden();
+        await page.getByRole('button', { name: 'Open Northbound', exact: true }).click();
+        // Leave through the dock, twice: the first click opens Search over the title, the second returns home.
+        await page.locator('.dock-item[data-tab="search"]').click();
+        await expect(page.locator('#detail-overlay')).toHaveCount(0);
+        await page.locator('.dock-item[data-tab="search"]').click();
+        await expect(page.locator('.dock-item[data-tab="search"]')).not.toHaveAttribute('aria-current', 'page');
+      }
     }
   } finally {
     await browser?.close(); app.downloads.close(); app.closePlayback();
