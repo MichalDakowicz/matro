@@ -56,7 +56,7 @@ test('track, timing and quality labels', () => {
 test('identical audio tracks are told apart by track number', () => {
   const name = (language: string) => ({ en: 'English', pl: 'Polish' })[language] || language;
   const rows = audioRows([{ index: 1, language: 'en', title: '', channels: 2, codec: 'aac' }, { index: 2, language: 'en', title: '', channels: 2, codec: 'aac' }, { index: 3, language: 'pl', title: '', channels: 6, codec: 'ac3' }], name);
-  assert.deepEqual(rows.map(row => `${row.name} | ${row.meta}`), ['English | Stereo · AAC · Track 1', 'English | Stereo · AAC · Track 2', 'Polish | 5.1 · AC-3']);
+  assert.deepEqual(rows.map(row => `${row.name} | ${row.meta}`), ['English | Track 1 · Stereo · AAC', 'English | Track 2 · Stereo · AAC', 'Polish | 5.1 · AC-3']);
 });
 
 test('volume presets only where boost works, and the boost badge', () => {
