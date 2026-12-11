@@ -93,7 +93,7 @@ export function PlayerSheets({ base, headers, panel, show, close, landscape, wid
       autoSkip={p.settings.autoSkip === true} onAutoSkip={value => setPreference({ autoSkip: value })} sleep={sleep.mode} onSleep={sleep.choose}
       background={background} onBackground={setBackground} onSeek={time => { close(); p.seek(time); }} /> : null;
   return <>
-    <PlayerSheet open={!!panel} view={panel || ''} landscape={landscape} width={width} height={height} title={title}
+    <PlayerSheet open={!!panel} view={panel || ''} landscape={landscape} full={panel === 'upNext'} width={width} height={height} title={title}
       closeLabel={closeLabels[back || panel || ''] || `Close ${title.toLowerCase()}`} onBack={back ? () => show(back) : undefined} onClose={close}>{body}</PlayerSheet>
     {online && picked && <SubtitleSheet send={async (target, file, label) => ({ result: 'sent', id: (await uploadSubtitle(base, target.id, file, label))?.subtitle?.id })} picked={picked} onClose={() => setPicked(null)}
       onDone={(_, id) => { if (typeof id === 'number') void selectUploaded(id); }} />}
