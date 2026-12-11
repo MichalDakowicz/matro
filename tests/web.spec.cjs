@@ -1029,6 +1029,12 @@ test('the dock stays visible, clickable and clear of the back arrow on every pag
         await page.keyboard.press('Escape');
         await expect(settings).toBeHidden();
         await expect.poll(() => page.evaluate(() => document.querySelector('#detail-overlay').inert)).toBe(false);
+        // Esc on the title closes the title and does not bring back the Settings page that was already closed.
+        await page.keyboard.press('Escape');
+        await expect(page.locator('#detail-overlay')).toHaveCount(0);
+        await page.waitForTimeout(500);
+        await expect(settings).toBeHidden();
+        await page.getByRole('button', { name: 'Open Northbound', exact: true }).click();
         // Leave through the dock, twice: the first click opens Search over the title, the second returns home.
         await page.locator('.dock-item[data-tab="search"]').click();
         await expect(page.locator('#detail-overlay')).toHaveCount(0);

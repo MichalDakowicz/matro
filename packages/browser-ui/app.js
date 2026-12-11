@@ -466,7 +466,9 @@ function openSettings(start) {
     onClose: () => {
       settingsPage = null; foldersPanel = null;
       const trigger = $('.help-button') || $('.web-profile');
-      $('.help-button')?.classList.remove('turned'); $('.help-button')?.setAttribute('aria-expanded', 'false'); trigger?.focus({ preventScroll: true }); navHistory.push();
+      $('.help-button')?.classList.remove('turned'); $('.help-button')?.setAttribute('aria-expanded', 'false'); trigger?.focus({ preventScroll: true });
+      // Closing steps back over the entry Settings opened with. Pushing a new entry would leave that one behind, and Back from the page underneath would reopen Settings.
+      if (!navHistory.backIf(state => state.settings)) navHistory.push();
     } });
   applyStyles(settingsPage.layer); renderScannerStatus(); navHistory.push();
   return settingsPage;
