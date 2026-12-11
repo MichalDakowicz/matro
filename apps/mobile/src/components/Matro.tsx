@@ -1,4 +1,4 @@
-import { memo, type ReactNode } from 'react';
+import { memo, type ReactNode, type Ref } from 'react';
 import { Image, KeyboardAvoidingView, Modal, ScrollView, StyleSheet, Text, View, type StyleProp, type ViewStyle } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { FocusPressable as Pressable, isAndroidTv } from './TvFocus';
@@ -23,14 +23,14 @@ export function SkipIcon({ back, seconds = 5 }: { back?: boolean; seconds?: numb
 const slop = (height: number) => { const extra = Math.max(0, Math.ceil((44 - height) / 2)); return { top: extra, bottom: extra, left: extra, right: extra }; };
 const pressed = (reduce: boolean) => reduce || isAndroidTv ? { opacity: .68 } : { opacity: .68, transform: [{ scale: .97 }] };
 
-export function IconButton({ name, label, onPress, active, disabled, size = 44, color, preferredFocus, children }: { name?: Glyph; label: string; onPress: () => void; active?: boolean; disabled?: boolean; size?: number; color?: string; preferredFocus?: boolean; children?: ReactNode }) {
+export function IconButton({ ref, name, label, onPress, active, disabled, size = 44, color, preferredFocus, children }: { ref?: Ref<View>; name?: Glyph; label: string; onPress: () => void; active?: boolean; disabled?: boolean; size?: number; color?: string; preferredFocus?: boolean; children?: ReactNode }) {
   const reduce = useReduceMotion();
-  return <Pressable accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ selected: !!active, disabled: !!disabled }} hasTVPreferredFocus={preferredFocus} disabled={disabled} onPress={onPress} hitSlop={slop(size)} style={({ pressed: down }) => [styles.iconButton, { width: size, height: size }, active && styles.selected, down && pressed(reduce), disabled && { opacity: .3 }]}>{children || (name && <Icon name={name} color={color} />)}</Pressable>;
+  return <Pressable ref={ref} accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ selected: !!active, disabled: !!disabled }} hasTVPreferredFocus={preferredFocus} disabled={disabled} onPress={onPress} hitSlop={slop(size)} style={({ pressed: down }) => [styles.iconButton, { width: size, height: size }, active && styles.selected, down && pressed(reduce), disabled && { opacity: .3 }]}>{children || (name && <Icon name={name} color={color} />)}</Pressable>;
 }
-export function Pill({ label, accessibilityLabel = label, icon, onPress, primary, selected, compact, disabled, focusable, preferredFocus, style }: { label: string; accessibilityLabel?: string; icon?: Glyph; onPress: () => void; primary?: boolean; selected?: boolean; compact?: boolean; disabled?: boolean; focusable?: boolean; preferredFocus?: boolean; style?: StyleProp<ViewStyle> }) {
+export function Pill({ ref, label, accessibilityLabel = label, icon, onPress, primary, selected, compact, disabled, focusable, preferredFocus, style }: { ref?: Ref<View>; label: string; accessibilityLabel?: string; icon?: Glyph; onPress: () => void; primary?: boolean; selected?: boolean; compact?: boolean; disabled?: boolean; focusable?: boolean; preferredFocus?: boolean; style?: StyleProp<ViewStyle> }) {
   primary = primary || selected;
   const reduce = useReduceMotion();
-  return <Pressable accessibilityRole="button" accessibilityLabel={accessibilityLabel} accessibilityState={{ selected, disabled: !!disabled }} hasTVPreferredFocus={preferredFocus} disabled={disabled} focusable={focusable} onPress={onPress} hitSlop={compact ? slop(36) : undefined} style={({ pressed: down }) => [styles.pill, primary && styles.primary, compact && { height: 36, paddingHorizontal: 14 }, style, down && pressed(reduce), disabled && { opacity: .4 }]}>{icon && <Icon name={icon} size={18} color={primary ? colors.onPrimary : colors.text} />}<Text style={[styles.pillLabel, primary && styles.primaryLabel, compact && { fontSize: 13 }]}>{label}</Text></Pressable>;
+  return <Pressable ref={ref} accessibilityRole="button" accessibilityLabel={accessibilityLabel} accessibilityState={{ selected, disabled: !!disabled }} hasTVPreferredFocus={preferredFocus} disabled={disabled} focusable={focusable} onPress={onPress} hitSlop={compact ? slop(36) : undefined} style={({ pressed: down }) => [styles.pill, primary && styles.primary, compact && { height: 36, paddingHorizontal: 14 }, style, down && pressed(reduce), disabled && { opacity: .4 }]}>{icon && <Icon name={icon} size={18} color={primary ? colors.onPrimary : colors.text} />}<Text style={[styles.pillLabel, primary && styles.primaryLabel, compact && { fontSize: 13 }]}>{label}</Text></Pressable>;
 }
 /** Filter / kind chip: warm white when selected, a quiet fill otherwise. */
 export function Chip({ label, selected, onPress, small }: { label: string; selected?: boolean; onPress: () => void; small?: boolean }) {
@@ -38,10 +38,10 @@ export function Chip({ label, selected, onPress, small }: { label: string; selec
   return <Pressable accessibilityRole="button" accessibilityState={{ selected: !!selected }} onPress={onPress} hitSlop={slop(height)} style={({ pressed: down }) => [styles.chip, { height }, small && { paddingHorizontal: 14 }, selected && { backgroundColor: colors.chipSelected }, down && pressed(reduce)]}><Text style={[styles.chipLabel, small && { fontSize: 13 }, selected && { color: colors.onChipSelected }]}>{label}</Text></Pressable>;
 }
 /** Poster, still or backdrop. Without artwork it gets the generated cover for `artKey` (core titleKey wherever there is an item; the title otherwise); `quiet` leaves the title off (heroes print their own). */
-export const MediaArt = memo(function MediaArt({ base, headers, path, title, artKey = title ?? '', variant, style, quiet, sheen, children }: { base: string; headers: Record<string, string>; path?: string; title?: string; artKey?: string; variant?: 0; style?: StyleProp<ViewStyle>; quiet?: boolean; sheen?: boolean; children?: ReactNode }) {
+export const MediaArt = memo(function MediaArt({ base, headers, path, title, artKey = title ?? '', variant, style, quiet, sheen, blur, small, children }: { base: string; headers: Record<string, string>; path?: string; title?: string; artKey?: string; variant?: 0; style?: StyleProp<ViewStyle>; quiet?: boolean; sheen?: boolean; /** Blur radius for a backdrop wash. */ blur?: number; /** Decode at the drawn size, not the file's (Android), for many small posters at once. */ small?: boolean; children?: ReactNode }) {
   const uri = path && (/^https?:\/\//i.test(path) ? path : base + (path.startsWith('/api/') ? path : '/api/' + path.replace(/^\//, '')));
   return <View style={[styles.art, style]}>
-    {uri ? <Image source={{ uri, headers: uri.startsWith(base + '/') ? headers : {}, cache: 'force-cache' }} resizeMode="cover" style={StyleSheet.absoluteFill} /> : <CoverArt artKey={artKey} variant={variant} title={quiet ? undefined : title} />}
+    {uri ? <Image source={{ uri, headers: uri.startsWith(base + '/') ? headers : {}, cache: 'force-cache' }} blurRadius={blur} resizeMethod={small ? 'resize' : undefined} resizeMode="cover" style={StyleSheet.absoluteFill} /> : <CoverArt artKey={artKey} variant={variant} title={quiet ? undefined : title} />}
     {sheen && <LinearGradient pointerEvents="none" colors={[colors.sheen, colors.sheenClear]} locations={[0, .34]} start={{ x: -.2, y: .28 }} end={{ x: 1.2, y: .72 }} style={StyleSheet.absoluteFill} />}
     {children}
   </View>;

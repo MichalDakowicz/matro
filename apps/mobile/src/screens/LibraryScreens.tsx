@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import type { ReactNode, Ref } from 'react';
 import { RefreshControl, ScrollView, Text, View } from 'react-native';
 import { FadeRow } from '../components/EdgeFade';
 import { isAndroidTv } from '../components/TvFocus';
@@ -14,18 +14,19 @@ import { emptyState, welcomeBody } from '../lib/browse';
 
 const kindNames = { show: ['Shows', 'show'], movie: ['Movies', 'title'] } as const;
 
-/** Library / Movies / Shows: the artboard's chips, one level above the dock. */
-export function LibraryChips({ tab, onPick }: { tab: string; onPick: (tab: string) => void }) {
+/** Library / Movies / Shows: the artboard's chips, one level above the dock, then What to watch where the server has it. */
+export function LibraryChips({ tab, onPick, onWhatToWatch, watchRef }: { tab: string; onPick: (tab: string) => void; onWhatToWatch?: () => void; watchRef?: Ref<View> }) {
   const chips = [['home', 'All'], ['movie', 'Movies'], ['show', 'Shows']];
   return <FadeRow style={{ marginHorizontal: -18 }} contentContainerStyle={{ paddingHorizontal: 18, gap: 8 }}>
     {chips.map(([id, label]) => <Chip key={id} label={label} selected={tab === id} onPress={() => onPick(id)} />)}
+    {onWhatToWatch && <Pill ref={watchRef} compact label="What to watch" icon="dice" onPress={onWhatToWatch} style={{ height: 40 }} />}
   </FadeRow>;
 }
 
 type HomeProps = ArtProps & { data: Library; groups: Item[][]; featured: Item[][]; continues: Item[]; layout: Layout; chips: ReactNode; refreshing: boolean; onRefresh: () => void;
-  onPlay: (item: Item) => void; onOpen: (items: Item[]) => void; onRemoveContinue: (item: Item) => void; onSeeAll: (tab: string) => void; onAddFolder: () => void; onWhatToWatch?: () => void };
-/** Home: Continue watching, then the reel (as on desktop), What to watch and one short shelf per kind. */
-export function HomeView({ data, groups, featured, continues, layout, chips, refreshing, onRefresh, onPlay, onOpen, onRemoveContinue, onSeeAll, onAddFolder, onWhatToWatch, ...art }: HomeProps) {
+  onPlay: (item: Item) => void; onOpen: (items: Item[]) => void; onRemoveContinue: (item: Item) => void; onSeeAll: (tab: string) => void; onAddFolder: () => void };
+/** Home: Continue watching, then the reel (as on desktop) and one short shelf per kind. */
+export function HomeView({ data, groups, featured, continues, layout, chips, refreshing, onRefresh, onPlay, onOpen, onRemoveContinue, onSeeAll, onAddFolder, ...art }: HomeProps) {
   const shelves = (['show', 'movie'] as const).map(kind => ({ kind, all: groups.filter(items => items[0].kind === kind) })).filter(shelf => shelf.all.length);
   const offlineEmpty = emptyState(0, false, true);
   return <ScrollView contentContainerStyle={content(layout)} showsVerticalScrollIndicator={false} refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.text} progressViewOffset={layout.top + 10} />}>
@@ -34,7 +35,6 @@ export function HomeView({ data, groups, featured, continues, layout, chips, ref
     : !data.items.length ? <View style={{ minHeight: 420, justifyContent: 'center', gap: 18 }}><Text style={t.dim}>Matro · your library</Text><Text style={[t.display, { fontSize: 38, lineHeight: 40 }]}>Your collection.{'\n'}Your kind of player.</Text><Text style={t.muted}>{welcomeBody(data.user.role === 'admin')}</Text>{data.user.role === 'admin' && <Pill label="Add folder" icon="folder" onPress={onAddFolder} primary />}</View> : <>
       <ContinueRow {...art} data={data} items={continues} onPlay={onPlay} onRemove={onRemoveContinue} />
       {isAndroidTv ? <FeaturedShelf {...art} data={data} groups={featured} onDetail={item => onOpen(groups.find(items => titleKey(items[0]) === titleKey(item)) || [item])} /> : <FeaturedReel key={`${art.base}:${featured.length}`} {...art} data={data} groups={featured} onPlay={onPlay} onDetail={item => onOpen(groups.find(items => titleKey(items[0]) === titleKey(item)) || [item])} />}
-      {onWhatToWatch && <Pill label="What to watch" icon="movies" onPress={onWhatToWatch} style={{ alignSelf: 'flex-start', marginBottom: 22 }} />}
       {shelves.map(({ kind, all }) => <Shelf key={kind} title={kindNames[kind][0]} count={all.length} noun={kindNames[kind][0].toLowerCase()} onSeeAll={() => onSeeAll(kind)}>
         {all.slice(0, 8).map(items => <PosterCard key={titleKey(items[0])} {...art} data={data} items={items} width={128} onPress={() => onOpen(items)} />)}
       </Shelf>)}
