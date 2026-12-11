@@ -25,11 +25,14 @@ export function estimateSaveBytes({ size = 0, duration = 0 } = {}, id, dropped =
 export const knownQuality = id => QUALITIES.some(q => q.id === id) ? id : 'original';
 const playbackOptions = [{ id: 'auto', label: 'Auto', detail: 'Choose a stream for the connection' }, ...QUALITIES.filter(q => !q.saveOnly)];
 export const playbackQualities = video => video ? playbackOptions : [];
-// The player's own menu for one title: Original first, named by its size ("Original · 1080p"), the tiers that shrink it, then Auto.
+// The player's own menu for one title: Original first, named by its size ("Original · 720p"), then every tier up to the
+// picture's own size, then Auto. A tier at the picture's size still caps its bitrate (720p of a 12 Mbit/s 720p file streams
+// at 4 Mbit/s), so it stays; only tiers above the picture, which would change nothing, are left out.
 export const titleQualities = video => {
   if (!video) return [];
-  const size = resolutionLabel(video.width, video.height);
-  return [...qualityOptions(video, false).map(q => q.id === 'original' ? { ...q, label: size ? `Original · ${size}` : q.label, detail: 'As stored' } : q), playbackOptions[0]];
+  const size = resolutionLabel(video.width, video.height), box = Math.max(video.height || 0, Math.round((video.width || 0) * 9 / 16));
+  const tiers = QUALITIES.filter(q => q.id !== 'original' && !q.saveOnly && (!box || q.height <= box));
+  return [{ ...QUALITIES[0], label: size ? `Original · ${size}` : QUALITIES[0].label, detail: 'As stored' }, ...tiers, playbackOptions[0]];
 };
 export const qualityPreference = id => playbackOptions.some(q => q.id === id) ? id : 'auto';
 
@@ -37,8 +40,8 @@ export const qualityPreference = id => playbackOptions.some(q => q.id === id) ? 
  * @param {string} hostname @param {number} [downlink] Estimated network throughput in Mbit/s. */
 export function streamQuality(preference, info, hostname, downlink) {
   if (!info.video) return 'original';
-  // A chosen tier that would not shrink this picture plays as Original, which is how the player's menu lists it.
-  if (preference !== 'auto') { const tier = QUALITIES.find(q => q.id === preference); return tier?.height && !shrinks(tier, info.video) ? 'original' : knownQuality(preference); }
+  // A chosen tier (the mobile-data cap included) always streams as that tier: at the picture's own size it still caps the bitrate.
+  if (preference !== 'auto') return knownQuality(preference);
   if (hostname === 'localhost' || hostname === '[::1]' || /^127(?:\.\d+){3}$/.test(hostname)) return 'original';
   // Leave room for bitrate spikes and audio when the browser reports a link estimate.
   const budget = downlink && downlink > 0 ? Math.min(8, downlink * 0.8) : 8;
