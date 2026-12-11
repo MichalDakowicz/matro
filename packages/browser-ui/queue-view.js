@@ -17,7 +17,7 @@ export function createQueueView({ getLibrary, getCurrent, completed, displayName
       (!watched && timeLeftText(length, progress?.position, fmt)) || runtimeText(episode?.runtime);
     const kicker = itemKicker(item, { code: code(item), watched });
     const label = markLabel(watched);
-    return `<div class="queue-row ${watched ? 'done' : ''}">
+    return `<div class="queue-row ${watched ? 'done' : ''}" data-key="${esc(id)}">
       <button class="qplay" data-play="${esc(id)}" aria-label="Play ${esc(item.title)}">
         <span class="queue-thumb ${artFor(item)}">${still ? `<img src="${esc(still)}" alt="" draggable="false">` : ''}
           <span class="queue-code">${item.prelude ? 'Pre' : `E${item.episode}`}</span>

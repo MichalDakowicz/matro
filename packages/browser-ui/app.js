@@ -1,5 +1,6 @@
 import './select.js';
 import { createQueueView } from './queue-view.js';
+import { patchInner } from './morph.js';
 import { createTitleActions } from './title-actions.js';
 import { createHistoryView } from './history-view.js';
 import { nextEpisode, previousEpisode } from '../core/client/up-next.js';
@@ -1606,20 +1607,6 @@ function refreshQueue() {
 }
 const queueView = createQueueView({ getLibrary: () => library, getCurrent: () => view === 'player' ? current : null,
   completed, displayName, episodeName, episodeInfo, hideEpisodeSpoilers, artFor, code, fmt, icon, esc });
-// Brings `node` in line with `next` and keeps every node that can stay, so a re-render moves a check or a label without
-// rebuilding the panel: no replayed animation, and scroll, focus and hover survive. Children are matched by position.
-function morph(node, next) {
-  if (node.nodeType !== next.nodeType || node.nodeName !== next.nodeName) { node.replaceWith(next); return; }
-  if (node.nodeType !== 1) { if (node.nodeValue !== next.nodeValue) node.nodeValue = next.nodeValue; return; }
-  for (const { name } of [...node.attributes]) if (!next.hasAttribute(name)) node.removeAttribute(name);
-  for (const { name, value } of [...next.attributes]) if (node.getAttribute(name) !== value) node.setAttribute(name, value);
-  // A field the viewer is using keeps what they typed or dragged.
-  if (node.tagName === 'INPUT' && node !== document.activeElement) { if (node.type === 'checkbox') node.checked = next.hasAttribute('checked'); else node.value = next.getAttribute('value') ?? ''; }
-  const old = [...node.childNodes], fresh = [...next.childNodes];
-  fresh.forEach((child, i) => { if (old[i]) morph(old[i], child); else node.append(child); });
-  for (const child of old.slice(fresh.length)) child.remove();
-}
-function patchInner(element, html) { const next = element.cloneNode(false); next.innerHTML = html; morph(element, next); }
 function renderQueue() {
   const panel = $('#queue'); if (!panel) return;
   const isShow = current?.kind === 'show';
@@ -1627,7 +1614,9 @@ function renderQueue() {
   panel.hidden = !visible;
   document.querySelector('[data-action="queue"]')?.classList.toggle('active', visible);
   $('.player-layout')?.classList.toggle('with-queue', visible);
+  const key = panel.contains(document.activeElement) ? focusKey(document.activeElement) : null;
   patchInner(panel, isShow ? queueView.markup() : '');
+  if (key && document.activeElement !== panel.querySelector(key)) panel.querySelector(key)?.focus({ preventScroll: true });
   applyStyles(panel); updateSkip(offset + (video?.currentTime || 0));
   for (const [action, direction] of [['previous', -1], ['next', 1]]) { const button = $(`.control-row [data-action="${action}"]`); if (button) button.disabled = !adjacentEpisode(direction); }
 }
@@ -1741,7 +1730,7 @@ function subtitleRow(group) {
   return ({ track, title, labels, usable, position, detail }) => {
     const name = group.language === 'und' ? `Track ${position}` : group.name;
     const note = track.sidecar ? 'File next to video' : track.bitmap ? 'Image' : usable ? '' : 'Can’t play';
-    return menuRow({ attrs: `data-subtitle="${track.index}"`, cls: 'track-option', pressed: track.index === subtitle, disabled: !usable,
+    return menuRow({ attrs: `data-subtitle="${track.index}" data-key="subtitle-${track.index}"`, cls: 'track-option', pressed: track.index === subtitle, disabled: !usable,
       label: `<span class="track-heading"><strong>${esc(name)}</strong>${title ? `<span class="track-title">${esc(title)}</span>` : ''}</span>`, meta: esc([...labels, detail, note].filter(Boolean).join(' · ')) });
   };
 }
@@ -1759,7 +1748,7 @@ function subtitleList() {
     const name = group.preferred ? 'Your languages' : 'Other languages';
     if (sections && name !== section) { html += `<h5 class="row-section">${name}</h5>`; section = name; }
     const more = group.folded.length && !query ? `<button class="menu-row row-more" data-unfold="${esc(group.language)}" aria-expanded="${open}"><span class="row-label">${open ? `Fewer ${esc(group.name)} tracks` : `${group.folded.length} more ${esc(group.name)}`}</span></button>` : '';
-    html += `<div class="track-group" data-language="${esc(group.language)}">${entries.map(subtitleRow(group)).join('')}${more}</div>`;
+    html += `<div class="track-group" data-language="${esc(group.language)}" data-key="group-${esc(group.language)}">${entries.map(subtitleRow(group)).join('')}${more}</div>`;
     shown += entries.length;
   }
   if (subtitle === 'external') html += menuRow({ cls: 'track-option', pressed: true, disabled: true, label: '<strong>External file</strong>', meta: 'Loaded subtitles' });
@@ -1831,7 +1820,7 @@ function anchorPanel(panel) {
   if (panel.classList.contains('from-top')) panel.style.setProperty('--panel-top', `${Math.round(t.bottom - s.top + 10)}px`);
   else panel.style.setProperty('--panel-bottom', `${Math.round(s.bottom - ($('.timeline') || trigger).getBoundingClientRect().top + 8)}px`);
 }
-const FOCUS_KEYS = ['data-audio', 'data-subtitle', 'data-quality', 'data-speed', 'data-sleep', 'data-chapter', 'data-unfold', 'data-panel', 'data-sub-style', 'data-sub-position', 'data-action', 'id'];
+const FOCUS_KEYS = ['data-play', 'data-complete', 'data-audio', 'data-subtitle', 'data-quality', 'data-speed', 'data-sleep', 'data-chapter', 'data-unfold', 'data-panel', 'data-sub-style', 'data-sub-position', 'data-action', 'id'];
 function focusKey(element) {
   const name = element && FOCUS_KEYS.find(key => element.hasAttribute(key));
   return name ? (name === 'id' ? `#${CSS.escape(element.id)}` : `[${name}="${CSS.escape(element.getAttribute(name))}"]`) : null;
@@ -2553,6 +2542,8 @@ api?.onDownloads?.(state => {
   if (state.metadata) metadata = state.metadata;
   renderLibraryScanStatus(state.scanStatus);
   if (state.items || state.folders || state.metadata) rerender();
+  // A download that lands during playback joins Up next (and the Next button) straight away.
+  if (state.items && view === 'player') renderQueue();
 });
 api?.onMetadata?.(update => { metadata = update || {}; rerender(); });
 api?.onSegments(update => {

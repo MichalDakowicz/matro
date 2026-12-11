@@ -1,7 +1,7 @@
 const { test, expect, _electron: electron } = require('@playwright/test');
 const fs = require('node:fs/promises');
 const path = require('node:path');
-const { manySubtitles, dir } = require('./fixtures.cjs');
+const { manySubtitles, narrowRows, dir } = require('./fixtures.cjs');
 const { createApp } = require('../packages/core/server');
 
 // The web player's chrome and panels: fullscreen icon, the settings menu with quality, subtitle lists that hold up with
@@ -65,19 +65,26 @@ test('player panels: fullscreen icon, quality menu, long subtitle lists, actions
     await page.getByRole('button', { name: 'Playback settings', exact: true }).click();
     const panel = page.locator('.tracks-panel');
     await expect(panel).toHaveAttribute('aria-label', 'Playback settings');
-    const rowsFill = () => panel.evaluate(el => [...el.querySelectorAll('.menu-row')].every(row => { const r = row.getBoundingClientRect(), p = el.getBoundingClientRect(); return Math.abs(r.width - (el.clientWidth - 12)) < 1 && Math.abs(r.left - p.left - 7) < 1.5 && getComputedStyle(row).borderRadius === '10px'; }));
-    expect(await rowsFill()).toBe(true);
+    const rowsFill = async () => { expect(await narrowRows(page)).toEqual([]); expect(await panel.locator('.menu-row').evaluateAll(rows => rows.every(row => getComputedStyle(row).borderRadius === '10px'))).toBe(true); };
+    await rowsFill();
     await page.getByRole('button', { name: /^Quality/ }).click();
     await expect(page.locator('[data-quality="auto"]')).toHaveAttribute('aria-pressed', 'true');
     // Original names its size and leads; no tier repeats it; Auto comes last.
     await expect(panel.locator('[data-quality] .row-label')).toHaveText(['Original · 720p', '480p', 'Auto']);
-    expect(await rowsFill()).toBe(true);
+    await rowsFill();
     const source = await video.getAttribute('src');
     await page.locator('[data-quality="480p"]').click();
     await expect(page.locator('[data-quality="480p"]')).toHaveAttribute('aria-pressed', 'true');
     await expect(video).not.toHaveAttribute('src', source);
     await page.keyboard.press('Escape');
     await expect(page.getByRole('button', { name: /^Quality 480p/ })).toBeFocused();
+    await page.getByRole('button', { name: /^Sleep timer/ }).click();
+    await expect(panel.locator('[data-sleep]').first()).toBeVisible();
+    await rowsFill();
+    await page.keyboard.press('Escape');
+    await page.getByRole('button', { name: /^Speed/ }).click();
+    await rowsFill();
+    await page.keyboard.press('Escape');
     await page.keyboard.press('Escape');
     await expect(panel).toHaveCount(0);
     await expect(page.getByRole('button', { name: 'Playback settings', exact: true })).toBeFocused();
@@ -97,6 +104,9 @@ test('player panels: fullscreen icon, quality menu, long subtitle lists, actions
     await expect(list.locator('.track-group[data-language="en"] .row-meta')).toHaveText(['Default', 'SDH', 'Forced']);
     await list.locator('[data-unfold="en"]').click();
     await expect(list.locator('.track-group[data-language="en"] [data-subtitle]')).toHaveCount(4);
+    // Grouped, folded and audio rows highlight across the whole column, not just their text.
+    await expect(list.locator('[data-unfold]').first()).toBeVisible();
+    await rowsFill();
     await off.focus();
     const position = await video.evaluate(v => v.currentTime);
     await page.keyboard.press('ArrowDown');
@@ -167,6 +177,9 @@ test('player panels: fullscreen icon, quality menu, long subtitle lists, actions
       const s = document.querySelector('.stage').getBoundingClientRect(), p = document.querySelector('.tracks-panel').getBoundingClientRect(), a = document.querySelector('[data-audio]').getBoundingClientRect();
       return p.left >= s.left + 8 && p.right <= s.right && a.left >= p.left && a.right <= p.right && a.width > 200;
     })).toBe(true);
+    // Stacked: audio above subtitles, every row still the column's full width.
+    await expect.poll(() => page.locator('.track-columns').evaluate(el => getComputedStyle(el).gridTemplateColumns.split(' ').length)).toBe(1);
+    await rowsFill();
     await page.locator('.stage').evaluate(stage => { stage.style.right = ''; });
     await page.keyboard.press('Escape');
     await page.setViewportSize({ width: 1280, height: 800 });

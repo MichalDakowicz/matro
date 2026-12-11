@@ -48,4 +48,13 @@ async function manySubtitles() {
     '-t', '12', '-c:v', 'libx264', '-preset', 'ultrafast', '-c:a', 'aac', '-c:s', 'srt', file]);
   return { file, count: MANY_SUBTITLES.length };
 }
-module.exports = { fixtures, bitmapFixture, manySubtitles, dir };
+// Player menu rows whose hit and highlight box does not span its list, 6px in from each side; an empty list means all fit.
+const narrowRows = page => page.evaluate(() => [...document.querySelectorAll('.tracks-panel .menu-row, #queue .queue-row')].flatMap(row => {
+  const list = row.closest('.panel-list, .queue-items') || row.closest('.tracks-panel'), c = list.getBoundingClientRect(), r = row.getBoundingClientRect();
+  // A row in a grid (the two-up panel foot) spans its own cell instead.
+  const grid = getComputedStyle(row.parentElement).display === 'grid' ? row.parentElement : null;
+  const cell = grid ? grid.clientWidth / getComputedStyle(grid).gridTemplateColumns.split(' ').filter(size => parseFloat(size) > 0).length : list.clientWidth;
+  const fits = Math.abs(r.width - (cell - 12)) < 1.5 && (grid || Math.abs(r.left - c.left - list.clientLeft - 6) < 1.5);
+  return fits || !row.offsetParent ? [] : [`${row.textContent.trim().slice(0, 30)}: ${Math.round(r.width)} of ${list.clientWidth}`];
+}));
+module.exports = { fixtures, bitmapFixture, manySubtitles, narrowRows, dir };
