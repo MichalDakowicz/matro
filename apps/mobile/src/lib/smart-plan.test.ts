@@ -11,6 +11,8 @@ const items = [3, 1, 5, 2, 4, 6].map(number => episode(number)), done = (...ids:
 const keep = (count: number, removeWatched = false, capBytes: number | null = null): SmartSettings => ({ rules: { show: { keep: count, removeWatched } }, capBytes });
 const held = (id: string, gb = 1, complete = true, batch = 'smart:show'): Held => ({ id, bytes: gb * GB, complete, batch });
 const ids = (list: Item[]) => list.map(item => item.id);
+const cut = (number: number): Item => ({ ...episode(number), id: `show-${number}-cut`, episodeEditionGroup: `e${number}`, editionLabel: 'Extended' });
+const withCuts = (...numbers: number[]) => items.map(item => numbers.includes(item.episode!) ? { ...item, episodeEditionGroup: `e${item.episode}` } : item).concat(numbers.map(cut));
 
 test('nothing is saved or removed without a rule', () => {
   assert.deepEqual(planSmart({ shows: show(items), progress: done('show-1'), settings: NO_SMART, held: [held('show-1')] }), { save: [], remove: [], capped: 0 });
@@ -58,4 +60,19 @@ test('skipped episodes are not saved at any keep count, nor replaced by later on
   const state = { shows: show(items), progress: {}, held: [], skipped: new Set(['show-1']) };
   assert.deepEqual(ids(planSmart({ ...state, settings: keep(2) }).save), ['show-2']);
   assert.deepEqual(ids(planSmart({ ...state, settings: keep(3) }).save), ['show-2', 'show-3']);
+});
+
+test('Smart Keep plans one file per episode: the one already kept, else the remembered edition', () => {
+  const list = withCuts(1, 2);
+  assert.deepEqual(ids(planSmart({ shows: show(list), progress: {}, settings: keep(2), held: [] }).save), ['show-1', 'show-2'], 'standard by default, never both cuts');
+  const remembered = planSmart({ shows: show(list), progress: {}, settings: keep(2), held: [], preferences: { editions: { e1: 'show-1-cut' } } as never });
+  assert.deepEqual(ids(remembered.save), ['show-1-cut', 'show-2']);
+  assert.deepEqual(ids(planSmart({ shows: show(list), progress: {}, settings: keep(2), held: [held('show-1-cut', 1, true, 'x')], preferences: {} }).save), ['show-2'], 'a kept cut is not queued again as the standard file');
+});
+
+test('an episode watched in any edition counts as watched for Smart Keep', () => {
+  const list = withCuts(1);
+  const plan = planSmart({ shows: show(list), progress: done('show-1-cut'), settings: keep(2, true), held: [held('show-1'), held('show-1-cut')] });
+  assert.deepEqual(plan.remove.sort(), ['show-1', 'show-1-cut']);
+  assert.deepEqual(ids(plan.save), ['show-2', 'show-3'], 'standard E01 is not queued after the extended cut was watched, so the next episodes are');
 });

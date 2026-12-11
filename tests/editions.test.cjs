@@ -114,6 +114,20 @@ test('release tokens after an episode number are not a second episode, but real 
   assert.deepEqual(span('Show S01E01E02'), [1, 2]);
 });
 
+test('4K and UHD are release tags only in tag position, never title words', () => {
+  const { describe, stripRelease } = require('../packages/core/media-scan.cjs');
+  const parsed = name => { const { title, year } = describe('/media/' + name + '.mkv'); return [title, year]; };
+  assert.deepEqual(parsed('The 4K Murders (2020)'), ['The 4K Murders', 2020]);
+  assert.deepEqual(parsed('The UHD Files (2020)'), ['The UHD Files', 2020]);
+  assert.deepEqual(parsed('4K Detectives (2020)'), ['4K Detectives', 2020]);
+  assert.deepEqual(parsed('Movie.2020.4K.WEB-DL'), ['Movie', 2020]);
+  assert.deepEqual(parsed('Movie (2020) 4K'), ['Movie', 2020]);
+  assert.deepEqual(parsed('Movie.4K.2160p'), ['Movie', null]);
+  assert.equal(stripRelease('Show.S01E01-4K.WEB-DL'), 'Show.S01E01');
+  const { episodeIdentity } = require('../packages/core/media-scan.cjs');
+  assert.notEqual(episodeIdentity('Show.S01E01.The 4K Murders').name, episodeIdentity('Show.S01E01.The UHD Files').name, 'two differently named files are not editions of each other');
+});
+
 test('desktop scan lets confirmed movie editions override a remembered show folder', async t => {
   const fs = require('node:fs/promises'), os = require('node:os'), path = require('node:path');
   const { scan, idFor } = require('../packages/core/desktop/media.cjs');

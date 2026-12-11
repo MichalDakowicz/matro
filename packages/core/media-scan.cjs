@@ -9,12 +9,23 @@ const isContainer = folder => /^(?:media|movies?|shows?|tv|tv[ ._-]*shows?|video
 const clean = value => value.replace(/[._]/g, ' ').replace(/\s+/g, ' ').trim();
 const sortPaths = (a, b) => a.localeCompare(b, undefined, { numeric: true });
 // What marks the start of the release part of a name. Suffix stripping and episode ranges must agree on it.
-const releaseToken = String.raw`(?:\d{3,4}p|\d{3,4}x\d{3,4}|4K|UHD|Blu[ .-]?Ray|WEB[ .-]?(?:DL|Rip)|[xh][ .]?26[45]|HEVC|AV1)\b`;
+const releaseWords = String.raw`\d{3,4}p|\d{3,4}x\d{3,4}|Blu[ .-]?Ray|WEB[ .-]?(?:DL|Rip)|[xh][ .]?26[45]|HEVC|AV1`;
+const releaseToken = String.raw`(?:${releaseWords})\b`;
 const releaseTags = new RegExp(String.raw`\b${releaseToken}.*$`, 'i');
-const stripRelease = name => name.replace(releaseTags, '').replace(/[\s._\[(]+$/, '');
+// "4K" and "UHD" are release tags only in tag position: straight after a year or an episode code, or last before the other tags.
+// "The 4K Murders (2020)" and "4K Detectives" keep them as title words.
+function releaseStart(name) {
+  const found = name.search(releaseTags), limit = found < 0 ? name.length : found;
+  for (const match of name.slice(0, limit).matchAll(/(?<=[ ._(\[-])(?:4K|UHD)\b/gi)) {
+    const before = name.slice(0, match.index), after = name.slice(match.index + match[0].length, limit);
+    if (/^[ ._\])-]*$/.test(after) && /[^ ._(\[-]/.test(before)) return match.index;
+  }
+  return found;
+}
+const stripRelease = name => { const at = releaseStart(name); return (at < 0 ? name : name.slice(0, at)).replace(/[\s._\[(-]+$/, ''); };
 const episodeCode = /S(\d{1,2})[ ._-]*E(\d{1,4})(?!\d)|(?<!\d)(\d{1,2})x(\d{2,4})(?!\d)/i;
 // A release token ("-1080p", ".x265", " 1920x1080") is not a second episode number.
-const episodeTail = new RegExp(String.raw`^(?![ ._-]*${releaseToken})(?:[ ._]*E[P]?[ ._]*|[ ._]*-[ ._]*(?:E[P]?[ ._]*)?|[ ._]*x)(\d{1,4})(?!\d)`, 'i');
+const episodeTail = new RegExp(String.raw`^(?![ ._-]*(?:${releaseWords}|4K|UHD)\b)(?:[ ._]*E[P]?[ ._]*|[ ._]*-[ ._]*(?:E[P]?[ ._]*)?|[ ._]*x)(\d{1,4})(?!\d)`, 'i');
 const extraLabel = '(?:samples?|trailers?|extras?|featurettes?|behind[ ._-]+the[ ._-]+scenes)';
 const extraDirectory = new RegExp(`^${extraLabel}$`, 'i');
 const extraFile = new RegExp(`(?:^|[ ._\\[(\\-])${extraLabel}[)\\]]?$`, 'i');
@@ -23,7 +34,7 @@ const squash = value => value.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
 // ("Show.S01.1080p", "Show Complete") and bare numbers stay in the numbered seasons.
 function seasonGroupOf(directory, show) {
   const name = clean(directory);
-  if (!name || /^\d+$/.test(name) || releaseTags.test(name) || /\b(?:s\d{1,2}(?:e\d+)?|seasons?|complete)\b/i.test(name)) return null;
+  if (!name || /^\d+$/.test(name) || releaseStart(name) >= 0 || /\b(?:s\d{1,2}(?:e\d+)?|seasons?|complete)\b/i.test(name)) return null;
   const title = squash(show);
   return title && squash(name).includes(title) ? null : name;
 }

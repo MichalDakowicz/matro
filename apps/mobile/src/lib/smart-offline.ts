@@ -39,7 +39,7 @@ export function reconcileSmart(base: string, data: Library, settings: SmartSetti
     const shows = Object.fromEntries(groupLibrary(data.items).filter(group => group[0].kind === 'show').map(group => [titleKey(group[0]), group]));
     const account = offlineAccount(base, data.user);
     const stored = await editSmart(AsyncStorage, account);
-    const plan = planSmart({ shows, progress: data.progress, settings, held, skipped: new Set<string>(Object.keys(stored.skipped || {})), estimate: item => cappedSize.get(item.id) });
+    const plan = planSmart({ shows, progress: data.progress, preferences: data.preferences, settings, held, skipped: new Set<string>(Object.keys(stored.skipped || {})), estimate: item => cappedSize.get(item.id) });
     const showById = new Map(data.items.map(item => [item.id, titleKey(item)]));
     // Queue edits and rule updates take turns, so this snapshot stays current through the mutation.
     const check = (removing: boolean) => async () => {

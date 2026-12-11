@@ -7,6 +7,7 @@ import { sidecarSubtitleIndex, subtitleRouteKey, uploadSubtitleIndex } from '../
 import { parseVtt } from '../../../../packages/core/client/subtitles.ts';
 import { randomReelStart } from '../../../../packages/core/client/reel-start.js';
 import type { Item, Library } from '../../../../packages/core/client/server.ts';
+import { offlineView, showEpisodes } from './offline-view.ts';
 const episode = (id: string, number: number): Item => ({ id, title: id, groupId: 'show', group: 'Show', kind: 'show', season: 1, episode: number, format: 'MKV' });
 const blank = (items: Item[]): Library => ({ user: { id: 1, username: 'viewer', role: 'viewer' }, items, progress: {}, preferences: {}, metadata: {} });
 
@@ -289,12 +290,17 @@ test('removing a saved title reaches every saved edition, and the dismissal cove
   assert.deepEqual(includeEpisodeEditions(shown, data.items).map(i => i.id).sort(), ['one', 'one-x', 'two'], 'remove and dismiss start from every file of the title');
 });
 
-test('marking offline keeps a dismissed show dismissed when the dismissal sits on another edition', () => {
-  const base = { kind: 'show', group: 'Show', season: 1, episodeEditionGroup: 'g' };
-  const shown = [{ ...base, id: 'one', episode: 1 }, { ...base, id: 'two', episode: 2 }] as never[];
-  const catalog = [...shown, { ...base, id: 'one-extended', episode: 1 }] as never[];
-  const progress = { 'one-extended': { position: 5, duration: 10, completed: false, hidden: true, updated: 10 } };
-  const mark = (extra: object) => markedProgress([shown[1]], progress, true, { now: 50, episodesOf: () => shown, ...extra });
-  assert.equal(mark({}).two.hidden, false);
-  assert.equal(mark({ catalog }).two.hidden, true);
+test('marking offline keeps a show dismissed when the dismissal sits on a file that is not saved', () => {
+  const base = { kind: 'show', groupId: 'show', group: 'Show', season: 1, episodeEditionGroup: 'g' };
+  const file = (id: string, episode: number, extra = {}) => ({ ...base, id, title: id, episode, episodeEditionGroup: 'e' + episode, ...extra }) as never as Item;
+  // E01 was streamed and dismissed but never saved; E02 and E03 are saved.
+  const server = { items: [file('e1', 1), file('e2', 2), file('e3', 3)], progress: {} } as never as Library;
+  const progress = { e1: { position: 5, duration: 10, completed: false, hidden: true, updated: 10 } };
+  const view = offlineView(server, new Set(['e2', 'e3']), progress);
+  assert.deepEqual(view.items.map(item => item.id), ['e2', 'e3']);
+  const episodesOf = (item: Item) => includeEpisodeEditions(showEpisodes(view, item), view.catalog);
+  const marked = markedProgress([view.items[0]], view.progress, true, { now: 50, episodesOf });
+  assert.equal(marked.e2.hidden, true, 'E01 is hidden, so the mark must not bring the show back');
+  const saved = markedProgress([view.items[0]], view.progress, true, { now: 50, episodesOf: item => view.items.filter(other => other.groupId === item.groupId) });
+  assert.equal(saved.e2.hidden, false, 'what the old saved-only catalogue did');
 });

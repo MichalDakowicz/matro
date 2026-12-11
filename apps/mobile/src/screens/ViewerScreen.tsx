@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, AppState, BackHandler, Keyboard, Platform, StyleSheet, Text, View } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { showEpisodes } from '../lib/offline-view';
 import { createEditionPicks } from '../../../../packages/core/client/edition-picks.js';
 import { accountChanged, changeProgress, changeProgressMany, inspect, legacyServer, library, mediaHeaders, request, resolveTitle, ServerError, syncDismissal, updateWatchOptions, type DiscoverPick, type Item, type Library, type MnemoStatus, type MovieRequest, type RequestDraft, type TrackDefaults, type TrackPreference } from '../lib/server';
 import { onPendingLink, takePendingLink } from '../lib/pending-link';
@@ -61,7 +62,7 @@ const friendly = (message: string) => /timed out/i.test(message) ? 'Can’t reac
 type RemoteStart = { run: number; confirm: (ok: boolean) => void };
 const editionPicks = createEditionPicks();
 export default function ViewerScreen({ base, onSignedOut, onChangeServer, onSwitchServer }: Props) {
-  const [data, setData] = useState<(Library & { catalogIds?: string[] }) | null>(null), [headers, setHeaders] = useState<Record<string, string>>({});
+  const [data, setData] = useState<(Library & { catalogIds?: string[]; catalog?: Item[] }) | null>(null), [headers, setHeaders] = useState<Record<string, string>>({});
   const dataRef = useRef(data); dataRef.current = data; const [error, setError] = useState('');
   // Dock tabs and chips replace each other; screens opened from them (Downloads, a folder) push onto `trail` so Back returns.
   const [nav, setNav] = useState<Nav>({ tab: 'home', folder: null }), [trail, setTrail] = useState<Nav[]>([]), { tab, folder } = nav;
@@ -324,7 +325,7 @@ export default function ViewerScreen({ base, onSignedOut, onChangeServer, onSwit
   const chooseEdition = (item: Item) => {
     const key = editionKey(item);
     if (!data || !key) return;
-    const patch = rememberEdition(item), scoped = data.user.id + ':' + key;
+    const patch = rememberEdition(item), scoped = recoveryScope(base, data.user) + ':' + key;
     const token = editionPicks.start(scoped, dataRef.current?.preferences.editions?.[key]);
     setData(latest => latest?.user.id === data.user.id ? { ...latest, preferences: mergePreferences(latest.preferences, patch) } : latest);
     // Writes queue per account. A failure rolls back to the last value the server acknowledged, and only when no later pick is waiting.
@@ -420,8 +421,8 @@ export default function ViewerScreen({ base, onSignedOut, onChangeServer, onSwit
     const current = dataRef.current, todo = pool.filter(item => done ? !!current && !episodeWatched(current, item) : !!current?.progress[item.id]?.completed);
     if (!current || !todo.length) return;
     try {
-      const episodesOf = (item: Item) => allGroups.find(items => titleKey(items[0]) === titleKey(item)) || [item];
-      const resolved = offline ? markedProgress(todo, current.progress, done, { episodesOf, catalog: current.items }) : normalizeProgress((await changeProgressMany(base, current.user.id, todo.map(item => item.id), done, legacyServer(current))).progress);
+      const episodesOf = (item: Item) => includeEpisodeEditions(showEpisodes(current, item), current.catalog ?? current.items);
+      const resolved = offline ? markedProgress(todo, current.progress, done, { episodesOf }) : normalizeProgress((await changeProgressMany(base, current.user.id, todo.map(item => item.id), done, legacyServer(current))).progress);
       setData(latest => {
         if (latest?.user.id !== current.user.id) return latest;
         const patch = Object.fromEntries(Object.entries(resolved).filter(([id, entry]) => entry.updated >= (latest.progress[id]?.updated || 0)));

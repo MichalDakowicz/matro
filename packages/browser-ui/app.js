@@ -1214,6 +1214,8 @@ async function playOrAsk(id) {
   // Title-level Play opens the edition the title plays, whichever file the button carried; the exact file is explicit.
   // A remembered pick is explicit; a file chosen only by progress still yields to a download-upgrade favourite.
   if (!choice.ask) return play(choice.item.id, library.preferences.editions?.[editionKey(item)] === choice.item.id);
+  // A fresh Play with a saved download-upgrade favourite plays it without asking.
+  if (Object.values(library.movieEditions || {}).some(group => group.editions.includes(id) && group.favorite && library.items.some(other => other.id === group.favorite))) return play(id);
   const pick = await askEdition({ editions, title: displayName(item), esc, icon, resumeAt: edition => library.progress[edition.id]?.position > 0 && !completed(edition.id) ? 'Resume at ' + fmt(library.progress[edition.id].position) : '' });
   if (pick) return pickEdition(pick.id);
 }
