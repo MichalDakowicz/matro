@@ -19,6 +19,8 @@ const RADIUS = (1 / BANDS / (2 * Math.tan(Math.PI / FACES))).toFixed(4);
 // Steady spin in degrees per millisecond, and the spin-up that reaches it: the curve above ends 3.75 times faster than its average.
 const SPEED = 360 / 820, UP = 700, UP_TURN = SPEED * UP / 3.75;
 const LEAVE = 450;
+// How long a lifted poster takes to settle back onto its drum before the drum spins again.
+const SETTLE = 380;
 const mod = (a, n) => ((a % n) + n) % n;
 const centre = poster => (poster * BANDS + (BANDS - 1) / 2) * STEP;
 
@@ -95,7 +97,7 @@ export function createWatchPage({ api, el, esc, pickCover, reelCovers, textCover
     cylinder.style.transform = turn(-centre(0));
     let motion = null, phase = '';
     const now = () => { try { const m = new DOMMatrix(getComputedStyle(cylinder).transform); return Math.atan2(m.m23, m.m22) * 180 / Math.PI; } catch { return 0; } };
-    const speed = () => phase === 'loop' ? SPEED : phase === 'up' ? SPEED * Math.min(1, (motion?.currentTime || 0) / UP) ** 2 : 0;
+    const speed = () => phase === 'loop' ? SPEED : phase === 'up' ? SPEED * Math.min(1, Math.max(0, (motion?.currentTime || 0) - motion.effect.getTiming().delay) / UP) ** 2 : 0;
     function hold() {
       const at = now(), v = speed();
       motion?.cancel(); motion = null; phase = '';
@@ -110,11 +112,12 @@ export function createWatchPage({ api, el, esc, pickCover, reelCovers, textCover
     return {
       hold,
       front: () => box.querySelector('.wtw-picked .cover'),
-      spin() {
+      // wait: the lifted poster settles back onto the drum first.
+      spin(wait = 0) {
         if (reduced() || phase === 'up' || phase === 'loop') return;
         const { at } = hold(), from = at - UP_TURN;
         box.classList.add('spinning');
-        const up = motion = track(cylinder.animate([{ transform: turn(at) }, { transform: turn(from) }], { duration: UP, easing: CURVE_IN }));
+        const up = motion = track(cylinder.animate([{ transform: turn(at) }, { transform: turn(from) }], { duration: UP, delay: wait, fill: 'backwards', easing: CURVE_IN }));
         phase = 'up'; cylinder.style.transform = turn(from);
         up.finished.then(() => {
           if (motion !== up) return;
@@ -158,9 +161,11 @@ export function createWatchPage({ api, el, esc, pickCover, reelCovers, textCover
       button.type = 'button';
       const stage = node('span', 'wtw-stage'), bar = node('span', 'wtw-bar');
       stage.setAttribute('aria-hidden', 'true');
-      const mover = drum(stage);
+      const mover = drum(stage), flat = node('span', 'wtw-flat');
+      // The pick lifts off the drum as a flat poster at its true shape; the curved one stays underneath.
+      stage.append(flat);
       button.append(stage, bar); item.append(button);
-      slots.push({ item, button, bar, mover });
+      slots.push({ item, button, bar, mover, flat });
     }
     list.append(...slots.map(({ item }) => item));
     return { list, slots };
@@ -214,6 +219,7 @@ export function createWatchPage({ api, el, esc, pickCover, reelCovers, textCover
   const land = (entry, token, pick, index) => {
     if (token !== painted) return;
     entry.bar.innerHTML = barMarkup(pick, index);
+    paint(entry.flat, pickCover(pick.itemId));
     entry.item.classList.add('landed');
     void colour(entry, token);
   };
@@ -255,7 +261,7 @@ export function createWatchPage({ api, el, esc, pickCover, reelCovers, textCover
     setActions(empty && seen.size > 1 ? '<button class="pill" data-watch-action="again">Start over</button>' : empty ? '' : reroll);
     const slots = machine?.slots || [];
     if (instant) {
-      slots.forEach((entry, index) => { entry.mover.settle(picks[index].cover); entry.item.classList.add('landed'); void colour(entry, token); });
+      slots.forEach((entry, index) => { entry.mover.settle(picks[index].cover); paint(entry.flat, picks[index].cover); entry.item.classList.add('landed'); void colour(entry, token); });
       return;
     }
     // Nothing takes focus or a click until it can be seen: the drums and the side column stay inert until they have landed.
@@ -297,7 +303,7 @@ export function createWatchPage({ api, el, esc, pickCover, reelCovers, textCover
       body.setAttribute('inert', ''); body.classList.add('is-thinking');
       if (machine) {
         for (const old of [...body.children]) if (old !== machine.list) leave(old);
-        machine.slots.forEach(entry => { entry.item.classList.remove('landed'); entry.mover.spin(); });
+        machine.slots.forEach(entry => { entry.item.classList.remove('landed'); entry.mover.spin(SETTLE); });
       }
     } else ghosts();
     status(another ? 'Thinking of something else…' : 'Looking through your library…');

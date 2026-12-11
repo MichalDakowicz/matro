@@ -406,6 +406,13 @@ body.reduce-motion .dd-list,body.reduce-motion .dd-list.up{animation:none!import
 .wtw-face{position:absolute;left:0;right:0;top:50%;height:calc(var(--h) / 5 + 2px);margin-top:calc(var(--h) / -10 - 1px);overflow:hidden;backface-visibility:hidden}
 .wtw-art{position:absolute;left:0;right:0;height:var(--h);top:calc(1px - var(--h) * var(--k) / 5)}
 .wtw-art>.cover{width:100%;height:100%;border-radius:6px;box-shadow:none}
+/* At rest the pick unwraps: a flat poster eases from the curve's height to its true 2:3 shape, a little lifted with a soft shadow.
+   The curved bands hide only once it fully covers them, and come back under it before it settles, so the swap never shows. */
+.wtw-flat{position:absolute;z-index:1;left:var(--pad);right:var(--pad);top:50%;height:var(--h);margin-top:calc(var(--h) / -2);border-radius:6px;opacity:0;transform:scale(1,.95);box-shadow:0 0 0 transparent;pointer-events:none;transition:opacity .38s cubic-bezier(.2,.75,.15,1),transform .38s cubic-bezier(.2,.75,.15,1),box-shadow .38s cubic-bezier(.2,.75,.15,1)}
+.wtw-flat>.cover{width:100%;height:100%;border-radius:6px;box-shadow:none}
+.landed .wtw-flat{opacity:1;transform:scale(1.04);box-shadow:0 22px 48px rgb(0 0 0 / .42);transition-duration:.45s,.8s,.8s}
+:root[data-theme=light] .landed .wtw-flat{box-shadow:0 18px 40px rgb(0 0 0 / .2)}
+.landed .wtw-picked{opacity:0;transition:opacity 0s .45s}
 /* The bar eases down from under the poster once its drum is at rest, and lifts back when the drums turn again. */
 .wtw-bar{position:absolute;z-index:2;left:calc(var(--pad) - 12px);right:calc(var(--pad) - 12px);top:calc(50% + var(--h) / 2 + 16px);display:flex;flex-direction:column;gap:5px;padding:13px 14px 14px;border-radius:14px;background:rgb(var(--glass) / .72);backdrop-filter:blur(18px);border:1px solid rgb(var(--ink) / .08);clip-path:inset(0 0 100% 0 round 14px);transform:translateY(-14px);opacity:0;transition:clip-path .7s cubic-bezier(.2,.75,.15,1),transform .7s cubic-bezier(.2,.75,.15,1),opacity .5s cubic-bezier(.2,.75,.15,1),background-color .25s}
 .landed .wtw-bar{clip-path:inset(0 0 0 0 round 14px);transform:none;opacity:1}
@@ -437,11 +444,13 @@ button.watch-row:hover{background:rgb(var(--ink) / .06)}button.watch-row:focus-v
 /* Reduced motion: nothing turns or slides, but things still fade in and out rather than cut (the shared layer rule drops its fade). */
 body.reduce-motion .watch-layer.set-layer{animation:wtw-fade .36s cubic-bezier(.2,.75,.15,1) backwards}
 body.reduce-motion .wtw-bar{clip-path:none;transform:none;transition:opacity .4s cubic-bezier(.2,.75,.15,1)}
+body.reduce-motion .wtw-flat{transform:none;transition:opacity .4s cubic-bezier(.2,.75,.15,1)}
 body.reduce-motion .watch-cards{transition:opacity .35s cubic-bezier(.2,.75,.15,1)}body.reduce-motion .watch-body.is-thinking>.watch-cards{opacity:0}
 body.reduce-motion .watch-body.is-landing .watch-more:not(.wtw-gone){animation:wtw-fade .5s cubic-bezier(.2,.75,.15,1) backwards}
 @media(prefers-reduced-motion:reduce){
   .watch-layer.set-layer{animation:wtw-fade .36s cubic-bezier(.2,.75,.15,1) backwards}
   .wtw-bar{clip-path:none;transform:none;transition:opacity .4s cubic-bezier(.2,.75,.15,1)}
+  .wtw-flat{transform:none;transition:opacity .4s cubic-bezier(.2,.75,.15,1)}
   .watch-cards{transition:opacity .35s cubic-bezier(.2,.75,.15,1)}.watch-body.is-thinking>.watch-cards{opacity:0}
   .watch-body.is-landing .watch-more:not(.wtw-gone){animation:wtw-fade .5s cubic-bezier(.2,.75,.15,1) backwards}
 }
