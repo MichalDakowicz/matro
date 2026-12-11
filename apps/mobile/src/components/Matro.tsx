@@ -38,10 +38,10 @@ export function Chip({ label, selected, onPress, small }: { label: string; selec
   return <Pressable accessibilityRole="button" accessibilityState={{ selected: !!selected }} onPress={onPress} hitSlop={slop(height)} style={({ pressed: down }) => [styles.chip, { height }, small && { paddingHorizontal: 14 }, selected && { backgroundColor: colors.chipSelected }, down && pressed(reduce)]}><Text style={[styles.chipLabel, small && { fontSize: 13 }, selected && { color: colors.onChipSelected }]}>{label}</Text></Pressable>;
 }
 /** Poster, still or backdrop. Without artwork it gets the generated cover for `artKey` (core titleKey wherever there is an item; the title otherwise); `quiet` leaves the title off (heroes print their own). */
-export const MediaArt = memo(function MediaArt({ base, headers, path, title, artKey = title ?? '', variant, style, quiet, sheen, children }: { base: string; headers: Record<string, string>; path?: string; title?: string; artKey?: string; variant?: 0; style?: StyleProp<ViewStyle>; quiet?: boolean; sheen?: boolean; children?: ReactNode }) {
+export const MediaArt = memo(function MediaArt({ base, headers, path, title, artKey = title ?? '', variant, style, quiet, sheen, blur, children }: { base: string; headers: Record<string, string>; path?: string; title?: string; artKey?: string; variant?: 0; style?: StyleProp<ViewStyle>; quiet?: boolean; sheen?: boolean; /** Blur radius for a backdrop wash. */ blur?: number; children?: ReactNode }) {
   const uri = path && (/^https?:\/\//i.test(path) ? path : base + (path.startsWith('/api/') ? path : '/api/' + path.replace(/^\//, '')));
   return <View style={[styles.art, style]}>
-    {uri ? <Image source={{ uri, headers: uri.startsWith(base + '/') ? headers : {}, cache: 'force-cache' }} resizeMode="cover" style={StyleSheet.absoluteFill} /> : <CoverArt artKey={artKey} variant={variant} title={quiet ? undefined : title} />}
+    {uri ? <Image source={{ uri, headers: uri.startsWith(base + '/') ? headers : {}, cache: 'force-cache' }} blurRadius={blur} resizeMode="cover" style={StyleSheet.absoluteFill} /> : <CoverArt artKey={artKey} variant={variant} title={quiet ? undefined : title} />}
     {sheen && <LinearGradient pointerEvents="none" colors={[colors.sheen, colors.sheenClear]} locations={[0, .34]} start={{ x: -.2, y: .28 }} end={{ x: 1.2, y: .72 }} style={StyleSheet.absoluteFill} />}
     {children}
   </View>;

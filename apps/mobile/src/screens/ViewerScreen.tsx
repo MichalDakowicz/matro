@@ -6,7 +6,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { accountChanged, changeProgress, changeProgressMany, inspect, legacyServer, library, mediaHeaders, request, resolveTitle, ServerError, syncDismissal, updateWatchOptions, type DiscoverPick, type Item, type Library, type MnemoStatus, type MovieRequest, type RequestDraft, type TrackDefaults, type TrackPreference } from '../lib/server';
 import { onPendingLink, takePendingLink } from '../lib/pending-link';
 import type { TitleLink } from '../lib/mnemo';
-import { WatchSheet } from '../components/WatchSheet';
+import { WatchPage } from '../components/WatchPage';
 import type { RateProps } from '../components/TitleLinks';
 import { progressRecovery, recoveryScope, rememberProgress } from '../lib/storage';
 import { savesNeedingAttention } from '../lib/offline-storage';
@@ -443,7 +443,7 @@ export default function ViewerScreen({ base, onSignedOut, onChangeServer, onSwit
   const libraryTab = ['home', 'movie', 'show'].includes(tab);
   const requestsLabel = !offline && data?.movieRequestsEnabled ? (data.user.role === 'admin' ? 'Movie requests' : 'Request a movie') : undefined;
   const dockTab: DockTab = tab === 'search' ? 'search' : tab === 'offline' ? 'offline' : ['settings', 'server', 'password', 'subtitles', 'people', 'folders', 'downloads', 'movie-requests', 'history'].includes(tab) ? 'settings' : 'home';
-  const chips = data && libraryTab && !folder ? <LibraryChips tab={tab} onPick={jump} /> : null;
+  const chips = data && libraryTab && !folder ? <LibraryChips tab={tab} onPick={jump} onWhatToWatch={!offline && data.whatToWatchEnabled ? () => setWatchOpen(true) : undefined} /> : null;
   const [openedId, setOpenedId] = useState<string>();
   // `opened` is the file the person chose (a history row); Play falls back to it when nothing is in progress.
   const open = (items: Item[], opened?: Item) => { setOpenSeason(undefined); setOpenedId(opened?.id); setSelected(titleKey(items[0])); };
@@ -520,7 +520,7 @@ export default function ViewerScreen({ base, onSignedOut, onChangeServer, onSwit
       onTrackDefaults={trackDefaults => void changeProfile({ trackDefaults })} onSpoilers={spoilerSafe => void changeProfile({ spoilerSafe })} onNearEnd={nearEndMinutes => void changeProfile({ nearEndMinutes })} onForget={() => void changeProfile({ tracks: null })} />
     : folder ? <BrowseView key={browseIdentity(tab, folder || '')} {...common} data={data} groups={folderGroups} title={folder.split(/[\\/]/).filter(Boolean).pop()} chips={null} folder={{ path: folder, continues: continueItems(data, folderGroups), onPlay: play, onRemove: removeContinue, onAll: admin ? () => { if (trail[trail.length - 1]?.tab === 'folders') back(); else push('folders'); } : undefined }} />
     : ['movie', 'show'].includes(tab) ? <BrowseView key={browseIdentity(tab, folder || '')} {...common} data={data} kind={tab} title={tab === 'movie' ? 'Movies' : 'Shows'} groups={allGroups.filter(items => items[0].kind === tab)} chips={chips} collections={tab === 'movie'} />
-    : <HomeView {...common} data={data} groups={allGroups} featured={featured} continues={continues} chips={chips} onPlay={play} onRemoveContinue={removeContinue} onSeeAll={jump} onAddFolder={() => push('folders')} onWhatToWatch={!offline && data.whatToWatchEnabled ? () => setWatchOpen(true) : undefined} />;
+    : <HomeView {...common} data={data} groups={allGroups} featured={featured} continues={continues} chips={chips} onPlay={play} onRemoveContinue={removeContinue} onSeeAll={jump} onAddFolder={() => push('folders')} />;
   const overlay = !!(detail && data), toastBottom = overlay || keyboard ? insets.bottom + 24 : dockBottom(insets.bottom) + dock.height + 18;
   const shell = <View style={s.fill}>
     <View style={s.fill} importantForAccessibility={overlay ? 'no-hide-descendants' : 'auto'} accessibilityElementsHidden={overlay}>
@@ -549,8 +549,7 @@ export default function ViewerScreen({ base, onSignedOut, onChangeServer, onSwit
           setOfflineChoices(null);
           notify([started ? savingMany(started) : '', skipped ? `${plural(skipped, 'title')} can’t be saved on this version.` : ''].filter(Boolean).join(' '), savedLink);
         }} />}
-      {data && !offline && <WatchSheet {...art} visible={watchOpen} onClose={() => setWatchOpen(false)} data={data} onOpen={id => { const group = allGroups.find(items => items.some(item => item.id === id)); if (group) showTitle(group); }}
-        onPlay={id => { const item = data.items.find(item => item.id === id); if (item) play(item); }}
+      {data && !offline && <WatchPage {...art} visible={watchOpen} onClose={() => setWatchOpen(false)} data={data} onOpen={id => { const group = allGroups.find(items => items.some(item => item.id === id)); if (group) showTitle(group); }}
         onSearch={admin ? searchPick : undefined} onRequest={data.movieRequestsEnabled ? requestPick : undefined} />}
       {data && <Sheet visible={!!linkChoices} onClose={() => setLinkChoices(null)} title="Which one?">
         <Text style={[t.muted, { marginBottom: 8 }]}>Your library has more than one title for this.</Text>
