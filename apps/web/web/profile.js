@@ -162,7 +162,19 @@ export function accountSettings({ session, getState, signOut }) {
     return row({ label: 'OpenSubtitles', hint: 'Lets viewers search subtitles from the player.', block: true, control: h('form', { class: 'set-stack wide', onsubmit: event => { event.preventDefault(); void configure(key.value); } },
       status, h('label', { class: 'search-field small' }, key), h('div', { class: 'show-actions' }, h('button', { class: 'pill primary', type: 'submit' }, 'Save API key'), off)) });
   }
-  const host = ctx => !isAdmin() ? [] : wrap(nowPlaying(), openSubtitles(), ctx.downloadsRow(), panelRow({ label: 'People and invites', hint: 'Accounts, password resets and one-time invite codes.', push: ctx.push, build: people, terms: ['Invites', 'Create invite code', 'Reset password', 'Revoke', 'Remove'] }));
+  // The sign-in page's poster wall is visible to anyone who can reach the server, so the head account can turn it off.
+  function signinWall() {
+    const control = h('button', { type: 'button', class: 'switch', role: 'switch', 'aria-label': 'Show library on the sign-in page', 'aria-checked': 'false', disabled: true,
+      onclick: async () => {
+        control.disabled = true;
+        try { show(await put('/api/admin/signin-catalogue', { enabled: control.getAttribute('aria-checked') !== 'true' }, { accountId: user.id })); } catch (error) { fail(error); }
+        control.disabled = false;
+      } });
+    const show = ({ enabled }) => { control.classList.toggle('on', enabled); control.setAttribute('aria-checked', String(enabled)); };
+    get('/api/admin/signin-catalogue').then(value => { show(value); control.disabled = false; }).catch(() => { control.hidden = true; });
+    return row({ label: 'Show library on the sign-in page', hint: 'Anyone who opens this server sees posters and details of up to 60 titles.', control });
+  }
+  const host = ctx => !isAdmin() ? [] : wrap(nowPlaying(), signinWall(), openSubtitles(), ctx.downloadsRow(), panelRow({ label: 'People and invites', hint: 'Accounts, password resets and one-time invite codes.', push: ctx.push, build: people, terms: ['Invites', 'Create invite code', 'Reset password', 'Revoke', 'Remove'] }));
 
   return { get admin() { return isAdmin(); }, you, playback, host };
 }

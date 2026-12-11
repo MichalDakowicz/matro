@@ -65,10 +65,10 @@ async function sendRange(req, res, size, type, extra, send) {
   let start = 0, end = size - 1, status = 200;
   if (req.headers.range) {
     const range = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range);
-    if (!range || (!range[1] && !range[2])) { res.writeHead(416, { 'Content-Range': `bytes */${size}` }).end(); return; }
+    if (!range || (!range[1] && !range[2])) { res.writeHead(416, { ...extra, 'Content-Range': `bytes */${size}` }).end(); return; }
     if (range[1] === '') start = Math.max(0, size - Number(range[2]));
     else { start = Number(range[1]); if (range[2] !== '') end = Math.min(end, Number(range[2])); }
-    if (start > end || start >= size) { res.writeHead(416, { 'Content-Range': `bytes */${size}` }).end(); return; }
+    if (start > end || start >= size) { res.writeHead(416, { ...extra, 'Content-Range': `bytes */${size}` }).end(); return; }
     status = 206;
   }
   const headers = { 'Content-Type': type, 'Accept-Ranges': 'bytes', 'Content-Length': end - start + 1, ...extra };

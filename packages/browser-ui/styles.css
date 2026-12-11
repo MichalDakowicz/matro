@@ -339,15 +339,8 @@ body.reduce-motion :is(.hist-art,.hist-periods .chip,.hist-title){transition:non
 .rate-row{display:flex;flex-direction:column;gap:8px;min-width:0}.rate-head{display:flex;align-items:baseline;justify-content:space-between;gap:12px}.rate-label{font-size:13px;font-weight:500;letter-spacing:-.01em}.rate-tools{display:flex;align-items:baseline;gap:14px;flex-wrap:wrap;justify-content:flex-end}.rate-out{font-size:12.5px;color:var(--text);white-space:nowrap}.rate-row[data-unset] .rate-out{color:var(--dim)}.rate-row[data-unset] .rating-range{opacity:.6}.rating-range{width:100%;min-width:0}.rate-clear,.rate-auto{min-height:32px;padding:0 2px;font-size:12px;color:var(--muted)}.rate-clear[hidden]{display:none}
 .rate-ticks{display:grid;grid-template-columns:repeat(10,1fr);gap:4px}.rate-tick{display:flex;align-items:center;justify-content:center;height:30px;padding:0;border-radius:6px}.rate-tick span{display:block;width:100%;height:10px;border-radius:3px;background:rgb(var(--ink) / .16);transition:background .35s cubic-bezier(.2,.75,.15,1),transform .35s cubic-bezier(.2,.75,.15,1)}.rate-tick[aria-pressed=true] span{background:var(--primary)}.rate-tick:hover span{transform:scaleY(1.35);background:rgb(var(--ink) / .4)}.rate-tick[aria-pressed=true]:hover span{background:var(--primary)}.rate-tick:focus-visible{outline:2px solid var(--text);outline-offset:1px}
 .rate-seasons .chip small{margin-left:6px;font-family:'Geist Mono',ui-monospace,monospace;color:var(--dim)}
-.landing-tools{display:flex;justify-content:center;margin:0 0 44px;position:relative;z-index:5}
-.watch-sheet{width:min(660px,calc(100vw - 48px));background:rgb(var(--glass) / .72);backdrop-filter:blur(18px);border:1px solid rgb(var(--ink) / 0.08)}.watch-sheet .icon-button{min-width:44px;min-height:44px}.watch-body{margin-top:8px;overflow-y:auto;max-height:60vh;padding-right:4px}.watch-sheet .season-heading{margin:18px 0 10px}.watch-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:16px}
-.watch-pick{display:flex;gap:16px;align-items:flex-start}.watch-cover{flex:0 0 84px;width:84px;display:block;padding:0;text-align:left}.watch-cover .cover{width:100%}.watch-cover .cover .cover-title{font-size:11px;letter-spacing:.05em;padding:0 4px;overflow-wrap:normal;word-break:normal;text-align:center}.watch-text{min-width:0;display:flex;flex-direction:column;gap:6px}.watch-text h3{margin:0;font-size:17px;font-weight:500;letter-spacing:-.02em}.watch-text p{margin:0;line-height:1.5}.watch-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:4px}
-.watch-foot{display:flex;align-items:center;justify-content:space-between;gap:16px;margin-top:20px}.watch-note{margin:0;font-size:12px}.watch-wait{margin:0}.watch-loader{display:block;margin-top:18px;height:3px;border-radius:3px;overflow:hidden;background:rgb(var(--ink) / 0.12);position:relative}.watch-loader::after{content:'';position:absolute;inset:0 auto 0 0;width:35%;border-radius:3px;background:var(--primary);animation:watch-slide 1.6s cubic-bezier(.2,.75,.15,1) infinite}
-@keyframes watch-slide{from{transform:translateX(-100%)}to{transform:translateX(290%)}}
-.reduce-motion .watch-loader::after{animation:none;width:100%;opacity:.4}
 body.reduce-motion .rating-chevron,body.reduce-motion .rate-tick span,body.reduce-motion .rating-drawer,body.reduce-motion .rating-drawer-in,body.reduce-motion .detail-overview,body.reduce-motion .episode-entry,body.reduce-motion .episode-play{transition:none}
-@media(max-width:720px){.rate-cats{grid-template-columns:1fr}.rate-tick{height:36px}.watch-sheet{width:calc(100vw - 24px)}.watch-cover{flex-basis:68px;width:68px}.watch-text h3{font-size:16px}.watch-actions .pill{min-height:44px}}
-.watch-thinking{margin-top:6px}.watch-body.is-thinking{opacity:.42;animation:watch-dim .45s cubic-bezier(.2,.75,.15,1)}@keyframes watch-dim{from{opacity:1}to{opacity:.42}}.reduce-motion .watch-body.is-thinking{animation:none}
+@media(max-width:720px){.rate-cats{grid-template-columns:1fr}.rate-tick{height:36px}}
 
 .queue-header-actions{display:flex;align-items:center;flex-wrap:wrap;gap:4px 12px}
 .queue-header-actions .text-button{min-height:36px}
@@ -390,3 +383,94 @@ body.reduce-motion .dd-list,body.reduce-motion .dd-list.up{animation:none!import
 .dd-option small{display:block;margin-top:2px;font-size:12px;font-weight:400;color:var(--dim)}.dd-option:has(small){padding-block:8px}
 @media(max-width:720px){.split-play{flex:1 1 100%}.split-play .split-main{flex:1}}
 @media(pointer:coarse){.edition-quiet .dd-trigger{min-height:32px}}
+/* The way in sits in the featured carousel, under the centre title's own actions. */
+.reel-spin{display:inline-flex;align-items:center;gap:8px;height:40px;margin-top:14px;padding:0 2px;font-size:14px;font-weight:500;color:var(--soft);transition:color .25s}.reel-spin svg{width:18px;height:18px}.reel-spin:hover{color:var(--text)}
+/* What to watch: no header, the machine is the page. Three round drums of the library's posters turn full height and come to rest
+   one after another; a bar eases down under each with the pick and why. Suggestions not in the library slide in from the side.
+   Everything that comes, goes or moves eases on the house curve, and the picks' colour only tints the page faintly. */
+@property --wash{syntax:'<color>';inherits:true;initial-value:transparent}
+@keyframes wtw-fade{from{opacity:0}}
+.watch-layer{overflow-x:hidden;animation:wtw-fade .36s cubic-bezier(.2,.75,.15,1) backwards}
+.watch-leaving{position:fixed;inset:0;z-index:120;overflow:hidden;background:var(--bg);pointer-events:none}
+.watch-page{position:relative;min-height:100dvh}
+.watch-body{position:relative;min-height:100dvh;display:flex;justify-content:center;align-items:stretch;transition:--wash 1.8s cubic-bezier(.2,.75,.15,1)}
+.watch-body::before{content:'';position:fixed;inset:0;pointer-events:none;background:linear-gradient(180deg,transparent 0%,color-mix(in srgb,var(--wash) 9%,transparent) 50%,transparent 100%)}
+.wtw-status{position:fixed;top:30px;left:50%;transform:translateX(-50%);z-index:5;max-width:calc(100vw - 180px);text-align:center;pointer-events:none}
+.wtw-status-line{margin:0;font-size:13px;line-height:1.5;color:var(--muted)}.wtw-status-line:empty{display:none}.wtw-wait{color:var(--dim)}
+.watch-actions{position:fixed;left:50%;bottom:calc(26px + env(safe-area-inset-bottom));transform:translateX(-50%);z-index:6;display:flex;gap:8px}
+.watch-actions .pill{background:rgb(var(--glass) / .62);backdrop-filter:blur(18px)}.watch-actions .pill svg{width:16px;height:16px}
+.watch-empty{align-self:center;max-width:560px;margin:0 auto;padding:0 24px;font-size:28px;font-weight:300;letter-spacing:-.03em;line-height:1.3;color:var(--muted);text-align:center;animation:wtw-fade .5s cubic-bezier(.2,.75,.15,1) backwards}
+.watch-notice{position:fixed;top:64px;left:50%;transform:translateX(-50%);z-index:5;margin:0;animation:wtw-fade .5s cubic-bezier(.2,.75,.15,1) backwards}
+/* The machine: one full-height column per pick. --h is the poster height; --pad is the room either side of it. */
+.watch-cards{--h:min(40vh,24vw);--pad:28px;position:relative;isolation:isolate;list-style:none;margin:0;padding:0;height:100dvh;display:flex;justify-content:center;align-items:stretch;gap:clamp(12px,3vw,44px);animation:wtw-fade .5s cubic-bezier(.2,.75,.15,1) backwards;transition:margin-right .7s cubic-bezier(.2,.75,.15,1),opacity .35s cubic-bezier(.2,.75,.15,1)}
+.watch-body.has-more>.watch-cards{margin-right:340px}
+.watch-cards>li{position:relative;flex:none;height:100%;width:calc(var(--h) * 2 / 3 + var(--pad) * 2)}
+.wtw-pick{position:relative;display:block;width:100%;height:100%;padding:0;color:var(--text);text-align:left}
+.wtw-stage{position:absolute;inset:0;display:block}
+/* A round drum: each poster is five bands on a cylinder, so it bends smoothly over the top and bottom. Light falls off towards the
+   edges as the bands turn away, and the drum fades into the page there. */
+.wtw-drum{position:absolute;inset:0;overflow:hidden;perspective:calc(var(--h) * 5);--fade:linear-gradient(transparent calc(50% - var(--h) * .8),rgb(0 0 0 / .18) calc(50% - var(--h) * .73),rgb(0 0 0 / .5) calc(50% - var(--h) * .63),rgb(0 0 0 / .82) calc(50% - var(--h) * .5),#000 calc(50% - var(--h) * .36),#000 calc(50% + var(--h) * .36),rgb(0 0 0 / .82) calc(50% + var(--h) * .5),rgb(0 0 0 / .5) calc(50% + var(--h) * .63),rgb(0 0 0 / .18) calc(50% + var(--h) * .73),transparent calc(50% + var(--h) * .8));-webkit-mask-image:var(--fade);mask-image:var(--fade)}
+.wtw-drum::after{content:'';position:absolute;top:0;bottom:0;left:var(--pad);right:var(--pad);pointer-events:none;background:linear-gradient(rgb(0 0 0 / .4) calc(50% - var(--h) * .78),rgb(0 0 0 / .12) calc(50% - var(--h) * .56),transparent calc(50% - var(--h) * .34),transparent calc(50% + var(--h) * .34),rgb(0 0 0 / .12) calc(50% + var(--h) * .56),rgb(0 0 0 / .4) calc(50% + var(--h) * .78))}
+:root[data-theme=light] .wtw-drum::after{opacity:.3}
+.wtw-cylinder{position:absolute;left:var(--pad);right:var(--pad);top:50%;height:var(--h);margin-top:calc(var(--h) / -2);transform-style:preserve-3d}
+.wtw-face{position:absolute;left:0;right:0;top:50%;height:calc(var(--h) / 5 + 2px);margin-top:calc(var(--h) / -10 - 1px);overflow:hidden;backface-visibility:hidden}
+.wtw-art{position:absolute;left:0;right:0;height:var(--h);top:calc(1px - var(--h) * var(--k) / 5)}
+.wtw-art>.cover{width:100%;height:100%;border-radius:6px;box-shadow:none}
+/* At rest the pick unwraps: a flat poster eases from the curve's height to its true 2:3 shape, a little lifted with a soft shadow.
+   The curved bands hide only once it fully covers them, and come back under it before it settles, so the swap never shows. */
+.wtw-flat{position:absolute;z-index:1;left:var(--pad);right:var(--pad);top:50%;height:var(--h);margin-top:calc(var(--h) / -2);border-radius:6px;opacity:0;transform:scale(1,.95);box-shadow:0 0 0 transparent;pointer-events:none;transition:opacity .38s cubic-bezier(.2,.75,.15,1),transform .38s cubic-bezier(.2,.75,.15,1),box-shadow .38s cubic-bezier(.2,.75,.15,1)}
+.wtw-flat>.cover{width:100%;height:100%;border-radius:6px;box-shadow:none}
+.landed .wtw-flat{opacity:1;transform:scale(1.04);box-shadow:0 22px 48px rgb(0 0 0 / .42);transition-duration:.45s,.8s,.8s}
+:root[data-theme=light] .landed .wtw-flat{box-shadow:0 18px 40px rgb(0 0 0 / .2)}
+.landed .wtw-picked{opacity:0;transition:opacity 0s .45s}
+/* The bar eases down from under the poster once its drum is at rest, and lifts back when the drums turn again. */
+.wtw-bar{position:absolute;z-index:2;left:calc(var(--pad) - 12px);right:calc(var(--pad) - 12px);top:calc(50% + var(--h) / 2 + 16px);display:flex;flex-direction:column;gap:5px;padding:13px 14px 14px;border-radius:14px;background:rgb(var(--glass) / .72);backdrop-filter:blur(18px);border:1px solid rgb(var(--ink) / .08);clip-path:inset(0 0 100% 0 round 14px);transform:translateY(-14px);opacity:0;transition:clip-path .7s cubic-bezier(.2,.75,.15,1),transform .7s cubic-bezier(.2,.75,.15,1),opacity .5s cubic-bezier(.2,.75,.15,1),background-color .25s}
+.landed .wtw-bar{clip-path:inset(0 0 0 0 round 14px);transform:none;opacity:1}
+.wtw-pick:hover .wtw-bar{background:rgb(var(--glass-hi) / .85)}.wtw-pick:focus-visible{outline:none}.wtw-pick:focus-visible .wtw-flat{outline:2px solid var(--white);outline-offset:2px}
+.wtw-bar-title{font-size:15px;font-weight:600;letter-spacing:-.02em;line-height:1.25}.wtw-year{font-family:'Geist Mono',ui-monospace,monospace;font-size:12px;font-weight:400;color:var(--dim)}
+.wtw-why{font-size:13px;line-height:1.45;color:var(--muted);display:-webkit-box;-webkit-line-clamp:4;-webkit-box-orient:vertical;overflow:hidden}
+/* Not in the library: slides in from the side, vertically centred, once the drums have come to rest, and back out on a re-roll. */
+.watch-more{position:fixed;right:28px;top:50%;z-index:4;width:300px;padding:18px 18px 10px;border-radius:20px;background:rgb(var(--glass) / .62);backdrop-filter:blur(18px);border:1px solid rgb(var(--ink) / .08);transform:translateY(-50%);animation:wtw-fade .5s cubic-bezier(.2,.75,.15,1) backwards}
+.watch-body.is-landing .watch-more:not(.wtw-gone){animation:wtw-slide .8s cubic-bezier(.2,.75,.15,1) var(--after,0ms) backwards}@keyframes wtw-slide{from{opacity:0;transform:translate(115%,-50%)}}
+.watch-body.is-thinking .watch-more:not(.wtw-gone){opacity:.4;transition:opacity .45s cubic-bezier(.2,.75,.15,1)}
+.watch-heading{margin:0 0 12px;font-size:13px;font-weight:600;letter-spacing:-.01em;color:var(--dim)}
+.watch-rows{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:4px}
+.watch-row{display:flex;align-items:flex-start;gap:14px;width:calc(100% + 16px);margin:0 -8px;padding:8px;border-radius:12px;text-align:left;color:var(--text);transition:background-color .25s}
+button.watch-row:hover{background:rgb(var(--ink) / .06)}button.watch-row:focus-visible{outline:2px solid var(--white);outline-offset:0}
+.watch-thumb{flex:none;width:52px}.watch-thumb .cover{box-shadow:0 0 0 1px rgb(var(--ink) / .08)}.watch-thumb .cover-title{display:none}
+.watch-text{min-width:0;display:flex;flex-direction:column;gap:4px}.watch-name{font-size:14.5px;font-weight:600;letter-spacing:-.015em;line-height:1.3}.watch-text .watch-why{font-size:13px}
+.watch-go{font-size:12px;font-weight:500;color:var(--dim);transition:color .25s}button.watch-row:hover .watch-go,button.watch-row:focus-visible .watch-go{color:var(--text)}
+@media(pointer:coarse){.watch-row{min-height:44px}}
+@media(max-width:1100px){
+  .watch-body{flex-direction:column;align-items:center}.watch-body.has-more>.watch-cards{margin-right:0}
+  .watch-more{position:relative;right:auto;top:auto;transform:none;width:min(560px,calc(100% - 32px));margin:0 0 calc(110px + env(safe-area-inset-bottom))}
+  .watch-body.is-landing .watch-more:not(.wtw-gone){animation-name:wtw-rise}@keyframes wtw-rise{from{opacity:0;transform:translateY(40px)}}
+}
+@media(max-width:720px){
+  .watch-cards{--h:min(34vh,34vw);--pad:10px;gap:12px}
+  .wtw-bar{left:calc(var(--pad) - 6px);right:calc(var(--pad) - 6px);padding:10px}.wtw-bar-title{font-size:13px}.wtw-why{font-size:12px}
+  .wtw-status{max-width:calc(100vw - 140px)}
+}
+@media(max-height:760px){
+  .watch-page{padding-bottom:calc(80px + env(safe-area-inset-bottom))}
+  .watch-cards,.watch-cards>li{height:auto}
+  .wtw-pick{display:flex;flex-direction:column;min-height:100dvh;padding-top:calc(50dvh + var(--h) / 2 + 16px)}
+  .wtw-stage{bottom:auto;height:100dvh}
+  .wtw-bar{position:relative;inset:auto;align-self:stretch;margin-inline:calc(var(--pad) - 12px)}
+}
+@media(max-height:760px) and (max-width:720px){
+  .wtw-bar{margin-inline:calc(var(--pad) - 6px)}
+}
+/* Reduced motion: nothing turns or slides, but things still fade in and out rather than cut (the shared layer rule drops its fade). */
+body.reduce-motion .watch-layer.set-layer{animation:wtw-fade .36s cubic-bezier(.2,.75,.15,1) backwards}
+body.reduce-motion .wtw-bar{clip-path:none;transform:none;transition:opacity .4s cubic-bezier(.2,.75,.15,1)}
+body.reduce-motion .wtw-flat{transform:none;transition:opacity .4s cubic-bezier(.2,.75,.15,1)}
+body.reduce-motion .watch-cards{transition:opacity .35s cubic-bezier(.2,.75,.15,1)}body.reduce-motion .watch-body.is-thinking>.watch-cards{opacity:0}
+body.reduce-motion .watch-body.is-landing .watch-more:not(.wtw-gone){animation:wtw-fade .5s cubic-bezier(.2,.75,.15,1) backwards}
+@media(prefers-reduced-motion:reduce){
+  .watch-layer.set-layer{animation:wtw-fade .36s cubic-bezier(.2,.75,.15,1) backwards}
+  .wtw-bar{clip-path:none;transform:none;transition:opacity .4s cubic-bezier(.2,.75,.15,1)}
+  .wtw-flat{transform:none;transition:opacity .4s cubic-bezier(.2,.75,.15,1)}
+  .watch-cards{transition:opacity .35s cubic-bezier(.2,.75,.15,1)}.watch-body.is-thinking>.watch-cards{opacity:0}
+  .watch-body.is-landing .watch-more:not(.wtw-gone){animation:wtw-fade .5s cubic-bezier(.2,.75,.15,1) backwards}
+}

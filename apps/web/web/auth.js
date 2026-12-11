@@ -2,6 +2,7 @@ import { api, get, post } from './http.js';
 import { h } from './dom.js';
 import { forgetOfflineSession, lastOfflineUser, networkLost } from './offline.js';
 import { failure } from '../../../packages/core/client/playback-status.js';
+import { catalogueWall } from './signin-wall.js';
 
 const pendingLogout = 'matro.pending-logout';
 
@@ -52,6 +53,7 @@ export async function signIn(root, onOffline) {
   query.delete('invite');
   const search = query.size ? `?${query}` : '';
   return new Promise(resolve => {
+    const wallEvents = new AbortController();
     let joining = !!invited;
     const error = h('p', { class: 'web-error', role: 'alert' }), advice = h('p', { class: 'dim small web-advice', hidden: true });
     const fail = (message, next = '') => { error.textContent = message; advice.textContent = next; advice.hidden = !next; };
@@ -68,6 +70,7 @@ export async function signIn(root, onOffline) {
       try {
         const { user } = joining ? await post('/api/signup', { code: code.value, username: username.value, password: password.value }) : await post('/api/login', { username: username.value, password: password.value });
         localStorage.removeItem(pendingLogout);
+        wallEvents.abort();
         document.removeEventListener('keydown', wake); if (!location.hash.startsWith('#/title/')) history.replaceState(null, '', location.pathname + search); resolve(user);
       } catch (err) {
         const badCode = joining && /code/i.test(err.message);
@@ -93,7 +96,9 @@ export async function signIn(root, onOffline) {
     // Press Enter anywhere on the page to start typing.
     const wake = e => { if (e.key === 'Enter' && document.activeElement === document.body) { e.preventDefault(); (joining && !code.value ? code : username).focus(); } };
     document.addEventListener('keydown', wake);
-    root.replaceChildren(h('main', { class: 'page' }, h('section', { class: 'welcome' }, kicker, heading, lede, form)));
+    const page = h('main', { class: 'page web-signin' }, h('section', { class: 'welcome' }, kicker, heading, lede, form));
+    root.replaceChildren(page);
     paint();
+    void catalogueWall(page, wallEvents.signal);
   });
 }

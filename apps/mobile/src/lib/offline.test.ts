@@ -1479,6 +1479,43 @@ test('a smart save whose prepared size would pass the storage cap waits as cappe
   assert.equal((await records()).find(record => record.id === 'next')!.capped, undefined);
 });
 
+test('a save dialog pick that Smart Keep queued meanwhile is left alone, and one waiting under the cap is taken over', async () => {
+  const { offline, fixture, entries, records } = setup();
+  const settings = offlineStorage.smartKey(offlineStorage.offlineAccount(base, user));
+  entries.set(settings, JSON.stringify({ rules: {}, capBytes: 5 }));
+  await offline.saveOffline(base, user, items('manual')[0], 'Manual');
+  await until(async () => (await records())[0]?.complete === true && !fixture.holds);
+  const batch = { id: 'smart:show', label: 'Show' };
+  await offline.saveOfflineBatch(base, user, items('waiting'), nameOf, { batch });
+  await until(async () => (await records()).find(record => record.id === 'waiting')?.capped === true && !fixture.holds);
+  const [busy, waiting] = [items('busy')[0], items('waiting')[0]];
+  const { promise, resolve } = Promise.withResolvers<typeof prepared>();
+  fixture.request = () => promise;
+  await offline.saveOfflineBatch(base, user, [busy], nameOf, { batch: { id: 'smart:other', label: 'Other' } });
+  const job = offline.activeDownloads(base, user)[0];
+  const skipped: string[] = [];
+  await offline.saveOfflineBatch(base, user, [busy, waiting, ...items('manual')], nameOf, { batch: { id: 'b1', label: 'Show' }, fresh: true, skipped });
+  assert.deepEqual(skipped, ['busy', 'manual']);
+  assert.equal(offline.activeDownloads(base, user)[0], job);
+  const rows = await records();
+  assert.equal(rows.find(record => record.id === 'busy')!.batch, 'smart:other');
+  assert.equal(rows.find(record => record.id === 'waiting')!.capped, undefined);
+  assert.equal(rows.find(record => record.id === 'waiting')!.batch, 'b1');
+  resolve(prepared);
+  await until(async () => (await records()).find(record => record.id === 'waiting')?.complete === true && !fixture.holds);
+});
+
+test('only an unqueued file or a smart download waiting under the cap can still be saved from the dialog', () => {
+  const { offline } = setup();
+  const record = { id: 'x', title: 'x', size: 0, have: 0, complete: false, paused: true } as never;
+  assert.equal(offline.savableFresh(undefined, false), true);
+  assert.equal(offline.savableFresh(undefined, true), false);
+  assert.equal(offline.savableFresh(record, false), false);
+  assert.equal(offline.savableFresh({ ...(record as object), capped: true, batch: 'smart:show' } as never, false), true);
+  assert.equal(offline.savableFresh({ ...(record as object), capped: true, batch: 'b1' } as never, false), false);
+  assert.equal(offline.savableFresh({ ...(record as object), capped: true, batch: 'smart:show' } as never, true), false);
+});
+
 test('a notification that fails to dismiss still ends its job and lets the smart queue go on and release its hold', async () => {
   const { offline, fixture, entries, records } = setup();
   entries.set(offlineStorage.smartKey(offlineStorage.offlineAccount(base, user)), JSON.stringify({ rules: {}, capBytes: 9 }));

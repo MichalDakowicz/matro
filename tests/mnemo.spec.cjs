@@ -345,20 +345,21 @@ test('What to watch shows a calm wait, then picks from the library and suggestio
     await page.getByRole('button', { name: 'Matro, back to landing' }).click();
     await page.getByRole('button', { name: 'What to watch', exact: true }).click();
     await sheet.locator('[data-watch-action=another]').waitFor({ timeout: 8000 });
-    // Another thinks again: the current picks stay on screen, dimmed, and Cancel puts things back.
-    await sheet.getByRole('button', { name: 'Another', exact: true }).click();
+    // Re-roll thinks again: the drums spin up from where they are, the side column slides away, and Cancel puts things back.
+    await sheet.getByRole('button', { name: 'Re-roll', exact: true }).click();
     await expect(sheet.getByRole('button', { name: 'Cancel', exact: true })).toBeVisible();
     await expect(sheet.locator('.watch-body')).toHaveAttribute('inert', '');
-    await expect(sheet.locator('.watch-pick')).toHaveCount(4);
+    await expect(sheet.locator('.watch-cards .watch-pick')).toHaveCount(3);
+    await expect(sheet.locator('.watch-pick.discover')).toHaveCount(0);
     await shot(page, '18-watch-another-thinking');
     await sheet.getByRole('button', { name: 'Cancel', exact: true }).click();
     await expect(sheet.locator('.watch-body.is-thinking')).toHaveCount(0);
     await expect(sheet.locator('.watch-pick')).toHaveCount(4);
-    await sheet.getByRole('button', { name: 'Another', exact: true }).click();
+    await sheet.getByRole('button', { name: 'Re-roll', exact: true }).click();
     await expect(sheet.getByRole('button', { name: 'Cancel', exact: true })).toBeVisible();
     await expect(sheet.getByRole('button', { name: 'Cancel', exact: true })).toBeHidden({ timeout: 10000 });
     await expect(sheet.locator('.watch-pick, .watch-empty').first()).toBeVisible();
-    await sheet.getByRole('button', { name: 'Close' }).click();
+    await sheet.getByRole('button', { name: 'Close What to watch' }).click();
     await page.getByRole('button', { name: 'What to watch', exact: true }).click();
     await sheet.getByRole('button', { name: /^Open / }).first().click();
     await expect(page.locator('#detail-overlay')).toBeVisible();
@@ -543,7 +544,7 @@ test('Cancel stops a live suggestion for good: the prepared picks are not replac
     await page.getByRole('button', { name: 'What to watch', exact: true }).click();
     const sheet = page.getByRole('dialog', { name: 'What to watch' });
     await sheet.locator('[data-watch-action=another]').waitFor({ timeout: 8000 });
-    await sheet.getByRole('button', { name: 'Another', exact: true }).click();
+    await sheet.getByRole('button', { name: 'Re-roll', exact: true }).click();
     await sheet.getByRole('button', { name: 'Cancel', exact: true }).click();
     await expect(sheet.locator('.watch-body.is-thinking')).toHaveCount(0);
     await expect(sheet.locator('.watch-pick')).toHaveCount(prepared.picks.length + prepared.discover.length);
@@ -570,7 +571,7 @@ test('Start over asks for a fresh run with nothing excluded when every suggestio
     });
     await page.getByRole('button', { name: 'What to watch', exact: true }).click();
     const sheet = page.getByRole('dialog', { name: 'What to watch' });
-    await sheet.getByRole('button', { name: 'Another', exact: true }).click();
+    await sheet.getByRole('button', { name: 'Re-roll', exact: true }).click();
     await expect(sheet.getByText('That is everything I would suggest right now.')).toBeVisible();
     await sheet.getByRole('button', { name: 'Start over', exact: true }).click();
     await expect(sheet.locator('.watch-pick')).toHaveCount(2);
@@ -578,7 +579,7 @@ test('Start over asks for a fresh run with nothing excluded when every suggestio
   } finally { await h.close(); }
 });
 
-test('a superseded suggestion request is ignored without an error, and library shortcuts stay quiet while the sheet is open', async () => {
+test('a superseded suggestion request is ignored without an error, and Ctrl+K leaves the page for Search', async () => {
   const h = await start();
   try {
     const { page } = h;
@@ -587,11 +588,240 @@ test('a superseded suggestion request is ignored without an error, and library s
     const sheet = page.getByRole('dialog', { name: 'What to watch' });
     await expect(sheet.getByRole('button', { name: 'Try again', exact: true })).toBeVisible();
     await expect(sheet.getByText(/replaced these watch suggestions/)).toHaveCount(0);
+    // What to watch is a page like Watch history: the search shortcut closes it and opens Search.
     await page.keyboard.press('Control+k');
-    await expect(sheet).toBeVisible();
-    await expect(page.locator('#search')).toHaveCount(0);
-    await page.keyboard.press('Escape');
     await expect(sheet).toBeHidden();
+    await expect(page.locator('#search')).toBeVisible();
+  } finally { await h.close(); }
+});
+
+const ownedAnswer = {
+  picks: [{ key: 'movie:348', itemId: 'alien', title: 'Alien', reason: 'Because you liked quiet horror.' }],
+  discover: [], source: 'ollama'
+};
+
+test('outgoing What to watch buttons cannot restart or cancel a request during their fades', async () => {
+  const h = await start();
+  const reply = Promise.withResolvers();
+  try {
+    const { page } = h;
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    const bodies = [];
+    await page.route('**/api/what-to-watch', async route => {
+      bodies.push(route.request().postDataJSON());
+      if (bodies.length === 2) await reply.promise;
+      await route.fulfill({ json: ownedAnswer });
+    });
+    await page.getByRole('button', { name: 'What to watch', exact: true }).click();
+    const actions = page.locator('.watch-actions');
+    const reroll = actions.getByRole('button', { name: 'Re-roll' });
+    await expect(reroll).toBeVisible();
+    await expect(page.locator('.wtw-face')).toHaveCount(0);
+    expect(await reroll.evaluate(button => {
+      button.click();
+      const outgoing = button.parentElement.inert;
+      button.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      return outgoing;
+    })).toBe(true);
+    const cancel = actions.getByRole('button', { name: 'Cancel' });
+    await expect(cancel).toBeVisible();
+    await page.locator('.watch-body').evaluate(body => {
+      const actions = body.nextElementSibling;
+      window.outgoingCancel = new Promise(resolve => {
+        const observer = new MutationObserver(() => {
+          const cancel = actions.querySelector('[data-watch-action=cancel]');
+          if (body.inert || !cancel) return;
+          observer.disconnect();
+          const outgoing = actions.inert;
+          cancel.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+          resolve(outgoing);
+        });
+        observer.observe(body, { attributes: true });
+      });
+    });
+    reply.resolve();
+    expect(await page.evaluate(() => window.outgoingCancel)).toBe(true);
+    await expect(reroll).toBeVisible();
+    expect(bodies).toEqual([{ exclude: [] }, { exclude: ['movie:348'], another: true }]);
+  } finally { reply.resolve(); await h.close(); }
+});
+
+test('owned-only picks wait for the full reveal and show a keyboard focus ring on the poster', async () => {
+  const h = await start();
+  try {
+    const { page } = h;
+    await page.setViewportSize({ width: 660, height: 480 });
+    await page.emulateMedia({ colorScheme: 'dark', reducedMotion: 'no-preference' });
+    await page.route('**/api/what-to-watch', route => route.fulfill({ json: ownedAnswer }));
+    await page.getByRole('button', { name: 'What to watch', exact: true }).click();
+    const view = page.getByRole('dialog', { name: 'What to watch' });
+    const body = view.locator('.watch-body');
+    await expect(view.locator('.watch-pick.landed')).toHaveCount(1);
+    await expect(body).toHaveAttribute('inert', '');
+    await expect(body).not.toHaveAttribute('inert', '');
+    const pick = view.getByRole('button', { name: 'Open Alien' });
+    await view.getByRole('button', { name: 'Close What to watch' }).focus();
+    await page.keyboard.press('Tab');
+    await expect(pick).toBeFocused();
+    const flat = pick.locator('.wtw-flat');
+    await expect(flat).toHaveCSS('outline-style', 'solid');
+    await expect(flat).toHaveCSS('outline-width', '2px');
+    await expect(flat).toHaveCSS('clip-path', 'none');
+    await expect(flat).toHaveCSS('opacity', '1');
+    await expect(flat).toHaveCSS('outline-color', 'rgb(243, 241, 236)');
+    await page.emulateMedia({ colorScheme: 'light' });
+    await expect(flat).toHaveCSS('outline-color', 'rgb(23, 23, 26)');
+  } finally { await h.close(); }
+});
+
+test('an audio-only Home shows the What to watch entry only when suggestions are available', async () => {
+  const h = await start();
+  try {
+    const { page } = h;
+    let enabled = true;
+    await page.route('**/api/library', async route => {
+      const response = await route.fetch();
+      const library = await response.json();
+      const song = { id: 'song', groupId: 'song', title: 'Song', group: 'Song', kind: 'audio', path: 'Song.mp3', format: 'MP3' };
+      await route.fulfill({ response, json: { ...library, items: [song], whatToWatchEnabled: enabled } });
+    });
+    await page.reload();
+    const entry = page.getByRole('button', { name: 'What to watch', exact: true });
+    await expect(page.getByRole('heading', { name: 'Music & audio' })).toBeVisible();
+    await expect(page.locator('#showcase')).toHaveCount(0);
+    await expect(entry).toBeVisible();
+    await page.route('**/api/what-to-watch', route => route.fulfill({ json: { ...ownedAnswer, picks: [] } }));
+    await entry.click();
+    await expect(page.getByText('Nothing to suggest yet.', { exact: false })).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(entry).toBeFocused();
+    enabled = false;
+    await page.reload();
+    await expect(page.getByRole('button', { name: /^Profile:/ })).toBeVisible();
+    await expect(entry).toHaveCount(0);
+  } finally { await h.close(); }
+});
+
+test('the featured carousel opens What to watch as a page: reels spin, picks land with a reason, a pick opens the title and Esc goes back', async () => {
+  const h = await start();
+  try {
+    const { page } = h;
+    const pick = (key, itemId, title) => ({ key, itemId, title, year: 1999, reason: `Because you liked ${title}.` });
+    const data = { picks: [pick('movie:348', 'alien', 'Alien'), pick('movie:329865', 'arrival', 'Arrival'), pick('local:primer', 'primer', 'Primer')], discover: [{ key: 'movie:335984', title: 'Blade Runner 2049', year: 2017, reason: 'Close in tone.' }], source: 'ollama', cached: false, generatedAt: new Date().toISOString(), canSearchDownloads: true, canRequest: false };
+    await page.route('**/api/what-to-watch', async route => { await sleep(900); await route.fulfill({ contentType: 'application/json', body: JSON.stringify(data) }); });
+    // No pill on the landing page and no dice in the dock: the way in sits under the featured title.
+    await expect(page.locator('.landing-tools')).toHaveCount(0);
+    await expect(page.getByRole('navigation', { name: 'Library' }).getByRole('button', { name: 'What to watch' })).toHaveCount(0);
+    const entry = page.locator('#show-meta').getByRole('button', { name: 'What to watch', exact: true });
+    await entry.focus();
+    await page.keyboard.press('Enter');
+    const view = page.getByRole('dialog', { name: 'What to watch' });
+    await expect(view.getByRole('heading', { name: 'What to watch', level: 1 })).toBeFocused();
+    await expect(view.locator('.watch-reel').first()).toBeVisible();
+    await shot(page, '21-watch-reels');
+    // While the cards land nothing in them can take focus or a click; the side column waits too.
+    await expect(view.locator('.watch-cards [data-detail]').first()).toBeAttached();
+    await expect(view.locator('.watch-body')).toHaveAttribute('inert', '');
+    await expect(view.locator('.watch-cards .watch-pick.landed')).toHaveCount(3, { timeout: 5000 });
+    await expect(view.locator('.watch-reel.spinning')).toHaveCount(0);
+    await expect(view.locator('.watch-body')).not.toHaveAttribute('inert', '', { timeout: 3000 });
+    const alien = view.getByRole('button', { name: 'Open Alien', exact: true });
+    await expect(alien).toContainText('Because you liked Alien.');
+    await expect(alien).toHaveAccessibleDescription('Because you liked Alien.');
+    const search = view.getByRole('button', { name: 'Search downloads for Blade Runner 2049 (2017)' });
+    await expect(search).toHaveAccessibleDescription('Close in tone.');
+    await search.focus();
+    await expect(search).toBeFocused();
+    await expect(view.getByRole('button', { name: /^Play/ })).toHaveCount(0);
+    await shot(page, '22-watch-page');
+    await page.keyboard.press('Escape');
+    await expect(view).toBeHidden();
+    await expect(page.locator('#show-meta').getByRole('button', { name: 'What to watch', exact: true })).toBeFocused();
+    await entry.click();
+    await expect(view.locator('.watch-cards .watch-pick.landed')).toHaveCount(3, { timeout: 5000 });
+    await view.getByRole('button', { name: 'Open Arrival', exact: true }).click();
+    await expect(page.locator('#detail-title')).toHaveText('Arrival');
+    await expect(view).toBeHidden();
+    // Back from the title brings the page back with the same picks, without asking again.
+    await page.goBack();
+    await expect(view.getByRole('button', { name: 'Open Arrival', exact: true })).toBeVisible();
+    await expect(view.locator('.watch-reel.spinning')).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await expect(view).toBeHidden();
+    await expect(entry).toBeFocused();
+  } finally { await h.close(); }
+});
+
+test('Back brings each What to watch visit back with its own picks, and a reload does not reopen it', async () => {
+  const h = await start();
+  try {
+    const { page } = h;
+    const pick = (key, itemId, title) => ({ key, itemId, title, year: 1999, reason: `Because you liked ${title}.` });
+    const answer = picks => ({ picks, discover: [], source: 'ollama', cached: false, generatedAt: new Date().toISOString(), canSearchDownloads: true, canRequest: false });
+    const bodies = [];
+    await page.route('**/api/what-to-watch', async route => {
+      bodies.push(route.request().postDataJSON());
+      await route.fulfill({ contentType: 'application/json', body: JSON.stringify(bodies.length === 1 ? answer([pick('movie:348', 'alien', 'Alien')]) : answer([pick('local:primer', 'primer', 'Primer')])) });
+    });
+    const entry = page.locator('#show-meta').getByRole('button', { name: 'What to watch', exact: true });
+    const view = page.getByRole('dialog', { name: 'What to watch' });
+    await entry.click();
+    await expect(view.getByRole('button', { name: 'Open Alien', exact: true })).toBeVisible();
+    await page.keyboard.press('Control+k');
+    await expect(view).toBeHidden();
+    // The way in lives on the featured carousel, so go back to it through the brand, not Back.
+    await page.getByRole('button', { name: 'Matro, back to landing', exact: true }).click();
+    await entry.click();
+    await expect(view.getByRole('button', { name: 'Open Primer', exact: true })).toBeVisible();
+    await page.goBack();
+    await expect(view).toBeHidden();
+    // Back walks past the landing and Search to the first visit.
+    for (let step = 0; step < 3 && !(await view.isVisible()); step++) await page.goBack();
+    await expect(view.getByRole('button', { name: 'Open Alien', exact: true })).toBeVisible();
+    await expect(view.getByRole('button', { name: 'Open Primer', exact: true })).toHaveCount(0);
+    expect(bodies).toHaveLength(2);
+    await page.reload();
+    await expect(page.getByRole('button', { name: /^Profile:/ })).toBeVisible();
+    await expect(view).toHaveCount(0);
+  } finally { await h.close(); }
+});
+
+test('closing What to watch mid-spin stops the reels and the slow-answer timer', async () => {
+  const h = await start();
+  try {
+    const { page } = h;
+    await page.route('**/api/what-to-watch', async route => { await sleep(3000); await route.continue().catch(() => {}); });
+    await expect(page.locator('#show-meta').getByRole('button', { name: 'What to watch', exact: true })).toBeVisible();
+    const result = await page.evaluate(async () => {
+      const set = window.setTimeout, clear = window.clearTimeout, waits = new Set(), fired = [];
+      window.setTimeout = (fn, ms, ...rest) => { const id = set((...args) => { if (waits.delete(id)) fired.push(ms); fn(...args); }, ms, ...rest); if (ms === 250) waits.add(id); return id; };
+      window.clearTimeout = id => { waits.delete(id); clear(id); };
+      document.querySelector('[data-action=what-to-watch]').click();
+      // The click handler opens the page a moment later, well inside the 250 ms before the slow-answer note.
+      await new Promise(resolve => requestAnimationFrame(resolve));
+      const reels = document.getAnimations().filter(animation => animation.effect?.target?.closest?.('.watch-reel'));
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      await new Promise(resolve => set(resolve, 600));
+      window.setTimeout = set; window.clearTimeout = clear;
+      return { reels: reels.length, running: reels.filter(animation => animation.playState !== 'idle').length, pending: waits.size, fired, open: !!document.querySelector('.watch-layer') };
+    });
+    expect(result.reels).toBeGreaterThan(0);
+    expect(result).toMatchObject({ running: 0, pending: 0, fired: [], open: false });
+  } finally { await h.close(); }
+});
+
+test('a request suggestion opens Requests with the form filled in', async () => {
+  const ollama = { url: 'http://ollama.example', timeoutMs: 8000, fetchImpl: async () => { await sleep(300); throw new Error('model down'); } };
+  const h = await start({ ollama, who: 'viewer' });
+  try {
+    const { page } = h;
+    await watched(h);
+    await page.reload();
+    const requests = page.locator('.dock [data-tab="movie-requests"]');
+    await page.locator('#show-meta').getByRole('button', { name: 'What to watch', exact: true }).click();
+    await page.getByRole('dialog', { name: 'What to watch' }).getByRole('button', { name: 'Request Blade Runner 2049 (2017)' }).click();
+    await expect(requests).toHaveAttribute('aria-current', 'page');
+    await expect(page.getByLabel('Movie title')).toHaveValue('Blade Runner 2049');
   } finally { await h.close(); }
 });
 

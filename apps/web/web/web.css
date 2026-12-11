@@ -93,7 +93,7 @@ body.no-fullscreen [data-action="fullscreen"]{display:none!important}
   /* Dock moves to the bottom as an icon-only pill. */
   .dock-wrap{top:auto;left:14px;right:14px;margin:0 auto;bottom:calc(14px + env(safe-area-inset-bottom));max-width:420px}
   .dock{width:100%;justify-content:space-between;padding:4px}.dock-item{flex:1;justify-content:center;height:46px;padding:0}.dock-item svg{width:20px;height:20px}.dock-label{display:none}
-  body:has(#detail-overlay) .dock,body:has(#detail-overlay) .help-button{display:none}
+  body:has(#detail-overlay):not(.web-layer-open) .dock,body:has(#detail-overlay) .help-button{display:none}
   .dock-back{position:fixed;top:12px;left:14px;z-index:90;width:44px;height:44px;margin:0}
   body:not(:has(#detail-overlay)) .dock-back{position:absolute}
   .help-button{right:14px;bottom:calc(80px + env(safe-area-inset-bottom));width:40px;height:40px}
@@ -207,6 +207,66 @@ body.no-fullscreen [data-action="fullscreen"]{display:none!important}
 .set-who-text{flex:1 1 200px;min-width:0}.set-who .set-name{margin:0;font-size:38px;font-weight:300;letter-spacing:-.045em;line-height:1.1}.set-who .set-hint{margin:4px 0 0}
 .set-stack.wide{width:100%;align-items:stretch}.set-stack.wide .search-field{height:48px}
 .set-server .mono{font-size:12px}
+
+/* Sign-in library wall (signin-wall.js): the form keeps the left two fifths; past a soft, blurred edge on the same slant,
+   tilted poster columns drift up and down. The tilted columns are oversized so no corner of the wall is ever empty. Posters are the only colour. Pointing at one pauses the wall and shows the title beside it. */
+.signin .welcome{position:relative;z-index:1;max-width:calc(34vw - 72px)}.signin .welcome h1{font-size:clamp(40px,3.4vw,56px)}
+/* A slanted gradient starts on the line through the wall's top-left corner, so every stop carries the slant's height
+   (19.1vh = tan 11° of the height) to stay clear at the bottom; the wall's left puts the start of the fade just past the form at mid-height.
+   --form-end: where the form's text ends (the page is centred and capped at 1720px), so on big screens the wall sits beside it.
+   --slant: the edge leans like '/', from about 46% of the width at the top to 34% at the bottom. --tilt: the columns (the way the posters scroll) lean the other way, like '\', less. */
+.signin{--slant:11deg;--tilt:-6deg;--form-end:calc(max(0px,(100vw - 1720px) / 2) + 56px + min(520px,34vw - 72px))}
+.signin-wall{position:fixed;top:0;bottom:0;right:0;left:calc(var(--form-end) + 24px - 4vw - 9.7vh);overflow:hidden;--edge:linear-gradient(calc(90deg + var(--slant)),transparent calc(19.1vh + 4vw),#000 calc(19.1vh + 18vw));-webkit-mask-image:var(--edge);mask-image:var(--edge)}
+/* The blur under moving posters is redrawn every frame, so it covers only the strip along the edge. */
+.signin-wall::after{content:'';position:absolute;top:0;bottom:0;left:0;width:calc(20vh + 28vw);pointer-events:none;-webkit-backdrop-filter:blur(16px);backdrop-filter:blur(16px);--soft:linear-gradient(calc(90deg + var(--slant)),#000 calc(19.1vh + 8vw),transparent calc(19.1vh + 24vw));-webkit-mask-image:var(--soft);mask-image:var(--soft)}
+.signin-tilt{position:absolute;inset:-25% -20%;display:flex;justify-content:center;gap:14px;transform:rotate(var(--tilt))}
+.signin-col{flex:none;width:clamp(104px,7.6vw,156px)}
+.signin-track{display:flex;flex-direction:column;gap:14px;will-change:transform;animation:signin-drift var(--dur,60s) linear infinite}
+@keyframes signin-drift{to{transform:translateY(calc(-50% - 7px))}}
+/* Each poster's art blurs out around it, as the library reel's glow does (blur, .36 dark / .18 light). The moving track is its own
+   compositor layer, so the blur is drawn once, not every frame. */
+/* Halos sit at z-index -1 in the track's own layer, behind every poster, so a halo only tints the background between posters.
+   That holds only while a poster makes no stacking context of its own: dimming and lifting act on the image and halo, not the poster. */
+.signin-poster{position:relative;display:block;aspect-ratio:2/3}
+.signin-poster img{position:relative;display:block;width:100%;height:100%;object-fit:cover;user-select:none;border-radius:6px;background:rgb(var(--bg-rgb));transition:opacity .4s cubic-bezier(.2,.75,.15,1),transform .4s cubic-bezier(.2,.75,.15,1)}
+.signin-poster::before{content:'';position:absolute;inset:-12%;z-index:-1;background:var(--art) center/cover;filter:blur(28px);opacity:.36;transition:opacity .4s cubic-bezier(.2,.75,.15,1)}
+:root[data-theme=light] .signin-poster::before{opacity:.18}
+.signin-wall.paused .signin-track,.signin-wall.held .signin-track{animation-play-state:paused}
+/* Pause/play: a bare icon over the posters; a soft shadow, not a background, keeps it legible over bright art. */
+.signin-hold,.signin-browse{position:fixed;bottom:18px;z-index:21;height:36px;display:grid;place-items:center;color:#f3f1ec;opacity:.8;filter:drop-shadow(0 1px 2px #000c) drop-shadow(0 0 8px #0008)}
+.signin-hold{right:22px;width:36px;border-radius:50%}.signin-hold svg{width:18px;height:18px}
+.signin-browse{right:66px;padding:0 10px;border-radius:6px;font-size:12px;clip-path:inset(50%)}
+.signin-hold:hover,.signin-hold:focus-visible,.signin-browse:focus-visible{opacity:1}
+.signin-browse:focus-visible{clip-path:none}
+.signin-wall.paused .signin-poster:not(.lit) img{opacity:.4}.signin-wall.paused .signin-poster:not(.lit)::before{opacity:.14}:root[data-theme=light] .signin-wall.paused .signin-poster:not(.lit)::before{opacity:.07}.signin-wall.paused .signin-poster.lit img{transform:scale(1.04)}
+.signin-detail{position:fixed;z-index:20;width:min(320px,calc(100vw - 32px));padding:18px 20px 20px;border-radius:18px;background:rgb(var(--glass) / .82);border:1px solid var(--line);backdrop-filter:blur(18px);box-shadow:0 24px 60px #0008}
+.signin-detail.browsing{right:22px;bottom:64px}
+.signin-detail h2{font-size:24px;line-height:1.1;letter-spacing:-.04em;margin-top:6px}
+.signin-meta{font-size:12px;color:var(--dim)}
+.signin-links{display:flex;align-items:center;gap:16px;margin-top:14px}.signin-links[hidden]{display:none}
+.signin-link{display:flex;align-items:center;gap:7px;padding:4px 0;color:var(--muted);font-size:12px;text-decoration:none;transition:color .35s cubic-bezier(.2,.75,.15,1)}a.signin-link:hover{color:var(--text)}
+.signin-link .mark{display:block;background:currentColor;-webkit-mask-position:center;mask-position:center;-webkit-mask-size:contain;mask-size:contain;-webkit-mask-repeat:no-repeat;mask-repeat:no-repeat}
+.signin-about{margin-top:10px;font-size:13.5px;line-height:1.55;color:var(--muted);display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+:root[data-theme=light] .signin-detail{box-shadow:0 24px 60px #0003}
+@media(prefers-reduced-motion:reduce){.signin-track{animation:none}.signin-hold{display:none}.signin-poster img,.signin-poster::before{transition:none}}
+body.reduce-motion .signin-track{animation:none}body.reduce-motion .signin-hold{display:none}
+/* Narrower windows and phones: a short band above the form, edge cut on the slant. */
+@media(max-width:980px){
+  .signin .welcome{max-width:640px}
+  .signin{padding-top:236px}
+  .signin-wall{position:absolute;left:0;bottom:auto;height:210px;--edge:linear-gradient(174deg,#000 55%,transparent 98%)}
+  .signin-wall::after{width:auto;right:0;--soft:linear-gradient(174deg,transparent 40%,#000 85%)}
+  .signin-tilt{inset:-60% -20%}
+  .signin-col{width:92px}
+  .signin-detail:not(.browsing){display:none}
+  .signin-detail.browsing{top:192px;right:16px;bottom:auto}
+  .signin-hold,.signin-browse{position:absolute;top:150px;bottom:auto}
+  .signin-hold{right:18px}
+}
+@media(max-width:720px),(pointer:coarse) and (max-height:480px){.signin{padding-top:220px}.signin-wall{height:190px}.signin .welcome{min-height:0}}
+/* The sign-in page scrolls on its own (the body never does), and a short landscape phone drops the band so the form fits. */
+.web-signin{height:100%;overflow-y:auto;overscroll-behavior:contain}
+@media(max-width:980px) and (max-height:500px){.signin{padding-top:76px}.signin-wall,.signin-hold,.signin-browse,.signin-detail.browsing{display:none}}
 /* Save offline: groups set apart by space and a quiet heading, no boxes. */
 .save-dialog{display:flex;flex-direction:column;gap:26px;margin-top:18px}
 .save-group h3{display:flex;align-items:baseline;gap:10px;margin-bottom:12px}.save-group h3 small{font-size:12px;font-weight:400;color:var(--dim);font-variant-numeric:tabular-nums}
