@@ -488,12 +488,13 @@ const settingsButton = () => api.settings ? '' : `<button class="help-button ${s
 // The heading is the link to the full list; the count is small type beside it, not a "See all" button.
 const sectionGrid = (title, entries, total, noun, more) => entries.length ? `<section class="section"><div class="section-heading"><h2>${more ? `<button class="heading-link" data-tab="${more}">${esc(title)}${icon('chevron')}</button>` : esc(title)}</h2><span class="section-count mono"><span aria-hidden="true">${total}</span><span class="sr-only">${count(total, noun)}</span></span></div><div class="grid">${entries.map(entry => gridEntry(entry)).join('')}</div></section>` : '';
 const kinds = [['show', 'Shows', 'shows'], ['movie', 'Movies', 'titles'], ['audio', 'Music & audio', 'files']];
+const watchEntry = () => api.mnemo && library.whatToWatchEnabled ? `<button class="reel-spin" data-action="what-to-watch">${icon('dice')}What to watch</button>` : '';
 function landingPage() {
   if (!library.items.length) return api.isOffline ? emptyShelfMarkup(false, library.user, true) : welcomeMarkup(library.user, icon);
   const continues = continueWatching(groupTitles(library.items), library.progress).filter(item => !folderFilter || item.root === folderFilter);
   const featured = !folderFilter ? featuredTitles() : [];
   return `${folderFilter ? `<div class="page-head"><div><h1 class="page-title">${esc(base(folderFilter))}</h1><p class="page-sub">${esc(folderFilter)}</p></div><button class="text-button" data-action="all-folders">Show all folders</button></div>` : ''}
-    ${featured.length ? reelMarkup(featured) : ''}
+    ${featured.length ? reelMarkup(featured) : watchEntry()}
     ${continues.length ? `<section class="section"><div class="section-heading"><h2>Continue watching</h2><button class="text-button" data-action="history">Watch history</button></div><div class="cw-row">${continues.map(continueCard).join('')}</div></section>` : ''}
     ${kinds.map(([kind, title, noun]) => { const items = groups(kind); return sectionGrid(title, kind === 'movie' ? packEntries(items) : items, items.length, noun, folderFilter ? '' : kind); }).join('')}`;
 }
@@ -745,7 +746,7 @@ function renderShowMeta() {
   const resume = library.progress[target.id]?.position > 0 && !completed(target.id);
   const rows = m ? [[m.peopleLabel, m.people?.slice(0, 2).join(', ')], ['Year', m.year], ['Genre', m.genres?.slice(0, 2).join(', ')]] : [];
   if (!rows.some(([, value]) => value)) rows.splice(0, rows.length, ['Type', item.kind === 'show' ? 'Series' : 'Movie'], ...(item.kind === 'show' ? [['Seasons', String(new Set(items.map(i => i.season)).size)], ['Episodes', String(items.length)]] : [['Format', item.format]]), ['Folder', item.root ? base(item.root) : 'Opened file']);
-  panel.innerHTML = `<p class="show-kicker">${resume ? 'Pick up where you left off' : 'Featured from your library'}</p><h2 class="show-title ${name.length > 22 ? 'longer' : name.length > 12 ? 'long' : name.length > 7 ? 'mid' : ''}">${esc(name)}</h2><dl class="meta-list">${rows.filter(([, value]) => value).map(([label, value]) => `<div><dt>${esc(label)}</dt><dd title="${esc(value)}">${esc(value)}</dd></div>`).join('')}</dl><div class="show-actions"><button class="pill primary" data-play="${target.id}">${icon('play')}${resume ? 'Resume watching' : 'Play'}</button><button class="pill" data-detail="${item.id}">Details</button></div>${api.mnemo && library.whatToWatchEnabled ? `<button class="reel-spin" data-action="what-to-watch">${icon('dice')}What to watch</button>` : ''}`;
+  panel.innerHTML = `<p class="show-kicker">${resume ? 'Pick up where you left off' : 'Featured from your library'}</p><h2 class="show-title ${name.length > 22 ? 'longer' : name.length > 12 ? 'long' : name.length > 7 ? 'mid' : ''}">${esc(name)}</h2><dl class="meta-list">${rows.filter(([, value]) => value).map(([label, value]) => `<div><dt>${esc(label)}</dt><dd title="${esc(value)}">${esc(value)}</dd></div>`).join('')}</dl><div class="show-actions"><button class="pill primary" data-play="${target.id}">${icon('play')}${resume ? 'Resume watching' : 'Play'}</button><button class="pill" data-detail="${item.id}">Details</button></div>${watchEntry()}`;
   // TMDB's score, then your own Mnemo overall when you have rated it; a missing one is left out, not shown as N/A.
   const mine = mnemoUi.ratingFor(m, item.kind);
   $('#reel-ratings').innerHTML = (m?.rating ? `<div><strong>${m.rating.toFixed(1)}</strong><img class="tmdb-logo" src="assets/tmdb.svg" alt="TMDB rating" draggable="false"></div>` : '') + (mine ? `<div aria-label="Your Mnemo rating, ${mine.toFixed(1)} out of 5"><strong>${mine.toFixed(1)}<small> / 5</small></strong><span>Mnemo</span></div>` : '');
@@ -917,9 +918,10 @@ const textCover = (key, title) => `<span class="cover ${artForKey(key)}"><span c
 const watchPage = createWatchPage({ api, el, esc, icon, textCover, applyStyles, palette: posterPalette, pickCover: id => { const item = library.items.find(entry => entry.id === id); return item ? cover(item) : ''; }, reduced: motionReduced,
   // Reels spin through the library's own covers, posters first.
   reelCovers: () => groupTitles(library.items).filter(items => items[0].kind !== 'audio').sort((a, b) => !!meta(b[0])?.poster - !!meta(a[0])?.poster).slice(0, 40).map(items => cover(items[0])),
+  homeEntry: () => tab === 'home' ? $('[data-action=what-to-watch]') : null,
   onOpen: id => void attempt(async () => openDetail(id)),
   onSearch: pick => { downloads.openTitleSearch(pick.title, pick.year ? String(pick.year) : '', pick.key.startsWith('tv:')); openHostDownloads(); },
-  onRequest: pick => { api.movieRequests.prefill?.({ title: pick.title, year: pick.year ? String(pick.year) : '', kind: pick.key.startsWith('tv:') ? 'series' : 'movie', tmdbId: Number(pick.key.split(':')[1]) }); 
+  onRequest: pick => { api.movieRequests.prefill?.({ title: pick.title, year: pick.year ? String(pick.year) : '', kind: pick.key.startsWith('tv:') ? 'series' : 'movie', tmdbId: Number(pick.key.split(':')[1]) });
     // Already on Requests, goTab would read this as a second click on the dock and go Home; render the tab again so the form takes the prefill.
     if (tab === 'movie-requests' && !api.openMovieRequests) goTabNow('movie-requests'); else goTab('movie-requests'); },
   nav: () => navHistory, layers: syncLayers });

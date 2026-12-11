@@ -24,18 +24,24 @@ const SETTLE = 380;
 const mod = (a, n) => ((a % n) + n) % n;
 const centre = poster => (poster * BANDS + (BANDS - 1) / 2) * STEP;
 
-export function createWatchPage({ api, el, esc, pickCover, reelCovers, textCover, icon, applyStyles, palette, reduced, onOpen, onSearch, onRequest, nav, layers }) {
+export function createWatchPage({ api, el, esc, pickCover, reelCovers, textCover, icon, applyStyles, palette, reduced, onOpen, onSearch, onRequest, homeEntry, nav, layers }) {
   let layer = null, opener = null, onKey = null, closing = false, sub = null, wait = null, actions = null, body = null;
   let run = 0, seen = new Set(), current = null, before = null, controller = null, loading = false;
   // Animations in flight, the slow-answer timer, and a token so a landing that ends after a newer paint changes nothing.
-  let reels = [], waitTimer = 0, painted = 0, visit = 0, nextVisit = Date.now(), machine = null, line = '';
+  let waitTimer = 0, painted = 0, visit = 0, nextVisit = Date.now(), machine = null, line = '';
+  const reels = new Set();
   const visits = new Map();
-  const track = animation => { reels.push(animation); return animation; };
+  function track(animation) {
+    reels.add(animation);
+    const release = () => reels.delete(animation);
+    animation.finished.then(release, release);
+    return animation;
+  }
   // Drums stop where they are (never jump back to where they started), then every animation is let go.
   function stopReels() {
-    machine?.slots.forEach(entry => entry.mover.hold());
+    machine?.slots.forEach(entry => entry.mover?.hold());
     for (const animation of reels) animation.cancel();
-    reels = [];
+    reels.clear();
     clearTimeout(waitTimer); waitTimer = 0;
   }
 
@@ -153,7 +159,7 @@ export function createWatchPage({ api, el, esc, pickCover, reelCovers, textCover
   }
 
   // The machine: a drum per pick, each a button once there is a pick, with the bar that eases down under it.
-  function build(count) {
+  function build(count, withDrums = !reduced()) {
     stopReels(); painted++;
     const list = node('ul', 'watch-cards'), slots = [];
     for (let i = 0; i < count; i++) {
@@ -161,14 +167,14 @@ export function createWatchPage({ api, el, esc, pickCover, reelCovers, textCover
       button.type = 'button';
       const stage = node('span', 'wtw-stage'), bar = node('span', 'wtw-bar');
       stage.setAttribute('aria-hidden', 'true');
-      const mover = drum(stage), flat = node('span', 'wtw-flat');
+      const mover = withDrums ? drum(stage) : null, flat = node('span', 'wtw-flat');
       // The pick lifts off the drum as a flat poster at its true shape; the curved one stays underneath.
       stage.append(flat);
       button.append(stage, bar); item.append(button);
       slots.push({ item, button, bar, mover, flat });
     }
     list.append(...slots.map(({ item }) => item));
-    return { list, slots };
+    return { list, slots, withDrums };
   }
 
   // Waiting: the drums spin until an answer arrives; the page has its shape before the picks.
@@ -200,10 +206,12 @@ export function createWatchPage({ api, el, esc, pickCover, reelCovers, textCover
     if (!actions || (said.get(actions) ?? actions.innerHTML) === html) return;
     said.set(actions, html);
     const target = actions;
+    target.inert = true;
     swap(target, () => {
       const had = target.contains(document.activeElement) || document.activeElement === document.body;
       target.innerHTML = html;
-      if (had) target.querySelector('button')?.focus({ focusVisible: false });
+      target.inert = false;
+      if (had && target.closest('.watch-layer')) target.querySelector('button')?.focus({ focusVisible: false });
     });
   }
   const reroll = `<button class="pill" data-watch-action="another">${icon('dice')}Re-roll</button>`;
@@ -211,7 +219,7 @@ export function createWatchPage({ api, el, esc, pickCover, reelCovers, textCover
 
   // The pick's colour washes the page, faintly.
   async function colour(entry, token) {
-    const cover = entry.mover.front(); if (!cover) return;
+    const cover = entry.mover?.front() || entry.flat.querySelector('.cover'); if (!cover) return;
     const colours = await palette(cover).catch(() => null);
     if (!colours || token !== painted || !body) return;
     body.style.setProperty('--wash', colours[1]);
@@ -222,9 +230,10 @@ export function createWatchPage({ api, el, esc, pickCover, reelCovers, textCover
     paint(entry.flat, pickCover(pick.itemId));
     entry.item.classList.add('landed');
     void colour(entry, token);
+    return Promise.allSettled([...entry.flat.getAnimations(), ...entry.bar.getAnimations()].map(animation => animation.finished));
   };
 
-  function show(data, { animate = false, notice = '' } = {}) {
+  function show(data, { animate = false, notice = '', replaceSlide = false } = {}) {
     clearTimeout(waitTimer); waitTimer = 0; loading = false;
     current = data;
     visits.delete(visit); visits.set(visit, { current, seen });
@@ -236,12 +245,14 @@ export function createWatchPage({ api, el, esc, pickCover, reelCovers, textCover
     for (const pick of [...data.picks, ...data.discover]) seen.add(pick.key);
     status(data.source === 'fallback' ? 'Picked by simple rules this time. The suggestion model was not available.' : data.cached && data.generatedAt ? `Prepared ${ago(data.generatedAt)}.` : '');
     // Drums already on the page for the same number of picks turn on from where they are; otherwise new ones fade in.
-    const reuse = machine && machine.slots.length === picks.length && machine.list.isConnected && !machine.list.classList.contains('wtw-gone');
-    if (!reuse) { stopReels(); machine = null; machine = picks.length ? build(picks.length) : null; }
+    const withDrums = !reduced();
+    const reuse = machine && machine.withDrums === withDrums && machine.slots.length === picks.length && machine.list.isConnected && !machine.list.classList.contains('wtw-gone');
+    if (!reuse) { stopReels(); machine = picks.length ? build(picks.length, withDrums) : null; }
     const token = ++painted;
+    if (replaceSlide) body.querySelector('.watch-more:not(.wtw-gone)')?.remove();
     body.removeAttribute('inert'); body.classList.remove('is-thinking', 'is-landing');
     for (const old of [...body.children]) if (old !== machine?.list) leave(old);
-    const instant = !animate || reduced();
+    const instant = !animate || !withDrums;
     if (machine) {
       if (!machine.list.isConnected) body.prepend(machine.list);
       machine.slots.forEach((entry, index) => {
@@ -261,16 +272,16 @@ export function createWatchPage({ api, el, esc, pickCover, reelCovers, textCover
     setActions(empty && seen.size > 1 ? '<button class="pill" data-watch-action="again">Start over</button>' : empty ? '' : reroll);
     const slots = machine?.slots || [];
     if (instant) {
-      slots.forEach((entry, index) => { entry.mover.settle(picks[index].cover); paint(entry.flat, picks[index].cover); entry.item.classList.add('landed'); void colour(entry, token); });
+      slots.forEach((entry, index) => { entry.mover?.settle(picks[index].cover); paint(entry.flat, picks[index].cover); entry.item.classList.add('landed'); void colour(entry, token); });
       return;
     }
     // Nothing takes focus or a click until it can be seen: the drums and the side column stay inert until they have landed.
     body.classList.add('is-landing'); body.inert = true;
     const last = STOPS[Math.min(slots.length, STOPS.length) - 1] || 0;
-    body.querySelector('.watch-more:not(.wtw-gone)')?.style.setProperty('--after', `${last + 250}ms`);
+    const discovery = body.querySelector('.watch-more:not(.wtw-gone)');
+    discovery?.style.setProperty('--after', `${last + 250}ms`);
     const landings = slots.map((entry, index) => entry.mover.land(picks[index].cover, STOPS[index] || STOPS.at(-1) + 600 * (index - 2)).then(() => land(entry, token, picks[index].pick, index)));
-    void Promise.all(landings)
-      .then(() => body?.querySelector('.watch-more:not(.wtw-gone)')?.getAnimations()[0]?.finished).catch(() => {})
+    void Promise.allSettled([...landings, ...(discovery?.getAnimations() || []).map(animation => animation.finished)])
       // is-landing stays until the next paint: taking it off would swap the side column's animation and replay its fade.
       .then(() => { if (token === painted && body) body.inert = false; });
   }
@@ -303,7 +314,7 @@ export function createWatchPage({ api, el, esc, pickCover, reelCovers, textCover
       body.setAttribute('inert', ''); body.classList.add('is-thinking');
       if (machine) {
         for (const old of [...body.children]) if (old !== machine.list) leave(old);
-        machine.slots.forEach(entry => { entry.item.classList.remove('landed'); entry.mover.spin(SETTLE); });
+        machine.slots.forEach(entry => { entry.item.classList.remove('landed'); entry.mover?.spin(SETTLE); });
       }
     } else ghosts();
     status(another ? 'Thinking of something else…' : 'Looking through your library…');
@@ -326,9 +337,12 @@ export function createWatchPage({ api, el, esc, pickCover, reelCovers, textCover
     const target = event.target.closest('button'); if (!target) return;
     const { watchSearch, watchRequest, watchAction, detail } = target.dataset;
     // The document-wide handler would open the title a second time.
-    if (detail) { event.stopPropagation(); close(true); onOpen(detail); return; }
+    if (detail) event.stopPropagation();
+    if (closing || target.closest('[inert]')) return;
+    if (detail) { close(true); onOpen(detail); return; }
     const pick = current?.discover.find(entry => entry.key === (watchSearch || watchRequest));
     if (pick) { close(true); (watchSearch ? onSearch : onRequest)(pick); return; }
+    if (!watchAction || !actions.contains(target) || loading !== (watchAction === 'cancel')) return;
     if (watchAction === 'another') void load(true);
     if (watchAction === 'retry') void load(false);
     if (watchAction === 'cancel') cancel();
@@ -341,7 +355,7 @@ export function createWatchPage({ api, el, esc, pickCover, reelCovers, textCover
     if (layer?.isConnected) return;
     const kept = step && visits.get(step);
     visit = step || ++nextVisit;
-    opener = document.activeElement;
+    opener = step ? homeEntry() : document.activeElement;
     // No visible header: the drums are the page. The heading stays for screen readers and takes focus on arrival.
     const title = el('h1', { class: 'sr-only', id: 'watch-title', tabindex: -1 }, 'What to watch');
     sub = el('p', { class: 'wtw-status-line', role: 'status' });
@@ -384,7 +398,7 @@ export function createWatchPage({ api, el, esc, pickCover, reelCovers, textCover
     layers();
     if (!internal) { if (nav()?.stateMatches(state => state.watch)) nav().replace(); else nav()?.push(); }
     // The carousel re-renders its meta panel, so the button that opened the page may have been replaced.
-    const back = opener?.isConnected ? opener : opener?.matches?.('[data-action=what-to-watch]') ? document.querySelector('[data-action=what-to-watch]') : null;
+    const back = opener?.isConnected ? opener : homeEntry();
     back?.focus({ preventScroll: true });
     opener = null;
   }
@@ -393,7 +407,7 @@ export function createWatchPage({ api, el, esc, pickCover, reelCovers, textCover
   function motion() {
     if (!body || !reduced()) return;
     stopReels();
-    if (current && !loading) show(current);
+    if (current && !loading) show(current, { replaceSlide: body.classList.contains('is-landing') });
     else body.querySelectorAll('.watch-reel').forEach(reel => reel.classList.remove('spinning'));
   }
 

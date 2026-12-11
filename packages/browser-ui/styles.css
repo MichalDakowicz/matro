@@ -416,7 +416,7 @@ body.reduce-motion .dd-list,body.reduce-motion .dd-list.up{animation:none!import
 /* The bar eases down from under the poster once its drum is at rest, and lifts back when the drums turn again. */
 .wtw-bar{position:absolute;z-index:2;left:calc(var(--pad) - 12px);right:calc(var(--pad) - 12px);top:calc(50% + var(--h) / 2 + 16px);display:flex;flex-direction:column;gap:5px;padding:13px 14px 14px;border-radius:14px;background:rgb(var(--glass) / .72);backdrop-filter:blur(18px);border:1px solid rgb(var(--ink) / .08);clip-path:inset(0 0 100% 0 round 14px);transform:translateY(-14px);opacity:0;transition:clip-path .7s cubic-bezier(.2,.75,.15,1),transform .7s cubic-bezier(.2,.75,.15,1),opacity .5s cubic-bezier(.2,.75,.15,1),background-color .25s}
 .landed .wtw-bar{clip-path:inset(0 0 0 0 round 14px);transform:none;opacity:1}
-.wtw-pick:hover .wtw-bar{background:rgb(var(--glass-hi) / .85)}.wtw-pick:focus-visible{outline:none}.wtw-pick:focus-visible .wtw-bar{outline:2px solid var(--white);outline-offset:2px}
+.wtw-pick:hover .wtw-bar{background:rgb(var(--glass-hi) / .85)}.wtw-pick:focus-visible{outline:none}.wtw-pick:focus-visible .wtw-flat{outline:2px solid var(--white);outline-offset:2px}
 .wtw-bar-title{font-size:15px;font-weight:600;letter-spacing:-.02em;line-height:1.25}.wtw-year{font-family:'Geist Mono',ui-monospace,monospace;font-size:12px;font-weight:400;color:var(--dim)}
 .wtw-why{font-size:13px;line-height:1.45;color:var(--muted);display:-webkit-box;-webkit-line-clamp:4;-webkit-box-orient:vertical;overflow:hidden}
 /* Not in the library: slides in from the side, vertically centred, once the drums have come to rest, and back out on a re-roll. */
@@ -440,6 +440,16 @@ button.watch-row:hover{background:rgb(var(--ink) / .06)}button.watch-row:focus-v
   .watch-cards{--h:min(34vh,34vw);--pad:10px;gap:12px}
   .wtw-bar{left:calc(var(--pad) - 6px);right:calc(var(--pad) - 6px);padding:10px}.wtw-bar-title{font-size:13px}.wtw-why{font-size:12px}
   .wtw-status{max-width:calc(100vw - 140px)}
+}
+@media(max-height:760px){
+  .watch-page{padding-bottom:calc(80px + env(safe-area-inset-bottom))}
+  .watch-cards,.watch-cards>li{height:auto}
+  .wtw-pick{display:flex;flex-direction:column;min-height:100dvh;padding-top:calc(50dvh + var(--h) / 2 + 16px)}
+  .wtw-stage{bottom:auto;height:100dvh}
+  .wtw-bar{position:relative;inset:auto;align-self:stretch;margin-inline:calc(var(--pad) - 12px)}
+}
+@media(max-height:760px) and (max-width:720px){
+  .wtw-bar{margin-inline:calc(var(--pad) - 6px)}
 }
 /* Reduced motion: nothing turns or slides, but things still fade in and out rather than cut (the shared layer rule drops its fade). */
 body.reduce-motion .watch-layer.set-layer{animation:wtw-fade .36s cubic-bezier(.2,.75,.15,1) backwards}
