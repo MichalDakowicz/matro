@@ -118,6 +118,33 @@ test('player panels: fullscreen icon, quality menu, long subtitle lists, actions
     await expect(page.locator('.tracks-panel')).toHaveCount(0);
     await expect(page.getByRole('button', { name: 'Audio and subtitles', exact: true })).toBeFocused();
 
+    // Picking in a long list scrolled down updates the rows in place: the same panel node, the same scroll, the check moves
+    // and focus stays on the row. The settings menus work the same way.
+    await page.getByRole('button', { name: 'Audio and subtitles', exact: true }).click();
+    const subtitles = page.locator('#subtitle-list'), last = subtitles.locator('[data-subtitle]:not([disabled])').last();
+    await page.evaluate(() => { window.panelNode = document.querySelector('.tracks-panel'); });
+    await last.scrollIntoViewIfNeeded();
+    const scrolled = await subtitles.evaluate(el => el.scrollTop);
+    expect(scrolled).toBeGreaterThan(100);
+    await last.click();
+    await expect(last).toHaveAttribute('aria-pressed', 'true');
+    await expect(subtitles.locator('[aria-pressed="true"]')).toHaveCount(1);
+    await page.waitForTimeout(500);
+    expect(await subtitles.evaluate(el => el.scrollTop)).toBe(scrolled);
+    expect(await page.evaluate(() => window.panelNode === document.querySelector('.tracks-panel'))).toBe(true);
+    await expect(last).toBeFocused();
+    await page.keyboard.press('Escape');
+    await page.getByRole('button', { name: 'Playback settings', exact: true }).click();
+    await page.getByRole('button', { name: /^Speed/ }).click();
+    await page.evaluate(() => { window.panelNode = document.querySelector('.tracks-panel'); });
+    await page.locator('[data-speed="1.5"]').click();
+    await expect(page.locator('[data-speed="1.5"]')).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.locator('[data-speed="1"]')).toHaveAttribute('aria-pressed', 'false');
+    expect(await page.evaluate(() => window.panelNode === document.querySelector('.tracks-panel'))).toBe(true);
+    await page.locator('[data-speed="1"]').click();
+    await page.keyboard.press('Escape'); await page.keyboard.press('Escape');
+    await expect(page.locator('.tracks-panel')).toHaveCount(0);
+
     // Panel buttons keep their keys: arrows, F and M from a stepper neither seek, go fullscreen nor mute.
     await page.getByRole('button', { name: 'Audio and subtitles', exact: true }).click();
     await page.getByRole('button', { name: /^Timing & style/ }).click();

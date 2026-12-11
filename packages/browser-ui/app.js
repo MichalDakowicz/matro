@@ -1597,6 +1597,20 @@ function refreshQueue() {
 }
 const queueView = createQueueView({ getLibrary: () => library, getCurrent: () => view === 'player' ? current : null,
   completed, displayName, episodeName, episodeInfo, hideEpisodeSpoilers, artFor, code, fmt, icon, esc });
+// Brings `node` in line with `next` and keeps every node that can stay, so a re-render moves a check or a label without
+// rebuilding the panel: no replayed animation, and scroll, focus and hover survive. Children are matched by position.
+function morph(node, next) {
+  if (node.nodeType !== next.nodeType || node.nodeName !== next.nodeName) { node.replaceWith(next); return; }
+  if (node.nodeType !== 1) { if (node.nodeValue !== next.nodeValue) node.nodeValue = next.nodeValue; return; }
+  for (const { name } of [...node.attributes]) if (!next.hasAttribute(name)) node.removeAttribute(name);
+  for (const { name, value } of [...next.attributes]) if (node.getAttribute(name) !== value) node.setAttribute(name, value);
+  // A field the viewer is using keeps what they typed or dragged.
+  if (node.tagName === 'INPUT' && node !== document.activeElement) { if (node.type === 'checkbox') node.checked = next.hasAttribute('checked'); else node.value = next.getAttribute('value') ?? ''; }
+  const old = [...node.childNodes], fresh = [...next.childNodes];
+  fresh.forEach((child, i) => { if (old[i]) morph(old[i], child); else node.append(child); });
+  for (const child of old.slice(fresh.length)) child.remove();
+}
+function patchInner(element, html) { const next = element.cloneNode(false); next.innerHTML = html; morph(element, next); }
 function renderQueue() {
   const panel = $('#queue'); if (!panel) return;
   const isShow = current?.kind === 'show';
@@ -1604,7 +1618,7 @@ function renderQueue() {
   panel.hidden = !visible;
   document.querySelector('[data-action="queue"]')?.classList.toggle('active', visible);
   $('.player-layout')?.classList.toggle('with-queue', visible);
-  panel.innerHTML = isShow ? queueView.markup() : '';
+  patchInner(panel, isShow ? queueView.markup() : '');
   applyStyles(panel); updateSkip(offset + (video?.currentTime || 0));
   for (const [action, direction] of [['previous', -1], ['next', 1]]) { const button = $(`.control-row [data-action="${action}"]`); if (button) button.disabled = !adjacentEpisode(direction); }
 }
@@ -1778,12 +1792,7 @@ const chapterAt = position => [...(info.chapters || [])].reverse().find(c => pos
 let shownChapter = null;
 function markChapter(position) {
   const now = chapterAt(position) || null; if (now === shownChapter) return; shownChapter = now;
-  if (panelView === 'settings') { renderTracks(); return; }
-  if (panelView !== 'settings/chapters') return;
-  for (const row of document.querySelectorAll('#tracks [data-chapter]')) {
-    const on = info.chapters[row.dataset.chapter] === now;
-    row.classList.toggle('selected', on); row.setAttribute('aria-pressed', String(on)); row.querySelector('.row-check').innerHTML = on ? icon('check') : '';
-  }
+  if (panelView === 'settings' || panelView === 'settings/chapters') renderTracks();
 }
 function settingsView() {
   const sleep = SLEEP_CHOICES.find(([id]) => id === sleepMode)?.[1] || 'Off';
@@ -1825,13 +1834,16 @@ function renderTracks() {
   if (!sidePanel) { host.innerHTML = ''; panelView = null; return; }
   $('.stage').classList.remove('idle');
   const view = PANEL_VIEWS[sidePanel] ? sidePanel : open;
-  const same = view === panelView, key = host.contains(document.activeElement) ? focusKey(document.activeElement) : null;
-  const scrolls = same ? [...host.querySelectorAll('.panel-list, .tracks-panel')].map(el => el.scrollTop) : [];
-  host.innerHTML = PANEL_VIEWS[view](); panelView = view;
+  const same = view === panelView && host.firstElementChild, key = host.contains(document.activeElement) ? focusKey(document.activeElement) : null;
+  // A change within a view updates its rows in place; only entering another view builds (and animates) a new panel.
+  if (same) patchInner(host, PANEL_VIEWS[view]());
+  else {
+    host.innerHTML = PANEL_VIEWS[view]();
+    if (view === 'segments') $('#auto-skip').addEventListener('change', event => { library.preferences.autoSkip = event.target.checked; void attempt(() => savePreferences({ autoSkip: library.preferences.autoSkip })); });
+  }
+  panelView = view;
   anchorPanel(host.firstElementChild);
-  host.querySelectorAll('.panel-list, .tracks-panel').forEach((el, i) => { if (scrolls[i]) el.scrollTop = scrolls[i]; });
-  if (key) host.querySelector(key)?.focus({ preventScroll: true });
-  if (view === 'segments') $('#auto-skip').addEventListener('change', event => { library.preferences.autoSkip = event.target.checked; void attempt(() => savePreferences({ autoSkip: library.preferences.autoSkip })); });
+  if (key && document.activeElement !== host.querySelector(key)) host.querySelector(key)?.focus({ preventScroll: true });
 }
 // Focus the current choice (or the first row) so arrows, Enter and Escape work straight away.
 function focusPanel(from) {
@@ -1878,7 +1890,7 @@ function panelKeys(event) {
 }
 function panelInput(event) {
   if (event.target.id !== 'track-filter') return;
-  trackFilter = event.target.value; $('#subtitle-list').innerHTML = subtitleList();
+  trackFilter = event.target.value; patchInner($('#subtitle-list'), subtitleList());
 }
 let onlineSubtitles = false;
 async function openTracks() {

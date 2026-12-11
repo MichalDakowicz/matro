@@ -604,6 +604,11 @@ test('show Up next lists remaining episodes by season, autoplays next episode, a
     await page.getByRole('button', { name: 'Up next', exact: true }).click();
     await expect(page.locator('#queue')).toBeVisible();
     await expect(page.locator('#queue h2')).toHaveText('Up next');
+    // Up next runs the player's full height: its top is in view at a short and a tall window, 24px from each edge.
+    for (const size of [{ width: 1280, height: 720 }, { width: 1920, height: 1080 }]) {
+      await page.setViewportSize(size);
+      await expect.poll(() => page.locator('#queue').evaluate(el => { const r = el.getBoundingClientRect(); return [Math.round(r.top), Math.round(innerHeight - r.bottom)]; })).toEqual([24, 24]);
+    }
     await expect(page.locator('#queue .season-heading')).toHaveText(['Northbound · Season 1', 'Northbound · Season 2']);
     await expect(page.locator('#queue .queue-row')).toHaveCount(2);
     await expect(page.locator('#queue .qplay')).toHaveCount(2);

@@ -136,7 +136,7 @@ input[type=range]{-webkit-appearance:none;appearance:none;background:none;cursor
 .tracks-panel.wide{width:min(420px,calc(100% - var(--panel-right,32px) - 16px));max-width:none}
 .tracks-panel.tracks-main{width:min(660px,calc(100% - var(--panel-right,32px) - 16px));max-width:none;overflow:hidden;container-type:inline-size}
 /* On a narrow stage (Up next docked beside it) the two lists stack and scroll together instead of squeezing the audio column. */
-@container (max-width:500px){.track-columns{grid-template-columns:minmax(0,1fr);overflow-y:auto;overscroll-behavior:contain}.track-column+.track-column{border-left:0;border-top:1px solid var(--pline);margin-top:4px}.track-columns .panel-list{overflow:visible}.track-columns .track-column{min-height:auto}}
+@container (max-width:500px){.tracks-main .track-columns{grid-template-columns:minmax(0,1fr);overflow-y:auto;overscroll-behavior:contain}.tracks-main .track-column+.track-column{border-left:0;border-top:1px solid var(--pline);margin-top:4px}.tracks-main .track-columns .panel-list{overflow:visible}.tracks-main .track-columns .track-column{min-height:auto}}
 @keyframes panel-in{from{opacity:0;transform:translateY(8px) scale(.985)}}@keyframes panel-in-top{from{opacity:0;transform:translateY(-8px) scale(.985)}}
 body.reduce-motion .tracks-panel{animation:none}
 .stage:has(.tracks-panel:not(.from-top)) .segment-tools{opacity:0;pointer-events:none}
@@ -197,7 +197,7 @@ body.reduce-motion .tracks-panel{animation:none}
 .action-chip.on .action-icon,.action-chip.active .action-icon{background:var(--white);color:var(--on-primary);border-color:transparent}
 body.reduce-motion .action-icon,body.reduce-motion .action-label{transition:none}
 /* Settings: the gear carries the picture size as it plays. */
-.settings-button.has-badge{width:auto!important;gap:6px;padding:0 11px 0 10px;border-radius:999px}.quality-badge{color:var(--text);font-size:11.5px;font-weight:600;letter-spacing:.02em;font-variant-numeric:tabular-nums}.quality-badge:empty{display:none}
+.settings-button.has-badge{width:auto!important;gap:6px;padding:0 11px 0 10px;border-radius:999px}.settings-button .quality-badge{display:inline;margin:0;color:var(--text);font-size:11.5px;font-weight:600;letter-spacing:.02em;font-variant-numeric:tabular-nums}.settings-button .quality-badge:empty{display:none}
 .radio{height:16px;width:16px;border:1px solid rgb(var(--ink) / 0.35);border-radius:50%;flex:none}.selected .radio{border:5px solid var(--white)}
 .track-heading{display:flex;align-items:baseline;gap:7px;flex-wrap:wrap;line-height:1.5}.track-heading strong{flex:none}.track-title{font-size:11px;color:var(--soft);overflow-wrap:anywhere}
 .size-options{display:flex;gap:2px;border:1px solid rgb(var(--ink) / 0.14);padding:2px;border-radius:999px}.size-options button{height:28px;width:32px;font-size:12px;border-radius:999px;color:var(--soft)}.size-options button.selected{background:var(--white);color:var(--on-primary)}.sub-style .size-options button{width:auto;min-width:32px;padding:0 10px}.size-options button:disabled{opacity:.4}.sub-style{border-top:1px solid var(--line);margin-top:12px;padding-top:6px}.sub-style-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:6px 0;font-size:12px;color:var(--muted)}.sub-style-row>span{width:76px}.sub-style-row output{min-width:40px;font-variant-numeric:tabular-nums;color:var(--text)}.sub-style-row .volume{width:160px}
@@ -278,7 +278,8 @@ body.reduce-motion .queue-panel{animation:none}
 
 /* Player: the queue docks beside the video (which shrinks to fit) so it never covers the picture. */
 .stage{transition:right .45s cubic-bezier(.2,.75,.15,1)}.player-layout.with-queue .stage{right:376px}body.reduce-motion .stage{transition:none}
-.queue-panel{top:72px;right:24px;bottom:24px;width:336px}body.fullscreen .queue-panel{top:24px}
+/* Up next runs the player's full height, inside the safe area. */
+.queue-panel{top:calc(24px + env(safe-area-inset-top));right:24px;bottom:calc(24px + env(safe-area-inset-bottom));width:336px}
 /* Scrollbars inside rounded panels: inset thumb, track kept clear of the corners. */
 .queue-items::-webkit-scrollbar,.match-results::-webkit-scrollbar,.detail::-webkit-scrollbar{width:12px}
 .queue-items::-webkit-scrollbar-thumb,.match-results::-webkit-scrollbar-thumb{background:rgb(var(--ink) / 0.18);border-radius:12px;border:4px solid transparent;background-clip:padding-box}
