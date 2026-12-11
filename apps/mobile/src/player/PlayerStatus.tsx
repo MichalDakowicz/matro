@@ -1,8 +1,9 @@
-import { useEffect, useState } from 'react';
-import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
+import { useEffect, useRef, useState } from 'react';
+import { ActivityIndicator, Animated, Pressable, StyleSheet, Text, View } from 'react-native';
 import { Pill, styles as t } from '../components/Matro';
 import { colors, fonts, themed } from '../theme';
-import { chrome } from './playerTheme';
+import { chrome, motion } from './playerTheme';
+import { useReduceMotion } from '../components/Motion';
 import { playerMessage } from './playerView';
 
 /** Whole seconds since `active` last turned on. The server reports no prepare progress, so elapsed time is what shows the wait is alive. */
@@ -17,7 +18,26 @@ function useElapsed(active: boolean) {
   return seconds;
 }
 
-/** Loading is one glass line with elapsed time and Cancel. An error offers Try again and, quieter, Back. */
+/** The wait before playback: no card, just a quiet centred stack (spinner, what is happening, how long, Cancel). It fades in
+ * after a beat so a quick start never flashes it, and appears at once with reduce-motion. */
+function Preparing({ text, onCancel }: { text: string; onCancel: () => void }) {
+  const reduce = useReduceMotion(), fade = useRef(new Animated.Value(reduce ? 1 : 0)).current;
+  useEffect(() => {
+    if (reduce) { fade.setValue(1); return; }
+    const run = Animated.timing(fade, { toValue: 1, duration: motion.base, delay: 300, easing: motion.curve, useNativeDriver: true });
+    run.start();
+    return () => run.stop();
+  }, [reduce, fade]);
+  const [label, clock] = text.split(' · ');
+  return <Animated.View style={[s.preparing, { opacity: fade }]}>
+    <ActivityIndicator color={colors.muted} />
+    <Text accessibilityRole="text" accessibilityLiveRegion="polite" style={s.preparingLabel}>{label}</Text>
+    {clock ? <Text accessibilityElementsHidden importantForAccessibility="no" style={s.clock}>{clock}</Text> : null}
+    <Pressable accessibilityRole="button" accessibilityLabel="Cancel and go back" onPress={onCancel} style={({ pressed }) => [s.cancel, s.preparingCancel, pressed && { backgroundColor: chrome.fillOn }]}><Text style={s.cancelLabel}>Cancel</Text></Pressable>
+  </Animated.View>;
+}
+
+/** Loading shows Preparing. An error offers Try again and, quieter, Back. */
 export function PlayerStatus({ busy, error, notice, onRetry, onCancel }: { busy: boolean; error: string; notice?: string; onRetry: () => void; onCancel: () => void }) {
   const seconds = useElapsed(busy && !error), [details, setDetails] = useState(false), shown = playerMessage(busy, error, seconds);
   useEffect(() => setDetails(false), [error]);
@@ -30,11 +50,7 @@ export function PlayerStatus({ busy, error, notice, onRetry, onCancel }: { busy:
       {details && shown.details ? <Text selectable style={s.details}>{shown.details}</Text> : null}
       <Pill label="Try again" primary onPress={onRetry} />
       <Pressable accessibilityRole="button" accessibilityLabel="Back to library" onPress={onCancel} style={s.back}><Text style={s.backLabel}>Back</Text></Pressable>
-    </View> : <View style={s.line}>
-      <ActivityIndicator color={colors.text} />
-      <Text style={s.label}>{shown.text}</Text>
-      <Pressable accessibilityRole="button" accessibilityLabel="Cancel and go back" onPress={onCancel} style={s.cancel}><Text style={s.cancelLabel}>Cancel</Text></Pressable>
-    </View>}
+    </View> : <Preparing text={shown.text} onCancel={onCancel} />}
   </View>;
 }
 
@@ -45,7 +61,11 @@ const s = themed(() => StyleSheet.create({
   label: { flexShrink: 1, color: colors.text, fontFamily: fonts.medium, fontSize: 14 },
   cancel: { minHeight: 44, minWidth: 44, paddingHorizontal: 16, borderRadius: 999, borderWidth: 1, borderColor: chrome.line, alignItems: 'center', justifyContent: 'center' },
   cancelLabel: { color: colors.text, fontFamily: fonts.medium, fontSize: 13 },
-  card: { maxWidth: 360, alignItems: 'stretch', gap: 12, padding: 20, borderRadius: 22, backgroundColor: chrome.glass, borderWidth: 1, borderColor: chrome.glassLine },
+  preparing: { alignItems: 'center', gap: 6 },
+  preparingLabel: { marginTop: 10, color: colors.text, fontFamily: fonts.medium, fontSize: 15, letterSpacing: -.2 },
+  clock: { color: colors.dim, fontFamily: fonts.mono, fontSize: 12.5 },
+  preparingCancel: { marginTop: 14, backgroundColor: chrome.glass },
+  card: { maxWidth: 360, alignItems: 'center', gap: 12, padding: 20, borderRadius: 22, backgroundColor: chrome.glass, borderWidth: 1, borderColor: chrome.glassLine },
   details: { color: colors.dim, fontFamily: fonts.mono, fontSize: 11, lineHeight: 16 },
   back: { minHeight: 44, alignItems: 'center', justifyContent: 'center' }, backLabel: { color: colors.muted, fontFamily: fonts.medium, fontSize: 14 },
 }));
