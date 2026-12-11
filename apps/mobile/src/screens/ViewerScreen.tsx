@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, AppState, BackHandler, Keyboard, Platform, StyleSheet, Text, View } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { createEditionPicks } from '../lib/edition-picks';
+import { createEditionPicks } from '../../../../packages/core/client/edition-picks.js';
 import { accountChanged, changeProgress, changeProgressMany, inspect, legacyServer, library, mediaHeaders, request, resolveTitle, ServerError, syncDismissal, updateWatchOptions, type DiscoverPick, type Item, type Library, type MnemoStatus, type MovieRequest, type RequestDraft, type TrackDefaults, type TrackPreference } from '../lib/server';
 import { onPendingLink, takePendingLink } from '../lib/pending-link';
 import type { TitleLink } from '../lib/mnemo';
@@ -421,7 +421,7 @@ export default function ViewerScreen({ base, onSignedOut, onChangeServer, onSwit
     if (!current || !todo.length) return;
     try {
       const episodesOf = (item: Item) => allGroups.find(items => titleKey(items[0]) === titleKey(item)) || [item];
-      const resolved = offline ? markedProgress(todo, current.progress, done, { episodesOf }) : normalizeProgress((await changeProgressMany(base, current.user.id, todo.map(item => item.id), done, legacyServer(current))).progress);
+      const resolved = offline ? markedProgress(todo, current.progress, done, { episodesOf, catalog: current.items }) : normalizeProgress((await changeProgressMany(base, current.user.id, todo.map(item => item.id), done, legacyServer(current))).progress);
       setData(latest => {
         if (latest?.user.id !== current.user.id) return latest;
         const patch = Object.fromEntries(Object.entries(resolved).filter(([id, entry]) => entry.updated >= (latest.progress[id]?.updated || 0)));

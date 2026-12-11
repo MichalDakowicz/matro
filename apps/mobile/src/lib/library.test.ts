@@ -288,3 +288,13 @@ test('removing a saved title reaches every saved edition, and the dismissal cove
   assert.deepEqual(shown.map(i => i.id), ['one-x', 'two']);
   assert.deepEqual(includeEpisodeEditions(shown, data.items).map(i => i.id).sort(), ['one', 'one-x', 'two'], 'remove and dismiss start from every file of the title');
 });
+
+test('marking offline keeps a dismissed show dismissed when the dismissal sits on another edition', () => {
+  const base = { kind: 'show', group: 'Show', season: 1, episodeEditionGroup: 'g' };
+  const shown = [{ ...base, id: 'one', episode: 1 }, { ...base, id: 'two', episode: 2 }] as never[];
+  const catalog = [...shown, { ...base, id: 'one-extended', episode: 1 }] as never[];
+  const progress = { 'one-extended': { position: 5, duration: 10, completed: false, hidden: true, updated: 10 } };
+  const mark = (extra: object) => markedProgress([shown[1]], progress, true, { now: 50, episodesOf: () => shown, ...extra });
+  assert.equal(mark({}).two.hidden, false);
+  assert.equal(mark({ catalog }).two.hidden, true);
+});

@@ -8,11 +8,13 @@ const seasonNumber = folder => /^specials$/i.test(folder) ? '0' : numberedSeason
 const isContainer = folder => /^(?:media|movies?|shows?|tv|tv[ ._-]*shows?|videos?|library|collection)$/i.test(folder);
 const clean = value => value.replace(/[._]/g, ' ').replace(/\s+/g, ' ').trim();
 const sortPaths = (a, b) => a.localeCompare(b, undefined, { numeric: true });
-const releaseTags = /\b(?:\d{3,4}p|\d{3,4}x\d{3,4}|Blu[ .-]?Ray|WEB[ .-]?(?:DL|Rip)|[xh][ .]?26[45]|HEVC|AV1)\b.*$/i;
+// What marks the start of the release part of a name. Suffix stripping and episode ranges must agree on it.
+const releaseToken = String.raw`(?:\d{3,4}p|\d{3,4}x\d{3,4}|4K|UHD|Blu[ .-]?Ray|WEB[ .-]?(?:DL|Rip)|[xh][ .]?26[45]|HEVC|AV1)\b`;
+const releaseTags = new RegExp(String.raw`\b${releaseToken}.*$`, 'i');
 const stripRelease = name => name.replace(releaseTags, '').replace(/[\s._\[(]+$/, '');
 const episodeCode = /S(\d{1,2})[ ._-]*E(\d{1,4})(?!\d)|(?<!\d)(\d{1,2})x(\d{2,4})(?!\d)/i;
 // A release token ("-1080p", ".x265", " 1920x1080") is not a second episode number.
-const episodeTail = /^(?![ ._-]*(?:\d{3,4}p|\d{3,4}x\d{3,4}|[xh][ .]?26[45]|hevc|av1)\b)(?:[ ._]*E[P]?[ ._]*|[ ._]*-[ ._]*(?:E[P]?[ ._]*)?|[ ._]*x)(\d{1,4})(?!\d)/i;
+const episodeTail = new RegExp(String.raw`^(?![ ._-]*${releaseToken})(?:[ ._]*E[P]?[ ._]*|[ ._]*-[ ._]*(?:E[P]?[ ._]*)?|[ ._]*x)(\d{1,4})(?!\d)`, 'i');
 const extraLabel = '(?:samples?|trailers?|extras?|featurettes?|behind[ ._-]+the[ ._-]+scenes)';
 const extraDirectory = new RegExp(`^${extraLabel}$`, 'i');
 const extraFile = new RegExp(`(?:^|[ ._\\[(\\-])${extraLabel}[)\\]]?$`, 'i');

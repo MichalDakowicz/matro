@@ -85,9 +85,62 @@ test('a title with two editions asks which to play, remembers it, switches from 
     await page.locator('.file-row', { hasText: 'Director' }).click();
     await expect.poll(() => streamed.includes(cut)).toBe(true);
     expect((await preferences())[group]).toBe(standard);
+
+    // A reload alone restores the open title from history, so start the next steps from Home.
+    const home = async () => { await page.evaluate(() => history.replaceState(null, '', '/')); await page.reload(); };
+    // A write the server rejects puts the last accepted choice back.
+    await home();
+    await page.getByRole('button', { name: 'Open Heat', exact: true }).click();
+    await page.route('**/api/state', route => route.request().method() === 'PUT' ? route.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"test: write failed"}' }) : route.continue());
+    await edition.pickValue(cut);
+    await expect(page.getByText('test: write failed')).toBeVisible();
+    await expect(edition.trigger).toContainText('Standard');
+    expect((await preferences())[group]).toBe(standard);
+    await page.unroute('**/api/state');
+
+    // Resume plays the file whose checkpoint it shows, not the remembered edition (standard film, extended episode):
+    // on a show's title page and in the featured reel.
+    await page.evaluate(async ids => {
+      const progress = Object.fromEntries(ids.map(id => [id, { position: 6, duration: 12, completed: false, updated: Date.now() }]));
+      await fetch('/api/state', { method: 'PUT', headers: { 'x-matro': '1', 'content-type': 'application/json' }, body: JSON.stringify({ progress }) });
+    }, [cut, regular]);
+    for (const where of ['title', 'reel']) {
+      await home();
+      if (where === 'title') await page.getByRole('button', { name: 'Open Editweb', exact: true }).click();
+      const resume = where === 'title' ? page.locator('#detail-overlay .detail-actions .pill.primary') : page.locator('#show-meta [data-play]');
+      if (where === 'reel') await expect(resume).toHaveText(/Resume watching/);
+      await expect(resume).toHaveAttribute('data-exact', '');
+      const shown = await resume.getAttribute('data-play');
+      expect(where === 'title' ? [regular] : [regular, cut]).toContain(shown);
+      streamed.length = 0;
+      await resume.click();
+      await expect.poll(() => streamed.includes(shown)).toBe(true);
+      expect(streamed).not.toContain(shown === cut ? standard : extended);
+    }
+
+    // A long edition name truncates instead of pushing the chevron off a narrow screen, and both halves keep one height.
+    await home();
+    await page.getByRole('button', { name: 'Open Heat', exact: true }).click();
+    await page.locator('#detail-overlay .split-label').evaluate(label => { label.textContent = 'Play · The Extended Anniversary Restoration Edition With Commentary'; });
+    for (const width of [375, 320]) {
+      await page.setViewportSize({ width: width, height: 800 });
+      const main = await page.locator('#detail-overlay .split-main').boundingBox(), chevron = await page.locator('#detail-overlay .edition-split .dd-trigger').boundingBox();
+      expect(chevron.x + chevron.width).toBeLessThanOrEqual(width);
+      expect(Math.abs(chevron.height - main.height)).toBeLessThanOrEqual(1);
+      await expect(page.locator('#detail-overlay .split-main')).toHaveAccessibleName(/With Commentary/);
+    }
+    await page.setViewportSize({ width: 1280, height: 800 });
+
+    // Removing a show's saved copies reaches every edition of its episodes.
+    await home();
+    await page.getByRole('button', { name: 'Open Editweb', exact: true }).click();
+    const removal = (await page.locator('#detail-overlay [data-offline-remove]').getAttribute('data-offline-remove')).split(',');
+    expect(removal).toContain(regular);
+    expect(removal).toContain(extended);
   } finally {
     await browser?.close(); app.downloads.close(); app.closePlayback();
     server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); db.close();
-    await fs.rm(root, { recursive: true, force: true });
+    // Windows can hold the profile and media files for a moment after Electron and the server close.
+    await fs.rm(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 });
   }
 });

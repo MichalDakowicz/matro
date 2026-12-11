@@ -106,6 +106,9 @@ test('release tokens after an episode number are not a second episode, but real 
   assert.deepEqual(span('Show S01E01-1080p WEB-DL'), [1]);
   assert.deepEqual(span('Show S01E01-720p WEB-DL'), [1]);
   assert.deepEqual(span('Show S01E01 x265'), [1]);
+  for (const suffix of ['-4K', '-4K.WEB-DL', ' - 4K', '-UHD', '-BluRay', '-WEB-DL']) assert.deepEqual(span('Show.S01E01' + suffix), [1], suffix);
+  assert.deepEqual(span('Show.S01E01-04.4K'), [1, 4]);
+  assert.deepEqual(span('Show.S01E01E02-4K'), [1, 2]);
   assert.deepEqual(span('Show S01E01-E02'), [1, 2]);
   assert.deepEqual(span('Show S01E01-02'), [1, 2]);
   assert.deepEqual(span('Show S01E01E02'), [1, 2]);

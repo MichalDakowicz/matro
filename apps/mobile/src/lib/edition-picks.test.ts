@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createEditionPicks } from './edition-picks.ts';
+import { createEditionPicks } from '../../../../packages/core/client/edition-picks.js';
 
 test('failed edition picks roll back to the last acknowledged choice, never to a choice that failed', () => {
   const picks = createEditionPicks();
