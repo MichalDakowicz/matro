@@ -16,19 +16,20 @@ export function morph(node, next) {
 
 function morphChildren(node, next) {
   const old = [...node.childNodes], keyed = new Map(), loose = [];
-  for (const child of old) { const key = keyOf(child); if (key) keyed.set(key, child); else loose.push(child); }
+  for (const child of old) { const key = keyOf(child); if (!key) loose.push(child); else if (!keyed.has(key)) keyed.set(key, child); }
   const used = new Set();
   [...next.childNodes].forEach((child, index) => {
     const key = keyOf(child);
     let match = key ? keyed.get(key) : loose.find(candidate => !used.has(candidate));
-    if (match && !key) used.add(match);
+    if (match) used.add(match);
     const at = node.childNodes[index] || null;
     if (!match) { node.insertBefore(child, at); return; }
     if (key) keyed.delete(key);
     if (match !== at) node.insertBefore(match, at);
     morph(match, child);
   });
-  for (const child of old) if (child.parentNode === node && (keyOf(child) ? keyed.has(keyOf(child)) : !used.has(child))) child.remove();
+  // Unmatched old nodes go, including a second node that repeated a key (the first one wins).
+  for (const child of old) if (child.parentNode === node && !used.has(child)) child.remove();
 }
 
 export function patchInner(element, html) { const next = element.cloneNode(false); next.innerHTML = html; morphChildren(element, next); }

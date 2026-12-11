@@ -627,6 +627,8 @@ test('show Up next lists remaining episodes by season, autoplays next episode, a
     await expect(page.locator('#queue .qplay').nth(1)).toHaveAccessibleName(/S01E05/);
     expect(await page.evaluate(() => document.activeElement?.dataset.complete)).toBe(lastId);
     expect(await page.evaluate(() => window.queueRows.every(row => row.isConnected))).toBe(true);
+    // Taking away the focused episode moves focus to the episode that takes its place, not to the page.
+    await page.locator('#queue [data-complete]').nth(1).focus();
     await send(known);
     await expect(page.locator('#queue .queue-row')).toHaveCount(2);
     expect(await page.evaluate(() => document.activeElement?.dataset.complete)).toBe(lastId);
@@ -641,7 +643,11 @@ test('show Up next lists remaining episodes by season, autoplays next episode, a
       const list = host.querySelector('#list'), row = list.children[20]; list.scrollTop = 400;
       patchInner(host, `<h4>Subtitles</h4><label><input id="filter"></label><div id="list">${rows}</div>`);
       const kept = host.querySelector('#list') === list && list.scrollTop === 400 && list.children[20] === row && !!host.querySelector('#filter');
-      host.remove(); document.adoptedStyleSheets = document.adoptedStyleSheets.filter(item => item !== sheet); return kept;
+      // A key repeated by mistake keeps the first node and drops the stale copy.
+      host.innerHTML = '<i data-key="a">1</i><i data-key="a">2</i><i data-key="b">3</i>'; const first = host.firstChild;
+      patchInner(host, '<i data-key="a">x</i><i data-key="b">y</i>');
+      const deduped = host.textContent === 'xy' && host.firstChild === first;
+      host.remove(); document.adoptedStyleSheets = document.adoptedStyleSheets.filter(item => item !== sheet); return kept && deduped;
     })).toBe(true);
     await page.getByRole('button', { name: 'Next episode', exact: true }).click();
     await expect(page.locator('.player-heading p')).toHaveText('Northbound · S1 E4');
