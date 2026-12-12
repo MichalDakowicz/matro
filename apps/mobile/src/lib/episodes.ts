@@ -1,12 +1,13 @@
 import type { Item, Library } from '../../../../packages/core/client/server.ts';
 import { episodeMeta, episodeWatched, isPrelude, metadataFor, nameFor } from '../../../../packages/core/client/library.ts';
+import { titleWithoutEdition } from '../../../../packages/core/client/editions.js';
 import { cleanEpisodeName } from './text.ts';
 
 /** Episode names come from TMDB as they are written; only a name parsed from a file name is cleaned of the show and the code. */
 export function episodeTitle(data: Library, item: Item) {
   if (item.kind !== 'show') return nameFor(data, item);
   if (isPrelude(item)) return item.title;
-  return episodeMeta(data, item)?.name || cleanEpisodeName(item.title, nameFor(data, item), item.episode);
+  return episodeMeta(data, item)?.name || cleanEpisodeName(titleWithoutEdition(item), nameFor(data, item), item.episode);
 }
 
 /** "Hide episode spoilers": unwatched show episodes show no still, overview or runtime. The name stays. */

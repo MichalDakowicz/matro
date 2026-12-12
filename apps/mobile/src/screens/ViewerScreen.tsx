@@ -15,7 +15,7 @@ import { progressRecovery, recoveryScope, rememberProgress } from '../lib/storag
 import { savesNeedingAttention } from '../lib/offline-storage';
 import { chosenEdition, continueItems, editionKey, editionServer, episodeEditionServer, editionsOf, episodeWatched, groupLibrary, rememberEdition, metadataFor, nameFor, savedServes, titleKey, trackKey } from '../../../../packages/core/client/library';
 import { failure, plainNotice } from '../lib/network-errors';
-import { episodeWatcher, includeEpisodeEditions, markedProgress, normalizeProgress, playedLength, seasonOf } from '../../../../packages/core/client/watch-progress.js';
+import { episodeKey, episodeWatcher, includeEpisodeEditions, markedProgress, normalizeProgress, playedLength, seasonOf } from '../../../../packages/core/client/watch-progress.js';
 import { nextEpisode } from '../../../../packages/core/client/up-next.js';
 import { multiAudioServer } from '../../../../packages/core/client/offline-rules.js';
 import { applyDismissals } from '../../../../packages/core/client/recovery';
@@ -439,7 +439,8 @@ export default function ViewerScreen({ base, onSignedOut, onChangeServer, onSwit
       else setError(failure(e, 'Could not save progress.'));
       return;
     }
-    notify(todo.length === 1 ? (done ? 'Marked as watched.' : 'Marked as unwatched.') : `Marked ${plural(todo.length, 'episode')} ${done ? 'watched' : 'unwatched'}.`);
+    const count = new Set(todo.map(episodeKey)).size;
+    notify(count === 1 ? (done ? 'Marked as watched.' : 'Marked as unwatched.') : `Marked ${plural(count, 'episode')} ${done ? 'watched' : 'unwatched'}.`);
   };
   const removeSaved = (list: Item[]) => Alert.alert('Remove from this device?', 'The saved files are deleted. They stay in your library on the server.', [
     { text: 'Cancel', style: 'cancel' },
