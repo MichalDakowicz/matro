@@ -87,15 +87,15 @@ test('player panels: fullscreen icon, quality menu, long subtitle lists, actions
     await page.keyboard.press('Escape');
     await page.keyboard.press('Escape');
     await expect(panel).toHaveCount(0);
-    await expect(page.getByRole('button', { name: 'Playback settings', exact: true })).toBeFocused();
+    // Opened with the mouse, the menu closes onto the stage rather than leaving its button selected.
+    await expect(page.locator('.stage')).toBeFocused();
 
-    // Subtitles: Off first, the account's language next, repeats folded, a filter, and arrow keys that never seek.
-    await page.getByRole('button', { name: 'Audio and subtitles', exact: true }).click();
+    // Subtitles: Off first, the account's language next, repeats folded, a filter that keeps its typing.
+    await page.getByRole('button', { name: 'Audio and subtitles', exact: true }).focus();
+    await page.keyboard.press('Enter');
     const list = page.locator('#subtitle-list'), off = list.locator('[data-subtitle="off"]');
-    // Opening focuses the current audio track; Right moves to the subtitle list's current choice.
+    // Opened from the keyboard, the panel focuses the current audio track.
     await expect(page.locator('[data-audio="1"]')).toBeFocused();
-    await page.keyboard.press('ArrowRight');
-    await expect(off).toBeFocused();
     await expect(page.getByRole('searchbox', { name: 'Filter subtitles' })).toHaveAttribute('placeholder', `Filter ${count} subtitles`);
     const languages = await list.locator('.track-group').evaluateAll(groups => groups.map(g => g.dataset.language));
     expect(languages.slice(0, 2)).toEqual(['pl', 'en']);
@@ -107,22 +107,26 @@ test('player panels: fullscreen icon, quality menu, long subtitle lists, actions
     // Grouped, folded and audio rows highlight across the whole column, not just their text.
     await expect(list.locator('[data-unfold]').first()).toBeVisible();
     await rowsFill();
+    // Rows are reached with Tab and picked with Enter.
     await off.focus();
-    const position = await video.evaluate(v => v.currentTime);
-    await page.keyboard.press('ArrowDown');
+    await page.keyboard.press('Tab');
     await expect(list.locator('.track-group[data-language="pl"] [data-subtitle]').first()).toBeFocused();
-    await page.keyboard.press('ArrowRight');
-    expect(Math.abs(await video.evaluate(v => v.currentTime) - position)).toBeLessThan(3);
     await page.keyboard.press('Enter');
     await expect(list.locator('.track-group[data-language="pl"] [data-subtitle]').first()).toHaveAttribute('aria-pressed', 'true');
     await expect(off).toHaveAttribute('aria-pressed', 'false');
-    // Typing on the list jumps to the filter.
-    await page.keyboard.type('chi');
-    await expect(page.getByRole('searchbox', { name: 'Filter subtitles' })).toHaveValue('chi');
+    // The filter keeps every key it is typed: letters the player uses (C, M, Space) and arrows that move the caret.
+    const filter = page.getByRole('searchbox', { name: 'Filter subtitles' }), position = await video.evaluate(v => v.currentTime);
+    await filter.focus();
+    await page.keyboard.type('chi m');
+    await expect(filter).toHaveValue('chi m');
+    for (let i = 0; i < 2; i++) await page.keyboard.press('Backspace');
+    await page.keyboard.press('ArrowLeft'); await page.keyboard.press('ArrowRight');
+    await expect(filter).toHaveValue('chi');
+    expect(await video.evaluate(v => v.muted)).toBe(false);
+    expect(Math.abs(await video.evaluate(v => v.currentTime) - position)).toBeLessThan(1);
     await expect(list.locator('[data-subtitle]:not([data-subtitle="off"])')).toHaveCount(2);
-    await page.keyboard.press('ArrowDown');
-    await expect(off).toBeFocused();
-    await page.getByRole('searchbox', { name: 'Filter subtitles' }).fill('zzz');
+    await expect(off).toHaveAttribute('aria-pressed', 'false');
+    await filter.fill('zzz');
     await expect(list).toContainText('No subtitles match “zzz”.');
     await page.keyboard.press('Escape');
     await expect(page.locator('.tracks-panel')).toHaveCount(0);
@@ -142,7 +146,9 @@ test('player panels: fullscreen icon, quality menu, long subtitle lists, actions
     await page.waitForTimeout(500);
     expect(await subtitles.evaluate(el => el.scrollTop)).toBe(scrolled);
     expect(await page.evaluate(() => window.panelNode === document.querySelector('.tracks-panel'))).toBe(true);
-    await expect(last).toBeFocused();
+    // A mouse pick leaves no row holding focus: the stage takes it, without a ring.
+    await expect(page.locator('.stage')).toBeFocused();
+    expect(await page.locator('.stage').evaluate(el => getComputedStyle(el).outlineStyle)).toBe('none');
     await page.keyboard.press('Escape');
     await page.getByRole('button', { name: 'Playback settings', exact: true }).click();
     await page.getByRole('button', { name: /^Speed/ }).click();
@@ -155,17 +161,56 @@ test('player panels: fullscreen icon, quality menu, long subtitle lists, actions
     await page.keyboard.press('Escape'); await page.keyboard.press('Escape');
     await expect(page.locator('.tracks-panel')).toHaveCount(0);
 
-    // Panel buttons keep their keys: arrows, F and M from a stepper neither seek, go fullscreen nor mute.
-    await page.getByRole('button', { name: 'Audio and subtitles', exact: true }).click();
-    await page.getByRole('button', { name: /^Timing & style/ }).click();
+    // Player keys win over whatever has focus (a menu row, a bar button, the seek bar): Space plays and pauses, arrows
+    // seek and change the volume, M mutes and C turns subtitles off and back on, and focus never moves.
+    await page.getByRole('button', { name: 'Pause', exact: true }).click().catch(() => {});
+    await expect.poll(() => video.evaluate(v => v.paused)).toBe(true);
+    await page.locator('#seek').evaluate(el => { el.value = '6'; el.dispatchEvent(new Event('change', { bubbles: true })); });
+    await expect(page.locator('#position')).toHaveText('0:06');
+    const volume = page.locator('#volume-value'), toastBox = page.locator('#toast');
+    const playerKeys = async target => {
+      await expect(target).toBeFocused();
+      await page.keyboard.press('Space'); await expect.poll(() => video.evaluate(v => v.paused)).toBe(false);
+      await page.keyboard.press('Space'); await expect.poll(() => video.evaluate(v => v.paused)).toBe(true);
+      await page.locator('#seek').evaluate(el => { el.value = '6'; el.dispatchEvent(new Event('change', { bubbles: true })); });
+      await expect(page.locator('#position')).toHaveText('0:06');
+      await page.keyboard.press('ArrowRight'); await expect(page.locator('#position')).toHaveText('0:11');
+      await page.keyboard.press('ArrowLeft'); await expect(page.locator('#position')).toHaveText('0:06');
+      const level = parseInt(await volume.textContent(), 10);
+      await page.keyboard.press('ArrowUp'); await expect(volume).toHaveText(`${level + 5}%`);
+      await page.keyboard.press('ArrowDown'); await expect(volume).toHaveText(`${level}%`);
+      await page.keyboard.press('m'); await expect.poll(() => video.evaluate(v => v.muted)).toBe(true);
+      await page.keyboard.press('m'); await expect.poll(() => video.evaluate(v => v.muted)).toBe(false);
+      await page.keyboard.press('c'); await expect(toastBox).toHaveText('Subtitles off');
+      await page.keyboard.press('c'); await expect(toastBox).toHaveText(/^Subtitles on/);
+      await expect(target).toBeFocused();
+      await expect(page.locator('body')).not.toHaveClass(/fullscreen/);
+    };
+    await page.getByRole('button', { name: 'Audio and subtitles', exact: true }).focus();
+    await page.keyboard.press('Enter');
+    const row = page.locator('[data-audio="1"]'), chosen = await list.locator('[aria-pressed="true"]').getAttribute('data-subtitle');
+    expect(chosen).not.toBe('off');
+    await playerKeys(row);
+    await expect(page.locator('.tracks-panel')).toHaveCount(1);
+    // C brought back the track that was on, not the first one.
+    await expect(list.locator('[aria-pressed="true"]')).toHaveAttribute('data-subtitle', chosen);
+    await page.keyboard.press('Escape');
+    const tracksButton = page.getByRole('button', { name: 'Audio and subtitles', exact: true });
+    await playerKeys(tracksButton);
+    await expect(page.locator('.tracks-panel')).toHaveCount(0);
+    await page.locator('#seek').focus();
+    await playerKeys(page.locator('#seek'));
+    // A stepper in Timing & style takes Enter but not the player's keys.
+    await tracksButton.press('Enter');
+    await page.getByRole('button', { name: /^Timing & style/ }).press('Enter');
     const later = page.getByRole('button', { name: 'Subtitles later by 0.1 seconds' });
     await later.focus();
-    const before = await video.evaluate(v => v.currentTime);
-    for (const key of ['ArrowRight', 'ArrowLeft', 'f', 'm']) await page.keyboard.press(key);
-    expect(Math.abs(await video.evaluate(v => v.currentTime) - before)).toBeLessThan(1.5);
-    await expect(page.locator('body')).not.toHaveClass(/fullscreen/);
-    expect(await video.evaluate(v => v.muted)).toBe(false);
+    const offsetText = await page.locator('.stepper output').first().textContent();
+    await page.keyboard.press('Space');
+    await expect.poll(() => video.evaluate(v => v.paused)).toBe(false);
     await expect(later).toBeFocused();
+    await expect(page.locator('.stepper output').first()).toHaveText(offsetText);
+    await page.keyboard.press('Space');
     await page.keyboard.press('Escape'); await page.keyboard.press('Escape');
     await expect(page.locator('.tracks-panel')).toHaveCount(0);
 

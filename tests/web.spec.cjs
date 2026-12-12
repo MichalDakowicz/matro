@@ -930,8 +930,8 @@ test('Vite production UI signs in, plays through the HTTP adapter and saves prog
     await page.getByRole('button', { name: /^Timing & style/ }).click();
     const y = page.getByRole('slider', { name: 'Vertical subtitle position' });
     await y.press('Home');
-    await y.press('ArrowRight');
-    await expect(y).toHaveValue('1');
+    await y.press('PageUp');
+    await expect(y).toHaveValue('10');
     await expect(page.locator('#position')).toHaveText(at);
     await expect(page.locator('#subtitle-caption')).toHaveText('Subtitles after a seek.');
 
@@ -956,7 +956,7 @@ test('Vite production UI signs in, plays through the HTTP adapter and saves prog
     await page.getByRole('button', { name: 'Resume watching', exact: true }).first().click();
     await page.getByRole('button', { name: 'Audio and subtitles', exact: true }).click();
     await page.getByRole('button', { name: /^Timing & style/ }).click();
-    await expect(y).toHaveValue('1');
+    await expect(y).toHaveValue('10');
     await page.getByRole('button', { name: 'Close audio and subtitles' }).click();
     await page.getByRole('button', { name: 'Playback settings', exact: true }).click();
     await page.getByRole('button', { name: /^Quality Original · SD/ }).click();
@@ -1559,7 +1559,7 @@ test('receiver saves manual episode sections, maps the season and removes marker
     await expect.poll(() => season.every(i => saved()[i.id]?.some(m => m.type === 'intro' && m.start === 1 && m.end === 3))).toBe(true);
     for (const item of catalog.filter(i => !season.includes(i))) expect(saved()[item.id]?.length || 0).toBe(0);
     await page.getByRole('button', { name: 'Close skip segments' }).click();
-    await seek(2); await expect(page.locator('#skip-segment')).toBeVisible();
+    await seek(2); await expect(page.locator('#skip-segment')).toBeEnabled();
     await page.locator('#skip-segment').click(); await expect(page.locator('#position')).toHaveText('0:03');
     await page.getByRole('button', { name: 'Skip segment settings' }).click();
     const autoSkip = page.getByLabel('Auto-skip intros and recaps');
@@ -1579,10 +1579,10 @@ test('receiver saves manual episode sections, maps the season and removes marker
     }), time);
     await seek(2);
     expect(await playUntil(2.2)).toBeLessThan(3);
-    await expect(page.locator('#skip-segment')).toBeVisible();
+    await expect(page.locator('#skip-segment')).toBeEnabled();
     await seek(0);
     expect(await playUntil(1.2)).toBeGreaterThanOrEqual(3);
-    await expect(page.locator('#skip-segment')).toBeHidden();
+    await expect(page.locator('#skip-segment')).toBeDisabled();
     await seek(0);
     expect(await playUntil(1.2)).toBeLessThan(3);
     const removal = page.waitForResponse(response => response.request().method() === 'POST' && new URL(response.url()).pathname.endsWith('/segments/remove'));

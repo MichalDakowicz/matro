@@ -85,7 +85,7 @@ const filtersOf = key => ({ status: 'all', sort: 'title', genre: '', short: fals
 const search = createSearch({ esc, icon });
 let refreshing = false;
 let tab = 'home', query = '', view = 'library', selected = null, folderFilter = null, openCollection = null;
-let current = null, info = null, video = null, offset = 0, audio = null, subtitle = null, subtitleText = null, subtitleUrl = null, delay = 0, audioDelay = 0;
+let current = null, info = null, video = null, offset = 0, audio = null, subtitle = null, lastSubtitle = null, subtitleText = null, subtitleUrl = null, delay = 0, audioDelay = 0;
 let savedAsset = null; // the saved copy chosen for this title, if any
 // A saved copy can hold several audio tracks. Only browsers with media audioTracks (Safari, Firefox with the flag) can switch between them; Chrome and Electron play the first.
 const canSwitchSavedAudio = () => 'audioTracks' in HTMLMediaElement.prototype;
@@ -1183,7 +1183,7 @@ async function play(id, compareEdition = false, remotePosition, fromHistory = fa
   resetPlayer(); playIntent = true;
   await stopPlayback(token, saved?.url || ready?.url, saved ? { background: true } : undefined);
   if (token !== generation) { if (ready) releaseBuffer(ready.element); return; }
-  current = item; savedAsset = saved || null; view = 'player'; sidePanel = null; subtitle = null; subtitleText = null; delay = 0; audioDelay = 0; playbackError = ''; markerDraft = null; segmentStatus = '';
+  current = item; savedAsset = saved || null; view = 'player'; sidePanel = null; subtitle = null; lastSubtitle = null; subtitleText = null; delay = 0; audioDelay = 0; playbackError = ''; markerDraft = null; segmentStatus = '';
   if (item.kind === 'show') {
     rewatchingShow = completed(id);
     dismissedShow = isContinueDismissed(orderedEpisodes(item), library.progress);
@@ -1303,7 +1303,7 @@ function renderPlayer(adopt = null) {
   document.body.classList.add('in-player');
   const heading = current.kind === 'show' ? `${displayName(current)} · ${code(current)}` : current.kind === 'movie' ? [meta(current)?.year, runtimeText(meta(current)?.runtime)].filter(Boolean).join(' · ') : itemMeta(current);
   const isShow = current.kind === 'show';
-  root.innerHTML = `<div class="player-layout"><main class="stage"><video id="video" playsinline crossorigin="anonymous"></video><div id="subtitle-overlay" class="subtitle-overlay"><div id="subtitle-caption" class="subtitle-caption"></div></div><div class="player-top">${ib('back', 'Back to library (Esc)', 'library')}<div class="player-heading"><h1><span>${esc(isShow ? episodeName(current) : displayName(current))}</span></h1><p>${esc(heading)}</p></div><div class="player-actions" id="player-actions"></div></div><div class="stage-message" id="stage-message"></div><div class="player-controls"><div class="timeline"><span class="time time-pair"><span id="position">0:00</span><span class="time-sep" aria-hidden="true">/</span><span id="duration">0:00</span></span><div class="seek-area"><div class="seek-marks" id="seek-marks" aria-hidden="true"></div><input class="seek" id="seek" type="range" min="0" max="1" step=".1" value="0" aria-label="Seek"><div id="seek-preview" class="seek-preview" role="tooltip" aria-label="Seek preview" hidden><img id="seek-preview-image" alt="Frame preview" hidden><span id="seek-preview-status">Loading preview…</span><strong id="seek-preview-section" hidden></strong><output id="seek-preview-time"></output></div></div><span class="time" id="remaining" title="Time left">-0:00</span></div><div class="control-row"><div class="control-group">${ib('prev', 'Previous episode', 'previous')}<button class="icon-button skip-button" data-action="backward" aria-label="Back ${SKIP} seconds" title="Back ${SKIP} seconds (←)">${skipIcon(true, SKIP)}</button><button class="icon-button play-toggle" id="play-toggle" data-action="toggle" aria-label="Play">${icon('play')}</button><button class="icon-button skip-button" data-action="forward" aria-label="Forward ${SKIP} seconds" title="Forward ${SKIP} seconds (→)">${skipIcon(false, SKIP)}</button>${ib('next', 'Next episode', 'next')}${ib('volume', 'Mute (M)', 'mute')}<input id="volume" class="volume" type="range" min="0" max="${MAX_VOLUME}" step=".01" value="${library.preferences.volume}" aria-label="Volume"><output class="volume-value" id="volume-value"></output></div><div class="control-group"><button class="icon-button" id="tracks-button" data-action="tracks" aria-label="Audio and subtitles" title="Audio and subtitles" aria-expanded="false">${icon('tracks')}</button><button class="icon-button settings-button" id="settings-button" data-action="player-settings" aria-label="Playback settings" title="Playback settings" aria-expanded="false">${icon('settings')}<span class="quality-badge" id="quality-badge"></span></button>${isShow ? ib('queue', 'Up next', 'queue', queueOpen ? 'active' : '') : ''}<button class="icon-button" data-action="picture-in-picture" aria-label="Picture-in-picture" aria-pressed="false" title="Picture-in-picture" hidden>${icon('pictureInPicture')}</button><button class="icon-button" id="fullscreen-button" data-action="fullscreen"></button></div></div></div><div id="segment-tools" class="segment-tools"></div><div id="tracks"></div></main><aside id="queue" class="queue-panel" aria-label="Up next" tabindex="-1" ${isShow && queueOpen ? '' : 'hidden'}></aside></div>`;
+  root.innerHTML = `<div class="player-layout"><main class="stage" tabindex="-1"><video id="video" playsinline crossorigin="anonymous"></video><div id="subtitle-overlay" class="subtitle-overlay"><div id="subtitle-caption" class="subtitle-caption"></div></div><div class="player-top">${ib('back', 'Back to library (Esc)', 'library')}<div class="player-heading"><h1><span>${esc(isShow ? episodeName(current) : displayName(current))}</span></h1><p>${esc(heading)}</p></div><div class="player-actions" id="player-actions"></div></div><div class="stage-message" id="stage-message"></div><div class="player-controls"><div class="timeline"><span class="time time-pair"><span id="position">0:00</span><span class="time-sep" aria-hidden="true">/</span><span id="duration">0:00</span></span><div class="seek-area"><div class="seek-marks" id="seek-marks" aria-hidden="true"></div><input class="seek" id="seek" type="range" min="0" max="1" step=".1" value="0" aria-label="Seek"><div id="seek-preview" class="seek-preview" role="tooltip" aria-label="Seek preview" hidden><img id="seek-preview-image" alt="Frame preview" hidden><span id="seek-preview-status">Loading preview…</span><strong id="seek-preview-section" hidden></strong><output id="seek-preview-time"></output></div></div><span class="time" id="remaining" title="Time left">-0:00</span></div><div class="control-row"><div class="control-group">${ib('prev', 'Previous episode', 'previous')}<button class="icon-button skip-button" data-action="backward" aria-label="Back ${SKIP} seconds" title="Back ${SKIP} seconds (←)">${skipIcon(true, SKIP)}</button><button class="icon-button play-toggle" id="play-toggle" data-action="toggle" aria-label="Play">${icon('play')}</button><button class="icon-button skip-button" data-action="forward" aria-label="Forward ${SKIP} seconds" title="Forward ${SKIP} seconds (→)">${skipIcon(false, SKIP)}</button>${ib('next', 'Next episode', 'next')}${ib('volume', 'Mute (M)', 'mute')}<input id="volume" class="volume" type="range" min="0" max="${MAX_VOLUME}" step=".01" value="${library.preferences.volume}" aria-label="Volume"><output class="volume-value" id="volume-value"></output></div><div class="control-group"><button class="icon-button" id="tracks-button" data-action="tracks" aria-label="Audio and subtitles" title="Audio and subtitles" aria-expanded="false">${icon('tracks')}</button><button class="icon-button settings-button" id="settings-button" data-action="player-settings" aria-label="Playback settings" title="Playback settings" aria-expanded="false">${icon('settings')}<span class="quality-badge" id="quality-badge"></span></button>${isShow ? ib('queue', 'Up next', 'queue', queueOpen ? 'active' : '') : ''}<button class="icon-button" data-action="picture-in-picture" aria-label="Picture-in-picture" aria-pressed="false" title="Picture-in-picture" hidden>${icon('pictureInPicture')}</button><button class="icon-button" id="fullscreen-button" data-action="fullscreen"></button></div></div></div><div id="segment-tools" class="segment-tools"></div><div id="tracks"></div></main><aside id="queue" class="queue-panel" aria-label="Up next" tabindex="-1" ${isShow && queueOpen ? '' : 'hidden'}></aside></div>`;
   if (adopt) { $('#video').replaceWith(adopt); adopt.id = 'video'; adopt.dataset.preloaded = String(adopt.readyState); }
   video = $('#video'); applyVolume(library.preferences.volume); updateVolume(); applySubStyle(); updateFullscreenButton();
   trackFilter = ''; unfolded = new Set(); panelView = null;
@@ -1670,7 +1670,7 @@ function renderSegments() {
     + chip('segments', scanning ? 'Scanning for skips…' : 'Skip segments', 'segments', { id: 'segments-button', on: sidePanel === 'segments', aria: scanning ? 'Skip segment settings, scanning for skips' : 'Skip segment settings', expanded: panelRoot(sidePanel) === 'segments' })
     + chip('complete-current', markLabel(done), 'check', { on: done });
   if (focused) actionsPanel.querySelector(`[data-action="${focused}"]`)?.focus({ preventScroll: true });
-  if (!$('#skip-segment')) tools.innerHTML = '<button class="pill" id="skip-segment" data-action="skip-segment" aria-keyshortcuts="Enter" hidden></button><button class="pill" id="credits-next" data-action="next" hidden>Next episode</button>';
+  if (!$('#skip-segment')) tools.innerHTML = '<button class="pill" id="skip-segment" data-action="skip-segment" aria-keyshortcuts="Enter" disabled>Skip</button><button class="pill" id="credits-next" data-action="next" hidden>Next episode</button>';
   renderSeekMarks(); updateSkip(offset + (video?.currentTime || 0));
 }
 // Seek bar sections: skip ranges are drawn and labelled on the bar, chapters get a tick at each start. Hovering names the
@@ -1696,8 +1696,9 @@ function updateSkip(position) {
   const nextId = current.kind === 'show' && reachedOutro(position, info?.duration, library.markers?.[current.id] || []) ? adjacentEpisode(1) : null;
   next.hidden = !nextId;
   if (nextId) next.textContent = 'Next episode';
-  button.hidden = !marker;
-  if (!button.hidden) button.innerHTML = `Skip ${esc(marker.type)}<kbd class="key-hint" aria-hidden="true">Enter</kbd>`;
+  // Always on screen; it names and enables itself inside an intro, recap or outro.
+  button.disabled = !marker;
+  button.innerHTML = marker ? `Skip ${esc(marker.type)}<kbd class="key-hint" aria-hidden="true">Enter</kbd>` : 'Skip';
 }
 function activeMarker(position) {
   return (library.markers?.[current?.id] || []).find(s => position >= s.start && position < s.end);
@@ -1865,29 +1866,12 @@ function closePanel() {
   sidePanel = null; renderTracks();
   if (inside) $(PANEL_TRIGGERS[root])?.focus({ preventScroll: true });
 }
-// Arrows walk the rows (and never seek or change the volume while a panel has focus), Left/Right move between the audio
-// and subtitle lists or in and out of a view, Escape steps back a view and then closes, and typing jumps to the filter.
+// Escape steps back a view and then closes, and typing on the subtitle list jumps to the filter. Arrows, Space, M and C
+// stay the player's (see playerKey); rows are reached with Tab and picked with Enter.
 function panelKeys(event) {
   const panel = event.currentTarget.querySelector('.tracks-panel'); if (!panel) return;
-  const { key, target } = event, typing = target.matches('input[type=search]');
+  const { key, target } = event;
   if (key === 'Escape') { event.preventDefault(); event.stopPropagation(); const back = panel.querySelector('.panel-back'); if (back) showView(back.dataset.panel); else closePanel(); return; }
-  if (target.matches('input[type=range]')) { if (key.startsWith('Arrow')) event.stopPropagation(); return; }
-  const rows = [...panel.querySelectorAll('.menu-row:not(:disabled), #track-filter')], at = rows.indexOf(target);
-  if (at < 0) return;
-  const move = index => { const row = rows[Math.max(0, Math.min(rows.length - 1, index))]; row?.focus(); row?.scrollIntoView({ block: 'nearest' }); };
-  if (key === 'ArrowDown' || key === 'ArrowUp' || (!typing && (key === 'Home' || key === 'End'))) {
-    event.preventDefault(); event.stopPropagation();
-    move(key === 'ArrowDown' ? at + 1 : key === 'ArrowUp' ? at - 1 : key === 'Home' ? 0 : rows.length - 1); return;
-  }
-  if (typing) return;
-  if (key === 'ArrowLeft' || key === 'ArrowRight') {
-    event.preventDefault(); event.stopPropagation();
-    const lists = [...panel.querySelectorAll('.panel-list')], other = lists[lists.indexOf(target.closest('.panel-list')) + (key === 'ArrowRight' ? 1 : -1)];
-    if (other && target.closest('.track-columns')) (other.querySelector('.menu-row[aria-pressed="true"]') || other.querySelector('.menu-row:not(:disabled)'))?.focus();
-    else if (key === 'ArrowLeft' && panel.querySelector('.panel-back')) showView(panel.querySelector('.panel-back').dataset.panel);
-    else if (key === 'ArrowRight' && target.dataset.panel) showView(target.dataset.panel);
-    return;
-  }
   const filter = panel.querySelector('#track-filter');
   if (filter && target.closest('#subtitle-list') && key.length === 1 && key !== ' ' && !event.ctrlKey && !event.metaKey && !event.altKey) { event.stopPropagation(); filter.focus(); }
 }
@@ -2109,12 +2093,24 @@ function refreshCues() {
 async function pickSubtitle(value) {
   const token = ++subtitleGeneration; const id = current.id;
   const wasBitmap = !!bitmapTrack();
+  if (typeof subtitle === 'number') lastSubtitle = subtitle;
   if (value === 'off') { subtitle = null; subtitleText = null; rememberTracks(['subtitle', 'off']); applySubtitle(); renderTracks(); if (wasBitmap) await restartStream(); return; }
   const selectedTrack = info.subtitles.find(track => track.index === Number(value));
   if (selectedTrack?.bitmap) { subtitle = selectedTrack.index; subtitleText = null; rememberTracks(['subtitle', 'off']); applySubtitle(); renderTracks(); await restartStream(); return; }
   const text = await api.subtitles({ id, index: Number(value) }); if (token !== subtitleGeneration || current.id !== id) return;
   subtitle = Number(value); subtitleText = text; rememberTracks(['subtitle', 'off']); applySubtitle(); renderTracks();
   if (wasBitmap) await restartStream();
+}
+// C turns subtitles off, or back on with the last track used, else the preferred or first usable one.
+function toggleSubtitles() {
+  if (!info) return;
+  if (subtitle !== null) { toast('Subtitles off'); return pickSubtitle('off'); }
+  const groups = groupTracks(info.subtitles, { preferences: library.preferences, audioLanguage: info.audio.find(a => a.index === audio)?.language });
+  const pick = info.subtitles.some(t => t.index === lastSubtitle) ? lastSubtitle : groups.flatMap(g => g.tracks).find(e => e.usable)?.track.index;
+  if (pick === undefined) { toast('This file has no subtitles.'); return; }
+  const track = info.subtitles.find(t => t.index === pick);
+  toast(['Subtitles on', track.language !== 'und' && languageName(track.language), track.title].filter(Boolean).join(' · '));
+  return pickSubtitle(String(pick));
 }
 // Audio offset needs FFmpeg, so a change reloads the stream at the current position (direct play falls back to a transcode).
 async function changeAudioDelay(change, reset = false) {
@@ -2521,14 +2517,31 @@ document.addEventListener('keydown', event => {
     if (tab !== 'search') { focusWanted = true; goTab('search'); } else { if (selected) closeDetail(); focusSearch(true); if (closed) navHistory.replace(); }
     return;
   }
-  if (event.key === 'Escape') { if ($('dialog[open]')) return; if (fullscreenActive) { void api.window('fullscreen'); return; } if (selected) { if (!document.querySelector('.web-layer') && mnemoUi.fold()) return; closeDetail(); } else if (openCollection && view === 'library') setCollection(null, true); else if (sidePanel) { sidePanel = null; renderTracks(); } else if (view === 'player') void attempt(backToLibrary); return; }
+  if (event.key === 'Escape') { if ($('dialog[open]')) return; if (fullscreenActive) { void api.window('fullscreen'); return; } if (selected) { if (!document.querySelector('.web-layer') && mnemoUi.fold()) return; closeDetail(); } else if (openCollection && view === 'library') setCollection(null, true); else if (sidePanel) { const back = $('#tracks .panel-back'); if (back) showView(back.dataset.panel); else closePanel(); } else if (view === 'player') void attempt(backToLibrary); return; }
   if (typing || $('dialog[open]') || view !== 'player') return;
   // A panel's buttons and steppers keep their keys: no seeking, volume, fullscreen or mute from inside one.
   if (event.target.closest?.('#tracks')) return;
   // Enter takes a visible skip (intro, recap, outro) unless a control has focus and Enter belongs to it.
-  if (event.key === 'Enter' && !$('#skip-segment')?.hidden && !event.target.closest('button, a, input, select, textarea')) { event.preventDefault(); void attempt(actions['skip-segment']); return; }
-  const key = event.key.toLowerCase(); const keyActions = { ' ': toggle, arrowleft: actions.backward, arrowright: actions.forward, arrowup: () => setVolume(currentVolume() + .05), arrowdown: () => setVolume(currentVolume() - .05), f: actions.fullscreen, m: actions.mute };
-  if (keyActions[key]) { if (key === ' ' && event.target.closest('button')) return; event.preventDefault(); void attempt(keyActions[key]); $('.stage')?.classList.remove('idle'); scheduleIdle(); }
+  if (event.key === 'Enter' && $('#skip-segment')?.disabled === false && !event.target.closest('button, a, input, select, textarea')) { event.preventDefault(); void attempt(actions['skip-segment']); return; }
+  if (event.key.toLowerCase() === 'f' && !event.ctrlKey && !event.metaKey && !event.altKey) { event.preventDefault(); void attempt(actions.fullscreen); $('.stage')?.classList.remove('idle'); scheduleIdle(); }
+});
+// On the player these keys always drive playback, whatever has focus: a focused button, menu row or slider never takes
+// them, so Space can't press the last clicked control again and arrows don't walk between controls. Text fields keep typing.
+const PLAYER_KEYS = { ' ': () => toggle(), arrowleft: () => actions.backward(), arrowright: () => actions.forward(), arrowup: () => setVolume(currentVolume() + .05), arrowdown: () => setVolume(currentVolume() - .05), m: () => actions.mute(), c: () => toggleSubtitles() };
+const typingIn = target => !!target?.closest?.('textarea, select, [contenteditable]:not([contenteditable=false])') || !!target?.matches?.('input') && !/^(range|checkbox|radio|button|submit)$/.test(target.type);
+function playerKey(event) {
+  const run = PLAYER_KEYS[event.key.toLowerCase()];
+  if (!run || view !== 'player' || event.ctrlKey || event.metaKey || event.altKey || $('dialog[open]') || typingIn(event.target)) return null;
+  event.preventDefault(); event.stopImmediatePropagation();
+  return event.repeat && !event.key.startsWith('Arrow') ? null : run;
+}
+document.addEventListener('keydown', event => { const run = playerKey(event); if (!run) return; void attempt(run); $('.stage')?.classList.remove('idle'); scheduleIdle(); }, true);
+// A focused button activates on Space's keyup; the player has already used the key.
+document.addEventListener('keyup', playerKey, true);
+// A pointer press leaves no control holding focus: it returns to the stage without a ring, so the next key is the player's.
+document.addEventListener('pointerup', event => {
+  if (view !== 'player' || !event.target.closest?.('.player-layout button, .player-layout input[type=range]')) return;
+  setTimeout(() => { const active = document.activeElement; if (!typingIn(active) && (active === document.body || $('.player-layout')?.contains(active))) $('.stage')?.focus({ preventScroll: true }); });
 });
 let dragDepth = 0;
 document.addEventListener('dragenter', event => { event.preventDefault(); if (!event.dataTransfer.types.includes('Files')) return; if (++dragDepth === 1) { const el = document.createElement('div'); el.id = 'drop-overlay'; el.className = 'drop-overlay'; el.textContent = 'Drop your files. Settle in.'; document.body.append(el); } });
