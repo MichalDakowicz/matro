@@ -1,5 +1,6 @@
 const path = require('node:path');
 const { mediaFS: fs, remote } = require('./ssh-media.cjs');
+const { movieEditions } = require('../server/movie-editions');
 const { VIDEO, idFor, describe: describeName, walk, locateTitles, groupVideos, applyPreludes: applyShowPreludes } = require('../media-scan.cjs');
 const { execFile } = require('node:child_process');
 const os = require('node:os');
@@ -33,13 +34,24 @@ const existingShowGroups = items => new Set(items.filter(item => item.kind === '
 function groupFolders(items, knownShows = existingShowGroups(items)) {
   const entries = items.filter(item => item.kind !== 'audio' && (item.titlePath || (item.root && !item.prelude && describeName(item.path).episode !== null)))
     .map(item => ({ file: item.path, folder: item.titlePath, root: item.root }));
-  const rows = groupVideos(entries, folder => knownShows.has(idFor(folder)));
+  // Same order as the server scan: files that identify a movie with editions clear the folder's old show classification.
+  const current = groupVideos(entries);
+  const editions = movieEditions(entries, current);
+  const editionFolders = new Set(entries.filter(({ file }) => editions.has(file) && !editions.get(file).episode).map(({ folder }) => folder).filter(Boolean));
+  const rows = knownShows.size ? groupVideos(entries, folder => !editionFolders.has(folder) && knownShows.has(idFor(folder))) : current;
   for (const item of items) {
     if (!rows.has(item.path)) continue;
     const { groupKey, ...row } = rows.get(item.path);
     // Desktop's existing directory IDs also key saved prelude choices and track preferences.
     const groupId = idFor(groupKey.startsWith('dir:') ? groupKey.slice(4) : groupKey);
     Object.assign(item, row, { groupId });
+    const edition = editions.get(item.path);
+    delete item.editionGroup;
+    delete item.episodeEditionGroup;
+    delete item.editionLabel;
+    if (edition) Object.assign(item, { editionLabel: edition.label }, edition.episode
+      ? { episodeEditionGroup: edition.group }
+      : { editionGroup: edition.group, group: edition.title, year: edition.year ?? item.year });
   }
   return items;
 }

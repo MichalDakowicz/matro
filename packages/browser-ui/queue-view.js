@@ -13,7 +13,7 @@ export function createQueueView({ getLibrary, getCurrent, completed, displayName
     const length = playedLength(item, progress), pct = !watched && length ? Math.min(100, (progress?.position || 0) / length * 100) : 0;
     const episode = episodeInfo(item);
     const still = episode?.still;
-    const duration = hideEpisodeSpoilers(item) ? episodeState(progress, fmt) :
+    const duration = hideEpisodeSpoilers(item) ? episodeState(progress, fmt, watched) :
       (!watched && timeLeftText(length, progress?.position, fmt)) || runtimeText(episode?.runtime);
     const kicker = itemKicker(item, { code: code(item), watched });
     const label = markLabel(watched);
@@ -34,7 +34,7 @@ export function createQueueView({ getLibrary, getCurrent, completed, displayName
   function markup() {
     const current = getCurrent();
     if (!current || current.kind !== 'show') return '';
-    const list = upNext(getLibrary().items, current.id);
+    const list = upNext(getLibrary().items, current.id, { preferences: getLibrary().preferences, progress: getLibrary().progress });
     const subtitle = list.length ? `${list.length} ${list.length === 1 ? 'episode' : 'episodes'}` : 'No more episodes';
     const header = `<div class="queue-header"><div><h2 tabindex="-1">Up next</h2><p>${subtitle}</p></div></div>`;
     const autoplay = getLibrary().preferences.autoplay;

@@ -1,3 +1,4 @@
+import { chosenEdition, compareEditions, groupEpisodes } from './watch-progress.js';
 /** @typedef {import('./server.ts').Item} Item */
 /** @typedef {import('./server.ts').Progress} Progress */
 /** @typedef {{keep: number, removeWatched: boolean}} SmartRule */
@@ -37,12 +38,18 @@ export function batchesOf(records, minimum = 2) {
 /**
  * `shows` maps a title key to that show's episodes in watching order.
  * @param {{shows: Record<string, Item[]>, progress: Record<string, Progress>, settings: SmartSettings, held: Held[],
- *   skipped?: Set<string>, estimate?: (item: Item) => number | undefined}} input
+ *   skipped?: Set<string>, estimate?: (item: Item) => number | undefined, preferences?: any}} input
  */
-export function planSmart({ shows, progress, settings, held, skipped = new Set(), estimate = () => undefined }) {
+export function planSmart({ shows, progress, settings, held, skipped = new Set(), estimate = () => undefined, preferences = {} }) {
   const have = new Map(held.map(entry => [entry.id, entry]));
   /** @param {string} id */
   const watched = id => !!progress[id]?.completed;
+  // Plans are per episode: one file each (the one already kept, else the remembered edition), watched once any edition is.
+  /** @param {Item[]} group */
+  const episodesOf = group => groupEpisodes(group).map(editions => ({
+    editions, watched: editions.some(edition => watched(edition.id)),
+    file: editions.find(edition => have.get(edition.id)?.complete) ?? editions.find(edition => have.has(edition.id)) ?? chosenEdition(editions.slice().sort(compareEditions), preferences, progress).item,
+  }));
   const sizes = held.filter(entry => entry.complete && entry.bytes > 0).map(entry => entry.bytes);
   const typical = sizes.length ? sizes.reduce((sum, size) => sum + size, 0) / sizes.length : GUESS;
   /** @type {string[]} */
@@ -53,15 +60,20 @@ export function planSmart({ shows, progress, settings, held, skipped = new Set()
   const ruled = Object.entries(settings.rules).flatMap(([key, rule]) => Object.hasOwn(shows, key) ? [{ group: shows[key], rule }] : []);
   for (const { group, rule } of ruled) {
     if (!rule.removeWatched) continue;
-    for (const episode of group) {
-      const record = have.get(episode.id);
-      if (!watched(episode.id) || !record?.complete || !isSmartBatch(record.batch)) continue;
-      remove.push(episode.id);
-      used -= record.bytes || typical;
+    for (const episode of episodesOf(group)) {
+      if (!episode.watched) continue;
+      for (const edition of episode.editions) {
+        const record = have.get(edition.id);
+        // A file with its own unfinished checkpoint is being watched: it stays, whatever the other editions did.
+        const own = progress[edition.id];
+        if (!record?.complete || !isSmartBatch(record.batch) || (own && !own.completed && own.position > 0)) continue;
+        remove.push(edition.id);
+        used -= record.bytes || typical;
+      }
     }
   }
   for (const { group, rule } of ruled) {
-    const wanted = group.filter(episode => !watched(episode.id)).slice(0, rule.keep);
+    const wanted = episodesOf(group).filter(episode => !episode.watched).slice(0, rule.keep).map(episode => episode.file);
     for (const episode of wanted) {
       const record = have.get(episode.id);
       // Existing saves may be paused or have failed. Retry only ones blocked by the cap.

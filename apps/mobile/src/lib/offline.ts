@@ -1,6 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { AppState } from 'react-native';
 import { requireOptionalNativeModule } from 'expo';
+import { offlineView, type OfflineLibrary } from './offline-view';
 import { isSmartBatch } from '../../../../packages/core/client/smart-plan.js';
 import { Directory, File, Paths } from 'expo-file-system';
 import { fetch } from 'expo/fetch';
@@ -284,13 +285,12 @@ export function changeSavedSubtitles(base: string, user: MatroUser, id: string, 
     return true;
   });
 }
-export async function offlineLibrary(base: string): Promise<(Library & { catalogIds: string[] }) | null> {
+export async function offlineLibrary(base: string): Promise<OfflineLibrary | null> {
   const data = await cachedLibrary(base);
   if (!data) return null;
   const ids = new Set((await savedTitles(base, data.user)).filter(isSaved).map(entry => entry.id));
-  const items = data.items.filter(item => ids.has(item.id));
   const { progress } = await progressRecovery.snapshot(recoveryScope(base, data.user), data.items, data.progress);
-  return { ...data, items, progress, folders: [], catalogIds: data.items.map(item => item.id) };
+  return offlineView(data, ids, progress);
 }
 
 // Serialize queue edits and slot assignment. Transfer jobs write only their own records.

@@ -1,5 +1,6 @@
 const { contextBridge, ipcRenderer, webUtils } = require('electron');
 contextBridge.exposeInMainWorld('matro', {
+  localEditions: true,
   chooseSource: () => ipcRenderer.invoke('desktop:source-open'),
   setUpdateChecks: enabled => ipcRenderer.invoke('desktop:updates-set', enabled),
   openMovieRequests: () => ipcRenderer.invoke('desktop:movie-requests'),

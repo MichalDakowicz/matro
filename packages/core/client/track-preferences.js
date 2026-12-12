@@ -78,7 +78,7 @@ export function initialTracks({ audio, subtitles }, choice, preferences) {
 // The server applies patches with this; a client talking to an older server, which replaces preferences whole, sends the merged result.
 export function mergePreferences(previous, patch) {
   const isObject = value => value && typeof value === 'object' && !Array.isArray(value);
-  const { tracks, subtitles, nearEndMinutes, ...fields } = patch;
+  const { tracks, subtitles, editions, nearEndMinutes, ...fields } = patch;
   const preferences = { ...previous, ...fields };
   if (Object.hasOwn(patch, 'nearEndMinutes') && NEAR_END_CHOICES.includes(nearEndMinutes)) {
     preferences.nearEndMinutes = nearEndMinutes;
@@ -88,6 +88,8 @@ export function mergePreferences(previous, patch) {
     preferences.tracks = { ...previous.tracks, ...Object.fromEntries(Object.entries(tracks).filter(([, choice]) => isObject(choice))
       .map(([key, choice]) => [key, { ...previous.tracks?.[key], ...choice }])) };
   }
+  // Which edition of a title plays: one item ID per edition group.
+  if (isObject(editions)) preferences.editions = { ...previous.editions, ...Object.fromEntries(Object.entries(editions).filter(([, id]) => typeof id === 'string')) };
   if (isObject(subtitles)) preferences.subtitles = { ...previous.subtitles, ...subtitles };
   return preferences;
 }

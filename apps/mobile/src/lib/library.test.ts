@@ -1,12 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { compareEpisodes, dayLabel, markedProgress, sameRun, seasonKey, seasonKeys, seasonLabel, watchHistory } from '../../../../packages/core/client/watch-progress.js';
-import { continueItems, episodeCode, episodeHeading, episodeMeta, groupLibrary, initialTracks, isPrelude, matchTrack, metadataFor, offlineStart, offlineTrackPatch, resumeItem, savedServes, statusOf, subtitleTracks, trackKey } from '../../../../packages/core/client/library.ts';
+import { compareEpisodes, dayLabel, episodeCompleted, episodeWatcher, includeEpisodeEditions, markedProgress, sameRun, seasonKey, seasonKeys, seasonLabel, watchHistory } from '../../../../packages/core/client/watch-progress.js';
+import { continueItems, episodeWatched, episodeCode, episodeHeading, episodeMeta, groupLibrary, initialTracks, isPrelude, matchTrack, metadataFor, offlineStart, offlineTrackPatch, resumeItem, savedServes, statusOf, subtitleTracks, trackKey } from '../../../../packages/core/client/library.ts';
 import { isTextCaption } from '../../../../packages/core/client/offline-rules.js';
 import { sidecarSubtitleIndex, subtitleRouteKey, uploadSubtitleIndex } from '../../../../packages/core/client/subtitle-index.js';
 import { parseVtt } from '../../../../packages/core/client/subtitles.ts';
 import { randomReelStart } from '../../../../packages/core/client/reel-start.js';
 import type { Item, Library } from '../../../../packages/core/client/server.ts';
+import { dismissalScope, offlineView, showEpisodes, showIndex } from './offline-view.ts';
+import { applyDismissals } from '../../../../packages/core/client/recovery.ts';
 const episode = (id: string, number: number): Item => ({ id, title: id, groupId: 'show', group: 'Show', kind: 'show', season: 1, episode: number, format: 'MKV' });
 const blank = (items: Item[]): Library => ({ user: { id: 1, username: 'viewer', role: 'viewer' }, items, progress: {}, preferences: {}, metadata: {} });
 
@@ -19,6 +21,16 @@ test('featured reel picks from every title except its previous start', () => {
   assert.equal(randomReelStart(titles, 'two', () => .99), 2);
   assert.equal(randomReelStart(['one', 'two'], 'one'), 1);
   assert.equal(randomReelStart(['two', 'one'], 'one'), 0);
+});
+
+test('a show lists one file per episode on a server that reports editions, and keeps every file on an older one', () => {
+  const one = episode('one', 1), extended = { ...episode('one-x', 1), episodeEditionGroup: 'e1', editionLabel: 'Extended' }, standard = { ...one, episodeEditionGroup: 'e1', editionLabel: 'one' }, two = episode('two', 2);
+  const data = blank([extended, two, standard]);
+  assert.deepEqual(groupLibrary(data.items)[0].map(i => i.id), ['one', 'one-x', 'two'], 'older server: nothing changes');
+  assert.deepEqual(groupLibrary(data.items, data)[0].map(i => i.id), ['one', 'two'], 'the standard episode stays; the extended one is an edition of it');
+  data.preferences = { editions: { e1: 'one-x' } };
+  assert.deepEqual(groupLibrary(data.items, data)[0].map(i => i.id), ['one-x', 'two'], 'the remembered edition stands in for its episode');
+  assert.equal(statusOf(data, groupLibrary(data.items, data)[0]), 'new');
 });
 
 test('native shelves use the same show grouping, movie editions and metadata keys as the web', () => {
@@ -253,4 +265,78 @@ test('show preludes label as Prelude, skip TMDB episode metadata, sort first and
   data.progress.pre = { position: 99, duration: 100, completed: true, updated: 10 };
   assert.equal(continueItems(data, [group])[0].id, 'one');
   assert.equal(resumeItem(data, group).id, 'one');
+});
+
+test('the saved view collapses and resumes among saved files only', () => {
+  const standard = { ...episode('one', 1), episodeEditionGroup: 'e1', editionLabel: 'one' }, extended = { ...episode('one-x', 1), episodeEditionGroup: 'e1', editionLabel: 'Extended' };
+  const data = { ...blank([standard, extended, episode('two', 2)]), features: ['episodeEditions', 'editionPrefs'], preferences: { editions: { e1: 'one-x' } } };
+  const saved = { ...data, items: data.items.filter(item => item.id !== 'one-x') };
+  assert.deepEqual(groupLibrary(saved.items, saved)[0].map(i => i.id), ['one', 'two'], 'the saved standard file stays listed though Extended is remembered');
+  assert.equal(resumeItem(saved, groupLibrary(saved.items, saved)[0]).id, 'one');
+});
+
+test('watched labels follow the episode, whichever edition finished', () => {
+  const standard = { ...episode('one', 1), episodeEditionGroup: 'e1' }, extended = { ...episode('one-x', 1), episodeEditionGroup: 'e1' };
+  const data = { ...blank([standard, extended, episode('two', 2)]), progress: { 'one-x': { position: 100, duration: 100, completed: true, updated: 3 } } };
+  assert.equal(episodeWatched(data, standard), true);
+  assert.equal(episodeWatched(data, data.items[2]), false);
+  assert.equal(data.progress.one, undefined, 'the standard file keeps its own, empty resume state');
+});
+
+test('removing a saved title reaches every saved edition, and the dismissal covers every watched one', () => {
+  const standard = { ...episode('one', 1), episodeEditionGroup: 'e1' }, extended = { ...episode('one-x', 1), episodeEditionGroup: 'e1' };
+  const data = { ...blank([standard, extended, episode('two', 2)]), features: ['episodeEditions', 'editionPrefs'], preferences: { editions: { e1: 'one-x' } } };
+  const shown = groupLibrary(data.items, data)[0];
+  assert.deepEqual(shown.map(i => i.id), ['one-x', 'two']);
+  assert.deepEqual(includeEpisodeEditions(shown, data.items).map(i => i.id).sort(), ['one', 'one-x', 'two'], 'remove and dismiss start from every file of the title');
+});
+
+test('marking offline keeps a show dismissed when the dismissal sits on a file that is not saved', () => {
+  const base = { kind: 'show', groupId: 'show', group: 'Show', season: 1, episodeEditionGroup: 'g' };
+  const file = (id: string, episode: number, extra = {}) => ({ ...base, id, title: id, episode, episodeEditionGroup: 'e' + episode, ...extra }) as never as Item;
+  // E01 was streamed and dismissed but never saved; E02 and E03 are saved.
+  const server = { items: [file('e1', 1), file('e2', 2), file('e3', 3)], progress: {} } as never as Library;
+  const progress = { e1: { position: 5, duration: 10, completed: false, hidden: true, updated: 10 } };
+  const view = offlineView(server, new Set(['e2', 'e3']), progress);
+  assert.deepEqual(view.items.map(item => item.id), ['e2', 'e3']);
+  const episodesOf = (item: Item) => includeEpisodeEditions(showEpisodes(view, item), view.catalog);
+  const marked = markedProgress([view.items[0]], view.progress, true, { now: 50, episodesOf });
+  assert.equal(marked.e2.hidden, true, 'E01 is hidden, so the mark must not bring the show back');
+  const saved = markedProgress([view.items[0]], view.progress, true, { now: 50, episodesOf: item => view.items.filter(other => other.groupId === item.groupId) });
+  assert.equal(saved.e2.hidden, false, 'what the old saved-only catalogue did');
+});
+
+test('dismissing a show offline and then marking another saved episode keeps it dismissed within one session', () => {
+  const file = (id: string, episode: number) => ({ id, title: id, groupId: 'show', group: 'Show', kind: 'show', season: 1, episode, format: 'MKV' }) as Item;
+  const server = { items: [file('e1', 1), file('e2', 2), file('e3', 3)], progress: {} } as never as Library;
+  // E01 streamed earlier and is visible in Continue watching; only E02 and E03 are saved.
+  const view = offlineView(server, new Set(['e2', 'e3']), { e1: { position: 5, duration: 10, completed: false, updated: 10 } });
+  // The dismissal covers every file of the show, saved or not, so the progress it writes reaches E01 too.
+  const scope = dismissalScope(view, view.items[0], view.items);
+  const dismissed = applyDismissals(scope, view.progress, { e2: { id: 'e2', at: 20 } });
+  assert.equal(dismissed.e1.hidden, true, 'the unsaved file is dismissed in memory as well');
+  const episodesOf = showIndex(view);
+  const marked = markedProgress([view.items[0]], dismissed, true, { now: 50, episodesOf });
+  assert.equal(marked.e2.hidden, true, 'marking E02 does not write hidden:false');
+  const before = applyDismissals(view.items, view.progress, { e2: { id: 'e2', at: 20 } });
+  assert.equal(markedProgress([view.items[0]], before, true, { now: 50, episodesOf }).e2.hidden, false, 'what dismissing only the saved files did');
+});
+
+test('the show index collects each show once for a whole marking batch', () => {
+  const file = (id: string, group: string) => ({ id, title: id, groupId: group, group, kind: 'show', season: 1, episode: 1, format: 'MKV' }) as Item;
+  const episodesOf = showIndex({ items: [file('a1', 'a'), file('a2', 'a'), file('b1', 'b')] } as never as Library);
+  assert.equal(episodesOf(file('a1', 'a')), episodesOf(file('a2', 'a')), 'the same list, built once');
+  assert.deepEqual(episodesOf(file('a1', 'a')).map(item => item.id), ['a1', 'a2']);
+});
+
+test('a bulk mark reads the catalogue and each show once, however many episodes it marks', () => {
+  const file = (id: string, episode: number, extra = {}) => ({ id, title: id, groupId: 'show', group: 'Show', kind: 'show', season: 1, episode, format: 'MKV', episodeEditionGroup: 'e' + episode, ...extra }) as Item;
+  const items = [...Array.from({ length: 60 }, (_, index) => file('f' + index, index + 1)), file('f0-cut', 1)];
+  const progress = { 'f0-cut': { position: 1, duration: 1, completed: true, updated: 1 } };
+  const watched = episodeWatcher(items, progress);
+  for (const item of items) assert.equal(watched(item), episodeCompleted(item, items, progress), item.id);
+  let looked = 0;
+  const marked = markedProgress(items.slice(1, 61), progress, true, { now: 5, episodesOf: () => { looked++; return items; } });
+  assert.equal(Object.keys(marked).length, 59);
+  assert.equal(looked, 1, 'the show is checked once for the whole batch');
 });

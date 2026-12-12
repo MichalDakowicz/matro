@@ -14,6 +14,7 @@ import * as subtitleIndex from '../../../../packages/core/client/subtitle-index.
 import * as playbackStatus from '../../../../packages/core/client/playback-status.js';
 const { sidecarSubtitleIndex, uploadSubtitleIndex } = subtitleIndex;
 import * as offlineStorage from './offline-storage.ts';
+import * as offlineView from './offline-view.ts';
 import * as offlineRules from '../../../../packages/core/client/offline-rules.js';
 import * as quality from '../../../../packages/core/client/quality.js';
 import * as recovery from '../../../../packages/core/client/recovery.ts';
@@ -143,6 +144,7 @@ function setup(entries = new Map<string, string>(), files = new Map<string, numb
     '../../../../packages/core/client/offline-rules.js': offlineRules,
     '../../../../packages/core/client/subtitle-index.js': subtitleIndex,
     './offline-storage': offlineStorage,
+    './offline-view': offlineView,
     './offline-notifications': {
       holdService() {
         const token = Symbol();

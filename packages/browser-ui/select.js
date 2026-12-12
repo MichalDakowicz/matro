@@ -12,6 +12,8 @@ const svg = (tag, attrs) => { const node = document.createElementNS('http://www.
 const chevron = () => { const s = svg('svg', { viewBox: '0 0 20 20', fill: 'none', stroke: 'currentColor', 'stroke-width': '2', 'stroke-linecap': 'round', 'stroke-linejoin': 'round', class: 'dd-chev', 'aria-hidden': 'true' }); s.append(svg('path', { d: 'M5 8l5 5 5-5' })); return s; };
 const tick = () => { const s = svg('svg', { viewBox: '0 0 20 20', fill: 'none', stroke: 'currentColor', 'stroke-width': '2.2', 'stroke-linecap': 'round', 'stroke-linejoin': 'round', class: 'dd-tick', 'aria-hidden': 'true' }); s.append(svg('path', { d: 'M4.5 10.5l3.5 3.5 7.5-8' })); return s; };
 const textOf = option => (option.label || option.textContent).trim();
+// `data-trigger` lets the closed control say something shorter than the row ("2 editions"); `data-detail` adds a quiet second line to the row.
+const shownOf = option => option.dataset.trigger || textOf(option);
 const flat = node => { const copy = node.cloneNode(true); copy.querySelectorAll('.dd, svg').forEach(inner => inner.remove()); return copy.textContent.replace(/\s+/g, ' ').trim(); };
 
 function enhance(select) {
@@ -37,7 +39,7 @@ function enhance(select) {
     if (by) { const named = by.split(/\s+/).map(ref => document.getElementById(ref)).filter(Boolean).map(flat).join(' ').trim(); if (named) return named; }
     return owners().map(flat).find(Boolean) || '';
   };
-  const selectedText = () => select.selectedIndex >= 0 ? textOf(select.options[select.selectedIndex]) : '';
+  const selectedText = () => select.selectedIndex >= 0 ? shownOf(select.options[select.selectedIndex]) : '';
   let rebuild = () => {};
   const sync = () => {
     const label = name(), shown = selectedText();
@@ -71,7 +73,7 @@ function enhance(select) {
   };
   const place = () => {
     // The list lines up with what the eye sees as the control: a labelled pill (Sort · Title) counts whole, not just its value button.
-    const box = (dd.closest('.select-pill') || trigger).getBoundingClientRect(), edge = 8, gap = 6;
+    const box = (dd.closest('.select-pill, [data-dd-anchor]') || trigger).getBoundingClientRect(), edge = 8, gap = 6;
     const screenW = document.documentElement.clientWidth, screenH = document.documentElement.clientHeight;
     list.style.setProperty('min-width', `${Math.round(box.width)}px`);
     list.style.setProperty('max-height', 'none');
@@ -103,13 +105,15 @@ function enhance(select) {
   const row = (option, index) => {
     const item = document.createElement('div'); item.id = `${id}-o${index}`; item.className = 'dd-option'; item.setAttribute('role', 'option'); item.dataset.index = index;
     item.setAttribute('aria-selected', String(index === select.selectedIndex)); if (option.matches(':disabled')) item.setAttribute('aria-disabled', 'true');
-    item.dataset.value = option.value; const label = document.createElement('span'); label.textContent = textOf(option); item.append(label, tick());
+    item.dataset.value = option.value; const label = document.createElement('span'); label.textContent = textOf(option);
+    if (option.dataset.detail) { const detail = document.createElement('small'); detail.textContent = option.dataset.detail; label.append(detail); }
+    item.append(label, tick());
     return item;
   };
   // Optgroups become labelled groups; their rows keep the select's own option order.
   // A page that redraws its select with the same options must not replace the rows under a pointer: rebuild only when what they show changed.
   let drawn = '';
-  const shape = () => JSON.stringify([...select.options].map(option => [option.value, textOf(option), option.matches(':disabled'), option.parentNode.tagName === 'OPTGROUP' ? option.parentNode.label : '', option.index === select.selectedIndex]));
+  const shape = () => JSON.stringify([...select.options].map(option => [option.value, textOf(option), option.dataset.detail || '', option.matches(':disabled'), option.parentNode.tagName === 'OPTGROUP' ? option.parentNode.label : '', option.index === select.selectedIndex]));
   rebuild = (force = false) => {
     const now = shape(); if (!force && now === drawn) return; drawn = now;
     const before = active, options = [...select.options], parts = [];

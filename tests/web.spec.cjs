@@ -1772,7 +1772,7 @@ test('movie editions share a TMDB match and default to the unlabelled file', asy
     const cut = db.prepare('SELECT id FROM active_items WHERE edition_label = ?').get("Director's Cut");
     await expect(rows.first()).toHaveAttribute('data-play', theatrical.id);
     await expect(rows.last()).toHaveAttribute('data-play', cut.id);
-    await expect(page.getByRole('button', { name: 'Play now', exact: true })).toHaveAttribute('data-play', theatrical.id);
+    await expect(page.locator('#detail-overlay .split-main')).toHaveAttribute('data-play', theatrical.id);
     await page.getByRole('button', { name: 'Fix metadata' }).click();
     const assigned = page.waitForRequest(request => new URL(request.url()).pathname === '/api/admin/metadata/assign');
     await page.getByRole('button', { name: /Matched Film/ }).click();

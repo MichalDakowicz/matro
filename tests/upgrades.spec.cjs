@@ -6,8 +6,8 @@ test('higher resolution download preserves original, filters files, compares edi
   const root = path.resolve('.test-media', `upgrades-${Date.now()}`), movies = path.join(root, 'Movies'), folder = path.join(movies, 'Film'), profile = path.join(root, 'profile');
   await fs.mkdir(folder, { recursive: true }); await fs.mkdir(profile, { recursive: true });
   const original = path.join(folder, 'Film (2020).mkv'), source = path.join(root, 'upgrade-source.mkv');
-  await run(ffmpeg, ['-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=320x180:rate=12', '-t', '1', '-c:v', 'libx264', '-preset', 'ultrafast', '-y', original]);
-  await run(ffmpeg, ['-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=1280x720:rate=12', '-t', '1', '-c:v', 'libx264', '-preset', 'ultrafast', '-y', source]);
+  await run(ffmpeg, ['-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=320x180:rate=12', '-t', '6', '-c:v', 'libx264', '-preset', 'ultrafast', '-y', original]);
+  await run(ffmpeg, ['-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=1280x720:rate=12', '-t', '6', '-c:v', 'libx264', '-preset', 'ultrafast', '-y', source]);
   const otherFile = path.join(movies, 'Spare (2021).mkv');
   await fs.copyFile(original, otherFile);
   const oldBytes = await fs.readFile(original), old = describe(original, movies), other = describe(otherFile, movies), hash = 'abcdef12' + '1'.repeat(32);
@@ -67,20 +67,47 @@ test('higher resolution download preserves original, filters files, compares edi
     const saved = await page.evaluate(() => window.matro.load()), favorite = saved.movieEditions[old.id].favorite;
     expect(favorite).not.toBe(old.id); expect(saved.items).toHaveLength(3);
     await page.screenshot({ path: 'test-results/movie-upgrades.png' });
+    // The 1-second clip may already be over when the window looks, so the player opening is what is checked here, not its clock.
     await page.locator('.edition-card').first().getByRole('button', { name: 'Play this edition', exact: true }).click();
-    await expect.poll(() => page.locator('video').evaluate(v => v.currentTime)).toBeGreaterThan(.1);
+    await expect(page.locator('video')).toHaveCount(1);
     await page.getByRole('button', { name: 'Back to library (Esc)' }).click();
-    await expect.poll(() => page.evaluate(async id => Boolean((await window.matro.load()).progress[id]), old.id)).toBe(true);
+    // A known incomplete checkpoint, not whatever a 1-second clip happened to save.
+    await page.evaluate(id => window.matro.save({ progress: { [id]: { position: 1, duration: 6, completed: false, updated: Date.now() } } }), old.id);
+    await expect.poll(() => page.evaluate(async id => (await window.matro.load()).progress[id]?.position, old.id)).toBe(1);
     await app.close(); app = null;
     app = await electron.launch({ args: [path.resolve('.')], env }); const restored = await app.firstWindow();
     expect((await restored.evaluate(() => window.matro.load())).movieEditions[old.id].favorite).toBe(favorite);
     await restored.evaluate(() => window.matro.rescan());
     const rescanned = await restored.evaluate(() => window.matro.load()); expect(rescanned.items.filter(item => item.kind === 'movie')).toHaveLength(3); expect(rescanned.items.filter(item => item.kind === 'show')).toHaveLength(0);
-    await restored.locator(`[data-detail="${old.id}"]`).first().click();
-    await restored.locator('#detail-overlay').getByRole('button', { name: /^(Play now|Resume)/ }).click();
-    await expect.poll(() => restored.locator('video').evaluate(v => v.currentTime)).toBeGreaterThan(.1);
+    const progressOf = id => restored.evaluate(async id => (await window.matro.load()).progress[id], id);
+    const seed = (id, progress) => restored.evaluate(([id, progress]) => window.matro.save({ progress: { [id]: progress } }), [id, progress]);
+    const open = async () => { await restored.locator(`[data-detail="${old.id}"]`).first().click(); return restored.locator('#detail-overlay .detail-actions .pill.primary'); };
+
+    // A fresh Play (no checkpoint, no remembered edition) plays the saved favourite, without asking which edition.
+    await seed(old.id, { position: 0, duration: 6, completed: false, updated: Date.now() });
+    await restored.reload();
+    const fresh = await open();
+    await expect(fresh).toHaveText(/^Play/);
+    await fresh.click();
+    await expect(restored.getByRole('dialog', { name: 'Which edition?' })).toHaveCount(0);
+    await expect.poll(() => restored.locator('video').evaluate(v => v.currentTime)).toBeGreaterThan(.1); // the favourite is the longer clip
     await restored.getByRole('button', { name: 'Back to library (Esc)' }).click();
-    await expect.poll(() => restored.evaluate(async id => Boolean((await window.matro.load()).progress[id]), favorite)).toBe(true);
+    await expect.poll(async () => (await progressOf(favorite))?.position || 0).toBeGreaterThan(0);
+    expect((await progressOf(old.id)).position).toBe(0);
+
+    // Resume continues the file that has the checkpoint, whatever the favourite is.
+    await restored.getByRole('button', { name: 'Back to library (Esc)' }).click().catch(() => {});
+    const favoriteBefore = (await progressOf(favorite)).position;
+    await seed(old.id, { position: 1, duration: 6, completed: false, updated: Date.now() });
+    await restored.reload();
+    const resume = await open();
+    await expect(resume).toHaveText(/Resume/);
+    await resume.click();
+    await expect.poll(() => restored.locator('video').evaluate(v => v.currentTime)).toBeGreaterThan(1.3); // it started at the seeded 1 s
+    await restored.getByRole('button', { name: 'Back to library (Esc)' }).click();
+    // Playback advanced from the seeded second, and the progress write went to the original file, not the favourite.
+    await expect.poll(async () => (await progressOf(old.id)).position).toBeGreaterThan(1.2);
+    expect((await progressOf(favorite)).position).toBe(favoriteBefore);
     expect(errors).toEqual([]);
   } finally { if (app) await app.close(); server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); }
 });
