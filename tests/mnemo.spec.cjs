@@ -48,7 +48,7 @@ async function start({ rpc = {}, ollama = { url: '' }, who = 'head' } = {}) {
     ollama,
     tmdb: { env: { TMDB_API_KEY: 'test-key' }, fetchImpl: async url => Response.json({ results: new URL(url).pathname.endsWith('/recommendations') ? recommendations : [] }) },
     downloads: { catalog: 'https://catalog.example/', fetch: async url => {
-      searches.push(new URL(url).searchParams.get('query_term'));
+      if (new URL(url).pathname.endsWith('/list_movies.json')) searches.push(new URL(url).searchParams.get('query_term'));
       return Response.json({ status: 'ok', data: { movie_count: 0, movies: [] } });
     } }
   });
