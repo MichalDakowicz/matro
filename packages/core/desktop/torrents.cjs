@@ -5,6 +5,8 @@ const { createDownloadJobs } = require('./download-jobs.cjs');
 const { createSeriesCatalog } = require('./series-catalog.cjs');
 const { createAnimeCatalog } = require('./anime-catalog.cjs');
 const { createProwlarrCatalog } = require('./prowlarr-catalog.cjs');
+const { createRarbgCatalog } = require('./rarbg-catalog.cjs');
+const { byImdbPopularity, createImdbPopularity } = require('./imdb-popularity.cjs');
 const { canonicalHash, createReleaseDiscovery, normalizeImdbId, normalizeTmdbId } = require('./release-discovery.cjs');
 const { connectionError } = require('./torrent-connection.cjs');
 
@@ -26,7 +28,7 @@ const reason = error => error?.name === 'TimeoutError' ? 'timed out' : String(er
 // catalogFetch reaches the public catalogs (YTS, TVmaze, EZTV, Nyaa). In the app it is the
 // Chromium network stack, which honours the system proxy and certificate store; the
 // qBittorrent Web UI calls keep using fetch.
-function createTorrents({ dir, secure, fetch = globalThis.fetch, catalogFetch = fetch, catalog = 'https://yts.pw/api/v2/', videos, checkPaths, validateUpgrade, onPrepared, onComplete, seriesShowsURL, seriesReleasesURL, animeCatalogURL, prowlarr }) {
+function createTorrents({ dir, secure, fetch = globalThis.fetch, catalogFetch = fetch, catalog = 'https://yts.pw/api/v2/', videos, checkPaths, validateUpgrade, onPrepared, onComplete, seriesShowsURL, seriesReleasesURL, animeCatalogURL, prowlarr, rarbgURL, imdb }) {
   const file = path.join(dir, 'downloads.json');
   let settings = { local: null, server: null, seeding: null }, writing = Promise.resolve();
   const sessions = new Map(), releases = new Map(), inFlight = new Set();
@@ -49,7 +51,9 @@ function createTorrents({ dir, secure, fetch = globalThis.fetch, catalogFetch = 
   }
   async function request(url, options = {}, via = fetch) {
     let response;
-    try { response = await via(url, { ...options, redirect: 'error', signal: AbortSignal.timeout(15000) }); }
+    const timeout = AbortSignal.timeout(15000);
+    const signal = options.signal ? AbortSignal.any([options.signal, timeout]) : timeout;
+    try { response = await via(url, { ...options, redirect: 'error', signal }); }
     catch (error) { const detail = reason(error); throw Object.assign(new Error(`Could not reach the service${detail ? ` (${detail})` : ''}. Check its address, connection, and Web UI settings, then retry.`), { retryable: true }); }
     return response;
   }
@@ -104,23 +108,57 @@ function createTorrents({ dir, secure, fetch = globalThis.fetch, catalogFetch = 
     if (!response.ok) throw connectionError(response.status);
     return response;
   }
-  const series = createSeriesCatalog({ request: catalogRequest, json, showsURL: seriesShowsURL, releasesURL: seriesReleasesURL, rememberRelease: (hash, release) => {
+  const popularity = imdb ? createImdbPopularity({ request: catalogRequest, ...imdb }) : undefined;
+  const rarbg = rarbgURL && createRarbgCatalog({ request: catalogRequest, json, url: rarbgURL });
+  const series = createSeriesCatalog({ request: catalogRequest, json, popularity, rarbg, showsURL: seriesShowsURL, releasesURL: seriesReleasesURL, rememberRelease: (hash, release) => {
     releases.delete(hash); releases.set(hash, release);
     while (releases.size > 1000) releases.delete(releases.keys().next().value);
   } });
-  async function ytsPage(query, page) {
+  const moviePageSize = 20, providerPageSize = 50, maxMoviePages = 5;
+  const movieSearches = new Map();
+  async function ytsPage(query, page, limit = moviePageSize) {
     const url = new URL('list_movies.json', catalog);
-    url.search = new URLSearchParams({ page, limit: 20, sort_by: 'seeds', order_by: 'desc' });
+    url.search = new URLSearchParams({ page, limit, sort_by: 'seeds', order_by: 'desc' });
     if (query) url.searchParams.set('query_term', query);
     const payload = await json(await catalogRequest(url));
     if (payload?.status !== 'ok' || !payload.data || (payload.data.movies !== undefined && !Array.isArray(payload.data.movies))) throw new Error('Movie catalog is unavailable. Try again later.');
     return payload.data;
   }
+  async function rankedMovies(query, ranking, refresh = false) {
+    const cached = movieSearches.get(query);
+    if (cached?.pending || !refresh && cached?.expires > Date.now()) return cached.task;
+    const task = (async () => {
+      const first = await ytsPage(query, 1, providerPageSize);
+      const catalogTotal = Math.max(0, Number(first.movie_count) || 0);
+      const pageCount = Math.min(maxMoviePages, Math.ceil(catalogTotal / providerPageSize));
+      const remaining = await Promise.allSettled(Array.from({ length: Math.max(0, pageCount - 1) },
+        (_, index) => ytsPage(query, index + 2, providerPageSize)));
+      const pages = [first, ...remaining.flatMap(result => result.status === 'fulfilled' ? [result.value] : [])];
+      const movies = pages.flatMap(data => (data.movies || []).slice(0, providerPageSize))
+        .filter(movie => movie && typeof movie === 'object')
+        .map(movie => ({ ...movie, imdbPopularity: ranking(normalizeImdbId(movie.imdb_code)) }))
+        .sort(byImdbPopularity);
+      return { movies, catalogTotal };
+    })();
+    const entry = { task, pending: true, expires: 0 };
+    movieSearches.set(query, entry);
+    while (movieSearches.size > 20) movieSearches.delete(movieSearches.keys().next().value);
+    try {
+      const results = await task;
+      entry.expires = Date.now() + 60_000;
+      return results;
+    }
+    catch (error) {
+      if (movieSearches.get(query)?.task === task) movieSearches.delete(query);
+      throw error;
+    } finally { entry.pending = false; }
+  }
   const yts = {
     name: 'YTS', kinds: ['movie'], search: true,
     async list(kind, query) {
-      const data = await ytsPage(query, 1);
-      return (data.movies || []).slice(0, 20).flatMap(movie => {
+      const ranking = popularity && await popularity.ranking('movie');
+      const data = ranking ? await rankedMovies(query, ranking) : await ytsPage(query, 1);
+      return (data.movies || []).slice(0, moviePageSize).flatMap(movie => {
         if (!text(movie?.title) || !Array.isArray(movie.torrents)) return [];
         return movie.torrents.slice(0, 30).flatMap(item => {
           const hash = canonicalHash(item?.hash);
@@ -138,7 +176,7 @@ function createTorrents({ dir, secure, fetch = globalThis.fetch, catalogFetch = 
     { name: 'EZTV', kinds: ['show'], search: false, list: () => series.recent() },
     createAnimeCatalog({ request: catalogRequest, body, url: animeCatalogURL }),
     ...extra ? [extra] : []
-  ], { prowlarrEnabled: !!extra });
+  ], { prowlarrEnabled: !!extra, popularity, animeTitleIds: series.animeTitleIds });
   const jobs = createDownloadJobs({ dir, checkPaths, onPrepared, onComplete, submit: async (target, config, job) => {
     await checkVersion(target, config);
     await sendTorrent(target, config, job);
@@ -173,7 +211,7 @@ function createTorrents({ dir, secure, fetch = globalThis.fetch, catalogFetch = 
     if ((await body(response)).trim() !== 'Ok.') throw new Error('qBittorrent did not accept this release.');
   }
   async function addSeason(target, options) {
-    if (options.hash || options.magnet || options.upgradeId) throw new Error('Choose a season download by itself.');
+    if (options.hash || options.selectionId || options.seasonPackId || options.magnet || options.upgradeId) throw new Error('Choose a season download by itself.');
     const batch = series.seasonBatch(options.seasonDownloadId);
     const keys = batch.map(release => `${target}:${release.hash}`);
     if (keys.some(key => inFlight.has(key))) throw new Error('An episode in this season is already being sent. Try again in a moment.');
@@ -189,12 +227,13 @@ function createTorrents({ dir, secure, fetch = globalThis.fetch, catalogFetch = 
   return {
     seriesSearch: options => series.search(options),
     seriesReleases: options => {
-      if (!Array.isArray(options?.animeSelections)) return series.releases(options);
-      const candidates = [...new Set(options.animeSelections.slice(0, 100))].flatMap(selectionId => {
+      const selections = options?.releaseSelections ?? options?.animeSelections;
+      if (!Array.isArray(selections)) return series.releases(options);
+      const candidates = [...new Set(selections.slice(0, 100))].flatMap(selectionId => {
         const item = discovery.select(selectionId);
-        return item.release.kind === 'anime' && item.release.downloadKind === 'show' && item.release.hash && !item.resolve ? [{ ...item, selectionId }] : [];
+        return item.release.downloadKind === 'show' ? [item] : [];
       });
-      return series.animeSeason(options, candidates);
+      return series.discoverySeason(options, candidates);
     },
     seriesSource: id => series.source(id),
     discovery: options => discovery.list(options),
@@ -230,8 +269,10 @@ function createTorrents({ dir, secure, fetch = globalThis.fetch, catalogFetch = 
       const query = text(options?.query, 200), page = options?.page ?? 1;
       if (!query) throw new Error('Enter a movie title to search.');
       if (!Number.isInteger(page) || page < 1 || page > 10000) throw new Error('Invalid results page.');
-      const payload = await ytsPage(query, page);
-      const movies = (payload.movies || []).slice(0, 20).filter(movie => movie && typeof movie === 'object').map(movie => {
+      const ranking = popularity && await popularity.ranking('movie');
+      const payload = ranking ? await rankedMovies(query, ranking, page === 1 && options.refresh !== false) : await ytsPage(query, page);
+      const offset = ranking ? (page - 1) * moviePageSize : 0;
+      const movies = (payload.movies || []).slice(offset, offset + moviePageSize).filter(movie => movie && typeof movie === 'object').map(movie => {
         const title = text(movie.title, 300), variants = [];
         for (const item of (Array.isArray(movie.torrents) ? movie.torrents : []).slice(0, 30)) {
           if (typeof item?.hash !== 'string' || !hashPattern.test(item.hash)) continue;
@@ -239,17 +280,23 @@ function createTorrents({ dir, secure, fetch = globalThis.fetch, catalogFetch = 
           releases.delete(hash); releases.set(hash, { title, year: movie.year, kind: 'movie', hash, quality: text(item.quality, 30), expires: Date.now() + 60 * 60 * 1000 });
           variants.push({ hash, quality: text(item.quality, 30), type: text(item.type, 30), codec: text(item.video_codec, 30), size: text(item.size, 30), seeds: Math.max(0, Number(item.seeds) || 0), peers: Math.max(0, Number(item.peers) || 0) });
         }
+        variants.sort((a, b) => b.seeds - a.seeds);
         return { id: String(movie.id), title, year: text(String(movie.year), 10), language: text(movie.language, 30), overview: text(movie.summary || movie.description_full, 2000), imdbId: normalizeImdbId(movie.imdb_code), tmdbId: normalizeTmdbId(movie.tmdb_id), torrents: variants };
       });
       while (releases.size > 1000) releases.delete(releases.keys().next().value);
-      return { movies, page, total: Math.max(0, Number(payload.movie_count) || 0) };
+      return { movies, page, total: ranking ? payload.movies.length : Math.max(0, Number(payload.movie_count) || 0),
+        ...(ranking && payload.catalogTotal > payload.movies.length ? { catalogTotal: payload.catalogTotal } : {}) };
     },
     async add(options) {
       const target = checkTarget(options?.target);
       if (options.seasonDownloadId !== undefined) return addSeason(target, options);
       let hash = options?.hash, release = releases.get(hash);
       let selected;
-      if (options?.selectionId !== undefined) {
+      if (options?.seasonPackId !== undefined) {
+        if (hash || options.selectionId || options.magnet || options.upgradeId) throw new Error('Choose a season pack by itself.');
+        release = series.seasonPack(options.seasonPackId);
+        hash = release.hash;
+      } else if (options?.selectionId !== undefined) {
         selected = discovery.select(options.selectionId);
         const item = selected.release;
         if (hash != null && hash !== item.hash) throw new Error('Search again to refresh this release before downloading.');
@@ -286,10 +333,11 @@ function createTorrents({ dir, secure, fetch = globalThis.fetch, catalogFetch = 
           resolvedKey = canonicalKey;
           release.hash = hash;
         }
-        if (await jobs.hasSeasonJob(target, config, hash)) return { duplicate: true, queued: true, ...(selected ? { hash } : {}) };
+        const resultId = selected || options.seasonPackId ? { hash } : {};
+        if (await jobs.hasSeasonJob(target, config, hash)) return { duplicate: true, queued: true, ...resultId };
         const existing = await json(await qb(target, `torrents/info?hashes=${hash}`, undefined, true, config));
         if (!Array.isArray(existing)) throw new Error('qBittorrent returned an invalid torrent list.');
-        if (existing.length) return { duplicate: true, ...(selected ? { hash } : {}) };
+        if (existing.length) return { duplicate: true, ...resultId };
         await checkVersion(target, config);
         if (options.upgradeId) {
           if (release.kind !== 'movie') throw new Error('Series releases cannot be submitted as a movie upgrade.');
@@ -313,7 +361,7 @@ function createTorrents({ dir, secure, fetch = globalThis.fetch, catalogFetch = 
           const response = await qb(target, 'torrents/add', data, true, config);
           if ((await body(response)).trim() !== 'Ok.') throw new Error('qBittorrent did not accept this release.');
         } catch (error) { await jobs.fail(job, error); throw error; }
-        return { duplicate: false, preparing: true, jobId: job.id, ...(selected ? { hash } : {}) };
+        return { duplicate: false, preparing: true, jobId: job.id, ...resultId };
       } finally {
         inFlight.delete(key);
         if (resolvedKey) inFlight.delete(resolvedKey);

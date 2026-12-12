@@ -5,6 +5,7 @@ const videoExtension = /\.(?:mkv|mp4|m4v|avi|mov|webm|ts|m2ts)$/i;
 const episodeCode = /\b(?:S\d{1,2}[ ._-]*E\d{1,3}|\d{1,2}x\d{2,3}|(?:ep(?:isode)?|e)[ ._-]*\d{1,3})\b/i;
 const technicalTag = /\b(?:\d{3,4}p|4k|web(?:[ ._-]?(?:dl|rip))?|hdtv|blu[ ._-]?ray|b[dr]rip|[xh]26[45]|hevc|av1|hi10p|\d{1,2}bit|dual[ ._-]?audio|multi(?:sub)?|dub(?:bed)?|subbed)\b/i;
 const normalized = value => value.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+const animeBatchRange = name => name.match(/(?:\s-\s|\[)(\d{1,4})\s*[-~–]\s*(\d{1,4})(?=$|\s|[\])])/);
 
 function seasonEpisodes(list, season, from = 1) {
   if (!Array.isArray(list)) throw new Error('The season episode list is unavailable.');
@@ -19,6 +20,13 @@ function seasonEpisodes(list, season, from = 1) {
     previousEpisode = episode;
   }
   return { episodes, absolute };
+}
+
+function packRequirements(search, season, anime) {
+  const expectedEpisodes = [...search.episodes].sort((a, b) => a - b);
+  const absoluteEpisodes = anime ? Object.fromEntries([...search.absolute]
+    .filter(([, episode]) => episode.season === season).map(([number, episode]) => [number, episode.episode])) : undefined;
+  return { expectedEpisodes, absoluteEpisodes };
 }
 
 function identifyEpisode(item, absolute, anime) {
@@ -61,8 +69,13 @@ const stronger = (a, b) => b.seeds - a.seeds || a.release.hash.localeCompare(b.r
 function addSeasonCandidates(search, items, { anime, season }) {
   for (const item of items) {
     // A pack always holds the whole season, so a from-episode search skips packs.
-    if (!(search.from > 1) && isSeasonPack(item, season)) {
-      if (!search.pack || stronger(item, search.pack) < 0) search.pack = item;
+    const range = anime && item.season == null && animeBatchRange(item.filename);
+    const absolute = range && search.requirements?.absoluteEpisodes;
+    const fullRange = absolute && Number(range[2]) - Number(range[1]) + 1 === search.episodes.size
+      && Object.hasOwn(absolute, Number(range[1])) && Object.hasOwn(absolute, Number(range[2]));
+    if (!(search.from > 1) && (isSeasonPack(item, season) || fullRange)) {
+      const previous = search.packs.get(item.release.hash);
+      if (!previous || stronger(item, previous) < 0) search.packs.set(item.release.hash, item);
       continue;
     }
     const match = identifyEpisode(item, search.absolute, anime);
@@ -90,4 +103,4 @@ function bestSeasonDownload(search, showId, season) {
   return { best, coverage };
 }
 
-module.exports = { seasonEpisodes, addSeasonCandidates, bestSeasonDownload };
+module.exports = { seasonEpisodes, packRequirements, animeBatchRange, addSeasonCandidates, bestSeasonDownload };

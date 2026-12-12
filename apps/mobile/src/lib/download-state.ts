@@ -6,17 +6,18 @@ export type Transfer = { hash: string; name: string; progress: number; state: st
 export type Release = { hash: string | null; selectionId?: string; title?: string; releaseTitle?: string; quality: string; size: string; type?: string; codec?: string; seeds?: number | null; peers?: number | null; provider?: string; audioHint?: string; subtitleHint?: string; season?: number | null; episode?: number | null; absoluteEpisode?: number; pack?: boolean; downloadKind?: string; canChooseDownloadKind?: boolean };
 export type Title = { id: string; title: string; year: string; tmdbId?: string | number; imdbId?: string; language?: string; overview?: string; summary?: string; genres?: string[]; status?: string; poster?: string; torrents?: Release[]; indexed?: boolean };
 export type Config = { seeding?: boolean | null; server?: { username: string; passwordSaved?: boolean; storage?: { movieRoot?: string; showRoot?: string } } | null };
-export type SeasonDownload = { season: number; from: number | null; expected: number; coverage: number; nextPage: number | null; pack: Release | null; batch: { id: string; group: string; quality: string; count: number } | null };
-export type SendBody = { hash?: string | null; selectionId?: string; seasonDownloadId?: string; magnet?: string; title?: string; year?: string; season?: string; kind?: string; downloadKind?: string };
+export type SeasonPack = Release & { packId?: string; verified?: boolean };
+export type SeasonDownload = { season: number; from: number | null; expected: number; coverage: number; nextPage: number | null; pack: SeasonPack | null; packs?: SeasonPack[]; warning?: string; batch: { id: string; group: string; quality: string; count: number } | null };
+export type SendBody = { hash?: string | null; selectionId?: string; seasonDownloadId?: string; seasonPackId?: string; magnet?: string; title?: string; year?: string; season?: string; kind?: string; downloadKind?: string };
 export type SendResult = { hash?: string; duplicate?: boolean; queued?: boolean | string[]; duplicates?: string[] };
 
-export const sendKey = (body: SendBody) => body.seasonDownloadId || body.hash || body.selectionId || body.magnet || '';
+export const sendKey = (body: SendBody) => body.seasonDownloadId || body.seasonPackId || body.hash || body.selectionId || body.magnet || '';
 
 /** Sent keys, each with the torrent hash it resolved to, so removing that download frees its buttons again. */
 export type Sent = ReadonlyMap<string, string>;
 export function markSent(sent: Sent, body: SendBody, result: SendResult): Sent {
   const next = new Map(sent), hash = result.hash || body.hash || '';
-  for (const key of [body.hash, body.selectionId, body.seasonDownloadId]) if (key) next.set(key, body.seasonDownloadId ? '' : hash);
+  for (const key of [body.hash, body.selectionId, body.seasonDownloadId, body.seasonPackId]) if (key) next.set(key, body.seasonDownloadId ? '' : hash);
   if (result.hash) next.set(result.hash, result.hash);
   if (body.seasonDownloadId) for (const episode of [...(Array.isArray(result.queued) ? result.queued : []), ...(result.duplicates || [])]) next.set(episode, episode);
   return next;
@@ -50,8 +51,8 @@ export async function seedFields(fetchConfig: () => Promise<Config>, ask: () => 
   return typeof (await fetchConfig()).seeding === 'boolean' ? {} : ask();
 }
 /** A new page of results repeats the submitted query, whatever has been typed since. */
-export const queryFor = (page: number, typed: string, submitted: string) => {
-  const value = page === 1 ? typed.trim() : submitted;
+export const queryFor = (page: number, typed: string, submitted: string, refresh = page === 1) => {
+  const value = refresh ? typed.trim() : submitted;
   return { value, changed: !!value && value !== submitted };
 };
 export function createBackoff(now = () => Date.now()) {

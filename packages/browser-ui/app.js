@@ -616,7 +616,8 @@ function renderLibrary() {
   if (tab === 'downloads') { if (api.savedDownloads) savedPage = api.savedDownloads.mount($('#saved-downloads')); else void downloads.mount($('#download-browser')); }
   if (foldersPanel?.isConnected) { foldersPanel.innerHTML = foldersPage(true); applyStyles(foldersPanel); }
   if (tab === 'movie-requests') movieRequests.mount($('#movie-requests'), request => {
-    downloads.openMovieSearch(request.title, request.year);
+    if (request.kind === 'series' || request.kind === 'season') downloads.openTitleSearch(request.title, request.year, true, request.season);
+    else downloads.openMovieSearch(request.title, request.year);
     openHostDownloads();
   });
   setupReel(); renderScannerStatus(); void loadFrames();

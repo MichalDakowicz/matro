@@ -132,6 +132,84 @@ test('Docker path mappings check existing files through the library mount', asyn
   } finally { downloads.close(); fs.rmSync(root, { recursive: true, force: true }); }
 });
 
+test('season packs are verified before selection and again before server downloads start', async t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'matro-season-packs-'));
+  const showRoot = path.join(root, 'Shows');
+  const imdb = 'tt0903747', torrents = new Map(), submitted = new Map(), inspections = [];
+  const hash = id => id.repeat(40);
+  const files = Array.from({ length: 7 }, (_, index) => ({ index, name: `Example.S01E0${index + 1}.mkv`, size: 100, priority: 1 }));
+  const pack = (id, name, seeders, episode) => ({
+    id, name, imdb, infoHash: hash(id), magnet: `magnet:?xt=urn:btih:${hash(id)}&tr=udp://tracker.example/announce`,
+    url: `https://therarbg.com/post-detail/${id}/example/`, seeders, episode, resolution: '1080p'
+  });
+  const downloads = createDownloads({
+    dataDir: path.join(root, 'data'), library: { folders: () => [{ path: root }] }, imdb: false,
+    hostConfig: { movieRoot: path.join(root, 'Movies'), showRoot },
+    fetch: async (url, options) => {
+      const { pathname, searchParams, hostname } = url;
+      if (pathname === '/search/shows') return Response.json([{ show: { id: 169, name: 'Example', externals: { imdb } } }]);
+      if (pathname === '/shows/169/episodes') return Response.json(files.map((_, index) => ({ season: 1, number: index + 1 })));
+      if (pathname === '/api/v1/search/') {
+        assert.equal(hostname, 'therarbg.com'); assert.equal(searchParams.get('imdb'), imdb);
+        assert.equal(searchParams.get('season'), '1'); assert.equal(searchParams.get('sort'), 'seeders');
+        return Response.json({ results: [
+          pack('c', 'Example S01E07', 150, 7), pack('d', 'Example S01-S05', 140), pack('e', 'Example S01 Complete', 100),
+          pack('b', 'Example S01E01-07', 20, 1), pack('a', 'Example S01 Complete', 40)
+        ] });
+      }
+      if (pathname.startsWith('/post-detail/')) {
+        const id = pathname.split('/')[2];
+        assert.equal(searchParams.get('format'), 'json'); inspections.push(id);
+        return Response.json({ eid: id, info_hash: hash(id).toUpperCase(), files: id === 'e' ? files.slice(1) : files });
+      }
+      if (pathname.endsWith('/auth/login')) return new Response('Ok.', { headers: { 'set-cookie': 'SID=mock' } });
+      if (pathname.endsWith('/app/version')) return new Response('v5.1.4');
+      if (pathname.endsWith('/torrents/info')) {
+        const item = torrents.get(searchParams.get('hashes'));
+        return Response.json(item ? [item] : []);
+      }
+      if (pathname.endsWith('/torrents/add')) {
+        const form = options.body, id = new URL(form.get('urls')).searchParams.get('xt').split(':').at(-1);
+        submitted.set(id, form);
+        torrents.set(id, { hash: id, tags: form.get('tags'), save_path: form.get('savepath'), state: 'stoppedDL', progress: 0,
+          files: structuredClone(id === hash('b') ? files.slice(1) : files) });
+        return new Response('Ok.');
+      }
+      if (pathname.endsWith('/torrents/files')) return Response.json(torrents.get(searchParams.get('hash')).files);
+      if (pathname.endsWith('/torrents/stop')) return new Response('');
+      const form = options.body, torrent = torrents.get(form?.get('hashes') || form?.get('hash'));
+      if (pathname.endsWith('/torrents/renameFile')) torrent.files.find(file => file.name === form.get('oldPath')).name = form.get('newPath');
+      else if (pathname.endsWith('/torrents/setLocation')) torrent.save_path = form.get('location');
+      else if (pathname.endsWith('/torrents/start')) torrent.state = 'downloading';
+      else assert.fail(`Unexpected request ${pathname}`);
+      return new Response('');
+    }
+  });
+  t.after(async () => { await downloads.close(); fs.rmSync(root, { recursive: true, force: true }); });
+  await downloads.seriesSearch({ query: 'Example' });
+  const season = await downloads.seriesReleases({ id: '169', season: 1, seasonDownload: true });
+  assert.deepEqual(inspections.sort(), ['a', 'b', 'e']);
+  assert.deepEqual(season.packs.map(item => [item.hash, item.verified, item.seeds]), [[hash('a'), true, 40], [hash('b'), true, 20]]);
+  assert.equal(submitted.size, 0);
+  await downloads.configure({ username: 'test', seeding: 'no' });
+  for (const pack of season.packs) {
+    const result = await downloads.add({ target: 'server', seasonPackId: pack.packId });
+    const form = submitted.get(pack.hash);
+    assert.equal(result.hash, pack.hash);
+    assert.ok(form.get('urls').includes('tracker.example'));
+    assert.ok(form.get('savepath').startsWith(path.join(showRoot, '.matro-pending')));
+    assert.equal(form.get('stopCondition'), 'MetadataReceived');
+  }
+  for (let i = 0; i < 5; i++) await downloads.process();
+  const [good, incomplete] = await downloads.jobs('server');
+  assert.equal(good.phase, 'ready');
+  assert.equal(torrents.get(good.hash).save_path, showRoot);
+  assert.equal(torrents.get(good.hash).files[6].name, 'Example/S01/S01E07 Example [1080p].mkv');
+  assert.equal(incomplete.phase, 'error');
+  assert.match(incomplete.error, /missing episodes/);
+  assert.equal(torrents.get(incomplete.hash).state, 'stoppedDL');
+});
+
 test('movie search responds without waiting for TMDB', async t => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'matro-search-art-'));
   const json = data => new Response(JSON.stringify(data), { headers: { 'content-type': 'application/json' } });

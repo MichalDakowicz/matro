@@ -22,7 +22,7 @@ function removeChoice(title) {
     document.body.append(dialog); dialog.showModal();
   });
 }
-const noFilters = () => ({ season: '', episode: '', quality: '' });
+const noFilters = () => ({ season: '1', episode: '', quality: '' });
 function askSeed() {
   return new Promise(resolve => {
     const dialog = document.createElement('dialog'); dialog.className = 'download-seed-dialog';
@@ -43,7 +43,7 @@ export function createDownloadBrowser(api, { play = () => {} } = {}) {
   const defaults = hostOnly ? { server: 'http://127.0.0.1:8080' } : { local: 'http://127.0.0.1:8080', server: '' };
   let config = { local: null, server: null }, target = localStorage.getItem('download-destination') === 'server' ? 'server' : 'local';
   if (hostOnly) target = 'server';
-  let results = null, query = '', searchText = '', message = '', searching = false;
+  let results = null, query = '', searchText = '', message = '', searching = false, requestedSeries = null;
   let container, detail, settings, timer, mountId = 0, searchId = 0, listId = 0, open = null;
   let list = [], jobs = [], listError = '', loaded = false, refreshing = false, upgrade = null, searchOnMount = false;
   let listRetryable = false, connectionFailures = 0, nextRefreshAt = 0;
@@ -54,7 +54,7 @@ export function createDownloadBrowser(api, { play = () => {} } = {}) {
   const posters = new Map();
   let previewsDisabled = false;
   const sending = new Set(), sent = new Set(), resolvedSelections = new Map();
-  let seasonDownload = null, seasonNotice = '', animeSeason = '1';
+  let seasonDownload = null, seasonNotice = '', episodeSearch = null;
   const current = () => container?.isConnected;
   // What a send carries about seeding. The saved choice is read again and applied by the host, so only an answer given here is sent.
   async function seedChoice() {
@@ -64,7 +64,7 @@ export function createDownloadBrowser(api, { play = () => {} } = {}) {
   }
   function announce(value) { message = value = plainNotice(value); const node = container?.querySelector('#download-message'); if (node) node.textContent = value; }
   const roots = () => config[target]?.storage;
-  const context = () => ({ target, label: labels[target], configured: !!config[target], sending, sent, upgrade: kind === 'movie' ? upgrade : null, qualityHeight, searching: loadingSeries, seasonDownload, seasonNotice, animeSeason, storage: roots() });
+  const context = () => ({ target, label: labels[target], configured: !!config[target], sending, sent, upgrade: kind === 'movie' ? upgrade : null, qualityHeight, searching: loadingSeries, seasonDownload, seasonNotice, episodeSearch, storage: roots() });
   const addedMovie = movie => movie.torrents.some(item => sent.has(`${target}:${item.hash}`));
   const detailSource = () => open === 'movie' ? movieSelected : open === 'show' ? seriesSelected : open === 'discovery' ? groupSelected : null;
   const detailKind = () => open === 'discovery' ? groupSelected.kind : open;
@@ -80,12 +80,15 @@ export function createDownloadBrowser(api, { play = () => {} } = {}) {
     const form = preserveDrafts && detail.querySelector('#series-filter-form');
     const filters = form ? { ...seriesFilters, ...Object.fromEntries(new FormData(form)) } : seriesFilters;
     const releaseFilters = open === 'discovery' && detail.open ? [...detail.querySelectorAll('[data-release-filter]')].map(input => [input.dataset.releaseFilter, input.value]) : [];
-    const markup = open === 'movie' ? movieDetail(movieSelected, context()) : open === 'show' ? seriesDetail(seriesSelected, seriesData, filters, context()) : discoveryDetail(groupSelected, context());
+    const markup = open === 'movie' ? movieDetail(movieSelected, context()) : open === 'show' ? seriesDetail(seriesSelected, seriesData, filters, context()) : discoveryDetail(groupSelected, filters, episodeSearch, context());
     detail.innerHTML = `${markup}<p class="sr-only" data-detail-status role="status"></p>`;
     enhanceIn(detail);
     applyDetailPreview(); detail.setAttribute('aria-busy', String(loadingSeries));
-    for (const [key, value] of releaseFilters) detail.querySelector(`[data-release-filter="${key}"]`).value = value;
-    if (releaseFilters.length) filterDiscovery();
+    for (const [key, value] of releaseFilters) {
+      const input = detail.querySelector(`[data-release-filter="${key}"]`);
+      if (input && [...input.options].some(option => option.value === value)) input.value = value;
+    }
+    if (detail.querySelector('[data-release-filter]')) filterDiscovery();
     if (!detail.open) detail.showModal();
     else if (active) {
       const replacement = [...detail.querySelectorAll('button, input, select')].find(node => node.tagName === active.tagName &&
@@ -101,7 +104,7 @@ export function createDownloadBrowser(api, { play = () => {} } = {}) {
   }
   function resetDetail() {
     if (seasonDownload?.batch) sent.delete(`${target}:${seasonDownload.batch.id}`);
-    seasonDownload = null; seasonNotice = ''; animeSeason = '1';
+    seasonDownload = seriesData = episodeSearch = null; seasonNotice = ''; seriesFilters = noFilters();
     open = null; movieSelected = seriesSelected = groupSelected = null; detailMetadata = detailOrigin = null; episodeSeason = '';
     detailId++; seriesId++; loadingSeries = false;
   }
@@ -157,12 +160,12 @@ export function createDownloadBrowser(api, { play = () => {} } = {}) {
     const knownHashes = !standalone && kind === 'movie' ? results?.movies.flatMap(movie => movie.torrents.map(release => release.hash)) : undefined;
     groups = groupReleases(state.response?.results || [], knownHashes);
     const warnings = [...(state.response?.warnings || []), state.error].filter(Boolean);
-    const heading = state.mode === 'browse' ? 'Most seeded' : kind === 'anime' ? 'Anime releases' : 'Additional releases';
+    const heading = state.mode === 'browse' ? 'Browse titles' : kind === 'anime' ? 'Anime releases' : 'Additional releases';
     const show = standalone || groups.length || warnings.length || state.pending || state.response?.prowlarrEnabled;
     const focused = node.contains(document.activeElement) ? document.activeElement : null;
     node.innerHTML = !show ? '' : `<div class="discovery-heading section-heading"><h3>${heading}</h3>${state.response ? `<span>${plural(groups.length, 'title')}</span>` : ''}</div>
       ${warnings.length ? `<p class="download-error" role="status">${esc(warnings.join(' '))} <button class="text-button" type="button" data-discovery-retry>Retry</button></p>` : ''}
-      ${groups.length ? `<div class="grid">${groups.slice(0, state.limit).map(discoveryCard).join('')}</div>` : `<div class="empty-results"><p>${state.pending ? 'Loading releases…' : state.response ? 'No matching releases from these sources.' : 'Search a title or browse the most seeded releases.'}</p></div>`}
+      ${groups.length ? `<div class="grid">${groups.slice(0, state.limit).map(discoveryCard).join('')}</div>` : `<div class="empty-results"><p>${state.pending ? 'Loading releases…' : state.response ? 'No matching releases from these sources.' : 'Search for a title or browse available titles.'}</p></div>`}
       ${groups.length > state.limit ? '<button type="button" class="pill discovery-more" data-discovery-more>Show more titles</button>' : ''}
       ${kind === 'anime' && state.mode === 'search' && state.value && !previewsDisabled ? `<button type="button" class="text-button discovery-alias-retry" data-search-aliases ${state.pending ? 'disabled' : ''}>Try alternate titles</button>` : ''}`;
     node.setAttribute('aria-busy', String(state.pending)); paint(node); hydratePosters();
@@ -178,9 +181,9 @@ export function createDownloadBrowser(api, { play = () => {} } = {}) {
       count.textContent = ''; node.innerHTML = '';
     } else if (kind === 'show') {
       count.textContent = seriesShows?.length ? `${plural(seriesShows.length, 'series', 'series')} · metadata: TVmaze` : '';
-      node.innerHTML = seriesShows === null ? '<div class="empty-results"><h2>Find your next series.</h2><p>Search a show, then choose its season, episode and resolution.</p></div>' : seriesShows.length ? `<div class="grid">${seriesShows.map(showCard).join('')}</div><p class="series-credit dim">Metadata from TVmaze · summaries shortened · <button class="text-button" data-series-source="license">CC BY-SA 4.0</button></p>` : '<div class="empty-results"><h2>No series found.</h2><p>Try another title or spelling, or add a series magnet.</p></div>';
+      node.innerHTML = seriesShows === null ? '<div class="empty-results"><h2>Find your next series.</h2><p>Search for a show and choose a season to download.</p></div>' : seriesShows.length ? `<div class="grid">${seriesShows.map(showCard).join('')}</div><p class="series-credit dim">Metadata from TVmaze · summaries shortened · <button class="text-button" data-series-source="license">CC BY-SA 4.0</button></p>` : '<div class="empty-results"><h2>No series found.</h2><p>Try another title or spelling, or add a series magnet.</p></div>';
     } else {
-      count.textContent = results ? `${plural(results.total, 'movie')} · page ${results.page} · catalog: YTS` : '';
+      count.textContent = results ? `${results.catalogTotal ? `${results.total} of ${results.catalogTotal} movies` : plural(results.total, 'movie')} · page ${results.page} · catalog: YTS` : '';
       node.innerHTML = results ? (results.movies.length ? `<div class="grid">${results.movies.map(movie => movieCard(movie, addedMovie(movie))).join('')}</div>` : '<div class="empty-results"><h2>No movies found.</h2><p>Try another title or spelling.</p></div>') + `<div class="show-actions pager"><button class="pill" data-results-page="${results.page - 1}" ${results.page <= 1 || searching ? 'disabled' : ''}>Previous page</button><button class="pill" data-results-page="${results.page + 1}" ${results.page * 20 >= results.total || searching ? 'disabled' : ''}>Next page</button></div>` : `<div class="empty-results"><h2>Find your next movie.</h2><p>Search the catalog, choose a release, and send it to ${esc(labels[target])}.</p></div>`;
     }
     node.insertAdjacentHTML('beforeend', '<div id="discovery-results"></div>');
@@ -244,7 +247,7 @@ export function createDownloadBrowser(api, { play = () => {} } = {}) {
     if (changedMode) state.response = null;
     Object.assign(state, { mode, value, aliases, pending: true, error: '', limit: posterBatch });
     const standalone = mode === 'browse' || tab === 'anime';
-    if (standalone) announce(value ? 'Searching anime releases…' : 'Loading the most seeded releases…');
+    if (standalone) announce(value ? 'Searching anime releases…' : 'Loading titles…');
     if (changedMode) drawResults(); else drawDiscovery();
     try {
       const response = await api.downloadDiscover({ kind: tab, ...(value ? { query: value } : {}), ...(aliases.length ? { aliases } : {}), ...(value && tab === 'movie' ? { additionalOnly: true } : {}) });
@@ -287,34 +290,36 @@ export function createDownloadBrowser(api, { play = () => {} } = {}) {
     finally { if (id === searchId && mount === mountId && current()) { searching = false; drawResults(); } }
   }
   async function loadSeries(page = 1) {
-    if (!seriesSelected) return;
-    if (page === 1) { seasonDownload = null; seasonNotice = ''; }
+    if (page === 1) {
+      if (!seriesFilters.episode) { seasonNotice = 'Enter an episode number to search.'; drawDetail(); return; }
+      episodeSearch = { ...seriesFilters };
+      seriesData = null;
+      if (seasonDownload?.season !== Number(seriesFilters.season)) seasonDownload = null;
+    }
+    seasonNotice = '';
+    if (!seriesSelected) { drawDetail(); return; }
     loadingSeries = true; const id = ++seriesId, mount = mountId;
-    announce('Loading releases for ' + seriesSelected.title + '…'); drawDetail();
+    seasonNotice = 'Searching for episode releases…'; drawDetail();
     try {
-      const response = await api.downloadSeriesReleases({ id: seriesSelected.id, page, ...seriesFilters });
+      const response = await api.downloadSeriesReleases({ id: seriesSelected.id, page, ...episodeSearch });
       if (id !== seriesId || mount !== mountId || !current() || !detail?.open) return;
-      seriesData = response; announce(`${response.releases.length} matching series releases. Nothing downloads until you select a release.`);
-    } catch (error) { if (id === seriesId && mount === mountId && current() && detail?.open) announce(error.message); }
+      seriesData = response; seasonNotice = '';
+    } catch (error) { if (id === seriesId && mount === mountId && current() && detail?.open) seasonNotice = failure(error); }
     finally { if (id === seriesId && mount === mountId && current() && detail?.open) { loadingSeries = false; drawDetail({ preserveDrafts: true }); } }
   }
-  async function loadSeason(page = 1) {
-    const anime = open === 'discovery' && groupSelected?.kind === 'anime';
-    const form = detail.querySelector(anime ? '#anime-season-form' : '#series-filter-form');
-    if (!form?.reportValidity()) return;
-    let options;
-    if (anime) {
-      animeSeason = form.elements.season.value;
-      const animeSelections = [...detail.querySelectorAll('.discovery-release:not([hidden]) [data-selection]')].map(button => button.dataset.selection);
-      options = { animeSelections, aliases: alternateTitles(detailMetadata), season: animeSeason };
+  async function loadSeason(page = 1, fromEpisode) {
+    const { season, quality } = seriesFilters;
+    const options = { season, quality, page, seasonDownload: true };
+    if (open === 'discovery') {
+      options.releaseSelections = groupSelected.releases.map(item => item.selectionId);
+      options.aliases = alternateTitles(detailMetadata);
     } else {
-      if (page === 1) seriesFilters = { ...seriesFilters, ...Object.fromEntries(new FormData(form)) };
-      if (seriesFilters.season === '') {
-        seasonDownload = null; seasonNotice = 'Enter a season to find a season download. Add an episode to start from it.'; drawDetail(); return;
-      }
-      options = { id: seriesSelected.id, season: seriesFilters.season, quality: seriesFilters.quality, page, seasonDownload: true, ...(seriesFilters.episode !== '' ? { fromEpisode: seriesFilters.episode } : {}) };
+      options.id = seriesSelected.id;
+      if (fromEpisode) options.fromEpisode = fromEpisode;
     }
-    if (page === 1) seasonDownload = null;
+    if (page === 1) {
+      seasonDownload = seriesData = episodeSearch = null;
+    }
     loadingSeries = true;
     const id = ++seriesId, mount = mountId;
     seasonNotice = 'Finding matching season releases…'; drawDetail();
@@ -325,8 +330,8 @@ export function createDownloadBrowser(api, { play = () => {} } = {}) {
     } catch (error) { if (active()) seasonNotice = failure(error); }
     finally { if (active()) { loadingSeries = false; drawDetail(); } }
   }
-  async function search(page = 1) {
-    const input = container.querySelector('#torrent-query'), nextQuery = page === 1 ? input.value.trim() : searchText;
+  async function search(page = 1, refresh = page === 1) {
+    const input = container.querySelector('#torrent-query'), nextQuery = refresh ? input.value.trim() : searchText;
     if (!nextQuery) { input.focus(); return; }
     if (kind === 'anime') return discover(nextQuery);
     if (page === 1) void discover(nextQuery);
@@ -335,7 +340,7 @@ export function createDownloadBrowser(api, { play = () => {} } = {}) {
     const id = ++searchId, mount = mountId;
     announce('Searching the movie catalog…'); drawResults();
     try {
-      const response = await api.downloadSearch({ query: nextQuery, page });
+      const response = await api.downloadSearch({ query: nextQuery, page, refresh });
       if (id !== searchId || mount !== mountId || !current()) return;
       results = response; announce(`${results.total} ${results.total === 1 ? 'movie' : 'movies'} found.`);
     } catch (error) {
@@ -356,12 +361,12 @@ export function createDownloadBrowser(api, { play = () => {} } = {}) {
       <p id="download-message" role="status" aria-live="polite">${esc(message)}</p>${loaded && !connected ? `<section class="download-connect" aria-labelledby="download-connect-title"><h2 id="download-connect-title">Connect a download client</h2><p class="muted">Downloads go through qBittorrent on ${esc(labels[target])}. Connect it to add downloads; you can browse and search the catalog first.</p><button class="pill primary" type="button" data-connect>Connect download client</button></section>` : ''}<div id="download-upgrade-panel"></div>
       <div class="download-catalog-controls"><div class="segmented" role="group" aria-label="Media type">${Object.entries(kinds).map(([key, [label]]) => `<button type="button" class="segment" data-download-kind="${key}" aria-pressed="${kind === key}">${label}</button>`).join('')}</div></div>
       <form id="torrent-search-form" class="search-hero" role="search"><label for="torrent-query" class="sr-only">Search ${titleKind} torrents</label><div class="search-field">${icons.search}<input id="torrent-query" type="search" maxlength="200" placeholder="Search ${article} ${titleKind} title" value="${esc(kind === 'show' ? seriesQuery : kind === 'anime' ? animeQuery : query)}" required autocomplete="off"><button class="pill small" type="submit">Search</button></div></form>
-      <div class="chip-row dl-chips"><button type="button" class="chip" id="download-browse" aria-pressed="${catalogs[kind].mode === 'browse'}">Most seeded</button></div>
+      <div class="chip-row dl-chips"><button type="button" class="chip" id="download-browse" aria-pressed="${catalogs[kind].mode === 'browse'}">Browse titles</button></div>
       <section class="section" id="download-activity" hidden><div class="section-heading"><h2>On ${labels[target]}</h2><span><button class="text-button" id="refresh-downloads">Refresh downloads</button></span></div><div class="cw-row" id="download-transfers" aria-live="off"></div><details class="download-done" id="download-done" hidden><summary>Done <span class="dim"></span></summary><div class="cw-row"></div></details></section>
       <section class="section"><div class="section-heading" id="download-results-head"><h2>Results</h2><span id="download-count"></span></div><div id="download-results"></div></section>
       <div class="dl-add"><button type="button" class="pill" id="download-add-magnet">Add a magnet</button></div>
       <dialog id="download-magnet-dialog" class="match-dialog" aria-label="Add ${article} ${titleKind} magnet"><div class="section-heading"><h2>Add ${article} ${titleKind} magnet</h2><button type="button" class="icon-button" data-close-magnet aria-label="Close">×</button></div><form id="download-magnet-form" class="download-fields">${kind === 'anime' ? '<label>Save as<select name="kind"><option value="show">Series</option><option value="movie">Movie</option></select></label>' : `<input type="hidden" name="kind" value="${magnetKind}">`}<label>Title<input name="title" required maxlength="200"></label><label>Year (optional)<input name="year" pattern="[0-9]{4}" maxlength="4"></label>${magnetKind === 'show' ? '<label>Fallback season<input name="season" type="number" min="0" max="99" value="1"></label>' : ''}<label class="download-wide">Magnet link<input name="magnet" required maxlength="20000" placeholder="magnet:?xt=urn:btih:…"></label><p class="download-wide set-status" data-magnet-error role="alert"></p><button class="pill primary" ${!connected ? 'disabled' : ''}>Add selected download</button></form></dialog>
-      <p class="dl-credit">${kind === 'show' ? 'Series titles from TVmaze · releases from EZTV and configured sources.' : kind === 'anime' ? 'Releases from Nyaa and configured sources.' : 'Movies from YTS and configured sources.'}</p>`;
+      <p class="dl-credit">${kind === 'show' ? 'Titles from TVmaze · season packs from The RarBg · episodes from EZTV.' : kind === 'anime' ? 'Season packs from The RarBg · releases from Nyaa and configured sources.' : 'Movies from YTS and configured sources.'}</p>`;
     drawResults(); drawList(); drawUpgrade();
   }
   function chooseTarget(id) { target = id; localStorage.setItem('download-destination', target); listId++; refreshing = false; list = []; jobs = []; listError = ''; listRetryable = false; nextRefreshAt = 0; connectionFailures = 0; draw(); void refresh(); }
@@ -384,7 +389,7 @@ export function createDownloadBrowser(api, { play = () => {} } = {}) {
     sending.add(key); button.disabled = true; button.textContent = 'Sending…';
     try {
       const choice = await seedChoice(); if (!choice || mount !== mountId || !current()) return;
-      const release = batchId ? { seasonDownloadId: batchId } : selectionId ? { selectionId, ...(downloadKind ? { downloadKind } : {}) } : { hash };
+      const release = batchId ? { seasonDownloadId: batchId } : seasonPack ? { seasonPackId: seasonPack } : selectionId ? { selectionId, ...(downloadKind ? { downloadKind } : {}) } : { hash };
       const result = await api.downloadAdd({ target: destination, ...release, ...(upgradeId ? { upgradeId } : {}), ...choice }); sent.add(key);
       if (selectionId && !hash && result.hash) {
         const canonical = `${destination}:${result.hash}`;
@@ -464,22 +469,40 @@ export function createDownloadBrowser(api, { play = () => {} } = {}) {
     }
     if (data.openDiscovery) {
       resetDetail(); groupSelected = groups.find(group => group.key === data.openDiscovery);
-      if (groupSelected) { open = 'discovery'; detailOrigin = button; drawDetail(); void loadDetailPreview(); }
+      if (groupSelected) {
+        open = 'discovery'; detailOrigin = button;
+        if (groupSelected.downloadKind === 'show') {
+          const firstSeason = groupSelected.releases.filter(item => item.season > 0).sort((a, b) => a.season - b.season)[0]?.season;
+          if (firstSeason) seriesFilters.season = String(firstSeason);
+          void loadSeason();
+        } else drawDetail();
+        void loadDetailPreview();
+      }
       return;
     }
     if (data.openShow) {
       const show = seriesShows?.find(item => String(item.id) === data.openShow);
       if (!show) return;
       resetDetail(); seriesSelected = show; seriesData = null; seriesFilters = noFilters(); open = 'show'; detailOrigin = button;
-      if (show.indexed) void loadSeries(); else drawDetail();
+      if (requestedSeries?.title.toLowerCase() === show.title.toLowerCase()) seriesFilters.season = requestedSeries.season;
+      if (show.indexed) void loadSeason(); else drawDetail();
       void loadDetailPreview(); return;
     }
     if (data.closeDetail !== undefined) { closeDetail(); return; }
     if (data.seriesSource) { try { await api.downloadSeriesSource(data.seriesSource); } catch (error) { announce(error.message); } return; }
-    if (data.seriesQuality !== undefined) { seriesFilters = { ...Object.fromEntries(new FormData(detail.querySelector('#series-filter-form'))), quality: data.seriesQuality }; await loadSeries(); return; }
-    if (button.id === 'clear-series-filters') { seriesFilters = noFilters(); await loadSeries(); return; }
-    if (button.id === 'find-season-download') { await loadSeason(); return; }
-    if (button.id === 'season-more' && seasonDownload?.nextPage) { await loadSeason(seasonDownload.nextPage); return; }
+    if (data.seriesQuality !== undefined) {
+      const form = detail.querySelector('#series-filter-form');
+      if (!form.reportValidity()) return;
+      seriesFilters = { ...Object.fromEntries(new FormData(form)), quality: data.seriesQuality };
+      if (episodeSearch && episodeSearch.episode === seriesFilters.episode) await loadSeries(); else await loadSeason();
+      return;
+    }
+    if (button.id === 'season-from-episode' && episodeSearch) {
+      seriesFilters = { ...episodeSearch };
+      await loadSeason(1, episodeSearch.episode);
+      return;
+    }
+    if (button.id === 'season-more' && seasonDownload?.nextPage) { await loadSeason(seasonDownload.nextPage, seasonDownload.from); return; }
     if (button.id === 'series-more' && seriesData?.nextPage) { await loadSeries(seriesData.nextPage); return; }
     if (button.id === 'open-download-settings' || button.dataset.connect !== undefined) { settings.open(target); return; }
     if (button.id === 'download-add-magnet') { container.querySelector('#download-magnet-dialog').showModal(); return; }
@@ -500,14 +523,17 @@ export function createDownloadBrowser(api, { play = () => {} } = {}) {
       return;
     }
     if (data.retryJob) { try { await api.downloadRetry(data.retryJob); await refresh(); } catch (error) { announce(error.message); } return; }
-    if (data.resultsPage) { await search(Number(data.resultsPage)); return; }
+    if (data.resultsPage) { await search(Number(data.resultsPage), false); return; }
     if (data.release || data.selection || data.seasonBatch) await sendRelease(button);
   }
   async function submit(event) {
     event.preventDefault();
     if (event.target.id === 'torrent-search-form') { await search(); return; }
-    if (event.target.id === 'series-filter-form') { seriesFilters = { ...seriesFilters, ...Object.fromEntries(new FormData(event.target)) }; await loadSeries(); return; }
-    if (event.target.id === 'anime-season-form') { await loadSeason(); return; }
+    if (event.target.id === 'series-filter-form') {
+      seriesFilters = { ...seriesFilters, ...Object.fromEntries(new FormData(event.target)) };
+      if (event.submitter?.id === 'find-episode-download') await loadSeries(); else await loadSeason();
+      return;
+    }
     if (event.target.id === 'download-magnet-form') {
       const values = Object.fromEntries(new FormData(event.target)), destination = target, mount = mountId, button = event.target.querySelector('button');
       // The dialog is modal, so a failure is said inside it rather than on the page behind.
@@ -551,15 +577,18 @@ export function createDownloadBrowser(api, { play = () => {} } = {}) {
   return {
     openMovieSearch(title, year) {
       upgrade = null;
+      requestedSeries = null;
       prepareMovieSearch(title);
     },
     // A suggestion from What to watch: a film searches the movie catalog, a series the show catalog.
-    openTitleSearch(title, year, series) {
+    openTitleSearch(title, year, series, season) {
       upgrade = null;
+      requestedSeries = series && Number.isInteger(season) && season >= 0 && season <= 99 ? { title, season: String(season) } : null;
       prepareMovieSearch(title, series ? 'show' : 'movie');
     },
     async openUpgrade(id) {
       upgrade = await api.downloadUpgrade(id);
+      requestedSeries = null;
       prepareMovieSearch(upgrade.title);
     },
     markup: () => '<div id="download-browser" aria-label="Movie, series, and anime downloads"></div>',
@@ -576,6 +605,12 @@ export function createDownloadBrowser(api, { play = () => {} } = {}) {
       detail.addEventListener('click', event => { if (event.target === detail) closeDetail(); else void click(event); });
       detail.addEventListener('submit', submit);
       detail.addEventListener('change', changeDetail);
+      detail.addEventListener('keydown', event => {
+        if (event.key !== 'Enter' || event.isComposing || !event.target.matches('#series-filter-form [name="episode"]')) return;
+        event.preventDefault();
+        const search = detail.querySelector('#find-episode-download');
+        if (!search.disabled) search.form.requestSubmit(search);
+      });
       settings = createSettingsDialog({ hostOnly, labels, defaults, getConfig: () => config, configure: values => api.downloadConfigure(values), announce, saved: (next, destination) => { config = next; target = destination; localStorage.setItem('download-destination', target); list = []; jobs = []; listError = ''; listRetryable = false; nextRefreshAt = 0; connectionFailures = 0; if (current()) draw(); void refresh(); } });
       draw(); container.addEventListener('click', click); container.addEventListener('submit', submit); container.addEventListener('input', remember);
       try {

@@ -40,7 +40,7 @@ test('higher resolution download preserves original, filters files, compares edi
     } catch (error) { res.statusCode = 500; res.end(error.message); }
   });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
-  const base = `http://127.0.0.1:${server.address().port}`, env = { ...process.env, MATRO_USER_DATA: profile, MATRO_METADATA: 'off', MATRO_TORRENT_API: base + '/catalog/' }; delete env.ELECTRON_RUN_AS_NODE;
+  const base = `http://127.0.0.1:${server.address().port}`, env = { ...process.env, MATRO_USER_DATA: profile, MATRO_METADATA: 'off', MATRO_TORRENT_API: base + '/catalog/', MATRO_IMDB_MOVIEMETER_PATH: '', MATRO_IMDB_RATINGS: 'off' }; delete env.ELECTRON_RUN_AS_NODE;
   let app;
   try {
     app = await electron.launch({ args: [path.resolve('.')], env }); const page = await app.firstWindow(), errors = []; page.on('pageerror', error => errors.push(error.message));
