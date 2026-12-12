@@ -31,8 +31,8 @@ test('spoiler-safe shows elapsed time only', () => {
 });
 
 test('an edition tag in the file name is not the episode title', () => {
-  const plain = episode({ title: 'Northbound S01E01', group: 'Northbound', season: 3, episode: 1 });
-  const fourK = episode({ ...plain, id: 'e2', title: 'Northbound S01E01 - 4K', editionLabel: '4K', episodeEditionGroup: 'g' });
+  const plain = episode({ title: 'Show S01E01', season: 3, episode: 1 });
+  const fourK = episode({ ...plain, id: 'e2', title: 'Show S01E01 - 4K', editionLabel: '4K', episodeEditionGroup: 'g' });
   assert.equal(episodeTitle(library(), plain), 'Episode 1');
   assert.equal(episodeTitle(library(), fourK), 'Episode 1');
 });
