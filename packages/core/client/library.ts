@@ -4,7 +4,7 @@ import { initialTracks, offlineStart as startTracks, offlineTrackPatch as trackP
 export { playedLength } from './watch-progress.js';
 import { compareEditions, compareEpisodes, continueWatching, episodeCompleted, groupTitles, includeEpisodeEditions, isCompleted, resumeTarget } from './watch-progress.js';
 import { collapseEpisodes, episodeEditionServer } from './editions.js';
-export { chosenEdition, editionDetail, editionKey, editionNames, editionServer, episodeEditionServer, editionsOf, rememberEdition } from './editions.js';
+export { chosenEdition, editionDetail, editionKey, editionNames, editionServer, titleWithoutEdition, episodeEditionServer, editionsOf, rememberEdition } from './editions.js';
 export const trackKey = (item: Item) => item.groupId || item.group;
 export const titleKey = (item: Item) => item.kind === 'show' ? item.groupId || item.group : item.editionGroup || item.id;
 export const metadataFor = (data: Library, item: Item): Metadata => data.metadata[titleKey(item)] || (!item.editionGroup && !item.prelude && data.metadata[item.id]) || {};

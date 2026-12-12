@@ -37,3 +37,9 @@ export function collapseEpisodes(episodes, preferences, progress) {
 
 /** The preferences patch that remembers a choice. @param {Edition} item */
 export const rememberEdition = item => ({ editions: { [/** @type {string} */ (editionKey(item))]: item.id } });
+
+/** A show file's title without its edition tag: "Show S01E01 - 4K" names the episode like "Show S01E01" does. @param {Edition} item */
+export const titleWithoutEdition = item => {
+  const title = item.title ?? '', label = item.editionLabel;
+  return label && item.kind === 'show' && title.toLowerCase().endsWith(label.toLowerCase()) ? title.slice(0, title.length - label.length).replace(/[\s._\-–·:()[\]]+$/, '') : title;
+};
