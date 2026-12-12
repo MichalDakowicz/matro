@@ -463,7 +463,6 @@ test('viewers request a movie and the owner searches for a release without start
     // The host's downloads live in Settings; back out of the panel and the page.
     await page.keyboard.press('Escape');
     await page.keyboard.press('Escape');
-    await page.getByRole('button', { name: 'Movie requests', exact: true }).click();
     await page.getByRole('button', { name: 'Search releases for Another Show' }).click();
     await page.locator('.download-series').press('Enter');
     const seasonDialog = page.getByRole('dialog', { name: 'Another Show' });
@@ -478,7 +477,6 @@ test('viewers request a movie and the owner searches for a release without start
     await page.keyboard.press('Escape');
     await page.keyboard.press('Escape');
     await page.keyboard.press('Escape');
-    await page.getByRole('button', { name: 'Movie requests', exact: true }).click();
     await page.getByRole('button', { name: 'Decline Another Show' }).click();
     await expect(page.getByText('Another Show declined.', { exact: true })).toBeVisible();
     await page.getByRole('button', { name: 'Mark The Example (2024) handled' }).click();
