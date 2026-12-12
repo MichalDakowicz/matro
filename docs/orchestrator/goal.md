@@ -19,18 +19,20 @@ Decisions:
 
 ## Done when
 
-- [ ] **Works.** Every item behaves as described on the platforms it applies to. Removed
+- [x] **Works.** Every item behaves as described on the platforms it applies to. Removed
   features (the movie queue, lists, the watched tick, Play on device on the title page,
   the duplicate Mnemo button) are gone from every UI. Shows get Up next. Director's cuts
   ask which version to play. Browser and mouse back/forward move through the web app's
   history.
-- [ ] **Looks.** New and reworked screens follow Matro's look (design/*.dc.html,
+- [x] **Looks.** New and reworked screens follow Matro's look (design/*.dc.html,
   styles.css, the cache prototype for window controls), each one from a plan the user
   approved. Checked by screenshot at desktop and 375px in both themes, and on the phone.
-- [ ] **Feels.** Keyboard paths work. The collection unstack/restack, the ratings reveal,
+- [x] **Feels.** Keyboard paths work. The collection unstack/restack, the ratings reveal,
   the slot spinner and the lazy letter rail animate on `cubic-bezier(.2,.75,.15,1)` and
   respect reduced motion. The mobile carousel turns smoothly.
-- [ ] **Holds up.** Core, server, mobile, mobile typecheck and Playwright suites pass, with
+- [x] **Holds up.** Core, server, mobile, mobile typecheck and Playwright suites pass, with
   tests for the new logic (edition choice, routing, Up next). No stored data is destroyed.
-- [ ] **Shipped.** All of it is on `feat/visual-audit`, in one PR into `main`. Release and
+- [x] **Shipped.** All of it is on `feat/visual-audit`, in one PR into `main`. Release and
   deploy happen only when the user says so.
+
+All five bars met 2026-12-12 on `feat/visual-audit` db8adc5f: every item merged and user-approved, suites green (see handoff.md), phone pass and recheck passed. Release and deploy wait for the user.

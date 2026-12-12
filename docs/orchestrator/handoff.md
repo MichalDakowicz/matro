@@ -1,6 +1,6 @@
 # Matro handoff
 
-Updated 2026-12-11. Goal: `goal.md` (visual audit, items in `audit-2026-12-09.md`). Branch `feat/visual-audit` (6367c8d), pushed, no PR yet.
+Updated 2026-12-12. Goal: `goal.md` (visual audit, items in `audit-2026-12-09.md`). Branch `feat/visual-audit` (db8adc5f), pushed, PR into `main` open. Every audit item (1–68, no 36) is merged.
 
 ## Merged and reviewed
 - #1, #19, #58 desktop window chrome: drag band, corner window strip, dock kept across rerender.
@@ -20,16 +20,18 @@ Updated 2026-12-11. Goal: `goal.md` (visual audit, items in `audit-2026-12-09.md
 - #4, #5 What to watch web (user approved): merged 6367c8d.
 - e2e flake fixes 5894c78; Android phone-pass fixes 8778e84.
 
-## In flight
-- e2e regression after the WTW merge: mnemo.spec.cjs:316, the watch layer stays open after the discovery action and Escape twice. Fix on `t3/wtw-esc-fix` (Sol).
-- #32 edition chooser: `t3/edition-chooser-fixes` (4a1c8d3), Sol final review findings being fixed (Sonnet). Then user review at preview 5899.
-- #46–55, #57 web/desktop player: `t3/player-audit` (5c26696), waiting on user verdict at preview 5999.
-- Mobile player (#46, #49–52, mobile side of #47/48/54/57): `t3/mobile-player-audit` (Opus), plan first.
-- #6 What to watch Android: `t3/what-to-watch-mobile` (958315a), Sol fixes in. Merge after the web fix, then phone check.
-- Phone: last APK installed is versionCode 27 (8778e84). Next build needs 28; the user unlocks the phone by hand.
+- WTW Escape fix (mnemo.spec.cjs:316): merged 8fb6f57.
+- #6 What to watch Android: merged 68b3de54, checked on the phone.
+- #46–55, #57 web/desktop player (user approved): merged 23dd9968. Shared `morph.js` patches menus in place (no flash, no scroll reset).
+- Mobile player (#46, #49–52, mobile side of #47/48/54/57, user approved on the phone): merged ed2251ec. Up next is a bottom sheet in portrait, full height in landscape.
+- #32 edition chooser (user approved): merged b8e01a8f. Movies parse exactly as v0.9.4 (`tests/release-compat.test.cjs`, empty allow-list); episodes group by show + season + episode code. `{edition-…}` tags are new.
+- Player keys (user request): merged a459f653. Arrows, Space, M, C and F always drive the player; Skip pill always visible, dim when nothing to skip.
 
-## Still to do (one prototype at a time, user approves each in the browser)
-- Goal review, then PR into `main` (ask before merging). The next real release needs versionCode ≥ 27; app.json still says 24.
+## Still to do
+- Phone pass fixes (episode name kept when an edition is picked, season mark counts episodes, seek row labels): merged db8adc5f, rechecked on the phone (APK versionCode 30 from C:\matro-pt-int).
+- Final suites at a459f653: core 220/0/1 skip, server 147, mobile 461, typecheck clean, e2e 133/0/3 skip. Phone pass at a459f653 and recheck at db8adc5f passed.
+- Merge the PR into `main` only when the user says so. Release notes: near-end watched default 5 min on for everyone; server must be deployed with the app (api 3 + `episodeEditions`/`editionPrefs`) for multi-audio, 1440p and editions; sign-in wall public by default with an admin switch; next release needs versionCode ≥ 30 (app.json still says 24).
+- Cleanup: remote branch `t3/phone-int`, preview servers 5999/5899.
 
 ## Working rules learned this run
 - Prototypes in the real app, opened in the browser, one screen at a time. No mockups, no radial backgrounds.
