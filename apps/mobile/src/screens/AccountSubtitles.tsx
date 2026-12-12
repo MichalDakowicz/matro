@@ -11,7 +11,7 @@ import { failure } from '../lib/network-errors';
 
 
 /** The subtitles this account added (all of them for the head account), renamed or removed in place. */
-export function AccountSubtitles({ base, admin, notify, offline }: { base: string; admin: boolean; notify: (text: string) => void; offline?: boolean }) {
+export function AccountSubtitles({ base, admin, notify, offline, bare }: { base: string; admin: boolean; notify: (text: string) => void; offline?: boolean; /** The page already names it. */ bare?: boolean }) {
   const [rows, setRows] = useState<AddedSubtitle[] | null>(null), [error, setError] = useState('');
   const [edit, setEdit] = useState<AddedSubtitle | null>(null), [name, setName] = useState(''), [language, setLanguage] = useState('en'), [kind, setKind] = useState<SubtitleKind>('full');
   const load = useCallback(async () => {
@@ -22,7 +22,7 @@ export function AccountSubtitles({ base, admin, notify, offline }: { base: strin
   const act = async (run: () => Promise<unknown>, fallback: string) => { try { await run(); await load(); } catch (e) { notify(failure(e, fallback)); } };
   const remove = (row: AddedSubtitle) => Alert.alert(`Delete the subtitles “${row.name}” for everyone?`, undefined, [{ text: 'Cancel', style: 'cancel' }, { text: 'Delete', style: 'destructive', onPress: () => void act(() => deleteSubtitle(base, row.id), 'Couldn’t delete these subtitles.') }], { cancelable: true });
   return <>
-    <SectionLabel>Subtitles you added</SectionLabel>
+    {!bare && <SectionLabel>Subtitles you added</SectionLabel>}
     {error ? <><Text accessibilityRole="alert" style={[t.muted, { color: colors.warn }]}>{error}</Text><Pill label="Try again" compact onPress={() => void load()} style={{ alignSelf: 'flex-start', marginTop: 8 }} /></>
       : !rows ? <Text style={t.dim}>Loading subtitles…</Text>
       : !rows.length ? <Text style={t.dim}>Subtitles you add show up here, where you can rename or remove them.</Text>

@@ -25,6 +25,11 @@ test('receiver has no native bars, exposes its source switch before sign-in, and
       const win = BrowserWindow.getAllWindows()[0], outer = win.getBounds(), inner = win.getContentBounds();
       return { menu: win.isMenuBarVisible(), applicationMenu: Menu.getApplicationMenu() === null, frameHeight: outer.height - inner.height };
     })).toEqual({ menu: false, applicationMenu: true, frameHeight: 0 });
+    // The window buttons work on the sign-in screen, before the app script is loaded.
+    const maximized = () => browser.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].isMaximized());
+    const wasMaximized = await maximized();
+    await page.locator('.win-strip').getByRole('button', { name: 'Maximize' }).evaluate(button => button.click());
+    await expect.poll(maximized).toBe(!wasMaximized);
     expect(await page.evaluate(() => Object.keys(window.matroDesktop).sort())).toEqual(['chooseSource', 'fullscreen', 'onFullscreen', 'window']);
     expect(await page.evaluate(() => [typeof require, typeof window.matroSource])).toEqual(['undefined', 'undefined']);
     const opened = browser.waitForEvent('window'); await page.getByRole('button', { name: 'Change server', exact: true }).click();
@@ -34,7 +39,10 @@ test('receiver has no native bars, exposes its source switch before sign-in, and
     await page.getByRole('textbox', { name: 'Username', exact: true }).fill('head');
     await page.getByLabel('Password', { exact: true }).fill('receiver-window-test');
     await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+    await expect(page.getByRole('button', { name: 'Change server', exact: true })).toHaveCount(0);
+    await page.getByRole('button', { name: 'Profile: head' }).click();
     await expect(page.getByRole('button', { name: 'Change server', exact: true })).toHaveCount(1);
+    await page.keyboard.press('Escape');
     await page.getByRole('button', { name: 'Open Northbound', exact: true }).click();
     await page.locator('.detail-actions').getByRole('button', { name: /^(Play now|Resume .+)$/ }).click();
     await expect.poll(() => page.locator('video').evaluate(v => v.currentTime)).toBeGreaterThan(.2);

@@ -10,7 +10,7 @@ export const changeProgress: typeof sendProgress = (...args) => writes.track(sen
 export const changeProgressMany: typeof sendProgressMany = (...args) => writes.track(sendProgressMany(...args));
 
 const updates = new Map<string, Promise<unknown>>(), legacyPreferences = new Map<string, Preferences>();
-export function updateWatchOptions(base: string, data: Pick<Library, 'user' | 'preferences' | 'api'>, patch: Pick<Parameters<typeof writeWatchState>[2], 'queueChange' | 'queue' | 'preferences'>) {
+export function updateWatchOptions(base: string, data: Pick<Library, 'user' | 'preferences' | 'api'>, patch: Pick<Parameters<typeof writeWatchState>[2], 'preferences'>) {
   const { user } = data, scope = recoveryScope(base, user);
   if (patch.preferences && legacyServer(data)) {
     // An older server replaces preferences whole: send them merged, building on what was sent last until the library reloads.

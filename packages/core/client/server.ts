@@ -8,7 +8,7 @@ export { candidates };
 
 export type MatroUser = { id: number; accountKey?: string; legacyScope?: true; username: string; role: string };
 export type Status = { setup: boolean; user: MatroUser | null; api?: number };
-/** Servers up to 0.7.12 send no `api` level: no batch progress, queue changes, preference patches, stream or offline quality,
+/** Servers up to 0.7.12 send no `api` level: no batch progress, preference patches, stream or offline quality,
  * audio delay, remote devices or request decisions. Clients keep the old request shapes and hide those features for them. */
 export const legacyServer = (value: { api?: number } | null | undefined) => !((value?.api ?? 0) >= 2);
 
@@ -123,22 +123,17 @@ export const unregisterMovieRequestDevice = (base: string, owner: boolean): Prom
 export const testMovieRequestAlert = (base: string, owner: boolean): Promise<unknown> =>
   request(base, movieRequestDevicePath(owner) + '/test', { method: 'POST' });
 
-export type Item = { id: string; groupId: string; title: string; group: string; kind: string; season: number | null; episode: number | null; prelude?: boolean; format: string; root?: string; path?: string; added?: number; editionGroup?: string; editionLabel?: string; size?: number; seasonGroup?: string; duration?: number | null; sourceRevision?: string };
+export type Item = { id: string; groupId: string; title: string; group: string; kind: string; season: number | null; episode: number | null; prelude?: boolean; format: string; root?: string; path?: string; added?: number; editionGroup?: string; episodeEditionGroup?: string; editionLabel?: string; size?: number; seasonGroup?: string; duration?: number | null; sourceRevision?: string };
 export type Progress = { position: number; duration: number; completed?: boolean; hidden?: boolean; manual?: boolean; updated: number };
 export type Metadata = { tmdbId?: number; imdbId?: string | null; type?: 'movie' | 'tv'; collection?: { id: number; name: string }; title?: string; poster?: string; backdrop?: string; overview?: string; tagline?: string; year?: string | number; genres?: string[]; runtime?: number; rating?: number; votes?: number; people?: string[]; peopleLabel?: string; cast?: { name: string; role?: string; photo?: string }[]; episodes?: Record<string, Record<string, { name?: string; overview?: string; still?: string; runtime?: number }>>; companies?: string[]; producers?: string[]; writers?: string[]; directors?: string[]; music?: string[]; cinematography?: string[]; countries?: string[]; budget?: number; revenue?: number };
 export type TrackChoice = { language: string; title: string; codec?: string; channels?: number };
 export type TrackPreference = { audio?: TrackChoice | null; subtitle?: TrackChoice | null; off?: boolean; delay?: number; audioDelay?: number; size?: number };
 export type TrackDefaults = { audio?: string; subtitles?: 'off' | 'forced' | 'always'; subtitleLanguage?: string };
-export type Preferences = { autoplay?: boolean; autoSkip?: boolean; volume?: number; tracks?: Record<string, TrackPreference>; trackDefaults?: TrackDefaults; [key: string]: unknown };
+export type Preferences = { autoplay?: boolean; autoSkip?: boolean; volume?: number; nearEndMinutes?: number; tracks?: Record<string, TrackPreference>; /** The edition each title plays: an item ID per edition group. */ editions?: Record<string, string>; trackDefaults?: TrackDefaults; [key: string]: unknown };
 export type Segment = { type: 'intro' | 'outro' | 'recap'; start: number; end: number; source: 'manual' | 'automatic' };
 export type ScannerStatus = { ready: number; total: number; message: string; complete?: boolean };
-export type TitleList = { id: string; name: string; titles: string[] };
-export type ListChange =
-  | { action: 'create'; name: string; titleId?: string }
-  | { action: 'delete'; listId: string }
-  | { action: 'set'; listId: string; titleId: string; present: boolean };
 export type LibraryScanStatus = { scanning: boolean; lastScanAt: number | null; errors: { folder: string; error: string }[] };
-export type Library = { api?: number; lists?: TitleList[]; scanStatus?: LibraryScanStatus; markers?: Record<string, Segment[]>; scanner?: ScannerStatus; user: MatroUser; items: Item[]; folders?: string[]; progress: Record<string, Progress>; queue: string[]; preferences: Preferences; metadata: Record<string, Metadata>; catalogRevision?: string; movieRequestsEnabled?: boolean; movieRequestPushEnabled?: boolean; metadataEnabled?: boolean; requestUpdates?: { id: number; title: string; outcome: 'ready' | 'declined' }[]; mnemo?: MnemoStatus; ratings?: Record<string, Rating>; whatToWatchEnabled?: boolean };
+export type Library = { api?: number; features?: string[]; scanStatus?: LibraryScanStatus; markers?: Record<string, Segment[]>; scanner?: ScannerStatus; user: MatroUser; items: Item[]; folders?: string[]; progress: Record<string, Progress>; preferences: Preferences; metadata: Record<string, Metadata>; catalogRevision?: string; movieRequestsEnabled?: boolean; movieRequestPushEnabled?: boolean; metadataEnabled?: boolean; requestUpdates?: { id: number; title: string; outcome: 'ready' | 'declined' }[]; mnemo?: MnemoStatus; ratings?: Record<string, Rating>; whatToWatchEnabled?: boolean };
 export type Track = { index: number; language: string; title: string; bitmap?: boolean; text?: boolean; codec?: string; channels?: number; default?: boolean; sidecar?: boolean };
 export type Info = { duration: number; bitrate?: number; directPlay: boolean; mkvDirect?: boolean; hdrToneMap?: boolean; video?: { codec: string; height: number; width: number } | null; chapters?: { start: number; title: string }[]; audio: Track[]; embedded: Track[]; uploaded: { id: number; language: string; name: string; kind?: string }[]; files?: { id: number; language: string; title: string; codec: string; forced: boolean; sdh: boolean }[] };
 export const library = async (base: string, accountId?: number): Promise<Library> => { await ensureNativeSession(base); return request(base, '/api/library', { accountId }); };
@@ -172,7 +167,7 @@ export const whatToWatch = (base: string, accountId: number, options?: { another
 
 export const inspect = (base: string, id: string, signal?: AbortSignal, ms?: number, beforeFetch?: () => void): Promise<Info> =>
   request(base, `/api/items/${encodeURIComponent(id)}/info`, { signal, beforeFetch }, ms);
-export const writeWatchState = (base: string, accountId: number, body: { progress?: Record<string, Progress>; queueChange?: { add: string[]; remove: string[] }; queue?: string[]; preferences?: Preferences | { tracks: null } }): Promise<{ progress?: Record<string, Progress> }> =>
+export const writeWatchState = (base: string, accountId: number, body: { progress?: Record<string, Progress>; preferences?: Preferences | { tracks: null } }): Promise<{ progress?: Record<string, Progress> }> =>
   request(base, '/api/state', { method: 'PUT', body, accountId });
 export const changeProgress = (base: string, accountId: number, id: string, body: { dismiss: true; dismissedAt?: number } | { completed: boolean; checkpoint?: Progress }): Promise<{ progress: Record<string, Progress> }> =>
   request(base, `/api/items/${encodeURIComponent(id)}/progress`, { method: 'PATCH', body, accountId });

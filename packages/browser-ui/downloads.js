@@ -1,3 +1,4 @@
+import { enhanceIn } from './select.js';
 import { createSettingsDialog } from './downloads-settings.js';
 import { esc, icons, paint, movieCard, showCard, discoveryCard, transferCard, jobCard, movieDetail, seriesDetail, discoveryDetail, setCardPreview, setDetailPreview, upgradePanel } from './downloads-view.js';
 import { groupReleases, kinds, previewTitle } from './downloads-discovery.js';
@@ -35,15 +36,14 @@ function askSeed() {
   });
 }
 
-// Phones get the inline "Connect download client" card instead of a modal in front of the page. Keep in step with the phone rules in web.css.
-const PHONE = '(max-width:720px), (pointer:coarse) and (max-height:480px)';
 export function createDownloadBrowser(api, { play = () => {} } = {}) {
+  let embedded = false; // inside Settings the page already has its title
   const hostOnly = api.downloadHostOnly === true;
   const labels = hostOnly ? { server: 'the server' } : { local: 'This PC', server: 'Server' };
   const defaults = hostOnly ? { server: 'http://127.0.0.1:8080' } : { local: 'http://127.0.0.1:8080', server: '' };
   let config = { local: null, server: null }, target = localStorage.getItem('download-destination') === 'server' ? 'server' : 'local';
   if (hostOnly) target = 'server';
-  let results = null, query = '', searchText = '', message = '', searching = false, requestedMovie = null, requestedSeries = null;
+  let results = null, query = '', searchText = '', message = '', searching = false, requestedSeries = null;
   let container, detail, settings, timer, mountId = 0, searchId = 0, listId = 0, open = null;
   let list = [], jobs = [], listError = '', loaded = false, refreshing = false, upgrade = null, searchOnMount = false;
   let listRetryable = false, connectionFailures = 0, nextRefreshAt = 0;
@@ -74,12 +74,15 @@ export function createDownloadBrowser(api, { play = () => {} } = {}) {
   }
   function drawDetail({ preserveDrafts = false } = {}) {
     if (!detailSource() || !detail) return;
-    const active = detail.contains(document.activeElement) ? document.activeElement : null;
+    // A focused dropdown trigger stands for its select, which is what the redrawn markup will have.
+    const focus = detail.contains(document.activeElement) ? document.activeElement : null;
+    const active = focus?.matches('.dd-trigger') ? focus.closest('.dd').querySelector('select') : focus;
     const form = preserveDrafts && detail.querySelector('#series-filter-form');
     const filters = form ? { ...seriesFilters, ...Object.fromEntries(new FormData(form)) } : seriesFilters;
     const releaseFilters = open === 'discovery' && detail.open ? [...detail.querySelectorAll('[data-release-filter]')].map(input => [input.dataset.releaseFilter, input.value]) : [];
     const markup = open === 'movie' ? movieDetail(movieSelected, context()) : open === 'show' ? seriesDetail(seriesSelected, seriesData, filters, context()) : discoveryDetail(groupSelected, filters, episodeSearch, context());
     detail.innerHTML = `${markup}<p class="sr-only" data-detail-status role="status"></p>`;
+    enhanceIn(detail);
     applyDetailPreview(); detail.setAttribute('aria-busy', String(loadingSeries));
     for (const [key, value] of releaseFilters) {
       const input = detail.querySelector(`[data-release-filter="${key}"]`);
@@ -349,18 +352,21 @@ export function createDownloadBrowser(api, { play = () => {} } = {}) {
     }
   }
   function draw() {
-    const titleKind = kinds[kind][1], magnetKind = kind === 'anime' ? 'show' : kind, storage = roots();
+    const titleKind = kinds[kind][1], magnetKind = kind === 'anime' ? 'show' : kind, storage = roots(), article = kind === 'anime' ? 'an' : 'a';
     const paths = kind === 'anime' ? [['Movies', storage?.movieRoot], ['Series', storage?.showRoot]].filter(([, value]) => value).map(([name, value]) => `${name} · ${value}`).join(' / ') : storage?.[kind === 'show' ? 'showRoot' : 'movieRoot'];
-    container.innerHTML = `<div class="page-head"><div><h1 class="page-title">Downloads</h1><p class="page-sub">Find movies, series, and anime.</p></div><button class="pill" id="open-download-settings">Download settings</button></div>
-      <div class="download-destination"><div class="chip-row" role="group" aria-label="Download to">${Object.entries(hostOnly ? { server: 'Server' } : labels).map(([id, label]) => `<button class="chip" data-destination="${id}" aria-pressed="${target === id}" aria-label="${label}${config[id] ? '' : ' — not configured'}">${label}</button>`).join('')}</div><span class="path"><span class="status-dot${config[target] ? '' : ' off'}"></span><span class="mono dim">${esc(paths || 'Open Download settings to connect this destination')}</span></span></div>
-      <p id="download-message" role="status" aria-live="polite">${esc(message)}</p>${loaded && !config[target] ? `<section class="download-connect" aria-labelledby="download-connect-title"><h2 id="download-connect-title">Connect a download client</h2><p class="muted">Downloads go through qBittorrent on ${esc(labels[target])}. Connect it to add downloads; you can browse and search the catalog first.</p><button class="pill primary" type="button" data-connect>Connect download client</button></section>` : ''}<div id="download-upgrade-panel"></div>
+    const connected = !!config[target];
+    container.innerHTML = `${embedded ? '' : '<div class="page-head"><div><h1 class="page-title">Downloads</h1><p class="page-sub">Find movies, series, and anime.</p></div></div>'}
+      ${hostOnly ? '' : `<div class="download-destination"><div class="chip-row" role="group" aria-label="Download to">${Object.entries(labels).map(([id, label]) => `<button class="chip" data-destination="${id}" aria-pressed="${target === id}" aria-label="${label}${config[id] ? '' : ' — not configured'}">${label}</button>`).join('')}</div></div>`}
+      <div class="dl-status"><p class="dl-line"><span class="status-dot${connected ? '' : ' off'}"></span><span>${connected ? `Connected to qBittorrent${paths ? ` · <span class="mono dl-path">${esc(paths)}</span>` : ''}` : 'Not connected'}</span></p><button class="pill" id="open-download-settings">Download settings</button></div>
+      <p id="download-message" role="status" aria-live="polite">${esc(message)}</p>${loaded && !connected ? `<section class="download-connect" aria-labelledby="download-connect-title"><h2 id="download-connect-title">Connect a download client</h2><p class="muted">Downloads go through qBittorrent on ${esc(labels[target])}. Connect it to add downloads; you can browse and search the catalog first.</p><button class="pill primary" type="button" data-connect>Connect download client</button></section>` : ''}<div id="download-upgrade-panel"></div>
+      <div class="download-catalog-controls"><div class="segmented" role="group" aria-label="Media type">${Object.entries(kinds).map(([key, [label]]) => `<button type="button" class="segment" data-download-kind="${key}" aria-pressed="${kind === key}">${label}</button>`).join('')}</div></div>
+      <form id="torrent-search-form" class="search-hero" role="search"><label for="torrent-query" class="sr-only">Search ${titleKind} torrents</label><div class="search-field">${icons.search}<input id="torrent-query" type="search" maxlength="200" placeholder="Search ${article} ${titleKind} title" value="${esc(kind === 'show' ? seriesQuery : kind === 'anime' ? animeQuery : query)}" required autocomplete="off"><button class="pill small" type="submit">Search</button></div></form>
+      <div class="chip-row dl-chips"><button type="button" class="chip" id="download-browse" aria-pressed="${catalogs[kind].mode === 'browse'}">Browse titles</button></div>
       <section class="section" id="download-activity" hidden><div class="section-heading"><h2>On ${labels[target]}</h2><span><button class="text-button" id="refresh-downloads">Refresh downloads</button></span></div><div class="cw-row" id="download-transfers" aria-live="off"></div><details class="download-done" id="download-done" hidden><summary>Done <span class="dim"></span></summary><div class="cw-row"></div></details></section>
-      <div class="download-catalog-controls"><div class="chip-row" role="group" aria-label="Media type">${Object.entries(kinds).map(([key, [label]]) => `<button type="button" class="chip" data-download-kind="${key}" aria-pressed="${kind === key}">${label}</button>`).join('')}</div><button type="button" class="pill small" id="download-browse" aria-pressed="${catalogs[kind].mode === 'browse'}">Browse titles</button></div>
-      <form id="torrent-search-form" class="search-hero" role="search"><label for="torrent-query" class="sr-only">Search ${titleKind} torrents</label><div class="search-field">${icons.search}<input id="torrent-query" type="search" maxlength="200" placeholder="Search ${kind === 'anime' ? 'an' : 'a'} ${titleKind} title" value="${esc(kind === 'show' ? seriesQuery : kind === 'anime' ? animeQuery : query)}" required autocomplete="off"><button class="pill small" type="submit">Search</button></div></form>
-      ${kind === 'movie' && requestedMovie?.year ? `<p class="note">Requested movie · ${esc(requestedMovie.title)} (${esc(requestedMovie.year)})</p>` : ''}
-      <p class="note">${kind === 'show' ? 'Titles from TVmaze · season packs from The RarBg · episodes from EZTV.' : kind === 'anime' ? 'Season packs from The RarBg · releases from Nyaa and configured sources.' : 'Movies from YTS and configured sources.'}</p>
-      <section class="section"><div class="section-heading"><h2>Results</h2><span id="download-count"></span></div><div id="download-results"></div></section>
-      <details class="download-magnet"><summary>Add ${kind === 'anime' ? 'an' : 'a'} ${titleKind} magnet</summary><form id="download-magnet-form" class="download-fields">${kind === 'anime' ? '<label>Save as<select name="kind"><option value="show">Series</option><option value="movie">Movie</option></select></label>' : `<input type="hidden" name="kind" value="${magnetKind}">`}<label>Title<input name="title" required maxlength="200"></label><label>Year (optional)<input name="year" pattern="[0-9]{4}" maxlength="4"></label>${magnetKind === 'show' ? '<label>Fallback season<input name="season" type="number" min="0" max="99" value="1"></label>' : ''}<label class="download-wide">Magnet link<input name="magnet" required maxlength="20000" placeholder="magnet:?xt=urn:btih:…"></label><button class="pill primary" ${!config[target] ? 'disabled' : ''}>Add selected download</button></form></details>`;
+      <section class="section"><div class="section-heading" id="download-results-head"><h2>Results</h2><span id="download-count"></span></div><div id="download-results"></div></section>
+      <div class="dl-add"><button type="button" class="pill" id="download-add-magnet">Add a magnet</button></div>
+      <dialog id="download-magnet-dialog" class="match-dialog" aria-label="Add ${article} ${titleKind} magnet"><div class="section-heading"><h2>Add ${article} ${titleKind} magnet</h2><button type="button" class="icon-button" data-close-magnet aria-label="Close">×</button></div><form id="download-magnet-form" class="download-fields">${kind === 'anime' ? '<label>Save as<select name="kind"><option value="show">Series</option><option value="movie">Movie</option></select></label>' : `<input type="hidden" name="kind" value="${magnetKind}">`}<label>Title<input name="title" required maxlength="200"></label><label>Year (optional)<input name="year" pattern="[0-9]{4}" maxlength="4"></label>${magnetKind === 'show' ? '<label>Fallback season<input name="season" type="number" min="0" max="99" value="1"></label>' : ''}<label class="download-wide">Magnet link<input name="magnet" required maxlength="20000" placeholder="magnet:?xt=urn:btih:…"></label><p class="download-wide set-status" data-magnet-error role="alert"></p><button class="pill primary" ${!connected ? 'disabled' : ''}>Add selected download</button></form></dialog>
+      <p class="dl-credit">${kind === 'show' ? 'Titles from TVmaze · season packs from The RarBg · episodes from EZTV.' : kind === 'anime' ? 'Season packs from The RarBg · releases from Nyaa and configured sources.' : 'Movies from YTS and configured sources.'}</p>`;
     drawResults(); drawList(); drawUpgrade();
   }
   function chooseTarget(id) { target = id; localStorage.setItem('download-destination', target); listId++; refreshing = false; list = []; jobs = []; listError = ''; listRetryable = false; nextRefreshAt = 0; connectionFailures = 0; draw(); void refresh(); }
@@ -499,6 +505,8 @@ export function createDownloadBrowser(api, { play = () => {} } = {}) {
     if (button.id === 'season-more' && seasonDownload?.nextPage) { await loadSeason(seasonDownload.nextPage, seasonDownload.from); return; }
     if (button.id === 'series-more' && seriesData?.nextPage) { await loadSeries(seriesData.nextPage); return; }
     if (button.id === 'open-download-settings' || button.dataset.connect !== undefined) { settings.open(target); return; }
+    if (button.id === 'download-add-magnet') { container.querySelector('#download-magnet-dialog').showModal(); return; }
+    if (button.dataset.closeMagnet !== undefined) { button.closest('dialog').close(); return; }
     if (button.id === 'refresh-downloads') { button.disabled = true; await refresh(true); if (button.isConnected) button.disabled = false; return; }
     if (button.id === 'close-upgrade') {
       upgrade = null; results = null; query = searchText = ''; searchId++; searching = false;
@@ -528,9 +536,11 @@ export function createDownloadBrowser(api, { play = () => {} } = {}) {
     }
     if (event.target.id === 'download-magnet-form') {
       const values = Object.fromEntries(new FormData(event.target)), destination = target, mount = mountId, button = event.target.querySelector('button');
+      // The dialog is modal, so a failure is said inside it rather than on the page behind.
+      const error = event.target.querySelector('[data-magnet-error]'); error.textContent = '';
       button.disabled = true;
-      try { const choice = await seedChoice(); if (!choice || mount !== mountId) return; await api.downloadAdd({ target: destination, ...values, ...choice }); if (choice.rememberSeed) config.seeding = choice.seed; if (current() && mount === mountId) { announce(MAGNET_ADDED); await refresh(); } }
-      catch (error) { if (current() && mount === mountId) announce(error.message); }
+      try { const choice = await seedChoice(); if (!choice || mount !== mountId) return; await api.downloadAdd({ target: destination, ...values, ...choice }); if (choice.rememberSeed) config.seeding = choice.seed; if (current() && mount === mountId) { event.target.closest('dialog')?.close(); announce(MAGNET_ADDED); await refresh(); } }
+      catch (failed) { if (current() && mount === mountId) { error.textContent = failed.message; announce(failed.message); } }
       finally { if (button.isConnected) button.disabled = false; }
     }
   }
@@ -567,26 +577,23 @@ export function createDownloadBrowser(api, { play = () => {} } = {}) {
   return {
     openMovieSearch(title, year) {
       upgrade = null;
-      requestedMovie = { title, year };
       requestedSeries = null;
       prepareMovieSearch(title);
     },
     // A suggestion from What to watch: a film searches the movie catalog, a series the show catalog.
     openTitleSearch(title, year, series, season) {
       upgrade = null;
-      requestedMovie = series ? null : { title, year };
       requestedSeries = series && Number.isInteger(season) && season >= 0 && season <= 99 ? { title, season: String(season) } : null;
       prepareMovieSearch(title, series ? 'show' : 'movie');
     },
     async openUpgrade(id) {
       upgrade = await api.downloadUpgrade(id);
-      requestedMovie = null;
       requestedSeries = null;
       prepareMovieSearch(upgrade.title);
     },
     markup: () => '<div id="download-browser" aria-label="Movie, series, and anime downloads"></div>',
-    async mount(node) {
-      this.unmount(); container = node; const mount = mountId;
+    async mount(node, { embedded: inside = false } = {}) {
+      this.unmount(); container = node; embedded = inside; const mount = mountId;
       detail = document.createElement('dialog'); detail.id = 'download-detail'; detail.className = 'detail-dialog'; detail.setAttribute('aria-labelledby', 'download-detail-title'); document.body.append(detail);
       detail.addEventListener('close', () => {
         if (detail?.open) return;
@@ -610,7 +617,7 @@ export function createDownloadBrowser(api, { play = () => {} } = {}) {
         const initialConfig = await api.downloadConfig();
         if (mount !== mountId || !current()) return;
         config = initialConfig;
-        if (!loaded) { if (!config[target]) target = config.local ? 'local' : config.server ? 'server' : target; loaded = true; if (!config[target] && !requestedMovie && !matchMedia(PHONE).matches) settings.open(target); }
+        if (!loaded) { if (!config[target]) target = config.local ? 'local' : config.server ? 'server' : target; loaded = true; }
         draw();
         if (searchOnMount) { searchOnMount = false; void search(); }
         await refresh();

@@ -1,23 +1,3 @@
-const WATCH_LATER = { id: 'watch-later', name: 'Watch Later', titles: [] };
-
-/** @param {import('./server.ts').TitleList[]} [lists] */
-export function listChoices(lists = []) {
-  return [lists.find(list => list.id === WATCH_LATER.id) || WATCH_LATER, ...lists.filter(list => list.id !== WATCH_LATER.id)];
-}
-
-/**
- * Watch Later and the user's own lists, in list order. TMDB collections live in the Movies view (collectionShelves).
- * @param {import('./server.ts').Item[][]} groups
- * @param {import('./server.ts').TitleList[] | undefined} lists
- * @param {(item: import('./server.ts').Item) => string} key
- */
-export function titleShelves(groups, lists, key) {
-  const index = new Map(groups.map(items => [key(items[0]), items]));
-  return listChoices(lists).map(list => ({
-    id: list.id, name: list.name, groups: list.titles.flatMap(id => { const items = index.get(id); return items ? [items] : []; }),
-  })).filter(shelf => shelf.groups.length);
-}
-
 /**
  * TMDB collections with at least two of the given movies, members in the order given.
  * @param {import('./server.ts').Item[][]} groups

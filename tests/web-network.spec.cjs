@@ -9,9 +9,9 @@ const { ffmpeg, run } = require('../packages/core/desktop/media.cjs');
 
 async function withWebPage(respond, run, hostname = '127.0.0.1') {
   const server = http.createServer(async (req, res) => {
-    if (['/adapter.js', '/alerts.js', '/http.js', '/dom.js', '/offline.js', '/offline-store.js', '/movie-requests.js'].includes(req.url)) {
+    if (['/adapter.js', '/alerts.js', '/http.js', '/dom.js', '/offline.js', '/offline-store.js', '/movie-requests.js', '/save-dialog.js'].includes(req.url)) {
       res.writeHead(200, { 'Content-Type': 'text/javascript' }).end(await fs.readFile(path.join(__dirname, '../apps/web/web', req.url.slice(1))));
-    } else if (['/packages/browser-ui/recovery.js', '/packages/core/client/library-browse.js', '/packages/core/client/media-text.js', '/packages/core/client/offline-copy.js', '/packages/core/client/download-text.js', '/packages/core/client/watch-progress.js', '/packages/core/client/quality.js', '/packages/core/client/playback-info.js', '/packages/core/client/offline-rules.js', '/packages/core/client/smart-plan.js', '/packages/core/client/subtitle-index.js', '/packages/core/client/subtitle-vtt.js', '/packages/core/client/track-preferences.js', '/packages/browser-ui/queue-view.js', '/packages/browser-ui/title-actions.js', '/packages/browser-ui/history-view.js', '/packages/browser-ui/library-states.js', '/packages/browser-ui/search-page.js', '/packages/browser-ui/letter-rail.js', '/packages/core/client/queue.js', '/packages/core/client/title-text.js', '/packages/core/client/title-facts.js', '/packages/core/client/playback-status.js'].includes(req.url)) {
+    } else if (['/packages/browser-ui/recovery.js', '/packages/core/client/library-browse.js', '/packages/core/client/media-text.js', '/packages/core/client/offline-copy.js', '/packages/core/client/download-text.js', '/packages/core/client/watch-progress.js', '/packages/core/client/quality.js', '/packages/core/client/playback-info.js', '/packages/core/client/offline-rules.js', '/packages/core/client/smart-plan.js', '/packages/core/client/subtitle-index.js', '/packages/core/client/subtitle-vtt.js', '/packages/core/client/track-preferences.js', '/packages/browser-ui/queue-view.js', '/packages/browser-ui/title-actions.js', '/packages/browser-ui/history-view.js', '/packages/browser-ui/library-states.js', '/packages/browser-ui/search-page.js', '/packages/browser-ui/letter-rail.js', '/packages/core/client/up-next.js', '/packages/core/client/title-text.js', '/packages/core/client/title-facts.js', '/packages/core/client/playback-status.js'].includes(req.url)) {
       res.writeHead(200, { 'Content-Type': 'text/javascript' }).end(await fs.readFile(path.join(__dirname, '..', req.url.slice(1))));
     } else if (req.url.startsWith('/api/')) await respond(req, res);
     else res.writeHead(200, { 'Content-Type': 'text/html' }).end('<!doctype html><title>Network regression</title><div id="toast"></div>');
@@ -69,7 +69,7 @@ test('overlapping large progress saves work on a slow connection', async () => {
     const results = await page.evaluate(async () => {
       const { createAdapter } = await import('/adapter.js');
       const { matro } = createAdapter({ user: { id: 1, username: 'viewer', role: 'viewer' } });
-      const state = { progress: { ['x'.repeat(42000)]: { position: 1, duration: 20, updated: 1 } }, queue: ['stale'], markers: { episode: [{ type: 'intro', start: 30, end: 90, source: 'manual' }] }, preferences: { autoplay: false } };
+      const state = { progress: { ['x'.repeat(42000)]: { position: 1, duration: 20, updated: 1 } }, markers: { episode: [{ type: 'intro', start: 30, end: 90, source: 'manual' }] }, preferences: { autoplay: false } };
       const baseline = await Promise.allSettled([1, 2, 3].map(() => fetch('/api/state', { method: 'PUT', body: JSON.stringify(state), keepalive: true })));
       const normal = await Promise.all([matro.save(state), matro.save(state), matro.save(state)].map(p => p.then(() => 'saved', e => e.message)));
       const options = [], originalFetch = window.fetch;
@@ -319,7 +319,10 @@ test('browser and desktop receiver control playback and hand it back through the
     await expect(receiverBox).toHaveCount(0);
 
     await button(page, 'Open Northbound').press('Enter');
-    const playOnDevice = button(page, 'Play on device');
+    // A film's page has no Play on device; the player's Devices button hands playback over.
+    await expect(button(page, 'Play on device')).toHaveCount(0);
+    await button(page, 'Play now').press('Enter');
+    const playOnDevice = button(page, 'Devices');
     await playOnDevice.press('Enter');
     const box = devices(page);
     await expect(button(box, 'Enable remote playback')).toBeVisible();
@@ -330,8 +333,8 @@ test('browser and desktop receiver control playback and hand it back through the
     await expect(playOnDevice).toBeFocused();
     await page.keyboard.press('Enter');
     await button(box, 'Enable remote playback').press('Enter');
-    await expect(box.getByRole('option', { name: 'Desktop receiver' })).toHaveCount(1);
-    await useControl(box, 'Play on selected device');
+    await expect(box.locator('.dd-trigger', { hasText: 'Desktop receiver' })).toHaveCount(1); // the visible control shows the device it will use
+    await useControl(box, 'Continue on selected device');
     await expect.poll(() => position(receiver)).toBeGreaterThan(.2);
     await useControl(box, 'Pause');
     await expect.poll(() => paused(receiver)).toBe(true);
@@ -362,7 +365,8 @@ test('browser and desktop receiver control playback and hand it back through the
 
     await page.reload();
     await button(page, 'Open Northbound').press('Enter');
-    await button(page, 'Play on device').press('Enter');
+    await page.locator('.detail-actions').getByRole('button', { name: /^(Play now|Resume)/ }).press('Enter');
+    await button(page, 'Devices').press('Enter');
     await expect(button(box, 'Enable remote playback')).toBeVisible();
   } finally {
     await desktop?.close();

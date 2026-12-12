@@ -11,7 +11,7 @@ import { downloadPlayback } from './diskBuffer';
 import { createPictureInPictureLifecycle } from './pictureInPicture';
 import { saveQuality } from '../lib/storage';
 import { loadStreamSettings, onMeteredNetwork } from '../lib/stream-settings';
-import { playbackQualities } from '../../../../packages/core/client/quality.js';
+import { titleQualities } from '../../../../packages/core/client/quality.js';
 import { savedCaption, savedTitle, type SavedMedia } from '../lib/offline';
 import { describePlayback, savedPlayback } from '../../../../packages/core/client/playback-info.js';
 import { usePlaybackPreferenceWrites } from './usePlaybackPreferenceWrites';
@@ -67,6 +67,8 @@ export function usePlayback({ base, data, item, initialPosition, saved, offline 
     base, item, data: dataRef, at, info: infoRef, markers: markersRef, sampled: sampledPlayback, offline: offlineRef,
     onRecoveryError: () => { if (mounted.current) setError('Could not save playback recovery on this device. Check available storage.'); },
   });
+  const persistRef = useRef(persist);
+  persistRef.current = persist;
   const noticeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const showNotice = useCallback((message: string, ms = 5000) => {
     if (noticeTimer.current) clearTimeout(noticeTimer.current);
@@ -104,7 +106,7 @@ export function usePlayback({ base, data, item, initialPosition, saved, offline 
     if (reportsActivityRef.current) void playbackState(base, session, playing, buffering).catch(() => {});
   }, [base, session]);
   const pictureInPicture = useMemo(() => createPictureInPictureLifecycle(
-    () => { void persist().catch(() => {}); },
+    (leaving = false) => { void persist(false, false, leaving).catch(() => {}); },
     () => { intent.current = false; player.pause(); reportActivity(false); },
   ), [persist, player, reportActivity]);
   const allowPiP = !!supportsPiP && !!info?.video;
@@ -226,6 +228,7 @@ export function usePlayback({ base, data, item, initialPosition, saved, offline 
       void persist().catch(() => {});
     };
   }, [base, item.id, load, loadText, persist, flushPreferences, savedCopy, trySavedCopy, attempt]);
+  useEffect(() => () => { void persistRef.current(false, false, true).catch(() => {}); }, []);
   useEffect(() => {
     if (reportsActivity) return () => { void stopPlayback(base, session, keepPreload.current).catch(() => {}); };
   }, [base, reportsActivity, session]);
@@ -271,8 +274,12 @@ export function usePlayback({ base, data, item, initialPosition, saved, offline 
       if (event.status === 'error' && !replacing.current) recover();
     });
     // Without a pinned track ExoPlayer may start the loudest audio track of an MKV, not the one the app shows and reports.
+    // A saved copy holds its kept audio tracks in the order its info lists them, so the one in use is pinned by position.
     const audioTracks = player.addListener('availableAudioTracksChange', ({ availableAudioTracks: tracks }) => {
-      if (mkvDirect.current && tracks.length > 1 && tracks.length === infoRef.current?.audio.length && player.audioTrack?.id !== tracks[0].id) player.audioTrack = tracks[0];
+      const kept = infoRef.current?.audio;
+      if (tracks.length < 2 || tracks.length !== kept?.length || !(mkvDirect.current || localSource.current)) return;
+      const wanted = tracks[mkvDirect.current ? 0 : Math.max(0, kept.findIndex(t => t.index === choices.current.audio))];
+      if (player.audioTrack?.id !== wanted.id) player.audioTrack = wanted;
     });
     const playing = player.addListener('playingChange', event => {
       if (!event.isPlaying) playbackStart.current = null;
@@ -294,7 +301,7 @@ export function usePlayback({ base, data, item, initialPosition, saved, offline 
       const duration = infoRef.current.duration;
       if (!reachedPlaybackEnd(Math.max(at.current, offset.current + player.currentTime), duration)) { recover(); return; }
       intent.current = false; at.current = duration || at.current; reportActivity(false);
-      void persist().catch(() => {}).then(() => endRef.current());
+      void persist(false, false, true).catch(() => {}).then(() => endRef.current());
     });
     const appState = AppState.addEventListener('change', state => {
       if (state !== 'active' && backgroundRef.current) void persist().catch(() => {});
@@ -322,7 +329,13 @@ export function usePlayback({ base, data, item, initialPosition, saved, offline 
   seekRef.current = seek;
   const setPlaybackPlaying = (shouldPlay: boolean) => { intent.current = shouldPlay; setPlaying(shouldPlay); moved.current = Date.now(); if (shouldPlay && !replacing.current) player.play(); else { player.pause(); void persist().catch(() => {}); } };
   const toggle = () => setPlaybackPlaying(replacing.current ? !intent.current : !player.playing);
-  const chooseAudio = (index: number) => { choices.current.audio = index; setAudio(index); remember({ audio: choice(infoRef.current?.audio.find(t => t.index === index)) }); void load(at.current); };
+  const chooseAudio = (index: number) => {
+    choices.current.audio = index; setAudio(index); remember({ audio: choice(infoRef.current?.audio.find(t => t.index === index)) });
+    // A saved copy already holds every track it offers: switch in place instead of reloading the file.
+    const kept = infoRef.current?.audio, tracks = player.availableAudioTracks;
+    if (localSource.current && !replacing.current && kept && tracks.length > 1 && tracks.length === kept.length) { player.audioTrack = tracks[Math.max(0, kept.findIndex(t => t.index === index))]; return; }
+    void load(at.current);
+  };
   const chooseSubtitle = (index: number | null) => {
     const previousBurn = infoRef.current?.embedded.find(t => t.index === choices.current.subtitle && t.bitmap)?.index ?? null;
     choices.current.subtitle = index; setSubtitle(index);
@@ -367,5 +380,5 @@ export function usePlayback({ base, data, item, initialPosition, saved, offline 
     setSettings(settingsRef.current);
     writePreference(patch);
   };
-  return { player, session, keepPreload, info, notice, showNotice, reloadSubtitles, scan, online, markWatched, diagnostics, markers, applyMarkers, settings, setPreference, busy, error, playing: replacing.current && !error ? intent.current : playing, position, buffered, caption, audio, subtitle, delay, audioDelay, muted, toggleMute, volume, maxVolume, setVolume, rate, quality, qualities: savedCopy || legacy ? [] : playbackQualities(info?.video), chooseQuality, persist, toggle, setPlaybackPlaying, seek, chooseAudio, chooseSubtitle, setDelay, setAudioDelay: savedCopy || legacy ? undefined : setAudioDelay, setSpeed, allowPiP, autoPiP, pictureInPicture, retry: () => { retries.current = 0; intent.current = true; if (infoRef.current) void load(at.current, true); else { setError(''); setBusy(true); setAttempt(value => value + 1); } } };
+  return { player, session, keepPreload, info, notice, showNotice, reloadSubtitles, scan, online, markWatched, diagnostics, markers, applyMarkers, settings, setPreference, busy, error, playing: replacing.current && !error ? intent.current : playing, position, buffered, caption, audio, subtitle, delay, audioDelay, muted, toggleMute, volume, maxVolume, setVolume, rate, quality, qualities: savedCopy || legacy ? [] : titleQualities(info?.video, quality), chooseQuality, persist, toggle, setPlaybackPlaying, seek, chooseAudio, chooseSubtitle, setDelay, setAudioDelay: savedCopy || legacy ? undefined : setAudioDelay, setSpeed, allowPiP, autoPiP, pictureInPicture, retry: () => { retries.current = 0; intent.current = true; if (infoRef.current) void load(at.current, true); else { setError(''); setBusy(true); setAttempt(value => value + 1); } } };
 }

@@ -136,7 +136,7 @@ export function createOffline(user, { inspect, subtitlePath, sendSubtitle, onSma
       const texts = {}, tracks = [];
       const send = (path, headers, requestSignal) => fetch(path, { credentials: 'same-origin', signal: requestSignal, headers });
       for (const track of info.subtitles) {
-        if (!isTextCaption(track)) continue;
+        if (!isTextCaption(track) || (choice?.subtitles && !choice.subtitles.includes(track.index))) continue;
         const caption = await optionalCaption(requestSignal => send(subtitlePath(id, track.index), {}, requestSignal), signal);
         if (caption !== undefined) { texts[track.index] = caption; tracks.push(track); }
       }

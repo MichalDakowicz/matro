@@ -1,9 +1,9 @@
 /* Only what the web adds to the desktop's own stylesheet: sign-in, profile, and hiding desktop-only controls. */
 .window-zone{gap:14px}
 .window-zone .brand{padding-left:10px}
-/* Downloads and Folders belong to the head account. SSH remains desktop-only. */
-body.role-viewer .dock-item[data-tab="downloads"],[data-action="ssh"]{display:none!important}
-body.role-viewer .dock-item[data-tab="folders"],body.role-viewer [data-action="fix-match"]{display:none!important}
+/* Folders and the host's downloads belong to the head account (they live in Settings). SSH remains desktop-only. */
+[data-action="ssh"]{display:none!important}
+body.role-viewer [data-action="fix-match"]{display:none!important}
 body.role-viewer [data-action="folder"],body.role-viewer [data-action="files"]{display:none!important}
 
 .web-avatar{width:40px;height:40px;border-radius:50%;display:grid;place-items:center;flex:none;font-weight:600;font-size:15px;color:#fff;border:1px solid rgb(var(--ink) / 0.18);background:linear-gradient(160deg,hsl(var(--h) 45% 40%),hsl(calc(var(--h) + 30) 40% 16%))}
@@ -25,9 +25,6 @@ body.role-viewer [data-action="folder"],body.role-viewer [data-action="files"]{d
 .saved-download-row .pill{justify-self:start}
 .offline-indicator{white-space:nowrap}
 body.in-player .offline-indicator,body.fullscreen .offline-indicator{display:none}
-.web-layer{position:fixed;inset:0;z-index:120;background:var(--bg);overflow-y:auto}
-.web-back{position:fixed;top:18px;left:28px;z-index:121;width:50px;height:50px;border-radius:50%;background:rgb(var(--glass) / .55);border:1px solid rgb(var(--ink) / 0.08);backdrop-filter:blur(18px);box-shadow:0 10px 30px #0006;color:var(--soft);font-size:20px;display:flex;align-items:center;justify-content:center}
-.web-back:hover{color:var(--text);background:rgb(var(--glass-hi) / .8)}
 .web-page{max-width:1000px}
 .web-who{display:flex;align-items:center;gap:24px}
 .web-group-title{margin:0 0 18px;padding-top:22px;border-top:1px solid var(--line);font-size:12px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--dim)}
@@ -35,13 +32,13 @@ body.in-player .offline-indicator,body.fullscreen .offline-indicator{display:non
 .web-row{grid-template-columns:44px minmax(0,1fr) auto auto}
 .web-row .source-icon{font-size:11px}
 .web-fields{margin:18px 0 8px;grid-template-columns:1fr 1fr}
-.web-fields select,.ssh-fields.web-fields input{width:100%;box-sizing:border-box;padding:12px;border:1px solid rgb(var(--ink) / 0.19);border-radius:8px;background:rgb(var(--ink) / 0.03);color:var(--text);font:inherit}
-.web-fields select option{background:var(--panel)}
+.web-fields .dd{display:flex;width:100%}.ssh-fields.web-fields input{width:100%;box-sizing:border-box;padding:12px;border:1px solid rgb(var(--ink) / 0.19);border-radius:8px;background:rgb(var(--ink) / 0.03);color:var(--text);font:inherit}
+
 .web-fields input[type=file]{padding:9px 12px}
 .web-form,.web-inline{display:flex;flex-direction:column;gap:6px}
 .web-inline{flex-direction:row;flex-wrap:wrap;gap:10px;margin-top:16px}.web-inline input{flex:1;min-width:160px;height:44px;padding:0 14px;border:1px solid rgb(var(--ink) / 0.19);border-radius:8px;background:rgb(var(--ink) / 0.03);color:var(--text);font:inherit}
 .web-error,.web-status{min-height:1.4em;margin:0;font-size:13px;color:var(--warn)}.web-status{color:var(--muted)}
-.movie-request-form{max-width:600px;margin-bottom:12px;display:grid;gap:12px}
+.movie-request-form{max-width:600px;margin:0 auto 12px;display:grid;gap:12px}
 .movie-request-form>button[type=submit]{justify-self:start}.movie-request-form [hidden]{display:none}
 .movie-request-picks{list-style:none;margin:0;padding:0;display:grid;gap:6px}.movie-request-picks:empty{display:none}
 .movie-request-pick{display:flex;align-items:center;gap:12px;width:100%;min-height:54px;padding:6px 12px 6px 6px;text-align:left;background:var(--panel);border:1px solid var(--line);border-radius:12px}
@@ -62,19 +59,18 @@ body.in-player .offline-indicator,body.fullscreen .offline-indicator{display:non
 .web-login .search-field{height:56px}.web-login .search-field input{font-size:17px}.web-login .pill{height:52px;font-size:15px}
 .web-login .show-hint{margin-top:6px}.web-login .web-error{color:var(--warn)}
 .web-picker{display:flex;flex-direction:column;gap:12px}.web-picker .picker{display:flex;flex-direction:column;max-height:46vh;overflow:auto}
-dialog.web-dialog{width:min(520px,calc(100vw - 32px));max-height:calc(100vh - 48px);overflow:auto}
+dialog.web-dialog{--dialog-pad:28px;padding:var(--dialog-pad);width:min(520px,calc(100vw - 32px));max-height:calc(100vh - 48px);overflow:auto}
 dialog.web-dialog .muted{margin:10px 0}
 .remote-device{display:grid;gap:12px}
 .remote-device>.pill{justify-self:start}
 .remote-device-field label{display:grid;gap:6px;color:var(--muted);font-size:13px}
-.remote-device-field input,.remote-device-field select{font:inherit;color:var(--text);background:var(--panel);border:1px solid rgb(var(--ink) / .22);border-radius:999px;min-height:44px;padding:0 14px;width:100%}
+.remote-device-field .dd{display:flex;width:100%}.remote-device-field input{font:inherit;color:var(--text);background:var(--panel);border:1px solid rgb(var(--ink) / .22);border-radius:999px;min-height:44px;padding:0 14px;width:100%}
 .remote-device .pill,.remote-device-button{min-height:44px;min-width:44px}
-.player-device-button{pointer-events:auto;background:rgb(26 26 28 / .65);backdrop-filter:blur(18px);border-color:rgb(var(--ink) / .16);color:#f3f1ec;padding-inline:14px}
 .remote-device-actions{flex-wrap:wrap;gap:8px;margin:0}
 .remote-device .remote-device-actions .pill{flex:1 1 auto;white-space:nowrap}
 .remote-device [hidden]{display:none}
 .web-dialog:has(.remote-device) .icon-button{width:44px;height:44px}
-@media(max-width:720px),(pointer:coarse) and (max-height:480px){.web-back{left:12px}.web-fields{grid-template-columns:1fr}.web-who{gap:16px}}
+@media(max-width:720px),(pointer:coarse) and (max-height:480px){.web-fields{grid-template-columns:1fr}.web-who{gap:16px}}
 /* The player owns the whole window. */
 body.in-player .web-profile,body.fullscreen .web-profile{display:none}
 .web-code{white-space:nowrap;margin:18px 0 8px;padding:18px;border-radius:12px;background:rgb(var(--ink) / 0.05);border:1px solid var(--line);font-size:28px;letter-spacing:.12em;text-align:center;user-select:all}
@@ -91,17 +87,18 @@ body.no-fullscreen [data-action="fullscreen"]{display:none!important}
   /* Top corner: just the mark and the avatar. */
   .offline-indicator{position:fixed;top:64px;right:14px;max-width:calc(100vw - 28px);height:auto;min-height:36px;white-space:normal;background:rgb(var(--glass) / .85);backdrop-filter:blur(18px)}
   .window-zone{padding:12px 14px 8px;gap:10px}body:not(.in-player):not(:has(#detail-overlay)) .window-zone:before{content:'';position:fixed;top:0;left:0;right:0;height:68px;z-index:-1;pointer-events:none;background:linear-gradient(var(--bg) 55%,rgb(var(--bg-rgb) / 0))}.brand{height:44px;padding:0}.brand span{display:none}.brand-mark{width:34px;height:34px}.web-avatar{width:36px;height:36px;font-size:14px}
-  .title-links{display:none!important}
+  .title-links button:not(#mnemo-link){display:none}
+  .title-links #mnemo-link{min-height:44px;padding:0 16px;align-items:center;border-radius:999px;background:rgb(var(--glass) / .55);border:1px solid rgb(var(--ink) / 0.08);backdrop-filter:blur(18px)}
   /* Dock moves to the bottom as an icon-only pill. */
   .dock-wrap{top:auto;left:14px;right:14px;margin:0 auto;bottom:calc(14px + env(safe-area-inset-bottom));max-width:420px}
   .dock{width:100%;justify-content:space-between;padding:4px}.dock-item{flex:1;justify-content:center;height:46px;padding:0}.dock-item svg{width:20px;height:20px}.dock-label{display:none}
-  body:has(#detail-overlay) .dock,body:has(#detail-overlay) .help-button{display:none}
+  body:has(#detail-overlay):not(.web-layer-open) .dock,body:has(#detail-overlay) .help-button{display:none}
   .dock-back{position:fixed;top:12px;left:14px;z-index:90;width:44px;height:44px;margin:0}
   body:not(:has(#detail-overlay)) .dock-back{position:absolute}
-  .help-button{right:14px;bottom:calc(80px + env(safe-area-inset-bottom));width:40px;height:40px;font-size:15px}
+  .help-button{right:14px;bottom:calc(80px + env(safe-area-inset-bottom));width:40px;height:40px}
+  .letter-rail{top:calc(128px + env(safe-area-inset-bottom));bottom:calc(128px + env(safe-area-inset-bottom))}
   /* Focus and in-page scrolling stop above the dock. */
   .shell{scroll-padding-bottom:calc(104px + env(safe-area-inset-bottom))}
-  .library-footer{padding:20px 18px calc(132px + env(safe-area-inset-bottom));gap:12px}.scanner-status{min-width:0;flex-basis:100%}
   #toast{bottom:calc(90px + env(safe-area-inset-bottom));max-width:calc(100vw - 32px)}
   .grid{grid-template-columns:repeat(auto-fill,minmax(96px,1fr));gap:22px 12px}
   .card .card-name{font-size:12.5px;margin-top:8px;white-space:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;text-overflow:clip}.card>.card-meta{font-size:11px;white-space:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
@@ -124,20 +121,17 @@ body.no-fullscreen [data-action="fullscreen"]{display:none!important}
   .detail-hero-fade,:root[data-theme=light] .detail-hero-fade{background:linear-gradient(180deg,rgb(var(--bg-rgb) / .3),rgb(var(--bg-rgb) / 0) 24%,rgb(var(--bg-rgb) / .55) 64%,var(--bg) 96%)}
   .detail-body{padding:260px 18px calc(40px + env(safe-area-inset-bottom))}.detail-head{margin-left:0;max-width:none;min-height:0}
   .detail-poster{display:none}
-  .detail-head h2{font-size:36px}.detail-title-row{gap:2px 12px}.detail-sub{margin-top:12px}.detail-overview{font-size:14px;margin-top:14px;max-width:none}
+  .detail-head h2{font-size:36px}.detail-title-row{gap:2px 12px}.detail-sub{margin-top:12px}.detail-about{margin-top:14px;max-width:none}.detail-overview{font-size:14px}
   /* Play spans the row; every other action keeps its label, two to a row. Save offline is one menu on shows. */
   .detail-actions{margin-top:20px;gap:8px}.detail-actions .pill{min-height:44px;height:auto;padding:6px 14px;font-size:14px;line-height:1.2;white-space:normal;text-align:center}.detail-actions .pill.primary{flex:1 1 100%;height:50px;font-size:15px;white-space:nowrap}
   .detail-actions .pill:not(.primary){flex:1 1 calc(50% - 4px)}.detail-actions .pill[data-upgrade]{order:9;flex:1 1 100%}
   .menu{display:block;position:relative;flex:none}.menu-toggle{display:inline-flex}.menu-toggle svg:last-child{transform:rotate(90deg);transition:transform .2s}.menu.open .menu-toggle svg:last-child{transform:rotate(-90deg)}
   .menu-items{display:none;position:absolute;z-index:30;top:calc(100% + 6px);left:0;min-width:100%;width:max-content;max-width:calc(100vw - 36px);flex-direction:column;gap:2px;padding:6px;border-radius:16px;background:rgb(var(--glass-solid) / .97);border:1px solid var(--line);box-shadow:0 18px 50px #0009;backdrop-filter:blur(24px)}.menu.open .menu-items{display:flex}
   .detail-actions .split{flex:1 1 100%}.detail-actions .split .split-main{flex:1 1 auto}
-  .menu-items .text-button{flex:none;width:100%;height:48px;margin:0;padding:0 14px;justify-content:flex-start;border:0;border-radius:12px;color:var(--text);font-size:14px;text-align:left;white-space:nowrap}.menu-items .text-button:hover{background:rgb(var(--ink) / 0.07)}
-  .ratings{margin-top:26px;max-width:none}.ratings div{padding:0 12px}.ratings strong{font-size:22px}
+  .ratings{margin-top:22px;max-width:none}
   .detail-panels{gap:16px;margin-top:28px}.panel{flex-basis:100%;padding:18px}.panel.flat{padding:0}
-  .panel-head{flex-wrap:wrap}.season-tabs{margin-left:0;flex-basis:100%;order:3;overflow-x:auto;flex-wrap:nowrap;padding-bottom:4px}.season-tabs .chip{flex:none}
-  /* Episodes sit straight on the page; Save and watched actions live in a trailing 44px menu. */
-  .panel.episodes{padding:0;background:none;border:0}.panel.episodes .panel-head{margin-bottom:10px}
-  .episode-entry{position:relative}.episode-menu{flex:none;margin-top:2px}.episode-menu .menu-toggle{width:44px;height:44px;color:var(--soft)}.episode-menu .menu-items{left:auto;right:0;top:calc(100% - 2px);min-width:200px}
+  .panel-head{flex-wrap:wrap}.season-tabs{flex-basis:100%;overflow-x:auto;flex-wrap:nowrap;padding-bottom:4px}.season-tabs .chip{flex:none}.episodes-actions{margin-left:0;justify-content:flex-start}.episodes-actions .split .menu-items{left:0;right:auto}
+  /* Episodes: pills on their own row, actions under them, rows full width. */
   .path-box{display:none}.episode-grid{grid-template-columns:minmax(0,1fr)}.episode-still{width:112px}
   .panel.flat .facts{grid-template-columns:1fr 1fr;gap:16px}
   .cast-grid{grid-template-columns:repeat(auto-fill,minmax(92px,1fr));gap:18px 10px}.cast-member strong{font-size:12.5px;margin-top:8px}
@@ -145,13 +139,12 @@ body.no-fullscreen [data-action="fullscreen"]{display:none!important}
   .search-field{height:54px;padding:0 8px 0 18px}.search-field input{font-size:17px}.search-field kbd{display:none}.search-hero{margin-bottom:28px}
   .source-row{grid-template-columns:40px minmax(0,1fr) auto;gap:12px;padding:14px}.source-icon{width:40px;height:40px}.source-count{display:none}
   .web-row{grid-template-columns:40px minmax(0,1fr) auto}
-  dialog{padding:22px;max-width:calc(100vw - 24px)}.match-dialog,#ssh-dialog{width:calc(100vw - 24px)}
+  dialog{padding:22px;max-width:calc(100vw - 24px)}dialog.web-dialog{--dialog-pad:22px}.match-dialog,#ssh-dialog{width:calc(100vw - 24px)}
   .web-stats{grid-template-columns:1fr 1fr;gap:18px 16px}.web-stats strong{font-size:26px}.web-page{padding-top:76px}.web-page .page-head{gap:14px}.web-page .page-head>.pill{width:100%}
   /* Player: transport on one row, utilities on another, nothing hover-only. */
   /* The receiver's drag strip would otherwise lie over the player's Back. */
   body.in-player .window-zone,body.in-player .titlebar{display:none}
-  .player-top{padding:calc(12px + env(safe-area-inset-top)) 14px 20px;min-height:0;gap:8px}.player-chips{display:none}.player-heading h1{font-size:15px}.player-heading p{font-size:12px}
-  .player-actions [data-action="complete-current"]{display:none}
+  .player-top{--bar:44px;padding:calc(12px + env(safe-area-inset-top)) 10px 20px;min-height:0;gap:6px}.player-heading h1{font-size:17px}.player-heading p{font-size:12px}
   .stage:not(.idle) .segment-tools{right:14px;bottom:calc(188px + env(safe-area-inset-bottom))}
   .player-controls{padding:56px 14px calc(12px + env(safe-area-inset-bottom))}
   .timeline{flex-wrap:wrap;gap:0 10px}.seek-area{order:-1;flex-basis:100%;height:34px}
@@ -162,7 +155,6 @@ body.no-fullscreen [data-action="fullscreen"]{display:none!important}
   .control-group:first-child{justify-content:center;gap:10px}
   .control-group .volume,.control-group .volume-value,.control-group [data-action="mute"]{display:none}
   .player-controls .icon-button{width:46px;height:46px}.play-toggle.icon-button{width:60px;height:60px}.skip-button svg{width:28px;height:28px}
-  .speed.icon-button{width:auto;min-width:46px}
   .stage-message{padding:90px 24px 170px}
   .player-layout.with-queue .stage{right:0}
   .queue-panel{top:auto;left:0;right:0;bottom:0;width:auto;max-width:none;height:62%;border-radius:22px 22px 0 0;animation:sheet-in .35s cubic-bezier(.2,.75,.15,1);z-index:20}
@@ -172,11 +164,10 @@ body.no-fullscreen [data-action="fullscreen"]{display:none!important}
   /* Panels sit under the picture, not over it: while one is open the picture moves to the top and the sheet fills the space above the seek bar (--seek-clear is the controls' height). */
   .player-layout{--seek-clear:196px}
   .player-layout:has(.tracks-panel) video,.player-layout.with-queue video{object-position:50% 0}
-  .tracks-panel,.segments-panel{left:10px;right:10px;bottom:calc(var(--seek-clear) + env(safe-area-inset-bottom));width:auto;max-width:none;max-height:max(180px,calc(100% - 56.25vw - var(--seek-clear) - env(safe-area-inset-bottom) - env(safe-area-inset-top) - 24px));padding:14px 14px 28px;overscroll-behavior:contain}
-  /* A fade at the foot tells you there is more to scroll. */
-  .tracks-panel::after{content:'';position:sticky;bottom:-28px;display:block;height:34px;margin:-6px -14px -28px;pointer-events:none;background:linear-gradient(#0000,rgb(var(--glass-solid) / .95))}
-  .tracks-heading .icon-button{width:44px;height:44px}.track-columns{grid-template-columns:1fr}.track-option{min-height:48px}
-  .track-bottom{flex-direction:column;align-items:stretch;gap:10px}.delay-controls{justify-content:space-between}.delay-controls .icon-button{width:44px;height:44px}.track-bottom .text-button{height:44px;border:1px solid rgb(var(--ink) / 0.14);border-radius:999px;color:var(--text);font-size:14px}
+  /* One column; the whole sheet scrolls rather than each list. */
+  .tracks-panel,.tracks-panel.from-top,.tracks-panel.wide,.tracks-panel.tracks-main{left:10px;right:10px;top:auto;bottom:calc(var(--seek-clear) + env(safe-area-inset-bottom));width:auto;min-width:0;max-width:none;max-height:max(180px,calc(100% - 56.25vw - var(--seek-clear) - env(safe-area-inset-bottom) - env(safe-area-inset-top) - 24px));overflow-y:auto;transform-origin:50% 100%}
+  .track-columns{grid-template-columns:1fr}.track-column+.track-column{border-left:0;border-top:1px solid var(--pline)}.tracks-main .panel-list{overflow:visible}.tracks-main .track-columns,.tracks-main .track-column{flex:none;min-height:auto}
+  .action-chip{width:48px}.panel-head .icon-button{width:44px;height:44px}.menu-row{min-height:48px}.stepper .icon-button{width:44px;height:44px}.panel-filter{height:44px}
   .size-options button{height:44px}.sub-style .size-options button{min-width:44px}
   .sub-style-row .volume{display:block;width:100%}.sub-style-row>span{width:100%}
   .queue-actions .icon-button{width:44px;height:44px}.queue-format{display:none}
@@ -188,7 +179,7 @@ body.no-fullscreen [data-action="fullscreen"]{display:none!important}
   .stage-message{padding:56px 24px 96px}.stage-message.error{padding-block:48px 12px}.stage-card{gap:6px;padding:14px}
   .control-row{flex-direction:row}.control-group{width:auto}.control-group:first-child{justify-content:flex-start}
   .player-controls .icon-button{width:40px;height:40px}.play-toggle.icon-button{width:48px;height:48px}
-  .tracks-panel{bottom:90px;max-height:calc(100% - 110px)}.queue-panel{height:100%;width:340px;left:auto;border-radius:20px 0 0 20px}
+  .tracks-panel,.tracks-panel.from-top,.tracks-panel.wide,.tracks-panel.tracks-main{bottom:90px;max-height:calc(100% - 110px)}.queue-panel{height:100%;width:340px;left:auto;border-radius:20px 0 0 20px}
 }
 /* Touch, turned sideways: 44px buttons, and the tracks and queue panels dock at the right with the picture, header and controls shrinking beside them (as the queue does on desktop). */
 @media(pointer:coarse) and (max-height:480px){
@@ -196,8 +187,8 @@ body.no-fullscreen [data-action="fullscreen"]{display:none!important}
   .detail-hero{height:240px}.detail-body{padding-top:110px}.detail-head h2{font-size:30px}
   .player-layout{--dock:372px}
   .player-layout:has(.tracks-panel) .stage{right:var(--dock)}.player-layout.with-queue .stage{right:var(--dock)}
-  .tracks-panel,.segments-panel,.queue-panel{position:fixed;top:0;bottom:0;left:auto;right:0;height:auto;width:calc(var(--dock) - 12px);max-height:none;border-radius:20px 0 0 20px;padding-top:12px}
-  .queue-panel{padding-top:0}.tracks-panel::after{display:none}
+  .tracks-panel,.tracks-panel.from-top,.tracks-panel.wide,.tracks-panel.tracks-main,.queue-panel{position:fixed;top:0;bottom:0;left:auto;right:0;height:auto;width:calc(var(--dock) - 12px);max-height:none;border-radius:20px 0 0 20px}
+  .queue-panel{padding-top:0}
   .player-layout:has(.tracks-panel) video,.player-layout.with-queue video{object-position:50% 50%}
 }
 @media(hover:none){.seek-preview{display:none!important}.queue-actions{opacity:1}.remove-continue{opacity:1}}
@@ -208,3 +199,85 @@ body.no-fullscreen [data-action="fullscreen"]{display:none!important}
 :root[data-theme=light] .help-button[aria-expanded=true]{background:var(--white)}
 :root[data-theme=light] .help-button:not([aria-expanded=true]):hover,:root[data-theme=light] .web-back:hover{background:rgb(var(--ink) / .12)}
 @media(max-width:400px){.web-code{font-size:20px;letter-spacing:.06em}}
+/* The account at the head of the settings page. */
+.set-who{display:flex;flex-wrap:wrap;align-items:center;gap:16px 24px;padding:4px 0 26px;min-width:0}.set-who .web-avatar.big{width:76px;height:76px;font-size:30px}
+.set-who-text{flex:1 1 200px;min-width:0}.set-who .set-name{margin:0;font-size:38px;font-weight:300;letter-spacing:-.045em;line-height:1.1}.set-who .set-hint{margin:4px 0 0}
+.set-stack.wide{width:100%;align-items:stretch}.set-stack.wide .search-field{height:48px}
+.set-server .mono{font-size:12px}
+
+/* Sign-in library wall (signin-wall.js): the form keeps the left two fifths; past a soft, blurred edge on the same slant,
+   tilted poster columns drift up and down. The tilted columns are oversized so no corner of the wall is ever empty. Posters are the only colour. Pointing at one pauses the wall and shows the title beside it. */
+.signin .welcome{position:relative;z-index:1;max-width:calc(34vw - 72px)}.signin .welcome h1{font-size:clamp(40px,3.4vw,56px)}
+/* A slanted gradient starts on the line through the wall's top-left corner, so every stop carries the slant's height
+   (19.1vh = tan 11° of the height) to stay clear at the bottom; the wall's left puts the start of the fade just past the form at mid-height.
+   --form-end: where the form's text ends (the page is centred and capped at 1720px), so on big screens the wall sits beside it.
+   --slant: the edge leans like '/', from about 46% of the width at the top to 34% at the bottom. --tilt: the columns (the way the posters scroll) lean the other way, like '\', less. */
+.signin{--slant:11deg;--tilt:-6deg;--form-end:calc(max(0px,(100vw - 1720px) / 2) + 56px + min(520px,34vw - 72px))}
+.signin-wall{position:fixed;top:0;bottom:0;right:0;left:calc(var(--form-end) + 24px - 4vw - 9.7vh);overflow:hidden;--edge:linear-gradient(calc(90deg + var(--slant)),transparent calc(19.1vh + 4vw),#000 calc(19.1vh + 18vw));-webkit-mask-image:var(--edge);mask-image:var(--edge)}
+/* The blur under moving posters is redrawn every frame, so it covers only the strip along the edge. */
+.signin-wall::after{content:'';position:absolute;top:0;bottom:0;left:0;width:calc(20vh + 28vw);pointer-events:none;-webkit-backdrop-filter:blur(16px);backdrop-filter:blur(16px);--soft:linear-gradient(calc(90deg + var(--slant)),#000 calc(19.1vh + 8vw),transparent calc(19.1vh + 24vw));-webkit-mask-image:var(--soft);mask-image:var(--soft)}
+.signin-tilt{position:absolute;inset:-25% -20%;display:flex;justify-content:center;gap:14px;transform:rotate(var(--tilt))}
+.signin-col{flex:none;width:clamp(104px,7.6vw,156px)}
+.signin-track{display:flex;flex-direction:column;gap:14px;will-change:transform;animation:signin-drift var(--dur,60s) linear infinite}
+@keyframes signin-drift{to{transform:translateY(calc(-50% - 7px))}}
+/* Each poster's art blurs out around it, as the library reel's glow does (blur, .36 dark / .18 light). The moving track is its own
+   compositor layer, so the blur is drawn once, not every frame. */
+/* Halos sit at z-index -1 in the track's own layer, behind every poster, so a halo only tints the background between posters.
+   That holds only while a poster makes no stacking context of its own: dimming and lifting act on the image and halo, not the poster. */
+.signin-poster{position:relative;display:block;aspect-ratio:2/3}
+.signin-poster img{position:relative;display:block;width:100%;height:100%;object-fit:cover;user-select:none;border-radius:6px;background:rgb(var(--bg-rgb));transition:opacity .4s cubic-bezier(.2,.75,.15,1),transform .4s cubic-bezier(.2,.75,.15,1)}
+.signin-poster::before{content:'';position:absolute;inset:-12%;z-index:-1;background:var(--art) center/cover;filter:blur(28px);opacity:.36;transition:opacity .4s cubic-bezier(.2,.75,.15,1)}
+:root[data-theme=light] .signin-poster::before{opacity:.18}
+.signin-wall.paused .signin-track,.signin-wall.held .signin-track{animation-play-state:paused}
+/* Pause/play: a bare icon over the posters; a soft shadow, not a background, keeps it legible over bright art. */
+.signin-hold,.signin-browse{position:fixed;bottom:18px;z-index:21;height:36px;display:grid;place-items:center;color:#f3f1ec;opacity:.8;filter:drop-shadow(0 1px 2px #000c) drop-shadow(0 0 8px #0008)}
+.signin-hold{right:22px;width:36px;border-radius:50%}.signin-hold svg{width:18px;height:18px}
+.signin-browse{right:66px;padding:0 10px;border-radius:6px;font-size:12px;clip-path:inset(50%)}
+.signin-hold:hover,.signin-hold:focus-visible,.signin-browse:focus-visible{opacity:1}
+.signin-browse:focus-visible{clip-path:none}
+.signin-wall.paused .signin-poster:not(.lit) img{opacity:.4}.signin-wall.paused .signin-poster:not(.lit)::before{opacity:.14}:root[data-theme=light] .signin-wall.paused .signin-poster:not(.lit)::before{opacity:.07}.signin-wall.paused .signin-poster.lit img{transform:scale(1.04)}
+.signin-detail{position:fixed;z-index:20;width:min(320px,calc(100vw - 32px));padding:18px 20px 20px;border-radius:18px;background:rgb(var(--glass) / .82);border:1px solid var(--line);backdrop-filter:blur(18px);box-shadow:0 24px 60px #0008}
+.signin-detail.browsing{right:22px;bottom:64px}
+.signin-detail h2{font-size:24px;line-height:1.1;letter-spacing:-.04em;margin-top:6px}
+.signin-meta{font-size:12px;color:var(--dim)}
+.signin-links{display:flex;align-items:center;gap:16px;margin-top:14px}.signin-links[hidden]{display:none}
+.signin-link{display:flex;align-items:center;gap:7px;padding:4px 0;color:var(--muted);font-size:12px;text-decoration:none;transition:color .35s cubic-bezier(.2,.75,.15,1)}a.signin-link:hover{color:var(--text)}
+.signin-link .mark{display:block;background:currentColor;-webkit-mask-position:center;mask-position:center;-webkit-mask-size:contain;mask-size:contain;-webkit-mask-repeat:no-repeat;mask-repeat:no-repeat}
+.signin-about{margin-top:10px;font-size:13.5px;line-height:1.55;color:var(--muted);display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+:root[data-theme=light] .signin-detail{box-shadow:0 24px 60px #0003}
+@media(prefers-reduced-motion:reduce){.signin-track{animation:none}.signin-hold{display:none}.signin-poster img,.signin-poster::before{transition:none}}
+body.reduce-motion .signin-track{animation:none}body.reduce-motion .signin-hold{display:none}
+/* Narrower windows and phones: a short band above the form, edge cut on the slant. */
+@media(max-width:980px){
+  .signin .welcome{max-width:640px}
+  .signin{padding-top:236px}
+  .signin-wall{position:absolute;left:0;bottom:auto;height:210px;--edge:linear-gradient(174deg,#000 55%,transparent 98%)}
+  .signin-wall::after{width:auto;right:0;--soft:linear-gradient(174deg,transparent 40%,#000 85%)}
+  .signin-tilt{inset:-60% -20%}
+  .signin-col{width:92px}
+  .signin-detail:not(.browsing){display:none}
+  .signin-detail.browsing{top:192px;right:16px;bottom:auto}
+  .signin-hold,.signin-browse{position:absolute;top:150px;bottom:auto}
+  .signin-hold{right:18px}
+}
+@media(max-width:720px),(pointer:coarse) and (max-height:480px){.signin{padding-top:220px}.signin-wall{height:190px}.signin .welcome{min-height:0}}
+/* The sign-in page scrolls on its own (the body never does), and a short landscape phone drops the band so the form fits. */
+.web-signin{height:100%;overflow-y:auto;overscroll-behavior:contain}
+@media(max-width:980px) and (max-height:500px){.signin{padding-top:76px}.signin-wall,.signin-hold,.signin-browse,.signin-detail.browsing{display:none}}
+/* Save offline: groups set apart by space and a quiet heading, no boxes. */
+.save-dialog{display:flex;flex-direction:column;gap:26px;margin-top:18px}
+.save-group h3{display:flex;align-items:baseline;gap:10px;margin-bottom:12px}.save-group h3 small{font-size:12px;font-weight:400;color:var(--dim);font-variant-numeric:tabular-nums}
+.save-group:has(>.text-button){display:grid;grid-template-columns:1fr auto auto;column-gap:4px;align-items:baseline}.save-group:has(>.text-button)>h3{grid-column:1}.save-group:has(>.text-button)>:not(h3,.text-button){grid-column:1/-1}
+.save-dialog input[type=checkbox]{flex:none;width:18px;height:18px;margin:0;accent-color:var(--white)}
+.save-seasons{display:flex;flex-direction:column;max-height:min(230px,30vh);margin:0 -10px;padding:0 10px;overflow-y:auto;overscroll-behavior:contain}
+.save-season-head{display:flex;align-items:center;gap:12px;min-height:46px;border-top:1px solid var(--line)}.save-season:first-child .save-season-head{border-top:0}
+.save-season-toggle{flex:1;display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:46px;text-align:left;font-size:14px;font-weight:600}.save-season-toggle small{font-size:12px;font-weight:400;color:var(--dim);font-variant-numeric:tabular-nums}
+.save-episodes{padding:0 0 8px 30px}
+.save-episode{display:flex;align-items:center;gap:12px;min-height:40px;font-size:13.5px;cursor:pointer}.save-episode:has(:disabled){cursor:default;color:var(--dim)}
+.save-code{flex:none;min-width:3.8em;font-family:'Geist Mono',ui-monospace,monospace;font-size:12px;color:var(--dim)}.save-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.save-episode small{font-size:12px;color:var(--dim)}
+.save-dialog .chip{display:inline-flex;align-items:center;height:36px;transition:background-color .35s cubic-bezier(.2,.75,.15,1),color .35s cubic-bezier(.2,.75,.15,1),border-color .35s cubic-bezier(.2,.75,.15,1)}.save-dialog .chip[aria-pressed=true]{background:var(--white);color:var(--on-primary);border-color:var(--white)}
+.save-group:has(>.save-field){display:flex;flex-direction:column;gap:2px}.save-field{display:flex;align-items:center;justify-content:space-between;gap:16px;min-height:48px;font-size:14px}.save-field .dd{flex:0 1 220px}.save-value{color:var(--soft);font-variant-numeric:tabular-nums}
+.save-note{font-size:12px;line-height:1.5;color:var(--dim)}.save-dialog .show-actions{position:sticky;bottom:calc(-1 * var(--dialog-pad));margin:0 calc(-1 * var(--dialog-pad)) calc(-1 * var(--dialog-pad));padding:14px var(--dialog-pad) var(--dialog-pad);background:var(--panel);border-radius:0 0 20px 20px}
+@media(pointer:coarse){.save-dialog .chip{height:44px}.save-episode{min-height:44px}.save-dialog input[type=checkbox]{width:22px;height:22px}}
+body.reduce-motion .save-dialog .chip{transition:none}
+/* Sign-in, invite and first-run setup: the column sits in the middle of the page, not against its left edge. */

@@ -1,27 +1,30 @@
 import { browseIdentity } from '../lib/browse-identity';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, AppState, BackHandler, Keyboard, Platform, StyleSheet, Text, View } from 'react-native';
+import { AccessibilityInfo, Alert, AppState, BackHandler, Keyboard, Platform, StyleSheet, Text, View } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { accountChanged, changeProgress, changeProgressMany, inspect, legacyServer, library, mediaHeaders, request, resolveTitle, ServerError, syncDismissal, updateWatchOptions, type DiscoverPick, type Item, type Library, type ListChange, type MnemoStatus, type TitleList, type MovieRequest, type RequestDraft, type TrackDefaults, type TrackPreference } from '../lib/server';
+import { dismissalScope, showIndex } from '../lib/offline-view';
+import { createEditionPicks } from '../../../../packages/core/client/edition-picks.js';
+import { accountChanged, changeProgress, changeProgressMany, inspect, legacyServer, library, mediaHeaders, request, resolveTitle, ServerError, syncDismissal, updateWatchOptions, type DiscoverPick, type Item, type Library, type MnemoStatus, type MovieRequest, type RequestDraft, type TrackDefaults, type TrackPreference } from '../lib/server';
 import { onPendingLink, takePendingLink } from '../lib/pending-link';
 import type { TitleLink } from '../lib/mnemo';
-import { WatchSheet } from '../components/WatchSheet';
+import { WatchPage } from '../components/WatchPage';
+import { whatToWatchAvailable } from '../lib/watch-session';
 import type { RateProps } from '../components/TitleLinks';
 import { progressRecovery, recoveryScope, rememberProgress } from '../lib/storage';
 import { savesNeedingAttention } from '../lib/offline-storage';
-import { continueItems, groupLibrary, metadataFor, nameFor, savedServes, titleKey, trackKey } from '../../../../packages/core/client/library';
+import { chosenEdition, continueItems, editionKey, editionServer, episodeEditionServer, editionsOf, episodeWatched, groupLibrary, rememberEdition, metadataFor, nameFor, savedServes, titleKey, trackKey } from '../../../../packages/core/client/library';
 import { failure, plainNotice } from '../lib/network-errors';
-import { useQueueWrites } from '../lib/useQueueWrites';
-import { markedProgress, normalizeProgress, playedLength, queueChange, seasonOf } from '../../../../packages/core/client/watch-progress.js';
-import { newIds, nextInQueue, playQueue, queueItems, queueToast, withoutIds } from '../../../../packages/core/client/queue.js';
+import { episodeKey, episodeWatcher, includeEpisodeEditions, markedProgress, normalizeProgress, playedLength, seasonOf } from '../../../../packages/core/client/watch-progress.js';
+import { nextEpisode } from '../../../../packages/core/client/up-next.js';
+import { multiAudioServer } from '../../../../packages/core/client/offline-rules.js';
 import { applyDismissals } from '../../../../packages/core/client/recovery';
 import { colors, dock, dockBottom, setSceneOverride, themed } from '../theme';
-import { collectionShelves, titleShelves } from '../../../../packages/core/client/title-shelves.js';
 import { Pill, Row, Sheet, styles as t } from '../components/Matro';
-import { AboutSheet, AccountSheet } from '../components/AccountSheet';
+import { BackContext } from '../components/BackRow';
+import { pageLabel } from '../lib/page-labels';
 import { mergePreferences } from '../../../../packages/core/client/track-preferences.js';
-import { BottomFade, Corner, Dock, Grain, OfflinePill, Toast, TopFade, useKeyboardOpen, useNotice, type DockTab } from '../components/Shell';
+import { BottomFade, Dock, Grain, OfflinePill, Toast, TopFade, useKeyboardOpen, useNotice, type DockTab } from '../components/Shell';
 import { Backdrop, GlassScope } from '../components/Glass';
 import { plural } from '../lib/text';
 import { createRequestTeller } from '../lib/request-notice';
@@ -29,7 +32,6 @@ import { uploadSession } from '../lib/upload-session';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { addSubtitle, subtitleQueue } from '../lib/subtitle-uploads';
 import { SAVED_COPY, savingMany, savingOne } from '../../../../packages/core/client/offline-copy.js';
-import { episodeTitle } from '../lib/episodes';
 import { confirmUnwatched } from '../lib/confirm';
 import NativePlayer, { type RemotePlayer } from './NativePlayer';
 import TitleScreen from './TitleScreen';
@@ -39,16 +41,17 @@ import { isAndroidTv } from '../components/TvFocus';
 import { createRemote, type RemoteCommand, type RemotePlayback, type RemoteState } from '../../../../packages/core/client/remote';
 import FoldersScreen from './FoldersScreen';
 import OfflineScreen from './OfflineScreen';
+import { ACCOUNT_COPY } from '../../../../packages/core/client/offline-copy.js';
 import OfflineChoices from './OfflineChoices';
 import MovieRequestsScreen from './MovieRequestsScreen';
 import HistoryScreen from './HistoryScreen';
-import QueueScreen from './QueueScreen';
 import ServerPage from './ServerPage';
-import AccountScreen from './AccountScreen';
+import SettingsScreen from './SettingsScreen';
+import { PasswordPage, PeoplePage, SubtitlesPage } from './SettingsPages';
 import { HomeView, LibraryChips } from './LibraryScreens';
 import { LibrarySkeleton } from '../components/LibrarySkeleton';
 import { BrowseView } from './BrowseScreen';
-import { SearchView } from './SearchScreen';
+import { SearchView, focusSearch } from './SearchScreen';
 import { useMovieRequestAlerts } from '../lib/movie-request-alerts';
 import { loadSmart, reconcileSmart, saveSmart } from '../lib/smart-offline';
 import { NO_SMART, type SmartRule, type SmartSettings } from '../../../../packages/core/client/smart-plan.js';
@@ -58,19 +61,19 @@ type Props = { base: string; onSignedOut: () => void; onChangeServer: () => void
 type Nav = { tab: string; folder: string | null };
 const friendly = (message: string) => /timed out/i.test(message) ? 'Can’t reach your server right now.' : plainNotice(message);
 type RemoteStart = { run: number; confirm: (ok: boolean) => void };
+const editionPicks = createEditionPicks();
 export default function ViewerScreen({ base, onSignedOut, onChangeServer, onSwitchServer }: Props) {
-  const [data, setData] = useState<(Library & { catalogIds?: string[] }) | null>(null), [headers, setHeaders] = useState<Record<string, string>>({});
+  const [data, setData] = useState<(Library & { catalogIds?: string[]; catalog?: Item[] }) | null>(null), [headers, setHeaders] = useState<Record<string, string>>({});
   const dataRef = useRef(data); dataRef.current = data; const [error, setError] = useState('');
-  // Dock tabs and chips replace each other; screens opened from them (Saved, Downloads, a folder) push onto `trail` so Back returns.
+  // Dock tabs and chips replace each other; screens opened from them (Downloads, a folder) push onto `trail` so Back returns.
   const [nav, setNav] = useState<Nav>({ tab: 'home', folder: null }), [trail, setTrail] = useState<Nav[]>([]), { tab, folder } = nav;
-  const { notice, show: notify, dismiss } = useNotice(), keyboard = useKeyboardOpen(), [about, setAbout] = useState(false);
+  const { notice, show: notify, dismiss } = useNotice(), keyboard = useKeyboardOpen();
   const [requestSearch, setRequestSearch] = useState<MovieRequest | null>(null), [requestDraft, setRequestDraft] = useState<RequestDraft | null>(null);
   const [openSeason, setOpenSeason] = useState<number | undefined>(), [watchOpen, setWatchOpen] = useState(false), [linkChoices, setLinkChoices] = useState<{ groups: Item[][]; season?: number } | null>(null), [linkTick, setLinkTick] = useState(0);
-  const [selected, setSelected] = useState<string | null>(null), [playing, setPlaying] = useState<{ item: Item; start?: number; queue: Item[]; saved?: SavedMedia; remoteStart?: RemoteStart } | null>(null);
-  const playingRef = useRef(playing); playingRef.current = playing;
+  const [selected, setSelected] = useState<string | null>(null), [playing, setPlaying] = useState<{ item: Item; start?: number; saved?: SavedMedia; remoteStart?: RemoteStart } | null>(null);
   const [offline, setOffline] = useState(false), playRun = useRef(0);
-  const [offlineChoices, setOfflineChoices] = useState<Item[] | null>(null);
-  const [refreshing, setRefreshing] = useState(false), [account, setAccount] = useState(false);
+  const [offlineChoices, setOfflineChoices] = useState<{ items: Item[]; wanted: Item[] } | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
   const revision = useRef<string | undefined>(undefined), loading = useRef(false);
   const alerts = useMovieRequestAlerts(base, !offline && data?.movieRequestPushEnabled === true, data?.user.role === 'admin');
   const [remoteSheet, setRemoteSheet] = useState<{ item?: Item } | null>(null);
@@ -159,9 +162,10 @@ export default function ViewerScreen({ base, onSignedOut, onChangeServer, onSwit
       return false;
     }); return () => sub.remove();
   }, [playing, selected, tab, folder, trail, load]);
-  // Errors raised after the library is on screen (progress, queue, saves) become a short toast instead of a stuck banner.
+  // Errors raised after the library is on screen (progress, saves) become a short toast instead of a stuck banner.
   useEffect(() => { if (error && data) { notify(friendly(error)); setError(''); } }, [error, data]);
-  const allGroups = useMemo(() => groupLibrary(data?.items || []), [data?.items]);
+  // shortcut: the episode editions follow the remembered choice and the progress at load; a later watch changes them on the next reload.
+  const allGroups = useMemo(() => groupLibrary(data?.items || [], data && episodeEditionServer(data) ? data : undefined), [data?.items, data?.preferences.editions]);
   const folderGroups = useMemo(() => allGroups.filter(items => items[0].root === folder), [allGroups, folder]);
   const featured = useMemo(() => data ? [...allGroups].sort((a, b) => {
     const recent = (items: Item[]) => Math.max(0, ...items.map(i => data.progress[i.id]?.hidden ? 0 : data.progress[i.id]?.updated || 0));
@@ -170,10 +174,10 @@ export default function ViewerScreen({ base, onSignedOut, onChangeServer, onSwit
   const continues = useMemo(() => data ? continueItems(data, allGroups) : [], [data, allGroups]);
   // Titles opened from the Saved tab show only the episodes that are on this device.
   const [savedIds, setSavedIds] = useState<Set<string>>(new Set()), [savingIds, setSavingIds] = useState<Set<string>>(new Set()), [savedOnly, setSavedOnly] = useState(false), [saving, setSaving] = useState(0);
-  const [unavailableIds, setUnavailableIds] = useState<Set<string>>(new Set());
+  const [unavailableIds, setUnavailableIds] = useState<Set<string>>(new Set()), [cappedIds, setCappedIds] = useState<Set<string>>(new Set());
   const offlineUser = data?.user;
   useEffect(() => {
-    setSavedIds(new Set());
+    setSavedIds(new Set()); setCappedIds(new Set());
     setSaving(0);
     setOfflineChoices(null);
     if (!offlineUser) return;
@@ -187,6 +191,8 @@ export default function ViewerScreen({ base, onSignedOut, onChangeServer, onSwit
         const jobs = activeDownloads(base, data.user);
         setSavingIds(new Set([...list.filter(record => !record.complete && !record.unreadable).map(record => record.id), ...jobs.map(job => job.id)]));
         setUnavailableIds(new Set(list.filter(record => record.unreadable).map(record => record.id)));
+        // Smart downloads held back by the storage cap are still "saving", but the save dialog lets the viewer take them over.
+        setCappedIds(new Set(list.filter(record => record.capped && !record.complete && !record.unreadable).map(record => record.id)));
         setSaving(savesNeedingAttention(list, jobs));
       }).catch(() => {});
     };
@@ -234,10 +240,12 @@ export default function ViewerScreen({ base, onSignedOut, onChangeServer, onSwit
     changeSmart({ ...smart, rules });
   };
   const found = allGroups.find(items => titleKey(items[0]) === selected);
-  const detail = savedOnly ? found?.filter(item => savedIds.has(item.id)) : found;
+  // Saved view: only saved files exist, so the edition collapse and the resume choice are made among them.
+  const savedData = savedOnly && data ? { ...data, items: data.items.filter(item => savedIds.has(item.id)) } : undefined;
+  const detail = savedData ? groupLibrary(savedData.items, episodeEditionServer(savedData) ? savedData : undefined).find(items => titleKey(items[0]) === selected) : found;
   const art = { base, headers, offline };
   const [profileWriting, setProfileWriting] = useState(false), profileWrite = useRef(false);
-  const changeProfile = async (preferences: { trackDefaults?: TrackDefaults; spoilerSafe?: boolean; tracks?: null }) => {
+  const changeProfile = async (preferences: { trackDefaults?: TrackDefaults; spoilerSafe?: boolean; nearEndMinutes?: number; tracks?: null }) => {
     if (!data || offline || profileWrite.current) return;
     profileWrite.current = true;
     setProfileWriting(true);
@@ -264,7 +272,8 @@ export default function ViewerScreen({ base, onSignedOut, onChangeServer, onSwit
     const checkpoint = data.progress[item.id], scope = recoveryScope(base, data.user);
     try {
       if (dismiss) {
-        const siblings = allGroups.find(items => titleKey(items[0]) === titleKey(item)) || [item];
+        // The list shows one file per episode; the dismissal covers every edition that was watched.
+        const siblings = includeEpisodeEditions(dismissalScope(data, item, allGroups.find(items => titleKey(items[0]) === titleKey(item)) || [item]), data.catalog ?? data.items);
         const operation = { id: item.id, at: siblings.reduce((at, sibling) => Math.max(at, data.progress[sibling.id]?.updated || 0), Date.now()) };
         await progressRecovery.dismiss(scope, operation);
         setData(latest => latest?.user.id === data.user.id ? { ...latest, progress: applyDismissals(siblings, latest.progress, { [item.id]: operation }) } : latest);
@@ -278,6 +287,7 @@ export default function ViewerScreen({ base, onSignedOut, onChangeServer, onSwit
         }
         return;
       }
+      if (item.episodeEditionGroup && episodeWatched(data, item)) { await markMany([item], false, true); return true; }
       if (offline) {
         const duration = playedLength(item, checkpoint) || (await savedTitle(base, data.user, item.id))?.info.duration || 0;
         const entry = { ...checkpoint, position: checkpoint?.position || 0, duration, completed: !checkpoint?.completed, manual: true, updated: Math.max(Date.now(), (checkpoint?.updated || 0) + 1) };
@@ -298,29 +308,7 @@ export default function ViewerScreen({ base, onSignedOut, onChangeServer, onSwit
     }
   };
   const removeContinue = (item: Item) => void updateProgress(item, true);
-  const updateQueue = useQueueWrites({ base, data, offline, playing, setData, setPlaying, onSignedOut, say: message => notify(friendly(message)) });
-  const enqueue = async (items: Item[]) => {
-    if (!data) return;
-    const add = newIds(data.queue, items), action = { label: 'View queue', run: () => push('queue') };
-    if (!add.length) { notify(queueToast(0, ''), action); return; }
-    // The toast follows the write: a refused or lost change is taken back and says nothing was added.
-    if (await updateQueue([...data.queue, ...add], { add, remove: [] }) !== 'kept') return;
-    const one = items.find(i => i.id === add[0]);
-    notify(queueToast(add.length, one ? episodeTitle(data, one) : ''), action);
-  };
-  // Changes made inside the player: the queue (and what is saved as Up next) and account switches such as autoplay.
-  // `removed` is what the action takes out; saved ids that are not on screen (files that are absent) stay.
-  // Resolves to what the player should say: it covers the library's toast.
-  const changeQueue = async (queue: Item[], removed: string[]) => {
-    if (!data) return '';
-    const ids = withoutIds(data.queue, removed);
-    let said = '';
-    await updateQueue(ids, queueChange(data.queue, ids), queue, message => {
-      if (playingRef.current) said = friendly(message); else notify(friendly(message));
-    });
-    return said;
-  };
-  const startPlayback = async (item: Item, queue: Item[], start?: number) => {
+  const startPlayback = async (item: Item, start?: number) => {
     if (!data) return;
     const run = ++playRun.current;
     let saved = await savedTitle(base, data.user, item.id).catch(() => undefined);
@@ -332,24 +320,44 @@ export default function ViewerScreen({ base, onSignedOut, onChangeServer, onSwit
     }
     if (run !== playRun.current) return;
     if (offline && !saved) { setError('This title is not saved on this device.'); return; }
-    setPlaying({ item, start, queue, saved });
+    setPlaying({ item, start, saved });
   };
-  // An episode runs its show first and keeps the rest of the queue; a queued title keeps queue order; a movie that is not queued is appended.
-  const playbackQueue = (item: Item, data: Library) => playQueue(queueItems(data.queue, data.items), item, allGroups.find(items => items.some(i => i.id === item.id)));
+  // The edition picked on purpose becomes the default for its title.
+  const chooseEdition = (item: Item) => {
+    const key = editionKey(item);
+    if (!data || !key) return;
+    const patch = rememberEdition(item), scoped = recoveryScope(base, data.user) + ':' + key;
+    const token = editionPicks.start(scoped, dataRef.current?.preferences.editions?.[key]);
+    setData(latest => latest?.user.id === data.user.id ? { ...latest, preferences: mergePreferences(latest.preferences, patch) } : latest);
+    // Writes queue per account. A failure rolls back to the last value the server acknowledged, and only when no later pick is waiting.
+    updateWatchOptions(base, data, { preferences: patch }).then(() => void editionPicks.settle(scoped, token, item.id), error => {
+      if (accountChanged(error)) { editionPicks.settle(scoped, token, undefined); return onSignedOut(); }
+      const { rollback, to } = editionPicks.settle(scoped, token, undefined);
+      if (rollback) setData(latest => {
+        if (latest?.user.id !== data.user.id) return latest;
+        const { [key]: _, ...rest } = latest.preferences.editions ?? {};
+        return { ...latest, preferences: { ...latest.preferences, editions: to ? { ...rest, [key]: to } : rest } };
+      });
+      notify('Could not save the edition. Check the connection.');
+    });
+  };
   const play = (item: Item, start?: number) => {
     if (!data) return;
-    const queue = playbackQueue(item, data);
-    void startPlayback(item, queue, start);
-    if (!offline) {
-      // Raw saved ids stay, so entries that are missing from the library are not removed by playing something.
-      const ids = [...queue.map(i => i.id), ...data.queue.filter(id => !queue.some(i => i.id === id))];
-      updateQueue(ids, queueChange(data.queue, ids));
-    }
+    void startPlayback(item, start);
+  };
+  // Title-level Play (a title found by id): the edition the title plays, or its page when none is chosen yet. Exact files go through play().
+  const playTitle = (item: Item) => {
+    if (!data) return;
+    const on = !offline && (item.kind === 'show' ? episodeEditionServer(data) : editionServer(data));
+    const all = on && editionKey(item) ? editionsOf(data.items, item) : [];
+    if (all.length < 2) return play(item);
+    const choice = chosenEdition(all, data.preferences, data.progress);
+    if (choice.ask) setSelected(titleKey(item)); else play(choice.item);
   };
   async function continueHere({ itemId, position }: Pick<RemotePlayback, 'itemId' | 'position'>) {
     const current = dataRef.current, item = current?.items.find(item => item.id === itemId);
     if (offline || !current || !item) throw new Error('That title is unavailable on this device.');
-    const queue = playbackQueue(item, current), run = ++playRun.current;
+    const run = ++playRun.current;
     if (isAndroidTv) setSelected(null); // phones keep the open title under the player
     await new Promise<void>((resolve, reject) => {
       const confirm = (ok: boolean) => {
@@ -359,13 +367,12 @@ export default function ViewerScreen({ base, onSignedOut, onChangeServer, onSwit
       };
       // Leave time for command delivery and acknowledgement within the server's 60-second window.
       const timer = setTimeout(() => confirm(false), 55_000);
-      setPlaying({ item, start: position, queue, remoteStart: { run, confirm } });
+      setPlaying({ item, start: position, remoteStart: { run, confirm } });
     });
   }
   receiveRemote.current = async command => {
     if (command.action === 'start') {
       await continueHere(command);
-      setAccount(false);
       setRemoteSheet(null);
     } else {
       if (!remotePlayer.current) throw new Error('No title is playing on this device.');
@@ -401,18 +408,22 @@ export default function ViewerScreen({ base, onSignedOut, onChangeServer, onSwit
     void saveOffline(base, data.user, item, saveName(item)).catch(error => notify(`Couldn’t save “${saveName(item)}”. ${friendly(error.message)}`));
     notify(savingOne(saveName(item)), savedLink);
   };
-  const openOfflineChoices = (list: Item[]) => {
-    const pending = list.filter(item => !savedIds.has(item.id));
-    if (pending.length) setOfflineChoices(pending);
+  // `list`: every file the dialog can offer; `wanted`: what starts ticked.
+  const openOfflineChoices = (list: Item[], wanted = list) => {
+    // A show's dialog also holds Smart Keep, so it opens even when every episode is saved; a film that is saved has nothing to choose.
+    if (list[0].kind === 'show' || list.some(item => !savedIds.has(item.id))) setOfflineChoices({ items: list, wanted });
     else Alert.alert('Already saved', 'These titles are saved on this device.');
   };
   // Marks a season, a whole show or earlier episodes in one request (or one local change when offline).
-  const markMany = async (list: Item[], done: boolean) => {
-    if (!done && list.some(item => dataRef.current?.progress[item.id]?.completed) && !await confirmUnwatched()) return;
-    const current = dataRef.current, todo = list.filter(item => !!current?.progress[item.id]?.completed !== done);
+  const markMany = async (list: Item[], done: boolean, confirmed = false) => {
+    // Unmarking clears every edition of an episode; marking is complete as soon as one edition is.
+    const pool = done || !dataRef.current ? list : includeEpisodeEditions(list, dataRef.current.items);
+    if (!done && !confirmed && pool.some(item => dataRef.current?.progress[item.id]?.completed) && !await confirmUnwatched()) return;
+    const current = dataRef.current, watched = current && episodeWatcher(current.catalog ?? current.items, current.progress);
+    const todo = pool.filter(item => done ? !!watched && !watched(item) : !!current?.progress[item.id]?.completed);
     if (!current || !todo.length) return;
     try {
-      const episodesOf = (item: Item) => allGroups.find(items => titleKey(items[0]) === titleKey(item)) || [item];
+      const episodesOf = showIndex(current);
       const resolved = offline ? markedProgress(todo, current.progress, done, { episodesOf }) : normalizeProgress((await changeProgressMany(base, current.user.id, todo.map(item => item.id), done, legacyServer(current))).progress);
       setData(latest => {
         if (latest?.user.id !== current.user.id) return latest;
@@ -428,21 +439,23 @@ export default function ViewerScreen({ base, onSignedOut, onChangeServer, onSwit
       else setError(failure(e, 'Could not save progress.'));
       return;
     }
-    notify(todo.length === 1 ? (done ? 'Marked as watched.' : 'Marked as unwatched.') : `Marked ${plural(todo.length, 'episode')} ${done ? 'watched' : 'unwatched'}.`);
+    const count = new Set(todo.map(episodeKey)).size;
+    notify(count === 1 ? (done ? 'Marked as watched.' : 'Marked as unwatched.') : `Marked ${plural(count, 'episode')} ${done ? 'watched' : 'unwatched'}.`);
   };
   const removeSaved = (list: Item[]) => Alert.alert('Remove from this device?', 'The saved files are deleted. They stay in your library on the server.', [
     { text: 'Cancel', style: 'cancel' },
-    { text: 'Remove', style: 'destructive', onPress: () => void Promise.all(list.map(item => removeOffline(base, data!.user, item.id))).then(() => { setSelected(null); setSavedOnly(false); }).catch(e => setError(failure(e))) },
+    { text: 'Remove', style: 'destructive', onPress: () => void Promise.all(list.filter(item => savedIds.has(item.id)).map(item => removeOffline(base, data!.user, item.id))).then(() => { setSelected(null); setSavedOnly(false); }).catch(e => setError(failure(e))) },
   ]);
   const resetView = () => { setSavedOnly(false); setSelected(null); setRequestSearch(null); setRequestDraft(null); };
-  const jump = (value: string) => { resetView(); setTrail([]); setNav({ tab: value, folder: null }); };
+  const jump = (value: string) => { if (value === 'search' && tab === 'search') return focusSearch(); resetView(); setTrail([]); setNav({ tab: value, folder: null }); };
   const push = (value: string, next: string | null = null) => { resetView(); setTrail(list => [...list, nav]); setNav({ tab: value, folder: next }); };
   const back = () => { const previous = trail[trail.length - 1]; if (!previous) return false; resetView(); setTrail(list => list.slice(0, -1)); setNav(previous); return true; };
-  const go = (value: string) => value === 'folders' ? jump(value) : push(value);
+  // Library pages replace each other like the chips; everything else opens on top, with Back to where it came from.
+  const go = (value: string) => ['home', 'movie', 'show'].includes(value) ? jump(value) : push(value);
+  const backTo = trail.length ? { label: pageLabel(trail[trail.length - 1]), onBack: () => { back(); } } : null;
   useEffect(() => {
     if (playing || !alerts.supported || alerts.opened === openedAlerts.current) return;
     openedAlerts.current = alerts.opened;
-    setAccount(false);
     push('movie-requests');
   }, [alerts.opened, alerts.supported, playing]);
   useEffect(() => () => setSceneOverride(null), []);
@@ -463,37 +476,37 @@ export default function ViewerScreen({ base, onSignedOut, onChangeServer, onSwit
         return player && playback ? { ...playback, pause: async () => { if (remotePlayer.current === player) await player.pause(); } } : null;
       },
     } : undefined} /> : null;
-  const player = playing && data ? <View style={StyleSheet.absoluteFill}><StatusBar style="light" /><NativePlayer key={`${playing.item.id}:${playing.start ?? 'resume'}:${playing.remoteStart?.run ?? 'local'}`} {...art} item={playing.item} data={data} initialPosition={playing.start} queue={playing.queue}
+  const player = playing && data ? <View style={StyleSheet.absoluteFill}><StatusBar style="light" /><NativePlayer key={`${playing.item.id}:${playing.start ?? 'resume'}:${playing.remoteStart?.run ?? 'local'}`} {...art} item={playing.item} data={data} initialPosition={playing.start}
     onDevices={openDevices ? () => openDevices() : undefined} registerRemote={remote ? registerRemote : undefined} confirmRemoteStart={playing.remoteStart?.confirm}
-    saved={playing.saved} offline={offline} onQueue={changeQueue} onComplete={item => updateProgress(item, false)} onPreferences={patch => setData(current => current && { ...current, preferences: { ...current.preferences, ...patch } })} onBack={() => { playRun.current++; setPlaying(null); void load(); }} onSelect={item => void startPlayback(item, playing.queue)} onNext={() => {
-      const next = nextInQueue(playing.queue, playing.item, i => !!data.progress[i.id]?.completed);
-      if (next && data.preferences.autoplay !== false) void startPlayback(next, playing.queue);
+    saved={playing.saved} offline={offline} onComplete={item => updateProgress(item, false)} onPreferences={patch => setData(current => current && { ...current, preferences: { ...current.preferences, ...patch } })} onBack={() => { playRun.current++; setPlaying(null); void load(); }} onSelect={item => void startPlayback(item)} onNext={() => {
+      const next = nextEpisode(data.items, playing.item.id, { preferences: data.preferences, progress: data.progress });
+      if (next && data.preferences.autoplay !== false) void startPlayback(next);
       else { setPlaying(null); void load(); }
     }} /></View> : null;
   const admin = !offline && data?.user.role === 'admin', layout = { top: insets.top + (offline ? 44 : 0), bottom: insets.bottom };
-  const list = data && tab.startsWith('list:') ? [...titleShelves(allGroups, data.lists, titleKey), ...collectionShelves(allGroups, item => metadataFor(data, item))].find(shelf => 'list:' + shelf.id === tab) : null;
-  const editLists = async (body: ListChange) => {
-    const { lists }: { lists: TitleList[] } = await request(base, '/api/lists', { method: 'POST', body, accountId: data?.user.id });
-    setData(current => current && { ...current, lists });
-  };
-  const libraryTab = ['home', 'movie', 'show', 'folders'].includes(tab);
+  const libraryTab = ['home', 'movie', 'show'].includes(tab);
   const requestsLabel = !offline && data?.movieRequestsEnabled ? (data.user.role === 'admin' ? 'Movie requests' : 'Request a movie') : undefined;
-  // The queue opens from the profile sheet and the "View queue" toast; it sits under Library.
-  const dockTab: DockTab = tab === 'search' ? 'search' : tab === 'offline' ? 'offline' : ['server', 'downloads', 'movie-requests', 'history', 'account'].includes(tab) ? 'server' : 'home';
-  const chips = data && libraryTab && !folder ? <LibraryChips tab={tab} admin={admin} onPick={jump} /> : null;
+  const dockTab: DockTab = tab === 'search' ? 'search' : tab === 'offline' ? 'offline' : ['settings', 'server', 'password', 'subtitles', 'people', 'folders', 'downloads', 'movie-requests', 'history'].includes(tab) ? 'settings' : 'home';
+  // One check for the pill and the open page: going offline or the server turning the feature off closes it.
+  const watchable = whatToWatchAvailable(data, offline), watchPill = useRef<View>(null);
+  useEffect(() => { if (!watchable) setWatchOpen(false); }, [watchable]);
+  // Closed with Back: TalkBack goes back to the pill that opened it, once the page has faded.
+  const watchClosed = (back: boolean) => { setWatchOpen(false); if (back) setTimeout(() => { if (watchPill.current) AccessibilityInfo.sendAccessibilityEvent(watchPill.current, 'focus'); }, 450); };
+  const chips = data && libraryTab && !folder ? <LibraryChips tab={tab} onPick={jump} onWhatToWatch={watchable ? () => setWatchOpen(true) : undefined} watchRef={watchPill} /> : null;
   const [openedId, setOpenedId] = useState<string>();
   // `opened` is the file the person chose (a history row); Play falls back to it when nothing is in progress.
   const open = (items: Item[], opened?: Item) => { setOpenSeason(undefined); setOpenedId(opened?.id); setSelected(titleKey(items[0])); };
   // matro://title/<type>/<tmdbId>[/sN] from Mnemo: find the library title(s) behind the TMDB id. Several (separate copies) get a choice; none gets a plain message.
   const groupsRef = useRef(allGroups); groupsRef.current = allGroups;
-  const showTitle = (items: Item[], season?: number) => {
+  // `opened`: the file to play when nothing is in progress, e.g. the edition or episode What to watch suggested.
+  const showTitle = (items: Item[], season?: number, opened?: string) => {
     const missing = season !== undefined && !items.some(item => seasonOf(item) === season);
-    setSavedOnly(false); setAccount(false); setWatchOpen(false); setOpenSeason(missing ? undefined : season); setSelected(titleKey(items[0]));
+    setSavedOnly(false); setWatchOpen(false); setOpenedId(opened); setOpenSeason(missing ? undefined : season); setSelected(titleKey(items[0]));
     if (missing) notify(`Season ${season} isn’t in your library. Showing the whole show.`);
   };
   // A resolve that is still out when a newer link arrives, or when the person goes somewhere else, must not open its title afterwards.
   const linkRun = useRef(0);
-  useEffect(() => { linkRun.current++; }, [nav, selected, account, watchOpen, !!playing]);
+  useEffect(() => { linkRun.current++; }, [nav, selected, watchOpen, !!playing]);
   useEffect(() => () => { linkRun.current++; }, []);
   const openLink = async (link: TitleLink) => {
     const current = dataRef.current, run = ++linkRun.current;
@@ -537,78 +550,64 @@ export default function ViewerScreen({ base, onSignedOut, onChangeServer, onSwit
       return { ...latest, ratings };
     }),
   } : undefined;
-  // From the Queue screen the player gets the queue itself, not the show's episode list.
-  const playFromQueue = (item: Item) => { if (data) void startPlayback(item, queueItems(data.queue, data.items)); };
-  const setQueue = (queue: string[]) => {
-    if (!data) return;
-    updateQueue(queue, queueChange(data.queue, queue));
-  };
-  const setAutoplay = (autoplay: boolean) => {
-    if (!data) return;
-    const preferences = { ...data.preferences, autoplay };
-    setData({ ...data, preferences });
-    if (!offline) void updateWatchOptions(base, data, { preferences: { autoplay } }).catch(error => { if (accountChanged(error)) onSignedOut(); else notify('Couldn’t save the autoplay setting.'); });
-  };
-  const top = (node: React.ReactNode) => <View style={{ flex: 1, paddingTop: layout.top + 76 }}>{node}</View>;
+  const top = (node: React.ReactNode) => <View style={{ flex: 1, paddingTop: layout.top + 16 }}>{node}</View>;
   const common = { ...art, layout, refreshing, onRefresh: () => void load(), onOpen: open };
-  const screen = !data ? (refreshing || !error ? <LibrarySkeleton layout={layout} /> : <View style={[s.center, { padding: 24 }]}><Text style={t.heading}>Your library</Text><Text style={[t.muted, { marginVertical: 16 }]}>{error || 'Could not load your library.'}</Text><Pill label="Try again" onPress={() => void load()} /></View>)
+  const screen = !data ? (refreshing || !error ? <LibrarySkeleton layout={layout} /> : <View style={[s.center, { padding: 24 }]}><Text style={t.heading}>Your library</Text><Text style={[t.muted, { marginVertical: 16 }]}>{error || 'Could not load your library.'}</Text><View style={{ gap: 10, alignItems: 'flex-start' }}><Pill label="Try again" onPress={() => void load()} /><Pill label="Change server" onPress={onChangeServer} /><Pill label="Sign out" onPress={() => Alert.alert(ACCOUNT_COPY.signOutTitle, ACCOUNT_COPY.signOutBody, [{ text: 'Cancel', style: 'cancel' }, { text: ACCOUNT_COPY.signOut, style: 'destructive', onPress: onSignedOut }], { cancelable: true })} /></View></View>)
     : tab === 'offline' ? <View style={{ flex: 1, paddingTop: offline ? 44 : 0 }}><OfflineScreen {...art} data={data} offline={offline} smart={{ settings: smart, capped, onCap: capBytes => changeSmart({ ...smart, capBytes }), onStop: key => { const rules = { ...smart.rules }; delete rules[key]; changeSmart({ ...smart, rules }); } }}
-      onOpenTitle={items => { setSavedOnly(true); setSelected(titleKey(items[0])); }}
+      onOpenTitle={items => { setSavedOnly(true); setOpenedId(undefined); setSelected(titleKey(items[0])); }}
       onResume={id => { const item = data.items.find(item => item.id === id); if (item) resumeSave(item); }}
       onRemoved={() => { if (offline) void load(); }} /></View>
     : tab === 'movie-requests' && !offline && data.movieRequestsEnabled ? top(<MovieRequestsScreen key={alerts.opened} {...art} admin={data.user.role === 'admin'} legacy={legacyServer(data)} alerts={alerts} onSearch={request => { push('downloads'); setRequestSearch(request); }} draft={requestDraft} />)
     : tab === 'history' ? <HistoryScreen {...art} data={data} layout={layout} onOpen={item => open(allGroups.find(items => items.some(i => i.id === item.id)) || [item], item)} />
-    : tab === 'account' && !offline ? <AccountScreen focused={!detail} onMnemo={setMnemo} onPasswordChanged={async () => setHeaders(await mediaHeaders(base))} base={base} data={data} layout={layout} admin={admin} notify={notify} />
+    : tab === 'password' && !offline ? <PasswordPage base={base} layout={layout} onPasswordChanged={async () => setHeaders(await mediaHeaders(base))} notify={notify} />
+    : tab === 'subtitles' && !offline && !legacyServer(data) ? <SubtitlesPage base={base} layout={layout} admin={admin} notify={notify} />
+    : tab === 'people' && admin ? <PeoplePage base={base} layout={layout} accountId={data.user.id} host={!legacyServer(data)} notify={notify} />
     : tab === 'downloads' && admin ? top(<DownloadsScreen {...art} initialRequest={requestSearch} />)
-    : tab === 'folders' && !offline ? top(<FoldersScreen base={base} data={data} header={chips} notify={notify} onRefresh={load} onBrowse={path => push('home', path)} />)
+    : tab === 'folders' && !offline ? top(<FoldersScreen base={base} data={data} notify={notify} onRefresh={load} onBrowse={path => push('home', path)} />)
     : tab === 'search' ? <SearchView {...common} data={data} groups={allGroups} onPlay={play} />
-    : tab === 'queue' ? <QueueScreen {...art} data={data} layout={layout} onPlay={playFromQueue} onMark={(item, done) => void markMany([item], done)} onQueue={setQueue} onAutoplay={setAutoplay} onBrowse={() => jump('home')} />
-    : tab === 'server' ? <ServerPage base={base} data={data} offline={offline} layout={layout} requests={requestsLabel} onGo={go} onBrowseFolder={path => push('home', path)} onRefresh={load} onChangeServer={onChangeServer} onSwitchServer={onSwitchServer} notify={notify} />
-    : tab.startsWith('list:') ? <BrowseView key={browseIdentity(tab, folder || '')} {...common} data={data} groups={list?.groups || []} title={list?.name || 'List'} chips={null} {...tab.startsWith('list:tmdb-') ? { kind: 'movie', onAllMovies: () => jump('movie') } : {}} />
-    : folder ? <BrowseView key={browseIdentity(tab, folder || '')} {...common} data={data} groups={folderGroups} title={folder.split(/[\\/]/).filter(Boolean).pop()} chips={null} folder={{ path: folder, continues: continueItems(data, folderGroups), onPlay: play, onRemove: removeContinue, onAll: admin ? () => jump('folders') : undefined }} />
-    : ['movie', 'show'].includes(tab) ? <BrowseView key={browseIdentity(tab, folder || '')} {...common} data={data} kind={tab} title={tab === 'movie' ? 'Movies' : 'Shows'} groups={allGroups.filter(items => items[0].kind === tab)} chips={chips} onCollection={tab === 'movie' ? id => push('list:' + id) : undefined} />
-    : <HomeView {...common} data={data} groups={allGroups} featured={featured} continues={continues} chips={chips} onPlay={play} onRemoveContinue={removeContinue} onSeeAll={jump} onAddFolder={() => jump('folders')} onWhatToWatch={!offline && data.whatToWatchEnabled ? () => setWatchOpen(true) : undefined} />;
+    : tab === 'server' ? <ServerPage base={base} data={data} offline={offline} layout={layout} onGo={go} onBrowseFolder={path => push('home', path)} onRefresh={load} onChangeServer={onChangeServer} onSwitchServer={onSwitchServer} notify={notify} />
+    : tab === 'settings' ? <SettingsScreen base={base} data={data} offline={offline} admin={admin} layout={layout} requests={requestsLabel} busy={profileWriting} focused={!detail} onGo={go} onRefresh={() => void load()} onSignOut={onSignedOut} onDevices={openDevices} onMnemo={setMnemo} notify={notify}
+      onTrackDefaults={trackDefaults => void changeProfile({ trackDefaults })} onSpoilers={spoilerSafe => void changeProfile({ spoilerSafe })} onNearEnd={nearEndMinutes => void changeProfile({ nearEndMinutes })} onForget={() => void changeProfile({ tracks: null })} />
+    : folder ? <BrowseView key={browseIdentity(tab, folder || '')} {...common} data={data} groups={folderGroups} title={folder.split(/[\\/]/).filter(Boolean).pop()} chips={null} folder={{ path: folder, continues: continueItems(data, folderGroups), onPlay: play, onRemove: removeContinue, onAll: admin ? () => { if (trail[trail.length - 1]?.tab === 'folders') back(); else push('folders'); } : undefined }} />
+    : ['movie', 'show'].includes(tab) ? <BrowseView key={browseIdentity(tab, folder || '')} {...common} data={data} kind={tab} title={tab === 'movie' ? 'Movies' : 'Shows'} groups={allGroups.filter(items => items[0].kind === tab)} chips={chips} collections={tab === 'movie'} />
+    : <HomeView {...common} data={data} groups={allGroups} featured={featured} continues={continues} chips={chips} onPlay={play} onRemoveContinue={removeContinue} onSeeAll={jump} onAddFolder={() => push('folders')} />;
   const overlay = !!(detail && data), toastBottom = overlay || keyboard ? insets.bottom + 24 : dockBottom(insets.bottom) + dock.height + 18;
   const shell = <View style={s.fill}>
     <View style={s.fill} importantForAccessibility={overlay ? 'no-hide-descendants' : 'auto'} accessibilityElementsHidden={overlay}>
-      {/* What the corner, dock and sheets blur. The fades belong to the content, so the glass blurs them too. */}
+      {/* What the dock and sheets blur. The fades belong to the content, so the glass blurs them too. */}
       <Backdrop style={s.fill}>{screen}<TopFade />{!keyboard && <BottomFade />}</Backdrop>
       {offline && data && <OfflinePill onReconnect={() => void load()} />}
-      <Corner username={data?.user.username} canBack={trail.length > 0} onBack={back} onHome={() => jump('home')} onProfile={() => setAccount(true)} />
       <Dock active={dockTab} onChange={jump} saving={saving} hidden={keyboard} />
     </View>
     {/* The title page is an overlay, so the list underneath stays mounted and keeps its scroll position. */}
-    {detail && data && <View style={s.overlay}><TitleScreen key={`${selected}:${openSeason ?? ''}`} {...art} subtitles={{ send: (item, file, label) => addSubtitle(base, data.user, offline, item.id, file, label), notify }} rate={rate} initialSeason={openSeason} opened={openedId} data={data} items={detail} onBack={() => setSelected(null)} onPlay={play} onDevices={offline || savedOnly ? undefined : openDevices} smart={offline || savedOnly || !smartReady ? undefined : { rule: smart.rules[titleKey(detail[0])], onChange: rule => keepRule(detail, rule) }} onEditLists={!offline && !savedOnly && data.lists ? editLists : undefined} onEnqueue={enqueue} onMark={(list, done) => void markMany(list, done)} online={offline || savedOnly ? undefined : { admin, tmdb: data.metadataEnabled === true, notify, onMetadata: metadata => setData(latest => latest && { ...latest, metadata }) }} onSave={offline || savedOnly ? undefined : item => openOfflineChoices([item])} onSaveMany={offline || savedOnly ? undefined : openOfflineChoices} onRemoveSaved={savedOnly ? removeSaved : undefined} savedIds={savedIds} savingIds={savingIds} unavailableIds={unavailableIds} /></View>}
+    {detail && data && <View style={s.overlay}><TitleScreen key={`${selected}:${openSeason ?? ''}`} {...art} subtitles={{ send: (item, file, label) => addSubtitle(base, data.user, offline, item.id, file, label), notify }} rate={rate} initialSeason={openSeason} opened={openedId} data={savedData ?? data} items={detail} onBack={() => setSelected(null)} onPlay={play} onEdition={offline || savedOnly || !editionServer(data) ? undefined : chooseEdition} onMark={(list, done) => void markMany(list, done)} online={offline || savedOnly ? undefined : { admin, tmdb: data.metadataEnabled === true, notify, onMetadata: metadata => setData(latest => latest && { ...latest, metadata }) }} onSave={offline || savedOnly ? undefined : item => openOfflineChoices([item])} onSaveMany={offline || savedOnly ? undefined : openOfflineChoices} onRemoveSaved={savedOnly ? removeSaved : undefined} savedIds={savedIds} savingIds={savingIds} unavailableIds={unavailableIds} /></View>}
     <Grain />
     <Toast notice={notice} bottom={toastBottom} onDismiss={dismiss} />
   </View>;
   // The player covers the library instead of replacing it, so scroll, tab, season and filters survive. The library is not
   // re-rendered meanwhile: nothing under the player needs updating, and it would pick up the player's dark palette.
   if (!player) kept.current = shell;
-  return <><GlassScope>
+  return <BackContext.Provider value={backTo}><GlassScope>
     <View style={player ? s.hidden : s.fill} pointerEvents={player ? 'none' : 'auto'} importantForAccessibility={player ? 'no-hide-descendants' : 'auto'} accessibilityElementsHidden={!!player}>
       {/* Android TV still swaps screens: React Native cannot keep D-pad focus out of views under the player. */}
       {player && isAndroidTv ? null : kept.current}
     </View>
     {!player && <>
-      {!offline && data && offlineChoices && <OfflineChoices base={base} items={offlineChoices} preferences={data.preferences} legacy={legacyServer(data)} close={() => setOfflineChoices(null)} onTracks={rememberSavedTracks}
-        save={async choices => {
-          const skipped = (await saveOfflineBatch(base, data.user, offlineChoices, saveName, { choices })).length, started = offlineChoices.length - skipped;
-          setOfflineChoices(null);
-          notify([started ? savingMany(started) : '', skipped ? `${plural(skipped, 'title')} can’t be saved on this version.` : ''].filter(Boolean).join(' '), savedLink);
+      {!offline && data && offlineChoices && <OfflineChoices base={base} items={offlineChoices.items} wanted={offlineChoices.wanted} data={data} savedIds={savedIds} savingIds={savingIds} cappedIds={cappedIds} smart={offlineChoices.items[0].kind !== 'show' || savedOnly || !smartReady ? undefined : { rule: smart.rules[titleKey(offlineChoices.items[0])], onChange: rule => keepRule(offlineChoices.items, rule) }} legacy={legacyServer(data)} multiAudio={multiAudioServer(data)} close={() => setOfflineChoices(null)} onTracks={rememberSavedTracks}
+        save={async (picked, choices) => {
+          // `fresh` re-checks each pick inside the queue edit: one that Smart Keep or another save got to first is left alone.
+          const already: string[] = [], skipped = (await saveOfflineBatch(base, data.user, picked, saveName, { choices, fresh: true, skipped: already })).length, started = picked.length - skipped - already.length;
+          notify([started ? savingMany(started) : '', skipped ? `${plural(skipped, 'title')} can’t be saved on this version.` : '', already.length ? `${plural(already.length, 'title')} already saving or saved, left as ${already.length === 1 ? 'it is' : 'they are'}.` : ''].filter(Boolean).join(' '), savedLink);
         }} />}
-      <AccountSheet visible={account} onClose={() => setAccount(false)} data={data} base={base} offline={offline} requests={requestsLabel} onGo={go} onRefresh={() => void load()} onAbout={() => setAbout(true)} onServer={onChangeServer} onSignOut={onSignedOut} busy={profileWriting} onTrackDefaults={trackDefaults => void changeProfile({ trackDefaults })} onSpoilers={spoilerSafe => void changeProfile({ spoilerSafe })} onForget={() => void changeProfile({ tracks: null })} onDevices={openDevices} />
-      {data && !offline && <WatchSheet {...art} visible={watchOpen} onClose={() => setWatchOpen(false)} data={data} onOpen={id => { const group = allGroups.find(items => items.some(item => item.id === id)); if (group) showTitle(group); }}
-        onPlay={id => { const item = data.items.find(item => item.id === id); if (item) play(item); }}
+      {data && <WatchPage {...art} visible={watchOpen && watchable} onClose={watchClosed} data={data} onOpen={id => { const group = allGroups.find(items => items.some(item => item.id === id)); if (group) showTitle(group, undefined, id); }}
         onSearch={admin ? searchPick : undefined} onRequest={data.movieRequestsEnabled ? requestPick : undefined} />}
       {data && <Sheet visible={!!linkChoices} onClose={() => setLinkChoices(null)} title="Which one?">
         <Text style={[t.muted, { marginBottom: 8 }]}>Your library has more than one title for this.</Text>
         {linkChoices?.groups.map((items, index) => <Row key={titleKey(items[0])} icon="play" label={nameFor(data, items[0])} detail={[metadataFor(data, items[0]).year, items[0].root?.split(/[\/]/).filter(Boolean).pop()].filter(Boolean).join(' · ') || undefined} last={index === linkChoices.groups.length - 1}
           onPress={() => { const choice = linkChoices; setLinkChoices(null); showTitle(items, choice.season); }} />)}
       </Sheet>}
-      <AboutSheet visible={about} onClose={() => setAbout(false)} files={data?.items.length || 0} metadata={data?.metadataEnabled} />
     </>}
     {remoteDialog}
-  </GlassScope>{player}</>;
+  </GlassScope>{player}</BackContext.Provider>;
 }
 const s = themed(() => StyleSheet.create({ fill: { flex: 1, backgroundColor: colors.ground }, center: { flex: 1, justifyContent: 'center' }, overlay: { ...StyleSheet.absoluteFill, zIndex: 50, elevation: 24, backgroundColor: colors.ground }, hidden: { flex: 1, opacity: 0 } }));

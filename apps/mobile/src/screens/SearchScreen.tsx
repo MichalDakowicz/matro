@@ -1,42 +1,61 @@
-import { useEffect, useMemo, useState } from 'react';
-import { FlatList, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { FlatList, StyleSheet, Text, TextInput as NativeInput, View } from 'react-native';
 import { FocusInput as TextInput, FocusPressable as Pressable, isAndroidTv } from '../components/TvFocus';
 import type { Item, Library } from '../lib/server';
 import { loadRecents, saveRecents } from '../lib/storage';
 import { rememberQuery, resultMeta } from '../lib/text';
-import { fileMatches, searchSummary } from '../lib/browse';
-import { searchText } from '../../../../packages/core/client/library-browse.js';
+import { fileMatches, genresOf, searchSummary, statusFilters, type Sort } from '../lib/browse';
+import { browseTitles, searchText } from '../../../../packages/core/client/library-browse.js';
 import { metadataFor, nameFor, statusOf, titleKey } from '../../../../packages/core/client/library';
 import { colors, fonts, radius, themed } from '../theme';
 import { Chip, Icon, MediaArt, styles as t } from '../components/Matro';
 import type { ArtProps } from '../components/LibraryParts';
+import { BrowseToolbar } from '../components/BrowseToolbar';
+import { FadeRow } from '../components/EdgeFade';
 import { content, type Layout } from './layout';
 
+// Tapping the Search dock tab again while on Search asks the field for focus (the first tap opens the page without the keyboard).
+const refocus = new Set<() => void>();
+export const focusSearch = () => refocus.forEach(run => run());
 const searchKinds = [['all', 'All'], ['movie', 'Movies'], ['show', 'Shows']] as const;
-/** Search: idle shows Recent and a hint; results (artboard rows) appear only once there is a query or a filter. */
+/** Search: idle shows Recent and a hint; results (artboard rows) appear only once there is a query or a filter. The filters are the browse grids': status, kind, sort, genre and, for movies, under 40 minutes. */
 export function SearchView({ data, groups, layout, onOpen, onPlay, ...art }: ArtProps & { data: Library; groups: Item[][]; layout: Layout; onOpen: (items: Item[]) => void; onPlay: (item: Item) => void }) {
-  const [query, setQuery] = useState(''), [kind, setKind] = useState<string>('all'), [unwatched, setUnwatched] = useState(false), [recents, setRecents] = useState<string[]>([]);
+  const [query, setQuery] = useState(''), [kindPick, setKind] = useState<string>('all'), [status, setStatus] = useState<string>('all'), [sort, setSort] = useState<Sort>('title'), [picked, setGenre] = useState(''), [under, setShort] = useState(false), [recents, setRecents] = useState<string[]>([]);
   useEffect(() => { void loadRecents().then(setRecents); }, []);
+  const field = useRef<NativeInput>(null), list = useRef<FlatList<Item[]>>(null);
+  useEffect(() => { const run = () => { list.current?.scrollToOffset({ offset: 0, animated: false }); field.current?.focus(); }; refocus.add(run); return () => { refocus.delete(run); }; }, []);
   const remember = (text: string) => setRecents(list => { const next = rememberQuery(list, text); if (next !== list) void saveRecents(next); return next; });
-  const kinds = searchKinds.filter(([id]) => id === 'all' || groups.some(items => items[0].kind === id));
-  const text = query.toLowerCase().trim(), searching = !!text || kind !== 'all' || unwatched;
-  const results = useMemo(() => !searching ? [] : groups.filter(items => (kind === 'all' || items[0].kind === kind) && (!unwatched || statusOf(data, items) === 'new')
-    && (!text || searchText(items, metadataFor(data, items[0])).includes(text))), [groups, data, kind, unwatched, text, searching]);
+  const kinds = searchKinds.filter(([id]) => id === 'all' || groups.some(items => items[0].kind === id)), kind = kinds.some(([id]) => id === kindPick) ? kindPick : 'all';
+  const pool = useMemo(() => groups.filter(items => kind === 'all' || items[0].kind === kind), [groups, kind]);
+  const genres = useMemo(() => genresOf(pool.map(items => metadataFor(data, items[0]))), [pool, data]);
+  const genre = genres.includes(picked) ? picked : '', short = under && kind === 'movie';
+  const text = query.toLowerCase().trim(), searching = !!text || kind !== 'all' || status !== 'all' || sort !== 'title' || !!genre || short;
+  const results = useMemo(() => !searching ? [] : browseTitles(pool.filter(items => (status === 'all' || statusOf(data, items) === status)
+    && (!text || searchText(items, metadataFor(data, items[0])).includes(text))), { sort, genre, short }, (item: Item) => metadataFor(data, item), (item: Item) => nameFor(data, item), data.progress) as Item[][], [pool, data, status, text, searching, sort, genre, short]);
   const open = (items: Item[]) => { remember(query); onOpen(items); };
-  const files = useMemo(() => fileMatches(data.items, query, kind, unwatched, data.progress), [data, query, kind, unwatched]);
+  // A file follows its own title's genre and length, as on the web.
+  const files = useMemo(() => {
+    const found = fileMatches(data.items, query, kind, status, data.progress, Infinity);
+    if (!genre && !short) return found.slice(0, 12);
+    const fits = new Set((browseTitles(found.map(item => [item]), { sort: 'title', genre, short }, (item: Item) => metadataFor(data, item), (item: Item) => nameFor(data, item), data.progress) as Item[][]).map(([item]) => item.id));
+    return found.filter(item => fits.has(item.id)).slice(0, 12);
+  }, [data, query, kind, status, genre, short]);
   const play = (item: Item) => { remember(query); onPlay(item); };
   const meta = (items: Item[]) => { const item = items[0], m = metadataFor(data, item); return resultMeta(item.kind, m.year, new Set(items.map(i => i.season)).size, m.runtime); };
   const tags = (items: Item[]) => [...new Set(items.map(i => i.format))].slice(0, 3).concat(statusOf(data, items) === 'new' ? ['Unwatched'] : statusOf(data, items) === 'done' ? ['Watched'] : ['In progress']);
-  return <FlatList removeClippedSubviews={isAndroidTv ? false : undefined} data={results} keyExtractor={items => titleKey(items[0])} contentContainerStyle={content(layout)} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag"
+  return <FlatList ref={list} removeClippedSubviews={isAndroidTv ? false : undefined} data={results} keyExtractor={items => titleKey(items[0])} contentContainerStyle={content(layout)} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag"
     ListHeaderComponent={<View style={{ gap: 16, marginBottom: 14 }}>
       <Text accessibilityRole="header" style={t.heading}>Search</Text>
       <View style={s.search}><Icon name="search" color={colors.muted} />
-        <TextInput value={query} onChangeText={setQuery} onSubmitEditing={() => remember(query)} accessibilityLabel="Search library" placeholder="Titles, people, file names" placeholderTextColor={colors.dim} style={s.searchInput} returnKeyType="search" autoCorrect={false} />
+        <TextInput ref={field} value={query} onChangeText={setQuery} onSubmitEditing={() => remember(query)} accessibilityLabel="Search library" placeholder="Titles, people, file names" placeholderTextColor={colors.dim} style={s.searchInput} returnKeyType="search" autoCorrect={false} />
         {!!query && <Pressable onPress={() => setQuery('')} accessibilityRole="button" accessibilityLabel="Clear search" style={s.clear}><Icon name="close" size={18} /></Pressable>}</View>
-      <ScrollView horizontal keyboardShouldPersistTaps="handled" showsHorizontalScrollIndicator={false} style={{ marginHorizontal: -18 }} contentContainerStyle={{ paddingHorizontal: 18, gap: 8, alignItems: 'center' }}>
-        {kinds.map(([id, label]) => <Chip key={id} label={label} selected={kind === id} onPress={() => setKind(id)} />)}
-        <View style={s.divider} /><Chip label="Unwatched" selected={unwatched} onPress={() => setUnwatched(value => !value)} />
-      </ScrollView>
+      <View>
+        <FadeRow keyboardShouldPersistTaps="handled" style={{ marginHorizontal: -18 }} contentContainerStyle={{ paddingHorizontal: 18, gap: 8, alignItems: 'center' }}>
+          {statusFilters.map(([id, label]) => <Chip key={id} label={label} small selected={status === id} onPress={() => setStatus(id)} />)}
+        </FadeRow>
+        <BrowseToolbar sort={sort} onSort={setSort} genre={genre} genres={genres} onGenre={setGenre} short={short} onShort={kind === 'movie' ? () => setShort(value => !value) : undefined}
+          lead={<>{kinds.map(([id, label]) => <Chip key={id} label={label} small selected={kind === id} onPress={() => setKind(id)} />)}<View style={s.divider} /></>} />
+      </View>
       {searching ? <Text style={t.muted} accessibilityLiveRegion="polite">{searchSummary(results.length + files.length, data.items.length)}</Text> : null}
     </View>}
     ListFooterComponent={files.length ? <View style={{ marginTop: 18 }}>

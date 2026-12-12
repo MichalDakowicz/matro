@@ -9,8 +9,8 @@ const { execFile } = require('node:child_process');
 const { PassThrough } = require('node:stream');
 const { createPlaybackCache } = require('../packages/core/playback/cache.cjs');
 const { copiesVideo, describePlayback } = require('../packages/core/client/playback-info.js');
-const { playbackQualities, qualityOptions, qualityPreference, streamQuality } = require('../packages/core/client/quality.js');
-const { argumentsFor, SOFTWARE } = require('../packages/core/playback/encoding.cjs');
+const { estimateSaveBytes, playbackQualities, qualityOptions, qualityPreference, streamQuality, titleQualities } = require('../packages/core/client/quality.js');
+const { argumentsFor, QUALITIES: ENCODER_TIERS, SOFTWARE } = require('../packages/core/playback/encoding.cjs');
 const { fixtures } = require('./fixtures.cjs');
 const { ffmpeg, probe, run } = require('../packages/core/desktop/media.cjs');
 const ffprobe = require('ffprobe-static').path;
@@ -33,13 +33,79 @@ test('automatic stream quality uses bitrate and a bounded network budget', () =>
   assert.equal(streamQuality('480p', heavy, 'localhost'), '480p');
 });
 
+test('a save offers Original and only the tiers below the picture, with a size for each', () => {
+  const ids = height => qualityOptions({ height }).map(q => q.id);
+  assert.deepEqual(ids(1080), ['original', '720p', '480p']);
+  assert.deepEqual(ids(720), ['original', '480p']);
+  assert.deepEqual(ids(480), ['original']);
+  assert.deepEqual(ids(360), ['original']);
+  assert.deepEqual(ids(undefined), ['original', '1440p', '1080p', '720p', '480p'], 'an unknown height keeps every tier');
+  // 1440p needs a source taller than 1440 and a server at api 3; an older one gets 1080p and below.
+  assert.deepEqual(ids(2160), ['original', '1440p', '1080p', '720p', '480p']);
+  assert.deepEqual(ids(1440), ['original', '1080p', '720p', '480p']);
+  assert.deepEqual(qualityOptions({ height: 2160 }, false).map(q => q.id), ['original', '1080p', '720p', '480p']);
+  // A scope film fits the 1080p box already, so 1080p is not offered twice.
+  assert.deepEqual(qualityOptions({ width: 1920, height: 800 }).map(q => q.id), ['original', '720p', '480p']);
+  assert.deepEqual(qualityOptions({ width: 1280, height: 534 }).map(q => q.id), ['original', '480p']);
+  // The player's menu names Original by its size, lists it once and first, leaves out the tier at the picture's own size
+  // (no "Original · 1080p" + "1080p" pair) and keeps Auto last.
+  const menu = titleQualities({ width: 1920, height: 1080 });
+  assert.deepEqual(menu.map(q => q.id), ['original', '720p', '480p', 'auto']);
+  assert.equal(menu.filter(q => q.id === 'original').length, 1);
+  assert.deepEqual(titleQualities({ width: 1280, height: 720 }).map(q => q.id), ['original', '480p', 'auto']);
+  assert.deepEqual(titleQualities({ width: 1920, height: 800 }).map(q => q.id), ['original', '720p', '480p', 'auto']);
+  // Unless that tier is the current choice: then it is listed, with its cap note, so the menu matches what plays.
+  const capped = titleQualities({ width: 1280, height: 720 }, '720p');
+  assert.deepEqual(capped.map(q => q.id), ['original', '720p', '480p', 'auto']);
+  assert.equal(capped[1].detail, 'Up to 4 Mbit/s');
+  assert.deepEqual(titleQualities({ width: 1920, height: 800 }, '1080p').map(q => q.id), ['original', '1080p', '720p', '480p', 'auto']);
+  // A chosen tier above the picture (a 1080p setting on a 720p title) is listed too, as it streams capped at that tier.
+  const above = titleQualities({ width: 1280, height: 720 }, '1080p');
+  assert.deepEqual(above.map(q => q.id), ['original', '1080p', '480p', 'auto']);
+  assert.equal(above[1].detail, 'Up to 8 Mbit/s');
+  assert.equal(streamQuality('1080p', { video: { width: 1280, height: 720 } }, 'matro.example'), '1080p');
+  // A picture exactly the encoder's frame for a tier (854×480 for 480p) gets no second row of that size.
+  for (const [id, { width, height }] of Object.entries(ENCODER_TIERS)) {
+    assert.ok(!titleQualities({ width, height }).some(q => q.id === id), `${width}×${height} lists ${id} beside Original`);
+    assert.ok(!qualityOptions({ width, height }).some(q => q.id === id), `${width}×${height} offers a ${id} save`);
+  }
+  assert.deepEqual(titleQualities({ width: 854, height: 480 }).map(q => q.id), ['original', 'auto']);
+  assert.equal(menu[0].label, 'Original · 1080p');
+  assert.equal(titleQualities({ width: 3840, height: 2160 })[0].label, 'Original · 4K');
+  assert.deepEqual(titleQualities({ width: 3840, height: 2160 }).map(q => q.id), ['original', '1080p', '720p', '480p', 'auto']);
+  // A chosen tier at the picture's own size still streams as that tier, so a 12 Mbit/s 720p file chosen at 720p gets the 4 Mbit/s cap.
+  assert.equal(streamQuality('720p', { video: { width: 1280, height: 720 }, bitrate: 12e6 }, 'matro.example'), '720p');
+  assert.equal(streamQuality('1080p', { video: { width: 1920, height: 1080 } }, 'matro.example'), '1080p');
+  assert.equal(streamQuality('720p', { video: { width: 1920, height: 1080 } }, 'matro.example'), '720p');
+  assert.ok(!playbackQualities(true).some(q => q.id === '1440p') && !playbackQualities(false).some(q => q.id === '1440p'), 'playback never lists the save-only tier');
+  // A 2-hour 4K file of 38 GB: 1440p sits between Original and 1080p.
+  const uhd = { size: 38e9, duration: 7200 };
+  const tall = ['original', '1440p', '1080p'].map(id => estimateSaveBytes(uhd, id));
+  assert.ok(tall[0] > tall[1] && tall[1] > tall[2], tall.join());
+  assert.equal(tall[1], 7200 * 12 * 125000);
+  // A 45-minute 1080p file of 3.2 GB (about 9.5 Mbit/s): Original is the file, each tier below it is smaller than the one above.
+  const film = { size: 3.2e9, duration: 45 * 60 };
+  const sizes = ids(1080).map(id => estimateSaveBytes(film, id));
+  assert.equal(sizes[0], 3.2e9);
+  assert.ok(sizes[1] < sizes[0] && sizes[2] < sizes[1], sizes.join());
+  assert.equal(sizes[1], 2700 * 4 * 125000);
+  assert.equal(sizes[2], 2700 * 1.5 * 125000);
+});
+
 test('compatible H.264 is remuxed; precise seeks and bitmap subtitles require encoding with bounded CPU threads', () => {
   const options = { input: 'movie.mkv', info: { video: { codec: 'h264', pixelFormat: 'yuv420p' } } };
   assert.ok(argumentsFor(options).includes('copy'));
+  const tall = argumentsFor({ ...options, info: { video: { ...options.info.video, width: 3840, height: 2160 } }, quality: '1440p' });
+  assert.ok(tall.some(arg => String(arg).includes('min(iw,2560)')) && tall.includes('12000k'), tall.join(' '));
   const offline = argumentsFor({ ...options, audio: 2, copyAudio: true });
   assert.equal(offline[offline.indexOf('-c:v') + 1], 'copy');
   assert.equal(offline[offline.indexOf('-c:a') + 1], 'copy');
   assert.ok(offline.includes('0:2'));
+  const several = argumentsFor({ ...options, info: { ...options.info, audio: [{ index: 1, title: '' }, { index: 2, title: 'Director commentary' }, { index: 5, title: '' }] }, audio: 1, more: [2, 5], copyAudio: true });
+  assert.deepEqual(several.filter((arg, at) => several[at - 1] === '-map').slice(-3), ['0:1', '0:2', '0:5']);
+  assert.deepEqual([several[several.indexOf('-disposition:a:0') + 1], several[several.indexOf('-disposition:a:1') + 1]], ['default', '0']);
+  assert.equal(several[several.indexOf('-metadata:s:a:1') + 1], 'handler_name=Director commentary');
+  assert.equal(several.includes('-metadata:s:a:0') || several.includes('-metadata:s:a:2'), false);
   assert.ok(argumentsFor({ ...options, offset: 20 }).includes('libx264'));
   assert.ok(argumentsFor({ ...options, burn: 2 }).includes('-filter_complex'));
   assert.equal(argumentsFor({ ...options, offset: 20 }).filter(x => x === '-threads').length, 2);
@@ -506,6 +572,48 @@ test('a same-size source replacement cannot supply the duration of a saved copy'
   assert.equal(savedDuration(item, { info }, Infinity), info.duration, 'use the saved length while the decoder loads');
 });
 
+test('near-end watched normalizes preferences and caps the window at 25% of duration', async () => {
+  const { DEFAULT_NEAR_END_MINUTES, NEAR_END_CHOICES, nearEndMinutes, nearEndSeconds, reachedCompletion, reachedNearEnd } = await import('../packages/core/client/watch-progress.js');
+  const { mergePreferences } = await import('../packages/core/client/track-preferences.js');
+  assert.deepEqual(NEAR_END_CHOICES, [0, 2, 5, 10]);
+  assert.equal(DEFAULT_NEAR_END_MINUTES, 5);
+  assert.equal(nearEndMinutes(undefined), 5);
+  assert.equal(nearEndMinutes({}), 5);
+  assert.equal(nearEndMinutes({ nearEndMinutes: 0 }), 0);
+  assert.equal(nearEndMinutes({ nearEndMinutes: 2 }), 2);
+  assert.equal(nearEndMinutes({ nearEndMinutes: 10 }), 10);
+  assert.equal(nearEndMinutes({ nearEndMinutes: 7 }), 5);
+  assert.equal(nearEndMinutes({ nearEndMinutes: '5' }), 5);
+  assert.equal(nearEndSeconds({ nearEndMinutes: 0 }), 0);
+  assert.equal(nearEndSeconds({ nearEndMinutes: 5 }), 300);
+
+  // mergePreferences only accepts values in NEAR_END_CHOICES.
+  assert.equal(mergePreferences({}, { nearEndMinutes: 10 }).nearEndMinutes, 10);
+  assert.equal(mergePreferences({ nearEndMinutes: 10 }, { nearEndMinutes: 0 }).nearEndMinutes, 0);
+  assert.equal(mergePreferences({ nearEndMinutes: 2 }, { nearEndMinutes: 99 }).nearEndMinutes, 2);
+  assert.equal(mergePreferences({}, { nearEndMinutes: '5' }).nearEndMinutes, undefined);
+
+  // Off (0) never completes early.
+  assert.equal(reachedNearEnd(1020, 1200, 0), false);
+  assert.equal(reachedCompletion(1020, 1200, [], 0), false);
+  // 22-min episode (1320 s) at N=10 min (600 s): capped at 25% (330 s), so counts from 990 s (16.5 min), not 720 s (12 min).
+  assert.equal(reachedNearEnd(720, 1320, 600), false);
+  assert.equal(reachedNearEnd(989.9, 1320, 600), false);
+  assert.equal(reachedNearEnd(990, 1320, 600), true);
+  // 20-min movie (1200 s) stopped at duration - 3 min (1020 s) completes with 5 min, not with 2 min.
+  assert.equal(reachedCompletion(1020, 1200, [], 300), true);
+  assert.equal(reachedCompletion(1020, 1200, [], 120), false);
+  // Short clip (12 s) at N=5 min (300 s): capped at 25% (3 s), so 8.9 s is not complete and 9 s is.
+  assert.equal(reachedNearEnd(8.9, 12, 300), false);
+  assert.equal(reachedNearEnd(9, 12, 300), true);
+  // Invalid inputs never complete.
+  for (const bad of [0, -1, NaN, Infinity, -Infinity]) {
+    assert.equal(reachedNearEnd(1020, bad, 300), false);
+    assert.equal(reachedNearEnd(bad, 1200, 300), false);
+    assert.equal(reachedNearEnd(1020, 1200, bad), false);
+  }
+});
+
 test('browser code avoids APIs missing on plain-http servers', async () => {
   // Self-hosted servers are often reached over http, where crypto.randomUUID is undefined.
   for (const dir of ['packages/browser-ui', 'apps/web/web', 'packages/core/client']) {
@@ -515,4 +623,16 @@ test('browser code avoids APIs missing on plain-http servers', async () => {
       assert.doesNotMatch(source, /crypto\.randomUUID/, `${dir}/${name}`);
     }
   }
+});
+
+test('the size estimate follows the tier cap and the audio tracks left out', () => {
+  const hour = { size: 4e9, duration: 3600 };
+  assert.equal(estimateSaveBytes(hour, '720p'), 3600 * 4 * 125000); // capped by the 4 Mbit/s tier, 1.8 GB
+  assert.equal(estimateSaveBytes(hour, '480p'), 3600 * 1.5 * 125000);
+  assert.equal(estimateSaveBytes({ size: 1e8, duration: 3600 }, '480p'), 1e8); // never above the file
+  assert.equal(estimateSaveBytes(hour, '720p', [], 2), 3600 * (4 * 125000 + 2 * 24000)); // each extra audio track adds 192 kbit/s
+  assert.equal(estimateSaveBytes(hour, 'original'), 4e9);
+  assert.equal(estimateSaveBytes(hour, 'original', [{ channels: 6 }, { channels: 2 }]), 4e9 - 8 * 8000 * 3600);
+  assert.equal(estimateSaveBytes({ size: 100, duration: 3600 }, 'original', [{ channels: 6 }]), 50); // never below half
+  assert.equal(estimateSaveBytes(undefined, '720p'), 0);
 });

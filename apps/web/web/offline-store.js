@@ -96,7 +96,7 @@ export function createStore(backend) {
         id: record.id, batch: record.batch, complete: record.complete, capped: record.state === 'capped',
         bytes: resumable(record) || record.complete ? record.size || record.blockedBytes || 0 : storedBytes(record),
       }));
-      const plan = planSmart({ shows, progress, settings, held, skipped: new Set(Object.keys(settings.skipped || {})),
+      const plan = planSmart({ shows, progress, preferences: data.preferences, settings, held, skipped: new Set(Object.keys(settings.skipped || {})),
         estimate: item => current.get(item.id)?.blockedBytes || item.size });
       for (const id of plan.remove) await deleteRecord(tx, current.get(id));
       const records = await enqueueItems(tx, plan.save.map(item => ({

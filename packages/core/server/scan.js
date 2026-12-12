@@ -15,13 +15,14 @@ async function scan(root, exclude, knownShows, { signal, readdir = fs.readdir } 
   // Clear the old multi-file show classification when the files identify a movie with editions.
   const current = groupVideos(entries);
   const editions = movieEditions(entries, current);
-  const editionFolders = new Set(entries.filter(({ file }) => editions.has(file)).map(({ folder }) => folder).filter(Boolean));
+  const editionFolders = new Set(entries.filter(({ file }) => editions.has(file) && !editions.get(file).episode).map(({ folder }) => folder).filter(Boolean));
   const groups = knownShows?.size ? groupVideos(entries, folder => !editionFolders.has(folder) && wasShow(folder)) : current;
   return files.map(file => {
     const { groupKey, group, ...row } = groups.get(file);
     const edition = editions.get(file);
-    return { ...row, path: file, id: idFor(file), groupId: idFor(groupKey), groupTitle: edition?.title || group,
-      year: edition?.year ?? row.year, editionGroup: edition?.group ?? null, editionLabel: edition?.label ?? null };
+    const movie = edition && !edition.episode;
+    return { ...row, path: file, id: idFor(file), groupId: idFor(groupKey), groupTitle: movie ? edition.title : group,
+      year: movie ? edition.year ?? row.year : row.year, editionGroup: edition?.group ?? null, editionLabel: edition?.label ?? null };
   });
 }
 

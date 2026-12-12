@@ -85,6 +85,7 @@ function createPlaybackCache({ ffmpeg, dir = fs.mkdtempSync(path.join(os.tmpdir(
     if (toneMap) identity.push('hdr-sdr');
     if (options.audioDelay) identity.push(options.audioDelay);
     if (options.copyAudio) identity.push('copy-audio');
+    if (options.more?.length) identity.push(options.more);
     if (options.seekable) identity.push('seekable');
     if (options.sourceRevision) identity.push(options.sourceRevision);
     const key = createHash('sha256').update(JSON.stringify(identity)).digest('hex');

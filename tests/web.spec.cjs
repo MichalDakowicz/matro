@@ -2,6 +2,7 @@ const { test, expect, _electron: electron } = require('@playwright/test');
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const { fixtures } = require('./fixtures.cjs');
+const { dropdown } = require('./dropdown.cjs');
 const { createApp } = require('../packages/core/server');
 const { ffmpeg, run } = require('../packages/core/desktop/media.cjs');
 
@@ -75,6 +76,7 @@ test('the invite QR carries the fragment link and both link forms open the join 
     await page.getByLabel('Password', { exact: true }).fill('invite-ui-password');
     await page.getByRole('button', { name: 'Sign in', exact: true }).click();
     await page.getByRole('button', { name: 'Profile: head' }).click();
+    await page.getByRole('button', { name: /^People and invites/ }).click();
     await page.getByRole('button', { name: 'Create invite code' }).click();
     const dialog = page.getByRole('dialog', { name: 'Invite code' });
     const code = (await dialog.locator('.web-code').textContent()).trim();
@@ -203,6 +205,156 @@ test('receiver shows local title, artwork and plot without TMDB', async () => {
   }
 });
 
+// Points along the sign-in wall's edges and corners, at several points of its loop, must land on a poster column, never on an empty corner.
+const wallHoles = page => page.evaluate(() => {
+  const box = document.querySelector('.signin-wall').getBoundingClientRect(), holes = [];
+  for (const fraction of [0, .25, .5, .75, .999]) {
+    for (const animation of document.getAnimations()) animation.currentTime = animation.effect.getTiming().duration * fraction;
+    for (const [fx, fy] of [[0, 0], [1, 0], [0, 1], [1, 1], [.5, 0], [.5, 1], [0, .5], [1, .5]]) {
+      const x = box.left + 2 + fx * (box.width - 4), y = box.top + 2 + fy * (box.height - 4);
+      // Nudge sideways past the narrow gap between two columns.
+      const covered = [0, 4, -4, 8, -8, 12, -12, 16, -16, 20, -20].some(dx => document.elementsFromPoint(Math.min(Math.max(x + dx, box.left + 1), box.right - 1), y).some(el => el.closest('.signin-poster, .signin-track')));
+      if (!covered) holes.push([fraction, fx, fy]);
+    }
+  }
+  for (const animation of document.getAnimations()) animation.play();
+  return holes;
+});
+
+test('the sign-in page shows the library wall from the server and still signs in', async () => {
+  const f = await fixtures(), root = await fs.mkdtemp(path.join(f.dir, 'signin-wall-'));
+  const names = ['Harbour Lights', 'Paper Moons', 'The Long Thaw', 'Quiet Engines', 'Salt Road', 'Glasshouse'];
+  for (const [index, name] of names.entries()) {
+    const media = path.join(root, 'Movies', name);
+    await fs.mkdir(media, { recursive: true });
+    await fs.copyFile(f.mkv, path.join(media, `${name}.mkv`));
+    await run(ffmpeg, ['-y', '-v', 'error', '-f', 'lavfi', '-i', `color=c=0x${(0x305070 + index * 0x201008).toString(16)}:s=500x750`, '-frames:v', '1', path.join(media, 'poster.jpg')]);
+    await fs.writeFile(path.join(media, 'movie.nfo'), `<movie><title>${name}</title><year>${2010 + index}</year><plot>A synopsis for ${name}.</plot><tmdbid>${9100 + index}</tmdbid></movie>`);
+  }
+  const { app, server, db, library } = createApp({ dataDir: path.join(root, 'data'), tmdb: { env: { MATRO_METADATA: 'off' } } });
+  let browser;
+  try {
+    await app.createUser('head', 'signin-wall-pass', 'admin');
+    await library.addFolder(path.join(root, 'Movies'));
+    await expect.poll(async () => { await app.signinCatalogue.rebuild(); return (await app.signinCatalogue.list()).length; }, { timeout: 30000 }).toBe(names.length);
+    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+    const env = { ...process.env, MATRO_USER_DATA: path.join(root, 'profile'), MATRO_WEB_URL: `http://127.0.0.1:${server.address().port}` };
+    delete env.ELECTRON_RUN_AS_NODE;
+    browser = await electron.launch({ args: [path.resolve(__dirname, 'web-host.cjs')], env });
+    const page = await browser.firstWindow();
+    await browser.evaluate(({ BrowserWindow }) => { BrowserWindow.getAllWindows()[0].show(); });
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const wall = page.locator('.signin-wall');
+    await expect(wall).toHaveAttribute('aria-hidden', 'true');
+    await expect.poll(() => wall.locator('img').evaluateAll(images => images.filter(img => img.naturalWidth > 0).length)).toBeGreaterThan(names.length);
+    expect(await wallHoles(page)).toEqual([]);
+    // Every column drifts the same way, at its own slow pace.
+    expect(new Set(await wall.locator('.signin-track').evaluateAll(tracks => tracks.map(track => getComputedStyle(track).animationDirection)))).toEqual(new Set(['normal']));
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    // Pointing at a poster pauses the wall and names the title beside it.
+    await page.screenshot({ path: path.join(f.dir, 'signin-wall-dark.png') });
+    const spot = await page.evaluate(() => {
+      for (let x = innerWidth * .6; x < innerWidth - 20; x += 23) for (let y = 120; y < innerHeight - 120; y += 31) {
+        if (document.elementFromPoint(x, y)?.closest('.signin-poster')) return { x, y };
+      }
+      return null;
+    });
+    expect(spot).not.toBeNull();
+    await page.mouse.move(spot.x, spot.y);
+    await expect(wall).toHaveClass(/paused/);
+    const detail = page.locator('.signin-detail');
+    await expect(detail).toBeVisible();
+    await expect(detail.locator('h2')).toHaveText(new RegExp(`^(${names.join('|')})$`));
+    await expect(detail.locator('.signin-meta')).toContainText(/^Movie · 20\d\d/);
+    // The card links to TMDB and stays open while the pointer moves from the poster into it.
+    const tmdbLink = detail.locator('a.signin-link');
+    await expect(tmdbLink).toHaveAttribute('href', /^https:\/\/www\.themoviedb\.org\/movie\/91\d\d$/);
+    await expect(tmdbLink).toHaveAttribute('target', '_blank');
+    await expect(tmdbLink).toHaveAttribute('rel', 'noopener noreferrer');
+    const card = await detail.boundingBox();
+    const hoveredTitle = await detail.locator('h2').textContent();
+    for (let step = 1; step <= 20; step++) {
+      await page.mouse.move(spot.x + (card.x + card.width / 2 - spot.x) * step / 20, spot.y + (card.y + card.height / 2 - spot.y) * step / 20);
+      await page.waitForTimeout(30);
+      await expect(detail.locator('h2')).toHaveText(hoveredTitle);
+    }
+    await page.waitForTimeout(500);
+    await expect(detail).toBeVisible();
+    await expect(wall).toHaveClass(/paused/);
+    await page.keyboard.press('Escape');
+    await expect(detail).toBeHidden();
+    await page.mouse.move(spot.x, spot.y);
+    await expect(detail).toBeVisible();
+    await page.evaluate(() => window.dispatchEvent(new Event('blur')));
+    await expect(detail).toBeHidden();
+    await page.mouse.move(spot.x + 1, spot.y);
+    await expect(detail).toBeVisible();
+    await page.mouse.move(40, 760);
+    await expect(detail).toBeHidden();
+    await expect(wall).not.toHaveClass(/paused/);
+    // Keyboard and touch users stop the wall with the pause control, which sits outside the hidden wall.
+    const hold = page.getByRole('button', { name: 'Pause posters', exact: true });
+    for (let i = 0; i < 8 && !await hold.evaluate(button => button === document.activeElement); i++) await page.keyboard.press('Tab');
+    await expect(hold).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(wall).toHaveClass(/held/);
+    expect(await wall.locator('.signin-track').first().evaluate(track => getComputedStyle(track).animationPlayState)).toBe('paused');
+    await expect(hold.or(page.getByRole('button', { name: 'Play posters', exact: true }))).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+    await page.getByRole('button', { name: 'Play posters', exact: true }).press('Enter');
+    await expect(wall).not.toHaveClass(/held/);
+    const browse = page.getByRole('button', { name: 'Browse posters', exact: true });
+    await expect(browse).toHaveCSS('clip-path', 'inset(50%)');
+    await page.keyboard.press('Tab');
+    await expect(browse).toBeFocused();
+    await expect(browse).toHaveCSS('clip-path', 'none');
+    await expect(browse).toBeVisible();
+    await page.keyboard.press('Enter');
+    const firstTitle = await detail.locator('h2').textContent();
+    await expect(browse).toHaveAttribute('aria-expanded', 'true');
+    await expect(page.getByRole('region', { name: firstTitle })).toBeVisible();
+    await expect(page.getByRole('status')).toHaveText(firstTitle);
+    await page.keyboard.press('Enter');
+    await expect(detail.locator('h2')).not.toHaveText(firstTitle);
+    await page.keyboard.press('Tab');
+    await expect(page.getByRole('link', { name: 'Open on TMDB' })).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(browse).toBeFocused();
+    await expect(browse).toHaveAttribute('aria-expanded', 'false');
+    await expect(detail).toBeHidden();
+    await page.evaluate(() => window.matroTheme.set('light'));
+    await page.setViewportSize({ width: 390, height: 800 });
+    await expect(wall).toBeVisible();
+    await page.screenshot({ path: path.join(f.dir, 'signin-wall-light-narrow.png') });
+    expect(await wallHoles(page)).toEqual([]);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    await browse.press('Enter');
+    await expect(detail).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(detail).toBeHidden();
+    // A landscape phone: no band, and the page scrolls so both forms can be finished.
+    await page.setViewportSize({ width: 667, height: 375 });
+    await expect(wall).toBeHidden();
+    const reachable = async locator => {
+      await locator.scrollIntoViewIfNeeded();
+      const box = await locator.boundingBox();
+      return box.y >= 0 && box.y + box.height <= 375;
+    };
+    await page.getByRole('button', { name: 'Have an invite code?', exact: true }).click();
+    expect(await reachable(page.getByRole('button', { name: 'Create account', exact: true }))).toBe(true);
+    await page.getByRole('button', { name: 'Already have an account? Sign in', exact: true }).click();
+    expect(await reachable(page.getByRole('button', { name: 'Sign in', exact: true }))).toBe(true);
+    await page.getByRole('textbox', { name: 'Username', exact: true }).fill('head');
+    await page.getByLabel('Password', { exact: true }).fill('signin-wall-pass');
+    await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+    await expect(page.locator('.dock')).toBeVisible();
+    await expect(wall).toHaveCount(0);
+  } finally {
+    await browser?.close();
+    server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); db.close();
+    await fs.rm(root, { recursive: true, force: true, maxRetries: 8, retryDelay: 100 });
+  }
+});
+
 test('viewers request a movie and the owner searches for a release without starting a transfer', async () => {
   const root = await fs.mkdtemp(path.join(require('node:os').tmpdir(), 'matro-request-ui-'));
   const queries = [], hash = 'a'.repeat(40);
@@ -247,11 +399,22 @@ test('viewers request a movie and the owner searches for a release without start
     await signIn('viewer');
     await page.evaluate(() => window.matroTheme.set('light'));
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
-    await page.getByRole('button', { name: 'About Matro and this library' }).press('Enter');
-    await expect(page.locator('#library-footer')).toHaveClass(/\bopen\b/);
-    await expect(page.getByRole('switch', { name: 'Check for updates' })).toHaveCount(0);
+    // A viewer's settings page: the account, playback, appearance, library and about. No host, no folders, and no gear on a server.
+    await expect(page.getByRole('button', { name: 'Settings', exact: true })).toHaveCount(0);
+    await page.getByRole('button', { name: 'Profile: viewer' }).press('Enter');
+    const viewerSettings = page.getByRole('dialog', { name: 'Profile and settings' });
+    await expect(viewerSettings).toBeVisible();
+    await expect(viewerSettings.getByRole('navigation').getByRole('button')).toHaveText(['You', 'Playback', 'Appearance', 'Library', 'About']);
+    await expect(viewerSettings.getByRole('switch', { name: 'Check for updates' })).toHaveCount(0);
+    await expect(viewerSettings.getByRole('button', { name: /^Folders/ })).toHaveCount(0);
+    await expect(viewerSettings.getByRole('button', { name: /^Download to the server/ })).toHaveCount(0);
     await page.keyboard.press('Escape');
-    await expect(page.getByRole('button', { name: 'Downloads', exact: true })).toHaveCount(0);
+    await expect(viewerSettings).toHaveCount(0);
+    // Saved titles are for everyone: the viewer has the Downloads tab, and it is the offline page.
+    await page.getByRole('button', { name: 'Downloads', exact: true }).click();
+    await expect(page.getByRole('heading', { name: 'Downloads', exact: true })).toBeVisible();
+    await expect(page.locator('#saved-downloads')).toBeVisible();
+    await page.getByRole('button', { name: 'Downloads', exact: true }).click();
     const requestTab = page.getByRole('button', { name: 'Request a movie', exact: true });
     await requestTab.focus();
     await page.keyboard.press('Enter');
@@ -294,12 +457,12 @@ test('viewers request a movie and the owner searches for a release without start
     await expect(page.getByText(/^viewer · /).first()).toBeVisible();
     await page.getByRole('button', { name: 'Search releases for The Example (2024)' }).click();
     await expect(page.getByRole('searchbox', { name: 'Search movie torrents' })).toHaveValue('The Example');
-    await expect(page.getByText('Requested movie · The Example (2024)', { exact: true })).toBeVisible();
     await expect(page.getByRole('button', { name: /The Example/ }).first()).toBeVisible();
-    expect(queries).toContain('The Example');
+    await expect.poll(() => queries).toContain('The Example');
     expect((await app.downloads.jobs('server')).length).toBe(0);
-
-    await page.getByRole('button', { name: 'Movie requests', exact: true }).click();
+    // The host's downloads live in Settings; back out of the panel and the page.
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('Escape');
     await page.getByRole('button', { name: 'Search releases for Another Show' }).click();
     await page.locator('.download-series').press('Enter');
     const seasonDialog = page.getByRole('dialog', { name: 'Another Show' });
@@ -310,8 +473,10 @@ test('viewers request a movie and the owner searches for a release without start
     await seasonDialog.getByLabel('Episode', { exact: true }).press('Enter');
     await expect(seasonDialog.locator('.series-release')).toContainText('S02E01');
     expect(await app.downloads.jobs('server')).toHaveLength(0);
+    // Close the series dialog, then the host downloads panel and page behind it.
     await page.keyboard.press('Escape');
-    await page.getByRole('button', { name: 'Movie requests', exact: true }).click();
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('Escape');
     await page.getByRole('button', { name: 'Decline Another Show' }).click();
     await expect(page.getByText('Another Show declined.', { exact: true })).toBeVisible();
     await page.getByRole('button', { name: 'Mark The Example (2024) handled' }).click();
@@ -369,7 +534,8 @@ test('an open web library picks up a catalog change without a reload', async () 
     await expect(northbound).toBeFocused();
     expect(await page.evaluate(() => performance.timeOrigin)).toBe(timeOrigin);
 
-    await page.getByRole('button', { name: 'Folders', exact: true }).press('Enter');
+    await page.getByRole('button', { name: 'Profile: head' }).press('Enter');
+    await page.getByRole('button', { name: /^Folders/ }).press('Enter');
     const note = page.getByText(/uploaded subtitles are kept/);
     await page.evaluate(() => window.matroTheme.set('dark'));
     await expect(note).toBeVisible();
@@ -395,6 +561,8 @@ test('an open web library picks up a catalog change without a reload', async () 
     await page.evaluate(() => window.matroTheme.set('light'));
     await page.emulateMedia({ reducedMotion: 'reduce' });
     const featured = page.locator('.show-title');
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('Escape');
     await page.getByRole('button', { name: 'Matro, back to landing', exact: true }).click();
     await expect(featured).toHaveText(/^(Northbound|New Arrival)$/);
     const start = await featured.textContent(), other = start === 'Northbound' ? 'New Arrival' : 'Northbound';
@@ -608,7 +776,7 @@ for (const kind of ['movie', 'episode']) test(`leaving playback keeps the latest
     if (kind === 'episode') {
       let scanner = { message: 'Scanning · Northbound · 35%', ready: 1, total: 3, complete: false };
       await page.route('**/api/segments', route => route.fulfill({ json: { scanner, markers: {} } }));
-      await page.getByRole('button', { name: /^Shows/ }).click();
+      await page.locator('.dock [data-tab="show"]').click();
       const scan = page.getByRole('region', { name: 'Intro & outro scanning' });
       await expect(scan.getByText('1 of 3 episodes checked')).toBeVisible();
       await expect(scan.getByText('Scanning · Northbound · 35%')).toBeVisible();
@@ -652,17 +820,17 @@ for (const kind of ['movie', 'episode']) test(`leaving playback keeps the latest
 
 test('the latest playback selection wins and a stale receiver cannot write into a new account', async () => {
   const f = await fixtures(), root = await fs.mkdtemp(path.join(f.dir, 'watch-sync-'));
-  const media = path.join(root, 'media');
-  for (const name of ['Alpha', 'Beta', 'Gamma']) {
-    await fs.mkdir(path.join(media, name), { recursive: true });
-    await fs.copyFile(f.mkv, path.join(media, name, name + '.mkv'));
+  const media = path.join(root, 'media', 'SyncShow');
+  await fs.mkdir(media, { recursive: true });
+  for (const [ep, name] of [['S01E01', 'Alpha'], ['S01E02', 'Beta'], ['S01E03', 'Gamma']]) {
+    await fs.copyFile(f.mkv, path.join(media, `SyncShow.${ep}.${name}.mkv`));
   }
   const { app, server, db, library } = createApp({ dataDir: path.join(root, 'data'), tmdb: { env: {} } });
   let browser;
   try {
     const head = await app.createUser('head', 'watch-sync-test', 'admin');
     const viewer = await app.createUser('viewer', 'watch-sync-test', 'viewer');
-    await library.addFolder(media);
+    await library.addFolder(path.join(root, 'media'));
     await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
     const base = `http://127.0.0.1:${server.address().port}`;
     const env = { ...process.env, MATRO_USER_DATA: path.join(root, 'profile'), MATRO_WEB_URL: base, MATRO_METADATA: 'off' };
@@ -676,13 +844,11 @@ test('the latest playback selection wins and a stale receiver cannot write into 
     await page.getByRole('button', { name: 'Profile: head' }).waitFor();
     const ids = await page.evaluate(async () => {
       const { items } = await fetch('/api/library').then(res => res.json());
-      await fetch('/api/state', { method: 'PUT', headers: { 'x-matro': '1', 'content-type': 'application/json' }, body: JSON.stringify({ queue: items.map(item => item.id) }) });
-      return Object.fromEntries(items.map(item => [item.title, item.id]));
+      return Object.fromEntries(items.map(item => [item.title.split(' ').at(-1), item.id]));
     });
-    await page.reload();
-    await page.getByRole('button', { name: 'Open Alpha', exact: true }).click();
+    await page.getByRole('button', { name: 'Open SyncShow', exact: true }).click();
     await playAndPauseAfterAdvance(page);
-    await page.getByRole('button', { name: 'Queue', exact: true }).click();
+    await page.getByRole('button', { name: 'Up next', exact: true }).click();
     await page.evaluate(({ Beta, Gamma }) => {
       const original = window.matro.save;
       window.matro.save = (...args) => {
@@ -747,10 +913,20 @@ test('Vite production UI signs in, plays through the HTTP adapter and saves prog
     await page.getByLabel('Password', { exact: true }).fill('native-and-web-test');
     await page.getByRole('button', { name: 'Sign in', exact: true }).click();
     await expect(page.getByRole('button', { name: 'Open Northbound', exact: true })).toBeVisible();
-    await page.getByRole('button', { name: 'About Matro and this library' }).click();
-    await expect(page.locator('#library-footer')).toContainText(`Matro ${require('../package.json').version}`);
-    await expect(page.locator('#library-footer')).not.toContainText('No account, no uploads.');
+    await page.getByRole('button', { name: 'Profile: head' }).click();
+    const headSettings = page.getByRole('dialog', { name: 'Profile and settings' });
+    await expect(headSettings).toContainText(`Matro ${require('../package.json').version}`);
+    await expect(headSettings).not.toContainText('No account, no uploads.');
+    await expect(headSettings.getByRole('navigation').getByRole('button')).toHaveText(['You', 'Playback', 'Appearance', 'Library', 'People and host', 'About']);
+    await headSettings.getByRole('button', { name: /^Folders/ }).click();
+    await expect(headSettings.getByRole('heading', { name: 'Folders' })).toBeVisible();
+    await headSettings.getByRole('button', { name: '‹ Settings' }).click();
+    await headSettings.getByRole('button', { name: /^Download to the server/ }).click();
+    await expect(headSettings.locator('#download-browser')).toBeVisible();
     await page.keyboard.press('Escape');
+    await expect(headSettings.getByRole('heading', { name: 'Settings', exact: true })).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(headSettings).toHaveCount(0);
     await page.getByRole('button', { name: 'Open Northbound', exact: true }).click();
     await page.locator('.detail-actions').getByRole('button', { name: /^(Play now|Resume .+)$/ }).click();
     await expect.poll(() => page.locator('video').evaluate(v => v.currentTime)).toBeGreaterThan(.2);
@@ -760,9 +936,14 @@ test('Vite production UI signs in, plays through the HTTP adapter and saves prog
     expect(await page.locator('video').evaluate(v => v.src.startsWith('blob:'))).toBe(true);
     await page.setViewportSize({ width: 375, height: 800 });
     await page.evaluate(() => window.matroTheme.set('light'));
+    // The chrome names the picture size only; quality and playback info live in the settings menu.
+    await expect(page.locator('.player-heading')).not.toContainText(/MKV|MP4|AAC|H264/i);
+    await page.getByRole('button', { name: 'Playback settings', exact: true }).click();
+    await expect(page.getByRole('button', { name: /^Playback info Remux/ })).toBeVisible();
+    await page.getByRole('button', { name: /^Quality/ }).click();
+    await expect(page.getByRole('button', { name: /^Auto/ })).toHaveAttribute('aria-pressed', 'true');
+    await page.getByRole('button', { name: 'Close playback settings' }).click();
     await page.getByRole('button', { name: 'Audio and subtitles', exact: true }).click();
-    await expect(page.getByText('Playback info · Remux', { exact: true })).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Auto', exact: true })).toHaveAttribute('aria-pressed', 'true');
     const subtitle = page.locator('[data-subtitle="3"]');
     await subtitle.click();
     await expect(subtitle).toHaveAttribute('aria-pressed', 'true');
@@ -770,21 +951,27 @@ test('Vite production UI signs in, plays through the HTTP adapter and saves prog
     await expect(page.locator('#subtitle-caption')).toHaveText('Subtitles after a seek.');
     await expect.poll(() => page.locator('video').evaluate(v => v.paused)).toBe(true);
     const at = await page.locator('#position').textContent();
+    await page.getByRole('button', { name: /^Timing & style/ }).click();
     const y = page.getByRole('slider', { name: 'Vertical subtitle position' });
     await y.press('Home');
-    await y.press('ArrowRight');
-    await expect(y).toHaveValue('1');
+    await y.press('PageUp');
+    await expect(y).toHaveValue('10');
     await expect(page.locator('#position')).toHaveText(at);
     await expect(page.locator('#subtitle-caption')).toHaveText('Subtitles after a seek.');
 
-    const tier = page.getByRole('button', { name: '480p', exact: true });
-    const switched = page.waitForResponse(response => response.url().includes('/transcode?') && new URL(response.url()).searchParams.get('quality') === '480p');
+    await page.getByRole('button', { name: 'Close audio and subtitles' }).click();
+    await page.getByRole('button', { name: 'Playback settings', exact: true }).click();
+    await page.getByRole('button', { name: /^Quality/ }).click();
+    // A 360p source lists no smaller tier: Original (named by its size) and Auto. Choosing Original restarts the stream uncapped.
+    await expect(page.locator('[data-quality] .row-label')).toHaveText(['Original · SD', 'Auto']);
+    const tier = page.getByRole('button', { name: /^Original/ });
+    const switched = page.waitForResponse(response => /\/(transcode|direct)\?/.test(response.url()) && !new URL(response.url()).searchParams.has('quality'));
     await tier.press('Enter');
     expect((await switched).ok()).toBe(true);
     await expect(tier).toHaveAttribute('aria-pressed', 'true');
     await expect(page.locator('#position')).toHaveText('0:06');
     await expect(page.getByRole('button', { name: 'Play', exact: true })).toBeVisible();
-    await page.getByRole('button', { name: 'Close audio and subtitles' }).click();
+    await page.getByRole('button', { name: 'Close playback settings' }).click();
     await page.keyboard.press('Escape');
     await expect(page.locator('video')).toHaveCount(0);
     const saved = await page.evaluate(async () => (await (await fetch('/api/library')).json()).progress);
@@ -792,8 +979,12 @@ test('Vite production UI signs in, plays through the HTTP adapter and saves prog
     await page.reload();
     await page.getByRole('button', { name: 'Resume watching', exact: true }).first().click();
     await page.getByRole('button', { name: 'Audio and subtitles', exact: true }).click();
+    await page.getByRole('button', { name: /^Timing & style/ }).click();
+    await expect(y).toHaveValue('10');
+    await page.getByRole('button', { name: 'Close audio and subtitles' }).click();
+    await page.getByRole('button', { name: 'Playback settings', exact: true }).click();
+    await page.getByRole('button', { name: /^Quality Original · SD/ }).click();
     await expect(tier).toHaveAttribute('aria-pressed', 'true');
-    await expect(y).toHaveValue('1');
     expect(errors).toEqual([]);
   } finally {
     await browser?.close(); app.downloads.close(); app.closePlayback();
@@ -838,7 +1029,7 @@ test('web marks a season watched with one server request and keeps it after a re
   }
 });
 
-test('web shows a show folder such as Director\'s Cut as its own season tab with its own marks and queue', async () => {
+test('web shows a show folder such as Director\'s Cut as its own season tab with its own marks and Up next run', async () => {
   const f = await fixtures(), root = await fs.mkdtemp(path.join(f.dir, 'web-folder-group-'));
   const show = path.join(root, 'media', 'Groupweb');
   await fs.mkdir(path.join(show, 'Season 1'), { recursive: true }); await fs.mkdir(path.join(show, "Director's Cut"));
@@ -874,7 +1065,10 @@ test('web shows a show folder such as Director\'s Cut as its own season tab with
     await expect(page.locator('[data-season-panel="1"] [data-mark-season]')).toContainText('Mark season watched');
     await tabs.nth(1).click();
     await panel.locator(`[data-play="${cut.id}"]`).click();
-    await expect.poll(async () => page.evaluate(async () => (await (await fetch('/api/library')).json()).queue)).toEqual([cut.id]);
+    await expect(page.getByRole('button', { name: 'Next episode', exact: true })).toBeDisabled();
+    await expect(page.getByRole('button', { name: 'Previous episode', exact: true })).toBeDisabled();
+    await page.getByRole('button', { name: 'Up next', exact: true }).click();
+    await expect(page.locator('#queue .queue-row')).toHaveCount(0);
   } finally {
     await browser?.close(); app.downloads.close(); app.closePlayback();
     server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); db.close();
@@ -912,17 +1106,181 @@ test('the profile page opens the watch history of the signed-in account', async 
       await page.evaluate(mode => window.matroTheme.set(mode), theme);
       await expect.poll(() => page.evaluate(() => innerWidth)).toBe(width);
       await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
+      const settings = page.getByRole('dialog', { name: 'Profile and settings' });
+      await expect(settings).toBeHidden();
       await page.getByRole('button', { name: 'Profile: head' }).press('Enter');
-      await page.getByRole('button', { name: 'View watch history' }).press('Enter');
+      await settings.getByRole('button', { name: /^Watch history/ }).press('Enter');
       const dialog = page.getByRole('dialog', { name: 'Watch history' });
+      await expect(dialog.getByRole('button', { name: 'Last 7 days' })).toHaveAttribute('aria-pressed', 'true');
+      await expect(dialog.getByRole('heading', { name: 'Watch history', level: 1 })).toBeVisible();
+      await expect(dialog.getByRole('heading', { name: 'Today', level: 2 })).toBeVisible();
       await expect(dialog).toContainText('Northbound');
       await expect(dialog).toContainText('Stopped at 0:04 of 0:12');
+      await expect(dialog.getByText('1 item played', { exact: true })).toBeVisible();
+      // The page fits the window: no sideways scroll at the narrow width.
+      expect(await dialog.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
       const period = dialog.getByRole('button', { name: 'Last 30 days' });
       await period.press('Enter');
       await expect(period).toBeFocused();
       await expect(period).toHaveAttribute('aria-pressed', 'true');
+      await expect(dialog.getByRole('button', { name: 'Last 7 days' })).toHaveAttribute('aria-pressed', 'false');
+      // Esc closes the history only; a second one closes Settings. Both iterations start from the home page.
+      await dialog.getByRole('button', { name: 'Last 7 days' }).click();
       await page.keyboard.press('Escape');
       await expect(dialog).toBeHidden();
+      await expect(settings).toBeVisible();
+      await page.keyboard.press('Escape');
+      await expect(settings).toBeHidden();
+    }
+  } finally {
+    await browser?.close(); app.downloads.close(); app.closePlayback();
+    server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); db.close();
+    await fs.rm(root, { recursive: true, force: true });
+  }
+});
+
+test('the dock stays visible, clickable and clear of the back arrow on every page that has one', async () => {
+  const f = await fixtures(), root = await fs.mkdtemp(path.join(f.dir, 'web-dock-back-'));
+  const media = path.join(root, 'media'); await fs.mkdir(media);
+  await fs.copyFile(f.mkv, path.join(media, 'Northbound.mkv'));
+  const { app, server, db, library } = createApp({ dataDir: path.join(root, 'data'), tmdb: { env: {} } });
+  let browser;
+  try {
+    await app.createUser('head', 'dock-back-test', 'admin');
+    await library.addFolder(media);
+    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+    const env = { ...process.env, MATRO_USER_DATA: path.join(root, 'profile'), MATRO_WEB_URL: `http://127.0.0.1:${server.address().port}`, MATRO_METADATA: 'off' }; delete env.ELECTRON_RUN_AS_NODE;
+    browser = await electron.launch({ args: [path.resolve(__dirname, 'web-host.cjs')], env });
+    const page = await browser.firstWindow();
+    await page.getByRole('textbox', { name: 'Username', exact: true }).fill('head');
+    await page.getByLabel('Password', { exact: true }).fill('dock-back-test');
+    await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+    await page.getByRole('button', { name: 'Open Northbound', exact: true }).waitFor();
+    // The dock's Search button is visible, takes a click at its centre (nothing sits over it), and clears the page's back arrow.
+    const clear = backSelector => expect.poll(() => page.evaluate(sel => {
+      const rect = node => node.getBoundingClientRect();
+      const back = rect(document.querySelector(sel)), dock = rect(document.querySelector('.dock')), item = rect(document.querySelector('.dock-item[data-tab="search"]'));
+      const hit = document.elementFromPoint(item.x + item.width / 2, item.y + item.height / 2);
+      const apart = back.right <= dock.left + 1 || back.left >= dock.right - 1 || back.bottom <= dock.top + 1 || back.top >= dock.bottom - 1;
+      // On a phone the dock keeps its centred bottom row; wide, it sits right of the back arrow.
+      const centred = innerWidth > 720 || Math.abs(dock.left + dock.width / 2 - innerWidth / 2) <= 2;
+      return apart && centred && !!hit?.closest('.dock-item[data-tab="search"]') && dock.right <= innerWidth && item.width > 0;
+    }, backSelector)).toBe(true);
+    for (const [width, height, theme] of [[1280, 840, 'dark'], [390, 844, 'light']]) {
+      await browser.evaluate(({ BrowserWindow }, [w, h]) => { const win = BrowserWindow.getAllWindows()[0]; win.setMinimumSize(300, 300); win.setContentSize(w, h); }, [width, height]);
+      await page.evaluate(mode => window.matroTheme.set(mode), theme);
+      await expect.poll(() => page.evaluate(() => innerWidth)).toBe(width);
+      // Settings, then Watch history over it: the dock rides above both and answers the keyboard.
+      await page.getByRole('button', { name: 'Profile: head' }).press('Enter');
+      const settings = page.getByRole('dialog', { name: 'Profile and settings' });
+      await expect(settings).toBeVisible();
+      await clear('.set-layer .web-back');
+      await settings.getByRole('button', { name: /^Watch history/ }).press('Enter');
+      const history = page.getByRole('dialog', { name: 'Watch history' });
+      await expect(history).toBeVisible();
+      await clear('.hist-layer .web-back');
+      await page.locator('.dock-item[data-tab="search"]').focus();
+      await page.keyboard.press('Enter');
+      await expect(history).toBeHidden(); await expect(settings).toBeHidden();
+      await expect(page.locator('.dock-item[data-tab="search"]')).toHaveAttribute('aria-current', 'page');
+      // Focus lands on the destination: the search field here, and the selected dock item for an ordinary tab.
+      await expect(page.locator('#search')).toBeFocused();
+      await page.evaluate(() => window.matroSettings.open());
+      await expect(settings).toBeVisible();
+      await page.locator('.dock-item[data-tab="movie"]').focus();
+      await page.keyboard.press('Enter');
+      await expect(settings).toBeHidden();
+      await expect(page.locator('.dock-item[data-tab="movie"]')).toBeFocused();
+      // Search from Settings, then Back, then Forward: Search ends up focused once the layer has gone.
+      await page.evaluate(() => window.matroSettings.open());
+      await expect(settings).toBeVisible();
+      await page.locator('.dock-item[data-tab="search"]').click();
+      await expect(settings).toBeHidden();
+      await expect(page.locator('.dock-item[data-tab="search"]')).toHaveAttribute('aria-current', 'page');
+      await expect(page.locator('#search')).toBeFocused();
+      await page.goBack();
+      await expect(settings).toBeVisible();
+      await page.goForward();
+      await expect(settings).toBeHidden();
+      await expect(page.locator('#search')).toBeFocused();
+      await page.locator('.dock-item[data-tab="search"]').click();
+      await expect(page.locator('.dock-item[data-tab="search"]')).not.toHaveAttribute('aria-current', 'page');
+      // A title page, the reference, passes the same check. On a phone its dock is hidden by design, so only the wide window is asked.
+      if (width > 720) {
+        await page.getByRole('button', { name: 'Open Northbound', exact: true }).click();
+        await clear('.dock-back');
+        // A background redraw of the title page while Settings is up must not leave the new page reachable behind it.
+        await page.evaluate(() => { window.matroSettings.open(); window.__title = document.querySelector('#detail-overlay'); });
+        await expect(settings).toBeVisible();
+        // A new file makes the next library check redraw the page behind Settings.
+        await fs.copyFile(f.mkv, path.join(media, 'Southbound.mkv')); await library.rescanAll();
+        await expect.poll(() => page.evaluate(() => { const now = document.querySelector('#detail-overlay'); return [now !== window.__title, now.inert].join(); }), { timeout: 20000 }).toBe('true,true');
+        await page.keyboard.press('Escape');
+        await expect(settings).toBeHidden();
+        await expect.poll(() => page.evaluate(() => document.querySelector('#detail-overlay').inert)).toBe(false);
+        // Esc on the title closes the title and does not bring back the Settings page that was already closed.
+        await page.keyboard.press('Escape');
+        await expect(page.locator('#detail-overlay')).toHaveCount(0);
+        await page.waitForTimeout(500);
+        await expect(settings).toBeHidden();
+        await page.getByRole('button', { name: 'Open Northbound', exact: true }).click();
+        // Leave through the dock, twice: the first click opens Search over the title, the second returns home.
+        await page.locator('.dock-item[data-tab="search"]').click();
+        await expect(page.locator('#detail-overlay')).toHaveCount(0);
+        await page.locator('.dock-item[data-tab="search"]').click();
+        await expect(page.locator('.dock-item[data-tab="search"]')).not.toHaveAttribute('aria-current', 'page');
+      }
+    }
+  } finally {
+    await browser?.close(); app.downloads.close(); app.closePlayback();
+    server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); db.close();
+    await fs.rm(root, { recursive: true, force: true });
+  }
+});
+
+test('the settings page keeps its column and title whatever the search finds, and "/" focuses without typing', async () => {
+  const f = await fixtures(), root = await fs.mkdtemp(path.join(f.dir, 'web-settings-search-'));
+  const { app, server, db } = createApp({ dataDir: path.join(root, 'data'), tmdb: { env: {} } });
+  let browser;
+  try {
+    await app.createUser('head', 'native-and-web-test', 'admin');
+    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+    const env = { ...process.env, MATRO_USER_DATA: path.join(root, 'profile'), MATRO_WEB_URL: `http://127.0.0.1:${server.address().port}`, MATRO_METADATA: 'off' }; delete env.ELECTRON_RUN_AS_NODE;
+    browser = await electron.launch({ args: [path.resolve(__dirname, 'web-host.cjs')], env });
+    const page = await browser.firstWindow();
+    await page.getByRole('textbox', { name: 'Username', exact: true }).fill('head');
+    await page.getByLabel('Password', { exact: true }).fill('native-and-web-test');
+    await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+    for (const [width, height, theme] of [[1280, 840, 'dark'], [390, 844, 'light']]) {
+      await browser.evaluate(({ BrowserWindow }, [width, height]) => {
+        const win = BrowserWindow.getAllWindows()[0];
+        win.setMinimumSize(300, 300); win.setContentSize(width, height);
+      }, [width, height]);
+      await page.evaluate(mode => window.matroTheme.set(mode), theme);
+      await expect.poll(() => page.evaluate(() => innerWidth)).toBe(width);
+      await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
+      await page.getByRole('button', { name: 'Profile: head' }).press('Enter');
+      const settings = page.getByRole('dialog', { name: 'Profile and settings' }), search = settings.getByRole('searchbox', { name: 'Search settings' });
+      const title = settings.getByRole('heading', { name: 'Settings', level: 1 });
+      const box = async locator => locator.evaluate(node => { const r = node.getBoundingClientRect(); return [Math.round(r.width), Math.round(r.height)]; });
+      const column = settings.locator('.set-page'), searchPill = settings.locator('.set-search');
+      await expect(title).toBeVisible();
+      const [normal, titleBox, pill] = [await box(column), await box(title), await box(searchPill)];
+      // "/" focuses the search and leaves it empty; typing "/" in the field still types it.
+      await page.keyboard.press('/');
+      await expect(search).toBeFocused();
+      await expect(search).toHaveValue('');
+      await page.keyboard.press('/');
+      await expect(search).toHaveValue('/');
+      for (const query of ['zzqx', 'theme', '', 'zzqx']) {
+        await search.fill(query);
+        expect(Math.abs((await box(column))[0] - normal[0])).toBeLessThanOrEqual(16); // a scrollbar may come and go
+        expect(await box(title)).toEqual(titleBox);
+        expect(Math.abs((await box(searchPill))[0] - pill[0])).toBeLessThanOrEqual(16);
+      }
+      await search.fill('');
+      await page.keyboard.press('Escape');
+      await expect(settings).toBeHidden();
     }
   } finally {
     await browser?.close(); app.downloads.close(); app.closePlayback();
@@ -1028,9 +1386,11 @@ test('a receiver plays saved media during an outage and syncs offline changes af
     await page.getByRole('button', { name: 'Open Northbound', exact: true }).click();
     await page.getByRole('button', { name: 'Save offline', exact: true }).click();
     const optionsDialog = page.getByRole('dialog', { name: 'Save offline' });
-    await expect(optionsDialog.getByText(/Selectable text subtitles · English/)).toBeVisible();
-    await optionsDialog.getByLabel('Audio track').selectOption({ label: 'Polish · Dub' });
-    await optionsDialog.getByLabel('Size preset').selectOption('480p');
+    await expect(optionsDialog.getByRole('group', { name: 'Subtitles to save' }).getByRole('button', { name: 'English' })).toHaveAttribute('aria-pressed', 'true');
+    // Audio chips are multiple choice: add the dub, then drop the original to keep only the dub.
+    await optionsDialog.getByRole('button', { name: 'Polish · Dub' }).click();
+    await optionsDialog.getByRole('button', { name: 'English · Original mix' }).click();
+    await expect(optionsDialog.locator('select[aria-label="Resolution"]')).toHaveCount(0); // a 360p picture has nothing smaller to offer
     await optionsDialog.getByRole('button', { name: 'Start download' }).click();
     await expect(page.getByRole('status').filter({ hasText: 'Northbound is ready offline' })).toBeVisible();
     const source = await page.evaluate(async () => {
@@ -1071,9 +1431,7 @@ test('a receiver plays saved media during an outage and syncs offline changes af
     page = await browser.firstWindow();
     await expect(page.getByRole('button', { name: 'Offline · showing saved titles · Reconnect' })).toBeVisible();
     await page.getByRole('button', { name: 'Open Northbound', exact: true }).click();
-    await page.locator('.detail-actions [data-enqueue]').click();
-    await expect(page.locator('#toast')).toHaveText('Reconnect to change the queue.');
-    expect(await page.evaluate(async () => (await window.matro.load()).queue)).toEqual([]);
+    await expect(page.locator('[data-enqueue], [data-action="title-lists"]')).toHaveCount(0);
     await page.locator('.detail-actions').getByRole('button', { name: /^(Play now|Resume .+)$/ }).click();
     await page.getByRole('button', { name: 'Audio and subtitles', exact: true }).click();
     await expect(page.locator('.track-option[data-audio] strong')).toHaveText('Polish');
@@ -1083,8 +1441,8 @@ test('a receiver plays saved media during an outage and syncs offline changes af
     expect(await page.locator('video').evaluate(v => v.src.startsWith('blob:'))).toBe(true);
     await expect(page.locator('#duration')).toHaveText('0:12');
     await page.getByRole('button', { name: 'Back to library (Esc)' }).click();
-    expect(await page.evaluate(async () => (await window.matro.load()).queue), 'playing offline queues nothing').toEqual([]);
     await page.getByRole('button', { name: 'Open Northbound', exact: true }).click();
+    // A film's quiet Mark watched marks it (manual); un-marking asks first on a phone.
     await page.getByRole('button', { name: 'Mark watched', exact: true }).click();
     await expect(page.getByRole('button', { name: 'Mark unwatched', exact: true })).toBeVisible();
     expect(await page.evaluate(async () => Object.values((await window.matro.load()).progress)[0].completed)).toBe(true);
@@ -1111,9 +1469,8 @@ test('a receiver plays saved media during an outage and syncs offline changes af
       await subtitle.getByRole('button', { name: 'Add subtitles' }).click();
       expect((await queued).text).toContain('Offline line');
     }
-    await page.getByRole('button', { name: 'Profile: head' }).click();
-    await page.getByRole('button', { name: 'Open Saved' }).click();
-    const saved = page.getByRole('dialog', { name: 'Saved for offline' });
+    await page.getByRole('button', { name: 'Downloads', exact: true }).click();
+    const saved = page.locator('#saved-downloads');
     await expect(saved.getByText('Northbound', { exact: true })).toBeVisible();
     await expect(saved.getByRole('status')).toContainText('2 subtitle uploads');
     await saved.getByRole('button', { name: 'Remove', exact: true }).click();
@@ -1121,7 +1478,7 @@ test('a receiver plays saved media during an outage and syncs offline changes af
     await expect(removal).toContainText('Northbound will be deleted from this device. You can save it again later.');
     await removal.getByRole('button', { name: 'Cancel' }).click();
     await expect(saved.getByText('Northbound', { exact: true })).toBeVisible();
-    await saved.getByRole('button', { name: 'Close', exact: true }).click();
+    await page.locator('.brand[data-tab="home"]').click();
     disconnected = false;
     await page.getByRole('button', { name: 'Offline · showing saved titles · Reconnect' }).click();
     await expect(page.getByRole('button', { name: 'Open Northbound', exact: true })).toBeVisible();
@@ -1130,15 +1487,14 @@ test('a receiver plays saved media during an outage and syncs offline changes af
     expect(progress).toMatchObject({ completed: false, hidden: true, manual: true });
     await page.setViewportSize({ width: 375, height: 800 });
     await page.evaluate(() => window.matroTheme.set('light'));
-    await page.getByRole('button', { name: 'Profile: head' }).click();
-    await page.getByRole('button', { name: 'Open Saved' }).click();
+    await page.getByRole('button', { name: 'Downloads', exact: true }).click();
     await expect(saved.getByText('Subtitle rejected by the server.')).toBeVisible();
     expect(await saved.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
     await saved.getByRole('button', { name: 'Retry upload' }).press('Enter');
     await expect.poll(() => rejectedUploads).toBe(2);
     await saved.getByRole('button', { name: 'Discard upload' }).press('Enter');
     await expect(saved.getByText('rejected.srt')).toHaveCount(0);
-    await saved.getByRole('button', { name: 'Close', exact: true }).click();
+    await page.locator('.brand[data-tab="home"]').click();
     await page.getByRole('button', { name: 'Open Northbound', exact: true }).click();
     const remove = page.getByRole('button', { name: 'Remove from this device', exact: true });
     await remove.click();
@@ -1227,7 +1583,7 @@ test('receiver saves manual episode sections, maps the season and removes marker
     await expect.poll(() => season.every(i => saved()[i.id]?.some(m => m.type === 'intro' && m.start === 1 && m.end === 3))).toBe(true);
     for (const item of catalog.filter(i => !season.includes(i))) expect(saved()[item.id]?.length || 0).toBe(0);
     await page.getByRole('button', { name: 'Close skip segments' }).click();
-    await seek(2); await expect(page.locator('#skip-segment')).toBeVisible();
+    await seek(2); await expect(page.locator('#skip-segment')).toBeEnabled();
     await page.locator('#skip-segment').click(); await expect(page.locator('#position')).toHaveText('0:03');
     await page.getByRole('button', { name: 'Skip segment settings' }).click();
     const autoSkip = page.getByLabel('Auto-skip intros and recaps');
@@ -1247,10 +1603,10 @@ test('receiver saves manual episode sections, maps the season and removes marker
     }), time);
     await seek(2);
     expect(await playUntil(2.2)).toBeLessThan(3);
-    await expect(page.locator('#skip-segment')).toBeVisible();
+    await expect(page.locator('#skip-segment')).toBeEnabled();
     await seek(0);
     expect(await playUntil(1.2)).toBeGreaterThanOrEqual(3);
-    await expect(page.locator('#skip-segment')).toBeHidden();
+    await expect(page.locator('#skip-segment')).toBeDisabled();
     await seek(0);
     expect(await playUntil(1.2)).toBeLessThan(3);
     const removal = page.waitForResponse(response => response.request().method() === 'POST' && new URL(response.url()).pathname.endsWith('/segments/remove'));
@@ -1288,10 +1644,10 @@ test('on a phone the show page keeps every action labelled and reachable, with m
     await page.getByRole('button', { name: 'Open Lighthouse Keepers', exact: true }).click();
     const box = async locator => locator.evaluate(el => { const r = el.getBoundingClientRect(); return { width: r.width, height: r.height }; });
     // Episode names drop the show name and the S01E01 code, which the row already shows.
-    await expect(page.getByText('1. Arrival', { exact: true })).toBeVisible();
+    await expect(page.locator('.episode-text strong', { hasText: /^Arrival$/ })).toBeVisible();
     const save = page.getByRole('button', { name: 'More save options', exact: true });
     const season = page.getByRole('menuitem', { name: /^Save season 1 offline/ });
-    await expect(page.getByRole('button', { name: 'Save episode offline', exact: true })).toBeVisible();
+    await expect(page.locator('.episodes-actions').getByRole('button', { name: 'Save episode offline', exact: true })).toBeVisible();
     await expect(season).toBeHidden();
     expect((await box(save)).height).toBeGreaterThanOrEqual(44);
     await save.focus(); await page.keyboard.press('ArrowDown');
@@ -1301,42 +1657,27 @@ test('on a phone the show page keeps every action labelled and reachable, with m
     await expect(season).toBeHidden();
     await expect(save).toBeFocused();
     await expect(page.locator('.title-mark-menu')).toHaveCount(0);
-    await expect(page.locator('.detail-actions').getByRole('button', { name: 'Mark watched', exact: true })).toBeVisible();
+    await expect(page.locator('.detail-actions').getByRole('button', { name: /Mark (un)?watched|Mark complete/ })).toHaveCount(0);
     await expect(page.locator('[data-mark-season="1"]')).toBeVisible();
-    const more = page.getByRole('button', { name: 'More for Arrival', exact: true });
-    const size = await box(more); expect(size.width).toBeGreaterThanOrEqual(44); expect(size.height).toBeGreaterThanOrEqual(44);
-    await more.click();
-    const epMenu = page.locator('.episode-menu.open');
-    await expect(epMenu.getByRole('button', { name: 'Save Arrival offline', exact: true })).toBeVisible();
-    await expect(epMenu.getByRole('button', { name: /^Mark watched / })).toBeVisible();
-    await page.keyboard.press('Escape');
+    // No per-episode menu, "mark earlier" or watched toggle, and no Play on device on a show.
+    await expect(page.locator('.episode-menu, [data-mark-before], .episode-entry [data-complete], [data-remote-title]')).toHaveCount(0);
     await page.setViewportSize({ width: 1200, height: 800 });
-    await expect(more).toBeHidden();
+    // Episodes sit flat on the page: actions above the list, no panel behind them, one hairline border per episode.
+    const style = (selector, props) => page.locator(selector).first().evaluate((el, props) => { const c = getComputedStyle(el); return props.map(p => c[p]); }, props);
+    expect(await style('.episodes', ['backgroundColor', 'borderTopWidth'])).toEqual(['rgba(0, 0, 0, 0)', '0px']);
+    expect(await style('.episode-entry', ['backgroundColor', 'borderTopWidth'])).toEqual(['rgba(0, 0, 0, 0)', '1px']);
+    expect(await page.locator('.episodes-actions').evaluate(el => el.getBoundingClientRect().bottom <= document.querySelector('.episode-entry').getBoundingClientRect().top)).toBe(true);
+    await expect(page.locator('.episode-still .episode-code').first()).toBeVisible();
+    await expect(page.locator('.episode-text').first()).not.toContainText('S01E');
     await expect(page.locator('.dock [data-tab="queue"]')).toHaveCount(0);
-    await page.locator('.detail-actions [data-enqueue]').click();
-    await expect(page.getByRole('status').filter({ hasText: 'Added “Arrival” to the queue.' })).toBeVisible();
-    await page.getByRole('button', { name: 'Queue all', exact: true }).click();
-    await expect(page.getByRole('status').filter({ hasText: 'Added “The Long Night” to the queue.' })).toBeVisible();
+    await expect(page.locator('[data-enqueue], [data-enqueue-show], [data-action="title-lists"]')).toHaveCount(0);
     await page.locator('.detail-actions').getByRole('button', { name: 'Play now', exact: true }).click();
-    await page.getByRole('button', { name: 'Queue', exact: true }).click();
+    await page.getByRole('button', { name: 'Up next', exact: true }).click();
     const panel = page.locator('#queue');
-    await expect(panel.locator('.queue-row')).toHaveCount(2);
-    // The server stops answering before the app knows it is offline: the removal is undone and says why.
-    await page.route('**/api/state', route => route.abort('connectionrefused'));
-    await panel.locator('[data-remove-queue]').press('Enter');
-    await expect(page.locator('#toast')).toHaveText('Reconnect to change the queue.');
-    await expect(panel.locator('.queue-row')).toHaveCount(2);
-    await page.unroute('**/api/state');
-    const clear = panel.getByRole('button', { name: 'Clear all', exact: true });
-    const confirm = page.getByRole('dialog', { name: 'Clear the queue?' });
-    await clear.click();
-    await expect(confirm.getByText('Everything waiting in the queue is removed. Your library and watch progress are not touched.')).toBeVisible();
-    await confirm.getByRole('button', { name: 'Cancel' }).click();
-    await expect(panel.locator('.queue-row')).toHaveCount(2);
-    await clear.click();
-    await confirm.getByRole('button', { name: 'Clear all' }).click();
+    await expect(panel.locator('h2')).toHaveText('Up next');
     await expect(panel.locator('.queue-row')).toHaveCount(1);
-    await expect(panel.locator('.qplay').first()).toBeFocused();
+    await expect(panel.locator('.queue-row')).toContainText('The Long Night');
+    await expect(panel.locator('[data-remove-queue]')).toHaveCount(0);
   } finally {
     await browser?.close();
     server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); db.close();
@@ -1370,19 +1711,19 @@ test('smart offline settings and batch controls work from the keyboard and survi
     await page.getByRole('button', { name: 'More save options', exact: true }).press('Enter');
     await page.getByRole('menuitem', { name: 'Keep next episodes saved', exact: true }).press('Enter');
     const smart = page.getByRole('dialog', { name: 'Keep next episodes saved' });
-    await smart.getByLabel('Keep next unwatched episodes').selectOption('3');
+    const keep = dropdown(smart.locator('select'));
+    await keep.trigger.focus(); await page.keyboard.press('Enter'); await page.keyboard.press('3'); await page.keyboard.press('Enter');
     await smart.getByRole('checkbox', { name: 'Remove watched episodes' }).press('Space');
     await smart.getByRole('button', { name: 'Save settings' }).press('Enter');
     await expect.poll(() => preparing.size).toBe(2);
     await page.keyboard.press('Escape');
-    const saved = page.getByRole('dialog', { name: 'Saved for offline' });
+    const saved = page.locator('#saved-downloads');
     const openSaved = async () => {
-      await page.getByRole('button', { name: 'Profile: head' }).press('Enter');
-      await page.getByRole('button', { name: 'Open Saved' }).press('Enter');
+      await page.getByRole('button', { name: 'Downloads', exact: true }).press('Enter');
       await expect(saved.getByText('Keep next 3 unwatched · Removes watched episodes')).toBeVisible();
     };
     await openSaved();
-    await saved.getByLabel('Storage cap').selectOption({ label: '5 GB' });
+    await dropdown(saved.locator('select').first()).pick('5 GB');
     await saved.getByRole('button', { name: /^Pause batch/ }).press('Enter');
     await expect(saved.getByText('3 paused')).toBeVisible();
     await expect(saved.getByRole('button', { name: /^Resume batch/ })).toBeFocused();
@@ -1390,8 +1731,9 @@ test('smart offline settings and batch controls work from the keyboard and survi
     await page.setViewportSize({ width: 390, height: 844 });
     await page.getByRole('button', { name: 'Profile: head' }).waitFor();
     await page.evaluate(() => window.matroTheme.set('light'));
-    await openSaved();
-    await expect(saved.getByLabel('Storage cap')).toHaveValue('1');
+    // A reload keeps the open tab, so the Downloads page is already showing.
+    await expect(saved.getByText('Keep next 3 unwatched · Removes watched episodes')).toBeVisible();
+    await expect(saved.locator('select').first()).toHaveValue('1');
     expect(await saved.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
     await expect(saved.getByText('3 paused')).toBeVisible();
     await saved.getByRole('button', { name: /^Resume batch/ }).press('Enter');
@@ -1403,13 +1745,13 @@ test('smart offline settings and batch controls work from the keyboard and survi
     await stopping.getByRole('button', { name: 'Cancel batch', exact: true }).press('Enter');
     await expect(saved.getByRole('button', { name: /^Cancel batch/ })).toHaveCount(0);
     await expect(saved.getByText('0 saved · 0 B on this device')).toBeVisible();
-    await saved.getByRole('button', { name: 'Close', exact: true }).press('Enter');
+    await page.locator('.brand[data-tab="home"]').press('Enter');
     await page.getByRole('button', { name: 'Open Lighthouse Keepers' }).press('Enter');
     await page.getByRole('button', { name: 'More save options', exact: true }).press('Enter');
     await page.getByRole('menuitem', { name: 'Keep next episodes saved', exact: true }).press('Enter');
-    await expect(smart.getByLabel('Keep next unwatched episodes')).toHaveValue('3');
+    await expect(keep.select).toHaveValue('3');
     expect(await smart.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
-    await smart.getByLabel('Keep next unwatched episodes').selectOption('0');
+    await keep.pick('Off');
     await smart.getByRole('button', { name: 'Save settings' }).press('Enter');
     await expect(page.getByRole('button', { name: 'More save options', exact: true })).toBeFocused();
   } finally {
@@ -1454,7 +1796,7 @@ test('movie editions share a TMDB match and default to the unlabelled file', asy
     const cut = db.prepare('SELECT id FROM active_items WHERE edition_label = ?').get("Director's Cut");
     await expect(rows.first()).toHaveAttribute('data-play', theatrical.id);
     await expect(rows.last()).toHaveAttribute('data-play', cut.id);
-    await expect(page.getByRole('button', { name: 'Play now', exact: true })).toHaveAttribute('data-play', theatrical.id);
+    await expect(page.locator('#detail-overlay .split-main')).toHaveAttribute('data-play', theatrical.id);
     await page.getByRole('button', { name: 'Fix metadata' }).click();
     const assigned = page.waitForRequest(request => new URL(request.url()).pathname === '/api/admin/metadata/assign');
     await page.getByRole('button', { name: /Matched Film/ }).click();
@@ -1488,7 +1830,7 @@ test('movie editions share a TMDB match and default to the unlabelled file', asy
   }
 });
 
-test('TMDB collections pack into one Movies tile and stay off the landing page', async () => {
+test('TMDB collections pack into one tile that unstacks in place', async () => {
   const f = await fixtures(), root = await fs.mkdtemp(path.join(f.dir, 'collections-'));
   const media = path.join(root, 'media'); await fs.mkdir(media);
   const films = [[1, 'Saga One', 2001, 10], [2, 'Saga Two', 2004, 10], [3, 'Harbor Lights', 2015, 0]];
@@ -1520,7 +1862,7 @@ test('TMDB collections pack into one Movies tile and stay off the landing page',
     await expect(tile).toBeVisible({ timeout: 20000 });
     await expect(page.locator('.grid .card-name')).toHaveText(['Harbor Lights', 'Saga Collection']);
     // Filters run before packing: one matching member shows as a plain poster.
-    await page.getByLabel('Sort by').selectOption('year');
+    await dropdown(page.locator('select[data-browse-option="sort"]')).pickValue('year');
     await expect(page.locator('.grid .card-name')).toHaveText(['Harbor Lights', 'Saga Collection']);
     await page.getByRole('button', { name: 'Watched', exact: true }).click();
     await expect(page.locator('.grid')).toHaveCount(0);
@@ -1532,23 +1874,45 @@ test('TMDB collections pack into one Movies tile and stay off the landing page',
       expect(await page.evaluate(() => [...document.querySelectorAll('.browse-bar > *, .browse-selects > *')].every(node => node.getBoundingClientRect().right <= innerWidth))).toBe(true);
     }
     await page.setViewportSize({ width: 1280, height: 800 });
+    // Unstack in place: the films stand where the stack was, a dashed card folds them back, focus follows the keyboard.
+    const names = page.locator('.grid .card-name'), fold = page.getByRole('button', { name: 'Fold back Saga Collection' });
+    await expect(tile).toHaveAttribute('aria-expanded', 'false');
     await tile.focus();
     await page.keyboard.press('Enter');
-    await expect(page.getByRole('heading', { name: 'Saga Collection', level: 1 })).toBeVisible();
-    await expect(page.locator('.grid .card-name')).toHaveText(['Saga Two', 'Saga One']);
+    await expect(names).toHaveText(['Harbor Lights', 'Saga Collection', 'Saga Two', 'Saga One']);
+    await expect(fold).toHaveAttribute('aria-expanded', 'true');
+    await expect(page.getByRole('heading', { name: 'Movies', level: 1 })).toBeVisible();
+    await expect(page.locator('.grid [data-pack]').first()).toBeFocused();
+    await expect(page.locator('.status-badge')).toHaveCount(0);
     await page.keyboard.press('Escape');
     await expect(tile).toBeFocused();
+    await expect(names).toHaveText(['Harbor Lights', 'Saga Collection']);
+    // After the mouse: no focus ring on the stack that comes back, and Back folds it.
     await tile.click();
+    await expect(fold).toBeVisible();
+    await page.goBack();
+    await expect(names).toHaveText(['Harbor Lights', 'Saga Collection']);
+    await tile.click();
+    await fold.click();
+    await expect(tile).toBeFocused();
+    expect(await tile.evaluate(node => node.matches(':focus-visible'))).toBe(false);
+    // Hiding every member but one folds the open collection by itself.
+    await tile.click();
+    await page.getByRole('button', { name: 'Watched', exact: true }).click();
+    await expect(page.locator('.grid')).toHaveCount(0);
+    await page.getByRole('button', { name: 'All', exact: true }).click();
+    await expect(names).toHaveText(['Harbor Lights', 'Saga Collection']);
+    // Selecting Movies again lands on home, where the stack sits in the Movies grid and the heading carries the count.
     const dockMovies = page.locator('.dock [data-tab="movie"]');
-    await expect(dockMovies).not.toHaveAttribute('aria-current', 'page');
-    await dockMovies.click();
-    await expect(page.getByRole('heading', { name: 'Movies', level: 1 })).toBeVisible();
-    await expect(dockMovies).toHaveAttribute('aria-current', 'page');
-    // Selecting Movies again lands on home: no collection shelf there, the films sit in the Movies row.
     await dockMovies.click();
     await expect(page.getByRole('heading', { name: 'Movies', level: 2 })).toBeVisible();
-    await expect(page.getByRole('heading', { name: 'Saga Collection' })).toHaveCount(0);
+    await expect(page.locator('.section-heading', { hasText: 'Movies' }).locator('.section-count [aria-hidden]')).toHaveText('3');
+    await expect(page.getByText('See all')).toHaveCount(0);
+    await expect(page.locator('.section .card-name', { hasText: 'Saga One' })).toHaveCount(0);
+    await page.locator('.section .collection-card').click();
     await expect(page.locator('.section .card-name', { hasText: 'Saga One' })).toHaveCount(1);
+    await page.getByRole('heading', { name: 'Movies', level: 2 }).getByRole('button').click();
+    await expect(page.getByRole('heading', { name: 'Movies', level: 1 })).toBeVisible();
   } finally {
     await browser?.close();
     server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); db.close();
@@ -1583,7 +1947,7 @@ test('the head account turns on OpenSubtitles search and a viewer saves a result
     await page.locator('.detail-actions').getByRole('button', { name: /^(Play now|Resume .+)$/ }).click();
     await page.getByRole('button', { name: 'Audio and subtitles' }).click();
     await expect(page.getByRole('button', { name: 'Load subtitle file…' })).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Find subtitles…' })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Find subtitles online…' })).toHaveCount(0);
     expect(requests).toEqual([]);
     await page.getByRole('button', { name: 'Back to library (Esc)' }).click();
 
@@ -1598,8 +1962,8 @@ test('the head account turns on OpenSubtitles search and a viewer saves a result
     await page.getByRole('button', { name: 'Open Northbound', exact: true }).click();
     await page.locator('.detail-actions').getByRole('button', { name: /^(Play now|Resume .+)$/ }).click();
     await page.getByRole('button', { name: 'Audio and subtitles' }).click();
-    await page.getByRole('button', { name: 'Find subtitles…' }).click();
-    await page.getByLabel('Subtitle language').selectOption('pl');
+    await page.getByRole('button', { name: 'Find subtitles online…' }).click();
+    await dropdown(page.getByRole('dialog', { name: 'Find subtitles' }).locator('select')).pickValue('pl');
     await page.getByRole('button', { name: 'Search OpenSubtitles' }).click();
     await page.getByRole('button', { name: 'Northbound.2020.WEB' }).click();
     await expect(page.getByRole('button', { name: /Northbound\.2020\.WEB/ })).toHaveCount(1);
@@ -1705,10 +2069,10 @@ test('the head account sets and removes a show prelude on web while viewers only
   }
 });
 
-test('web at phone size: status taps leave the queue alone, the player Back is reachable and error buttons stay in view', async () => {
+test('web at phone size: status taps leave Up next alone, the player Back is reachable and error buttons stay in view', async () => {
   const f = await fixtures(), root = await fs.mkdtemp(path.join(f.dir, 'web-status-'));
   const media = path.join(root, 'media'); await fs.mkdir(media);
-  await fs.copyFile(f.mkv, path.join(media, 'Northbound.mkv'));
+  await fs.copyFile(f.mkv, path.join(media, 'Northbound.S01E01.mkv'));
   const { app, server, db, library } = createApp({ dataDir: path.join(root, 'data'), tmdb: { env: {} } });
   let browser;
   try {
@@ -1784,6 +2148,134 @@ test('web at phone size: status taps leave the queue alone, the player Back is r
     }
     expect(card.y + card.height).toBeLessThanOrEqual(375);
     expect(await page.locator('.stage-details').evaluate(el => el.scrollHeight > el.clientHeight)).toBe(true);
+  } finally {
+    await browser?.close();
+    server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); db.close();
+    await fs.rm(root, { recursive: true, force: true, maxRetries: 8, retryDelay: 100 });
+  }
+});
+
+test('browser back and forward step through tabs, title details, settings and player', async () => {
+  const f = await fixtures(), root = await fs.mkdtemp(path.join(f.dir, 'web-history-'));
+  const media = path.join(root, 'media'); await fs.mkdir(media);
+  await fs.copyFile(f.mkv, path.join(media, 'Northbound.mkv'));
+  for (let i = 1; i <= 16; i++) await fs.writeFile(path.join(media, `Northbound ${String(i).padStart(2, '0')}.mkv`), '');
+  const { app, server, db, library } = createApp({ dataDir: path.join(root, 'data'), tmdb: { env: {} } });
+  let browser;
+  try {
+    await app.createUser('head', 'fixture-web-history', 'admin');
+    await library.addFolder(media);
+    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+    const env = { ...process.env, MATRO_USER_DATA: path.join(root, 'profile'), MATRO_WEB_URL: `http://127.0.0.1:${server.address().port}` };
+    delete env.ELECTRON_RUN_AS_NODE;
+    browser = await electron.launch({ args: [path.resolve(__dirname, 'web-host.cjs')], env });
+    const page = await browser.firstWindow();
+    await page.getByLabel('Username', { exact: true }).fill('head');
+    await page.getByLabel('Password', { exact: true }).fill('fixture-web-history');
+    await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+    await expect(page.getByRole('button', { name: 'Open Northbound', exact: true })).toBeVisible();
+
+    // Open a title detail, press back -> detail closes; forward -> detail reopens.
+    await page.getByRole('button', { name: 'Open Northbound', exact: true }).click();
+    await expect(page.locator('#detail-overlay')).toBeVisible();
+    await page.goBack();
+    await expect(page.locator('#detail-overlay')).toHaveCount(0);
+    await page.goForward();
+    await expect(page.locator('#detail-overlay')).toBeVisible();
+    await page.goBack();
+    await expect(page.locator('#detail-overlay')).toHaveCount(0);
+
+    // Switch tabs (Home -> Movies -> Search), back -> Movies -> Home, forward -> Movies -> Search.
+    await page.locator('.dock-item[data-tab="movie"]').click();
+    await expect(page.locator('.dock-item[data-tab="movie"]')).toHaveAttribute('aria-current', 'page');
+    await page.locator('.dock-item[data-tab="search"]').click();
+    await expect(page.locator('.dock-item[data-tab="search"]')).toHaveAttribute('aria-current', 'page');
+    await page.goBack();
+    await expect(page.locator('.dock-item[data-tab="movie"]')).toHaveAttribute('aria-current', 'page');
+    await page.goBack();
+    await expect(page.locator('.dock-item[aria-current="page"]')).toHaveCount(0);
+    await page.goForward();
+    await expect(page.locator('.dock-item[data-tab="movie"]')).toHaveAttribute('aria-current', 'page');
+    await page.goForward();
+    await expect(page.locator('.dock-item[data-tab="search"]')).toHaveAttribute('aria-current', 'page');
+
+    // The settings page opens from the avatar and closes and reopens via back/forward.
+    const settings = page.getByRole('dialog', { name: 'Profile and settings' });
+    await page.getByRole('button', { name: 'Profile: head' }).click();
+    await expect(settings).toBeVisible();
+    await page.goBack();
+    await expect(settings).toHaveCount(0);
+    await page.goForward();
+    await expect(settings).toBeVisible();
+    await page.goBack();
+    await expect(settings).toHaveCount(0);
+
+    // Player -> back returns to detail; mouse app-command works in the receiver window too.
+    await page.locator('.brand[data-tab="home"]').click();
+    await page.getByRole('button', { name: 'Open Northbound', exact: true }).click();
+    await expect(page.locator('#detail-overlay')).toBeVisible();
+    await page.getByRole('button', { name: 'Play now', exact: true }).click();
+    await expect(page.locator('.player-layout')).toBeVisible();
+    await browser.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].emit('app-command', {}, 'browser-backward'));
+    await expect(page.locator('.player-layout')).toHaveCount(0);
+    await expect(page.locator('#detail-overlay')).toBeVisible();
+    await browser.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].emit('app-command', {}, 'browser-backward'));
+    await expect(page.locator('#detail-overlay')).toHaveCount(0);
+    await browser.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].emit('app-command', {}, 'browser-forward'));
+    await expect(page.locator('#detail-overlay')).toBeVisible();
+
+    // Closing detail with Escape or the close button pops its entry so Back does not reopen it.
+    await page.locator('.brand[data-tab="home"]').click();
+    await expect(page.locator('#detail-overlay')).toHaveCount(0);
+    await page.locator('.dock-item[data-tab="movie"]').click();
+    await expect(page.locator('.dock-item[data-tab="movie"]')).toHaveAttribute('aria-current', 'page');
+    await page.getByRole('button', { name: 'Open Northbound', exact: true }).click();
+    await expect(page.locator('#detail-overlay')).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(page.locator('#detail-overlay')).toHaveCount(0);
+    await page.goBack();
+    await expect(page.locator('#detail-overlay')).toHaveCount(0);
+    await expect(page.locator('.dock-item[data-tab="movie"]')).not.toHaveAttribute('aria-current', 'page');
+
+    await page.locator('.dock-item[data-tab="movie"]').click();
+    await expect(page.locator('.dock-item[data-tab="movie"]')).toHaveAttribute('aria-current', 'page');
+    await page.getByRole('button', { name: 'Open Northbound', exact: true }).click();
+    await expect(page.locator('#detail-overlay')).toBeVisible();
+    await page.locator('[data-action="close-detail"]').click();
+    await expect(page.locator('#detail-overlay')).toHaveCount(0);
+    await page.goBack();
+    await expect(page.locator('#detail-overlay')).toHaveCount(0);
+
+    // Leaving the player via the UI button does not leave a player entry behind for Back to restart.
+    await page.locator('.brand[data-tab="home"]').click();
+    await page.getByRole('button', { name: 'Open Northbound', exact: true }).click();
+    await page.getByRole('button', { name: 'Play now', exact: true }).click();
+    await expect(page.locator('.player-layout')).toBeVisible();
+    await page.getByRole('button', { name: 'Back to library (Esc)' }).click();
+    await expect(page.locator('.player-layout')).toHaveCount(0);
+    await page.goBack();
+    await expect(page.locator('.player-layout')).toHaveCount(0);
+
+    // Search query and scroll position are preserved across Back and Forward.
+    await page.locator('.brand[data-tab="home"]').click();
+    await expect(page.locator('#detail-overlay')).toHaveCount(0);
+    await expect(page.locator('.dock-item[aria-current="page"]')).toHaveCount(0);
+    await page.locator('.shell').evaluate(el => { el.scrollTop = 180; el.dispatchEvent(new Event('scroll')); });
+    await expect.poll(() => page.locator('.shell').evaluate(el => Math.round(el.scrollTop))).toBeGreaterThan(100);
+    await page.waitForTimeout(200);
+    await page.locator('.dock-item[data-tab="search"]').click();
+    await expect(page.locator('#search')).toBeVisible();
+    await page.locator('#search').fill('North');
+    await expect(page.locator('.card')).toHaveCount(17);
+    await page.locator('.shell').evaluate(el => { el.scrollTop = 120; el.dispatchEvent(new Event('scroll')); });
+    await expect.poll(() => page.locator('.shell').evaluate(el => Math.round(el.scrollTop))).toBeGreaterThan(60);
+    await page.waitForTimeout(200);
+    await page.goBack();
+    await expect(page.locator('#search')).toHaveCount(0);
+    await expect.poll(() => page.locator('.shell').evaluate(el => Math.round(el.scrollTop))).toBeGreaterThan(100);
+    await page.goForward();
+    await expect(page.locator('#search')).toHaveValue('North');
+    await expect.poll(() => page.locator('.shell').evaluate(el => Math.round(el.scrollTop))).toBeGreaterThan(60);
   } finally {
     await browser?.close();
     server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); db.close();

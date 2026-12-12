@@ -2,7 +2,8 @@ const { test, expect, _electron: electron } = require('@playwright/test');
 const fs = require('node:fs/promises');
 const http = require('node:http');
 const path = require('node:path');
-const { fixtures, bitmapFixture } = require('./fixtures.cjs');
+const { fixtures, bitmapFixture, narrowRows } = require('./fixtures.cjs');
+const { dropdown } = require('./dropdown.cjs');
 const { describe, ffmpeg, probe, run } = require('../packages/core/desktop/media.cjs');
 
 function launchOptions(profile) {
@@ -10,11 +11,15 @@ function launchOptions(profile) {
   return process.env.MATRO_EXECUTABLE ? { executablePath: process.env.MATRO_EXECUTABLE, args: [`--user-data-dir=${profile}`], env } : { args: [path.resolve(__dirname, '..')], env };
 }
 
+function writeDirectVideo(source, file, loops = 0) {
+  return run(ffmpeg, ['-y', '-v', 'error', '-stream_loop', String(loops), '-i', source, '-map', '0:v:0', '-map', '0:a:0', '-c', 'copy', '-movflags', '+faststart', file]);
+}
+
 test('desktop plays compatible files directly with MediaSource available and seeks on the same source', async ({}, testInfo) => {
   const profile = testInfo.outputPath('profile'), file = path.join(profile, 'Northbound.mp4');
   await fs.mkdir(profile, { recursive: true });
   const { mkv } = await fixtures();
-  await run(ffmpeg, ['-y', '-v', 'error', '-i', mkv, '-map', '0:v:0', '-map', '0:a:0', '-c', 'copy', '-movflags', '+faststart', file]);
+  await writeDirectVideo(mkv, file);
   const app = await electron.launch(launchOptions(profile));
   try {
     const page = await app.firstWindow();
@@ -87,6 +92,61 @@ test('the first playback probe publishes and saves the file length before any ch
   } finally { await app.close(); }
 });
 
+test('window chrome: drag band, hidden controls strip and a dock that survives background updates', async ({}, testInfo) => {
+  const profile = testInfo.outputPath('profile');
+  await fs.mkdir(profile, { recursive: true });
+  const file = path.join(profile, 'North.mkv'); await fs.writeFile(file, '');
+  await fs.writeFile(path.join(profile, 'library.json'), JSON.stringify({ libraryVersion: 2, items: [await describe(file)], folders: [] }));
+  const app = await electron.launch(launchOptions(profile));
+  try {
+    const page = await app.firstWindow();
+    await expect(page.locator('.dock-wrap')).toBeVisible();
+    const region = selector => page.locator(selector).first().evaluate(el => getComputedStyle(el).getPropertyValue('-webkit-app-region'));
+    // The full-width band is only the 18px above the dock; the dock glass and the brand zone drag, their buttons do not.
+    expect(await region('.titlebar')).toBe('drag');
+    expect(await page.locator('.titlebar').evaluate(el => el.getBoundingClientRect().height)).toBeLessThanOrEqual(18);
+    for (const selector of ['.dock-wrap', '.window-zone']) expect(await region(selector)).toBe('drag');
+    for (const selector of ['.dock-item', '.brand', '.corner-hot', '.win-strip']) expect(await region(selector)).toBe('no-drag');
+    // The strip waits hidden, comes out of the top-right corner, and goes again once the pointer leaves.
+    const strip = page.locator('.win-strip');
+    await expect(strip).toHaveCSS('opacity', '0');
+    const width = await page.evaluate(() => innerWidth);
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    await page.mouse.move(width - 40, 300); await page.mouse.move(width - 40, 1); await page.mouse.move(width - 41, 0);
+    await expect(strip).toHaveCSS('opacity', '1', { timeout: 3000 });
+    await page.mouse.move(width / 2, 400); await expect(strip).toHaveCSS('opacity', '0', { timeout: 3000 });
+    // Leaving the window while the strip is open hides it.
+    await page.mouse.move(width - 40, 300); await page.mouse.move(width - 40, 0); await expect(strip).toHaveCSS('opacity', '1', { timeout: 3000 });
+    await page.evaluate(() => document.documentElement.dispatchEvent(new PointerEvent('pointerleave')));
+    await expect(strip).toHaveCSS('opacity', '0', { timeout: 3000 });
+    // Walking down the right edge into the top zone keeps the meter filling instead of restarting it.
+    await page.mouse.move(width - 2, 70); await page.waitForTimeout(450); await page.mouse.move(width - 2, 2); await page.mouse.move(width - 60, 1);
+    const fill = await page.locator('.edge-meter').evaluate(el => Number(/scaleX\(([\d.e-]+)\)/.exec(el.style.transform)?.[1] ?? 0));
+    expect(fill === 0 || fill > .5).toBe(true);
+    await expect(strip).toHaveCSS('opacity', '1', { timeout: 3000 });
+    await page.mouse.move(width / 2, 400); await expect(strip).toHaveCSS('opacity', '0', { timeout: 3000 });
+    // Fullscreen: no hot zone, no meter, no strip.
+    await page.evaluate(() => document.body.classList.add('fullscreen'));
+    await expect(page.locator('.corner-hot').first()).toBeHidden();
+    await page.mouse.move(width - 40, 300); await page.mouse.move(width - 40, 0); await page.waitForTimeout(900);
+    await page.evaluate(() => document.body.classList.remove('fullscreen'));
+    await expect(strip).toHaveCSS('opacity', '0');
+    // Keyboard: focus inside the strip reveals it.
+    await strip.getByRole('button', { name: 'Minimize' }).focus();
+    await expect(strip).toHaveCSS('opacity', '1');
+    await page.keyboard.press('Escape'); await expect(strip).toHaveCSS('opacity', '0');
+    // Reduced motion: no meter, the corner shows the strip directly.
+    await page.evaluate(() => document.body.classList.add('reduce-motion'));
+    await page.mouse.move(width - 40, 300); await page.mouse.move(width - 40, 0);
+    await expect(strip).toHaveCSS('opacity', '1');
+    // A background metadata update re-renders the page but keeps the same dock node.
+    await page.evaluate(() => { window.__dock = document.querySelector('.dock-wrap'); });
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.send('library:metadata', {}));
+    await page.waitForTimeout(300);
+    expect(await page.evaluate(() => window.__dock === document.querySelector('.dock-wrap') && document.querySelector('.dock-wrap').isConnected)).toBe(true);
+  } finally { await app.close(); }
+});
+
 test('the featured reel starts on a different title when reopened', async ({}, testInfo) => {
   const profile = testInfo.outputPath('profile');
   await fs.mkdir(profile, { recursive: true });
@@ -95,18 +155,19 @@ test('the featured reel starts on a different title when reopened', async ({}, t
     await fs.writeFile(file, '');
     return describe(file);
   }));
-  await fs.writeFile(path.join(profile, 'library.json'), JSON.stringify({ libraryVersion: 2, items, folders: [] }));
+  await fs.writeFile(path.join(profile, 'library.json'), JSON.stringify({ libraryVersion: 2, items, folders: [], preferences: { motion: 'off' } }));
   const app = await electron.launch(launchOptions(profile));
   try {
     const page = await app.firstWindow();
     const title = page.locator('.show-title');
     await expect(title).toHaveText(/^(North|South)$/);
     const first = await title.textContent(), other = first === 'North' ? 'South' : 'North';
-    await page.emulateMedia({ reducedMotion: 'reduce' });
     await page.locator('#reel').press('ArrowRight');
     await expect(title).toHaveText(other);
     const movies = page.getByRole('button', { name: 'Movies 2', exact: true });
     await movies.click();
+    await expect(movies).toHaveAttribute('aria-current', 'page');
+    await expect(title).toHaveCount(0);
     await movies.click();
     await expect(title).toHaveText(other);
     await page.reload();
@@ -126,7 +187,7 @@ test('desktop update checks require opt-in and remember the setting across launc
   async function openSettings(theme) {
     app = await electron.launch(options);
     const page = await app.firstWindow();
-    await page.getByRole('button', { name: 'About Matro and this library' }).press('Enter');
+    await page.getByRole('button', { name: 'Settings', exact: true }).press('Enter');
     await page.getByRole('button', { name: theme, exact: true }).press('Enter');
     await expect(page.locator('html')).toHaveAttribute('data-theme', theme.toLowerCase());
     return page.getByRole('switch', { name: 'Check for updates' });
@@ -166,8 +227,11 @@ test('desktop update checks require opt-in and remember the setting across launc
 });
 
 test('desktop picture-in-picture keeps playback and watch progress on the same video', async ({}, testInfo) => {
-  const f = await fixtures(), profile = testInfo.outputPath('profile'), item = describe(f.mkv);
+  const { mkv } = await fixtures(), profile = testInfo.outputPath('profile');
+  const file = path.join(profile, `${path.parse(mkv).name}.mp4`), item = describe(file);
   await fs.mkdir(profile, { recursive: true });
+  // Keep the clip playing through both native PiP transitions and the progress checkpoint.
+  await writeDirectVideo(mkv, file, 2);
   await fs.writeFile(path.join(profile, 'library.json'), JSON.stringify({ libraryVersion: 2, items: [item], folders: [] }));
   const app = await electron.launch(launchOptions(profile));
   try {
@@ -175,10 +239,20 @@ test('desktop picture-in-picture keeps playback and watch progress on the same v
     const pip = page.getByRole('button', { name: 'Picture-in-picture', exact: true }), video = page.locator('video');
     await page.getByRole('button', { name: 'Open Northbound', exact: true }).click();
     await page.getByRole('button', { name: 'Play now', exact: true }).click();
+    await expect.poll(() => video.evaluate(v => v.currentTime)).toBeGreaterThan(.1);
+    // The skip button is on screen for a file without subtitles too, disabled while there is nothing to skip.
+    await page.getByRole('button', { name: 'Audio and subtitles', exact: true }).press('Enter');
+    await expect(page.locator('[data-audio]')).toHaveCount(1);
+    await expect(page.locator('[data-subtitle]:not([data-subtitle="off"])')).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await expect(page.locator('#skip-segment')).toBeVisible();
+    await expect(page.locator('#skip-segment')).toBeDisabled();
+    await expect(page.locator('#skip-segment')).toHaveText('Skip');
     const supported = await page.evaluate(() => document.pictureInPictureEnabled && typeof HTMLVideoElement.prototype.requestPictureInPicture === 'function');
     if (!supported) { await expect(pip).toBeHidden(); return; }
     await expect(pip).toBeVisible();
-    const inPictureInPicture = () => video.evaluate(v => document.pictureInPictureElement === v);
+    const originalVideo = await video.elementHandle();
+    const inPictureInPicture = () => originalVideo.evaluate(v => document.pictureInPictureElement === v);
     const saved = () => page.evaluate(async id => (await window.matro.load()).progress[id]?.position || 0, item.id);
     const before = await saved();
     await pip.press('Enter');
@@ -189,11 +263,12 @@ test('desktop picture-in-picture keeps playback and watch progress on the same v
     await expect.poll(inPictureInPicture).toBe(false);
     await expect(pip).toHaveAttribute('aria-pressed', 'false');
     expect(await video.evaluate(v => v.currentTime)).toBeGreaterThan(before + 1);
+    await video.hover(); // Reveal controls if they idled while PiP was open.
     await pip.click();
     await expect.poll(inPictureInPicture).toBe(true);
     await page.getByRole('button', { name: 'Back to library (Esc)' }).click();
     await expect(video).toHaveCount(0);
-    expect(await page.evaluate(() => document.pictureInPictureElement)).toBeNull();
+    await expect.poll(() => page.evaluate(() => document.pictureInPictureElement === null)).toBe(true);
   } finally { await app.close(); }
 });
 test('the selected movie metadata language updates the grid title and poster', async ({}, testInfo) => {
@@ -228,7 +303,7 @@ test('the selected movie metadata language updates the grid title and poster', a
     await card('Day of the Wacko').click();
     await page.getByRole('button', { name: 'Fix metadata' }).click();
     const dialog = page.getByRole('dialog', { name: 'Fix metadata' });
-    await dialog.getByLabel('Metadata language').selectOption({ label: 'Polski' });
+    await dropdown(dialog.locator('#match-language')).pick('Polski');
     await dialog.getByRole('button', { name: 'Apply', exact: true }).click();
     await expect(page.getByRole('heading', { name: 'Dzień świra', exact: true })).toBeVisible();
     await expect(page.getByText('Polski opis')).toBeVisible();
@@ -285,7 +360,7 @@ test('existing folder library migrates to two shows and one movie without losing
     await expect(page.locator('.episode-code').last()).toHaveText('S1 E11');
     await page.getByRole('button', { name: 'Close details', exact: true }).click();
     const state = await page.evaluate(() => window.matro.load());
-    expect(state.progress[watched].position).toBe(120); expect(state.queue).toEqual([watched]); expect(state.libraryVersion).toBe(2);
+    expect(state.progress[watched].position).toBe(120); expect(state.queue).toBeUndefined(); expect(state.libraryVersion).toBe(2);
     // Adding the encompassing Media root must not duplicate already scanned files.
     await app.evaluate(({ dialog }, folder) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [folder] }); }, media);
     await page.getByRole('button', { name: 'Folders', exact: true }).click();
@@ -298,7 +373,7 @@ test('existing folder library migrates to two shows and one movie without losing
   } finally { await app.close(); }
 });
 
-test('desktop library, MKV playback, tracks, seeking, queue and persistence', async () => {
+test('desktop library, MKV playback, tracks, seeking, Up next and persistence', async () => {
   const f = await fixtures();
   const profile = path.join(f.dir, `profile-${Date.now()}`); await fs.mkdir(profile, { recursive: true });
   const launch = launchOptions(profile);
@@ -336,21 +411,24 @@ test('desktop library, MKV playback, tracks, seeking, queue and persistence', as
     await page.keyboard.press('Escape'); await expect(page.locator('body')).not.toHaveClass(/fullscreen/);
     await expect(page.locator('.titlebar')).toBeVisible(); await expect(page.locator('#queue')).toBeHidden();
     await page.getByRole('button', { name: 'Play', exact: true }).click();
+    // Playback info sits in the settings menu with quality, speed, the sleep timer and chapters.
+    await page.getByRole('button', { name: 'Playback settings', exact: true }).click();
+    await page.getByRole('button', { name: /^Playback info Transcode/ }).click();
+    await expect(page.getByText(/Video is encoded from the exact start time/)).toBeVisible();
+    await page.getByRole('button', { name: 'Close playback settings' }).click();
     await page.getByRole('button', { name: 'Audio and subtitles', exact: true }).click();
     await expect(page.getByRole('heading', { name: 'Audio', exact: true })).toBeVisible();
-    const diagnostics = page.getByText('Playback info · Transcode', { exact: true });
-    await diagnostics.click();
-    await expect(page.getByText(/Video is encoded from the exact start time/)).toBeVisible();
     await expect(page.locator('[data-audio="1"] strong')).toHaveText('English');
     await expect(page.locator('[data-audio="1"] .track-title')).toHaveText('Original mix');
     await expect(page.locator('[data-audio="2"] strong')).toHaveText('Polish');
     await page.locator('[data-subtitle="3"]').click();
     await expect.poll(() => page.locator('video').evaluate(v => v.textTracks[0]?.cues?.length || 0)).toBeGreaterThan(0);
     await page.screenshot({ path: 'test-results/player-tracks.png' });
-    await page.locator('[data-action="delay-up"]').click();
-    await expect(page.locator('.delay-controls output')).toHaveText('+0.1 s');
     await page.locator('[data-audio="2"]').click();
     await expect.poll(() => page.locator('video').evaluate(v => v.currentTime)).toBeGreaterThan(.1);
+    await page.getByRole('button', { name: /^Timing & style/ }).click();
+    await page.locator('[data-action="delay-up"]').click();
+    await expect(page.locator('.delay-controls output')).toHaveText('+0.1 s');
     await page.getByRole('button', { name: 'Close audio and subtitles' }).click();
     await page.getByRole('button', { name: 'Pause', exact: true }).click();
     await expect.poll(() => page.locator('video').evaluate(v => v.paused)).toBe(true);
@@ -369,12 +447,12 @@ test('desktop library, MKV playback, tracks, seeking, queue and persistence', as
     await page.locator('#volume').evaluate(el => { el.value = '.5'; el.dispatchEvent(new Event('input', { bubbles: true })); });
     await expect(page.locator('#volume-value')).toHaveText('50%');
     expect(await page.locator('video').evaluate(v => v.volume)).toBe(.5);
-    await page.getByRole('button', { name: 'Queue', exact: true }).click();
+    await page.getByRole('button', { name: 'Up next', exact: true }).click();
     await expect(page.locator('#queue')).toBeVisible();
-    await page.getByRole('button', { name: 'Queue', exact: true }).click();
+    await page.getByRole('button', { name: 'Up next', exact: true }).click();
     await expect(page.locator('#queue')).toBeHidden();
-    // A queue left open does not reopen the next time playback starts from the library.
-    await page.getByRole('button', { name: 'Queue', exact: true }).click();
+    // Up next left open does not reopen the next time playback starts from the library.
+    await page.getByRole('button', { name: 'Up next', exact: true }).click();
     await expect(page.locator('#queue')).toBeVisible();
     await page.getByRole('button', { name: 'Back to library (Esc)' }).click();
     await expect(page.getByRole('heading', { name: 'Continue watching' })).toBeVisible();
@@ -408,13 +486,16 @@ test('bitmap subtitle selection, delay, and Off reload video while keeping pause
     await expect(page.locator('video')).not.toHaveAttribute('src', source);
     await expect.poll(() => page.locator('video').evaluate(v => v.readyState)).toBeGreaterThanOrEqual(2);
     await expect(page.locator('[data-subtitle="1"]')).toHaveAttribute('aria-pressed', 'true');
+    await page.getByRole('button', { name: /^Timing & style/ }).click();
     await expect(page.locator('#sub-size')).toBeDisabled();
     expect(await page.locator('video').evaluate(v => v.paused)).toBe(true);
     source = await page.locator('video').getAttribute('src');
     await page.locator('[data-action="delay-up"]').click(); await expect(page.locator('video')).not.toHaveAttribute('src', source);
     await expect(page.locator('.delay-controls output')).toHaveText('+0.1 s');
+    await page.getByRole('button', { name: 'Back', exact: true }).click();
     source = await page.locator('video').getAttribute('src');
     await page.locator('[data-subtitle="off"]').click(); await expect(page.locator('video')).not.toHaveAttribute('src', source);
+    await page.getByRole('button', { name: /^Timing & style/ }).click();
     await expect(page.locator('#sub-size')).toBeEnabled();
     expect(await page.locator('video').evaluate(v => v.paused)).toBe(true);
   } finally { await app.close(); }
@@ -470,7 +551,7 @@ test('show tracking, early progress, completion, season groups, skip markers and
     await expect(page.locator('#position')).toHaveText('0:07');
     await page.getByRole('button', { name: 'Mark watched', exact: true }).click();
     await expect(page.getByRole('button', { name: 'Mark unwatched', exact: true })).toBeVisible();
-    await page.getByRole('button', { name: 'Next in queue' }).click();
+    await page.getByRole('button', { name: 'Next episode' }).click();
     await expect(page.locator('.player-heading h1')).toHaveText('Second');
     await expect(page.locator('.player-heading p')).toHaveText('Northbound · S1 E4');
     await expect.poll(() => page.locator('video').evaluate(v => v.currentTime)).toBeGreaterThan(.1);
@@ -481,7 +562,7 @@ test('show tracking, early progress, completion, season groups, skip markers and
     await expect(page.locator('[data-audio="3"] strong')).toHaveText('Polish');
     await expect(page.locator('[data-subtitle="1"]')).toHaveAttribute('aria-pressed', 'true');
     await page.getByRole('button', { name: 'Close audio and subtitles' }).click();
-    await expect(page.locator('#queue .season-heading')).toHaveCount(2);
+    await expect(page.locator('#queue .season-heading')).toHaveCount(1);
     await page.screenshot({ path: 'test-results/show-tracking.png' });
     await seekTo(3);
     await page.getByRole('button', { name: 'Back to library (Esc)' }).click();
@@ -514,45 +595,88 @@ test('show tracking, early progress, completion, season groups, skip markers and
   } finally { await app.close(); }
 });
 
-test('title playback keeps the mixed queue and autoplay continues from the show to other titles', async () => {
+test('show Up next lists remaining episodes by season, autoplays next episode, and stays hidden for movies', async () => {
   const f = await fixtures();
   const second = path.join(f.dir, 'Northbound.S01E04.Queue.mkv'), last = path.join(f.dir, 'Northbound.S02E01.Queue.mkv');
-  const other = path.join(f.dir, 'Elsewhere.S01E01.Queue.mkv'), movie = path.join(f.dir, 'QueueMovie.mkv');
-  for (const file of [second, last, other, movie]) await fs.copyFile(f.mkv, file);
+  const other = path.join(f.dir, 'Elsewhere.S01E01.Queue.mkv'), movie = path.join(f.dir, 'QueueMovie.mkv'), arriving = path.join(f.dir, 'Northbound.S01E05.Arrival.mkv');
+  for (const file of [second, last, other, movie, arriving]) await fs.copyFile(f.mkv, file);
   const items = [f.mkv, second, last, other, movie].map(file => describe(file));
-  const profile = path.join(f.dir, `queue-profile-${Date.now()}`); await fs.mkdir(profile, { recursive: true });
-  await fs.writeFile(path.join(profile, 'library.json'), JSON.stringify({ libraryVersion: 2, folders: [], items, queue: [items[3].id, items[2].id, items[4].id, items[0].id, items[1].id], progress: {}, preferences: { autoplay: true, volume: .3 } }));
+  const profile = path.join(f.dir, `up-next-profile-${Date.now()}`); await fs.mkdir(profile, { recursive: true });
+  await fs.writeFile(path.join(profile, 'library.json'), JSON.stringify({ libraryVersion: 2, folders: [], items, progress: {}, preferences: { autoplay: true, volume: .3 } }));
   const app = await electron.launch(launchOptions(profile)), page = await app.firstWindow();
   try {
     await page.getByRole('button', { name: 'Open Northbound', exact: true }).click();
+    await expect(page.locator('[data-enqueue], [data-enqueue-show], [data-action="title-lists"]')).toHaveCount(0);
     await page.getByRole('button', { name: 'Play now', exact: true }).click();
     await expect.poll(() => page.locator('video').evaluate(v => v.currentTime)).toBeGreaterThan(.1);
-    const queue = () => page.evaluate(() => window.matro.load()).then(state => state.queue);
-    await expect.poll(queue).toEqual(items.map(i => i.id));
-    await expect(page.locator('#queue .queue-row')).toHaveCount(5);
-    await page.getByRole('button', { name: 'Queue', exact: true }).click();
-    await expect(page.locator('#queue .current [data-complete]')).toHaveCount(0);
-    await page.getByRole('button', { name: 'Mark watched', exact: true }).click();
-    await expect(page.getByRole('button', { name: 'Mark unwatched', exact: true })).toBeVisible();
-    await page.locator(`#queue [data-remove-queue="${items[1].id}"]`).press('Enter');
-    await expect(page.locator(`#queue .qplay[data-play="${items[2].id}"]`)).toBeFocused();
-    await page.getByRole('button', { name: 'Next in queue', exact: true }).click();
-    await expect(page.locator('.player-heading p')).toHaveText('Northbound · S2 E1');
+    await page.getByRole('button', { name: 'Up next', exact: true }).click();
+    await expect(page.locator('#queue')).toBeVisible();
+    await expect(page.locator('#queue h2')).toHaveText('Up next');
+    // Up next runs the player's full height: its top is in view at a short and a tall window, 24px from each edge.
+    for (const size of [{ width: 1280, height: 720 }, { width: 1920, height: 1080 }]) {
+      await page.setViewportSize(size);
+      await expect.poll(() => page.locator('#queue').evaluate(el => { const r = el.getBoundingClientRect(); return [Math.round(r.top), Math.round(innerHeight - r.bottom)]; })).toEqual([24, 24]);
+    }
+    await expect(page.locator('#queue .season-heading')).toHaveText(['Northbound · Season 1', 'Northbound · Season 2']);
+    await expect(page.locator('#queue .queue-row')).toHaveCount(2);
+    await expect(page.locator('#queue .qplay')).toHaveCount(2);
+    expect(await narrowRows(page)).toEqual([]);
+    await expect(page.locator('#queue [data-remove-queue]')).toHaveCount(0);
+    // A download that lands during playback joins Up next in place: the count and rows update, and focus stays on the same
+    // episode's button although a row was inserted before it. Taking it away again restores the list.
+    const send = list => app.evaluate(({ BrowserWindow }, items) => BrowserWindow.getAllWindows()[0].webContents.send('library:downloads', { items }), list);
+    const known = (await page.evaluate(() => window.matro.load())).items, lastMark = page.locator('#queue [data-complete]').last();
+    const lastId = await lastMark.getAttribute('data-complete');
+    await lastMark.focus();
+    await page.evaluate(() => { window.queueRows = [...document.querySelectorAll('#queue .queue-row')]; });
+    await send([...known, describe(arriving)]);
+    await expect(page.locator('#queue .queue-row')).toHaveCount(3);
+    await expect(page.locator('#queue .queue-header p')).toHaveText('3 episodes');
+    await expect(page.locator('#queue .qplay').nth(1)).toHaveAccessibleName(/S01E05/);
+    expect(await page.evaluate(() => document.activeElement?.dataset.complete)).toBe(lastId);
+    expect(await page.evaluate(() => window.queueRows.every(row => row.isConnected))).toBe(true);
+    // Taking away the focused episode moves focus to the episode that takes its place, not to the page.
+    await page.locator('#queue [data-complete]').nth(1).focus();
+    await send(known);
+    await expect(page.locator('#queue .queue-row')).toHaveCount(2);
+    expect(await page.evaluate(() => document.activeElement?.dataset.complete)).toBe(lastId);
+    // The keyed patch keeps a list that gains a sibling before it (the subtitle filter appearing at the ninth track): the
+    // same node, its scroll and its rows.
+    expect(await page.evaluate(async () => {
+      const { patchInner } = await import('matro://app/morph.js');
+      const host = document.createElement('div'), rows = Array.from({ length: 40 }, (_, i) => `<button data-key="r${i}" >${i}</button>`).join('');
+      const sheet = new CSSStyleSheet(); sheet.replaceSync('#morph-host #list{height:120px;overflow:auto} #morph-host #list button{display:block;height:30px}');
+      document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet]; host.id = 'morph-host';
+      host.innerHTML = `<h4>Subtitles</h4><div id="list">${rows}</div>`; document.body.append(host);
+      const list = host.querySelector('#list'), row = list.children[20]; list.scrollTop = 400;
+      patchInner(host, `<h4>Subtitles</h4><label><input id="filter"></label><div id="list">${rows}</div>`);
+      const kept = host.querySelector('#list') === list && list.scrollTop === 400 && list.children[20] === row && !!host.querySelector('#filter');
+      // A key repeated by mistake keeps the first node and drops the stale copy.
+      host.innerHTML = '<i data-key="a">1</i><i data-key="a">2</i><i data-key="b">3</i>'; const first = host.firstChild;
+      patchInner(host, '<i data-key="a">x</i><i data-key="b">y</i>');
+      const deduped = host.textContent === 'xy' && host.firstChild === first;
+      host.remove(); document.adoptedStyleSheets = document.adoptedStyleSheets.filter(item => item !== sheet); return kept && deduped;
+    })).toBe(true);
+    await page.getByRole('button', { name: 'Next episode', exact: true }).click();
+    await expect(page.locator('.player-heading p')).toHaveText('Northbound · S1 E4');
+    await expect(page.locator('#queue .queue-row')).toHaveCount(1);
     await expect.poll(() => page.locator('video').evaluate(v => v.currentTime)).toBeGreaterThan(.1);
     await page.getByRole('button', { name: 'Pause', exact: true }).click();
     await page.locator('video').evaluate(v => {
       v.currentTime = v.duration - .02;
       v.dispatchEvent(new Event('ended'));
     });
-    await expect(page.locator('.player-heading p')).toHaveText('Elsewhere · S1 E1');
-    await expect.poll(queue).toEqual([items[0].id, items[2].id, items[3].id, items[4].id]);
-    await page.locator(`#queue [data-play="${items[4].id}"]`).click();
+    await expect(page.locator('.player-heading p')).toHaveText('Northbound · S2 E1');
+    await expect(page.locator('#queue .queue-row')).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Next episode', exact: true })).toBeDisabled();
+    await page.getByRole('button', { name: 'Back to library (Esc)' }).click();
+    await page.getByRole('button', { name: 'Open QueueMovie', exact: true }).click();
+    await page.getByRole('button', { name: 'Play now', exact: true }).click();
     await expect(page.locator('.player-heading h1')).toHaveText('QueueMovie');
-    await expect.poll(queue).toEqual([items[0].id, items[2].id, items[3].id, items[4].id]);
-    await page.locator('#queue').getByRole('button', { name: 'Clear all', exact: true }).press('Enter');
-    await page.getByRole('dialog', { name: 'Clear the queue?' }).getByRole('button', { name: 'Clear all', exact: true }).press('Enter');
-    await expect(page.locator(`#queue .qplay[data-play="${items[4].id}"]`)).toBeFocused();
-    await expect.poll(queue).toEqual([items[4].id]);
+    await expect(page.locator('[data-action="queue"]')).toHaveCount(0);
+    await expect(page.locator('#queue')).toBeHidden();
+    await expect(page.getByRole('button', { name: 'Previous episode', exact: true })).toBeDisabled();
+    await expect(page.getByRole('button', { name: 'Next episode', exact: true })).toBeDisabled();
   } finally { await app.close(); }
 });
 
@@ -606,7 +730,9 @@ test('idle scanning prioritizes Continue watching, saves markers and resumes aft
     await expect(page.locator(`.cw-art[data-frame="${resume.id}"] img`)).toHaveCount(1, { timeout: 15000 });
     await expect.poll(async () => { const s = await page.evaluate(() => window.matro.load()); return items.every(i => s.segmentScans?.[i.id]?.quick); }, { timeout: 15000 }).toBe(true);
     expect((await page.evaluate(() => window.scanStarts))[0]).toBe(resume.id);
+    await page.getByRole('button', { name: 'Settings', exact: true }).click();
     await expect(page.locator('#scanner-status')).toContainText('episodes ready');
+    await page.keyboard.press('Escape');
     const state = await page.evaluate(() => window.matro.load());
     expect(state.markers[resume.id].some(s => s.type === 'intro')).toBe(true);
     // An old renderer save cannot erase matches prepared in the background.
@@ -679,7 +805,8 @@ test('leaving during an outro marks the episode watched and moves Continue watch
     await expect(page.locator('#seek-preview-section')).toBeHidden();
     await page.locator('#seek').evaluate(el => { el.value = '8'; el.dispatchEvent(new Event('change', { bubbles: true })); });
     await expect(page.locator('#position')).toHaveText('0:08');
-    await expect(page.getByRole('button', { name: 'Next episode', exact: true })).toBeVisible();
+    await expect(page.locator('#credits-next')).toBeVisible();
+    await expect(page.locator('#credits-next')).toHaveText('Next episode');
     await expect.poll(() => page.locator('video').evaluate(v => v.readyState)).toBeGreaterThanOrEqual(2);
     await page.getByRole('button', { name: 'Back to library (Esc)' }).click();
     expect((await page.evaluate(() => window.matro.load())).progress[items[0].id].completed).toBe(true);
@@ -702,7 +829,6 @@ test('show continuation crosses seasons, finds a skipped episode and preserves d
   const continuePlay = page.locator('.continue-card [data-play]');
   const title = page.getByRole('button', { name: 'Open Northbound', exact: true });
   const detailPlay = page.locator('.detail-actions .primary');
-  const markSkipped = page.locator(`.episode-entry [data-complete="${skipped.id}"]`);
   const state = () => page.evaluate(() => window.matro.load());
   try {
     await expect(continuePlay).toHaveAttribute('data-play', seasonStart.id);
@@ -710,7 +836,7 @@ test('show continuation crosses seasons, finds a skipped episode and preserves d
     await title.press('Enter');
     await expect(detailPlay).toHaveAttribute('data-play', seasonStart.id);
     await expect(page.getByRole('tab', { name: /Season 2/ })).toHaveAttribute('aria-selected', 'true');
-    await page.locator(`.episode-entry [data-complete="${seasonStart.id}"]`).click();
+    await page.locator('[data-season-panel="2"] [data-mark-season]').click();
     await expect(detailPlay).toHaveAttribute('data-play', skipped.id);
     expect((await state()).progress[seasonEnd.id]).toMatchObject({ completed: true, updated: 0 });
     await page.keyboard.press('Escape');
@@ -722,15 +848,12 @@ test('show continuation crosses seasons, finds a skipped episode and preserves d
     await expect(title).toBeVisible();
     await expect(continuePlay).toHaveCount(0);
     await title.click();
-    await markSkipped.click();
-    await expect(markSkipped).toHaveText('Mark unwatched');
-    await expect.poll(async () => (await state()).progress[skipped.id]).toMatchObject({ completed: true, hidden: true });
-    await markSkipped.click();
-    await expect(markSkipped).toHaveText('Mark watched');
-    await expect.poll(async () => (await state()).progress[skipped.id]).toMatchObject({ completed: false, hidden: true });
-    await expect(continuePlay).toHaveCount(0);
-
+    // Episodes have no watched toggle; the player's Mark watched marks the one playing.
     await detailPlay.click();
+    await page.getByRole('button', { name: 'Mark watched', exact: true }).click();
+    await expect.poll(async () => (await state()).progress[skipped.id]).toMatchObject({ completed: true, hidden: true });
+    await page.getByRole('button', { name: 'Mark unwatched', exact: true }).click();
+    await expect.poll(async () => (await state()).progress[skipped.id]).toMatchObject({ completed: false, hidden: true });
     await expect.poll(() => page.locator('video').evaluate(video => video.currentTime)).toBeGreaterThan(.5);
     await page.getByRole('button', { name: 'Back to library (Esc)' }).click();
     await expect(continuePlay).toHaveAttribute('data-play', skipped.id);
@@ -791,6 +914,7 @@ test('subtitles stay right after seeks and 5-second skips, paused or playing', a
     await page.getByRole('button', { name: 'Audio and subtitles', exact: true }).click();
     await page.locator('[data-subtitle="3"]').click();
     await expect.poll(active).toBe('A place for your collection.');
+    await page.getByRole('button', { name: /^Timing & style/ }).click();
     const caption = page.locator('#subtitle-caption'), top = page.getByRole('button', { name: 'Top', exact: true });
     await expect(caption).toHaveText('A place for your collection.');
     const bottom = await caption.boundingBox();
@@ -976,6 +1100,7 @@ test('a loaded subtitle file is copied next to the video and offered again next 
     await page.getByRole('button', { name: 'Audio and subtitles', exact: true }).click();
     await expect(page.locator('[data-subtitle="10000"]')).toHaveAttribute('aria-pressed', 'true');
     await expect(page.locator('[data-subtitle="10000"] small')).toContainText('File next to video');
+    await page.getByRole('button', { name: /^Timing & style/ }).click();
     // Subtitle look: size, font, background and text style are one global preference applied through CSS variables.
     await page.locator('#sub-size').evaluate(el => { el.value = '1.5'; el.dispatchEvent(new Event('input', { bubbles: true })); });
     await expect(page.locator('.sub-style-row output')).toHaveText('150%');
@@ -1067,6 +1192,7 @@ test('audio delay is independent of the subtitle delay, reloads the stream and i
     await page.getByRole('button', { name: 'Play now', exact: true }).click();
     await expect.poll(() => page.locator('video').evaluate(v => v.currentTime)).toBeGreaterThan(.1);
     await page.getByRole('button', { name: 'Audio and subtitles', exact: true }).click();
+    await page.getByRole('button', { name: /^Timing & style/ }).click();
     const source = await page.locator('video').getAttribute('src');
     for (let i = 0; i < 3; i++) await page.getByRole('button', { name: 'Audio later by 0.1 seconds', exact: true }).click();
     await expect(page.locator('.audio-delay output')).toHaveText('+0.3 s');
@@ -1092,10 +1218,10 @@ test('default audio language and subtitle mode apply to a title with no remember
   await fs.writeFile(path.join(profile, 'library.json'), JSON.stringify({ libraryVersion: 2, items: [describe(video)], folders: [], queue: [], progress: {}, preferences: { autoplay: false, volume: .3, motion: 'off' } }));
   const launch = launchOptions(profile); let app = await electron.launch(launch), page = await app.firstWindow();
   try {
-    await page.getByRole('button', { name: 'About Matro and this library' }).click();
-    await page.getByLabel('Preferred audio language').selectOption('pl');
+    await page.getByRole('button', { name: 'Settings', exact: true }).click();
+    await dropdown(page.locator('select[aria-label="Preferred audio language"]')).pickValue('pl');
     await page.getByRole('button', { name: 'Always', exact: true }).click();
-    await page.getByLabel('Preferred subtitle language').selectOption('en');
+    await dropdown(page.locator('select[aria-label="Preferred subtitle language"]')).pickValue('en');
     await expect.poll(async () => (await page.evaluate(() => window.matro.load())).preferences.trackDefaults).toEqual({ audio: 'pl', subtitles: 'always', subtitleLanguage: 'en' });
     await app.close(); app = await electron.launch(launch); page = await app.firstWindow();
     await page.getByRole('button', { name: 'Open Northbound', exact: true }).click();
@@ -1122,13 +1248,15 @@ test('movie browsing combines sorting, watch status and runtime with keyboard fo
   const app = await electron.launch(launchOptions(profile));
   try {
     const page = await app.firstWindow();
-    await page.getByRole('button', { name: /^Movies/ }).click();
+    await page.locator('.dock [data-tab="movie"]').click();
     const names = page.locator('.grid .card-name');
     await expect(names).toHaveText(['Alpha', 'Bravo', 'Charlie']);
-    const sort = page.getByLabel('Sort by');
-    await sort.focus();
-    await sort.press('ArrowDown');
-    await expect(sort).toBeFocused();
+    const sort = dropdown(page.locator('select[data-browse-option="sort"]'));
+    await sort.trigger.focus();
+    await page.keyboard.press('ArrowDown'); // opens on Title
+    await page.keyboard.press('ArrowDown'); // Date added
+    await page.keyboard.press('Enter');
+    await expect(sort.trigger).toBeFocused();
     await expect(names).toHaveText(['Charlie', 'Bravo', 'Alpha']);
     const short = page.getByLabel('Under 40 minutes');
     await short.focus();
@@ -1143,8 +1271,9 @@ test('movie browsing combines sorting, watch status and runtime with keyboard fo
 
 test('the sleep timer stops autoplay and Media Session controls the full timeline', async () => {
   const f = await fixtures(), folder = await fs.mkdtemp(path.join(f.dir, 'sleep-timer-'));
-  const files = [1, 2].map(n => path.join(folder, `Northbound.S01E0${n}.mkv`));
-  for (const file of files) await fs.copyFile(f.mkv, file);
+  const files = [1, 2].map(n => path.join(folder, `Northbound.S01E0${n}.mp4`));
+  await writeDirectVideo(f.mkv, files[0]);
+  await fs.copyFile(files[0], files[1]);
   const items = files.map(file => describe(file)), profile = path.join(folder, 'profile'); await fs.mkdir(profile);
   await fs.writeFile(path.join(profile, 'library.json'), JSON.stringify({ libraryVersion: 2, items, folders: [], preferences: { autoplay: true, volume: .3, motion: 'off' } }));
   const app = await electron.launch(launchOptions(profile)), page = await app.firstWindow();
@@ -1156,34 +1285,42 @@ test('the sleep timer stops autoplay and Media Session controls the full timelin
       session.setActionHandler = (action, handler) => { set(action, handler); window.testMediaActions[action] = handler; };
     });
     await page.getByRole('button', { name: 'Play now', exact: true }).click();
-    await expect.poll(() => page.locator('video').evaluate(v => v.currentTime)).toBeGreaterThan(.1);
-    expect(await page.evaluate(() => navigator.mediaSession.metadata.artist)).toBe('Northbound');
+    const video = page.locator('video');
+    await expect.poll(() => page.evaluate(() => navigator.mediaSession.metadata?.artist)).toBe('Northbound');
+    await expect.poll(() => video.evaluate(v => v.currentTime)).toBeGreaterThan(.1);
     const dispatch = (action, details = {}) => page.evaluate(({ action, details }) => window.testMediaActions[action](details), { action, details });
     await dispatch('pause');
+    await expect(video).toHaveJSProperty('paused', true);
     await expect(page.getByRole('button', { name: 'Play', exact: true })).toBeVisible();
-    await page.getByRole('button', { name: 'Audio and subtitles', exact: true }).click();
-    const timer = page.getByLabel('Sleep timer');
-    await timer.selectOption('episode');
+    await page.getByRole('button', { name: 'Playback settings', exact: true }).click();
+    await page.getByRole('button', { name: /^Sleep timer/ }).click();
+    await page.getByRole('button', { name: 'End of episode', exact: true }).click();
+    await expect(page.getByRole('button', { name: 'End of episode', exact: true })).toHaveAttribute('aria-pressed', 'true');
     await dispatch('seekto', { seekTime: 10 });
     await expect(page.locator('#position')).toHaveText('0:10');
+    await expect.poll(() => video.evaluate(v => !v.seeking && Math.abs(v.currentTime - 10) < .05)).toBe(true);
     await dispatch('play');
-    await expect(timer).toHaveValue('off');
+    await expect(page.getByRole('button', { name: 'Off', exact: true })).toHaveAttribute('aria-pressed', 'true');
+    await expect(video).toHaveJSProperty('ended', true);
     await expect(page.locator('.player-heading p')).toHaveText('Northbound · S1 E1');
     await dispatch('nexttrack');
     await expect(page.locator('.player-heading p')).toHaveText('Northbound · S1 E2');
-    await expect.poll(() => page.locator('video').evaluate(v => v.currentTime)).toBeGreaterThan(.1);
-    await page.getByRole('button', { name: 'Audio and subtitles', exact: true }).click();
+    await expect.poll(() => video.evaluate(v => v.currentTime)).toBeGreaterThan(.1);
     await page.clock.install();
-    await timer.selectOption('15');
+    await page.getByRole('button', { name: 'Playback settings', exact: true }).click();
+    await page.getByRole('button', { name: /^Sleep timer/ }).click();
+    await page.getByRole('button', { name: '15 minutes', exact: true }).click();
     await page.clock.fastForward(15 * 60_000);
-    await expect(timer).toHaveValue('off');
+    await expect(page.getByRole('button', { name: 'Off', exact: true })).toHaveAttribute('aria-pressed', 'true');
+    await expect(video).toHaveJSProperty('paused', true);
     await expect(page.getByRole('button', { name: 'Play', exact: true })).toBeVisible();
     await page.getByRole('button', { name: 'Back to library (Esc)' }).click();
-    expect(await page.evaluate(() => [navigator.mediaSession.metadata, window.testMediaActions.nexttrack])).toEqual([null, null]);
+    // Leaving awaits the progress save before Media Session is cleared.
+    await expect.poll(() => page.evaluate(() => [navigator.mediaSession.metadata, window.testMediaActions.nexttrack])).toEqual([null, null]);
   } finally { await app.close(); }
 });
 
-test('a season, the earlier episodes or a whole show are marked watched in one step', async () => {
+test('a season or a whole show is marked watched in one step', async () => {
   const f = await fixtures();
   const names = ['Batchwatch.S01E01.One.mkv', 'Batchwatch.S01E02.Two.mkv', 'Batchwatch.S02E01.Three.mkv'].map(name => path.join(f.dir, name));
   await Promise.all(names.map(file => fs.copyFile(f.mkv, file)));
@@ -1194,11 +1331,7 @@ test('a season, the earlier episodes or a whole show are marked watched in one s
   const done = async () => Object.entries((await page.evaluate(() => window.matro.load())).progress).filter(([, p]) => p.completed).map(([id]) => id).sort();
   try {
     await page.getByRole('button', { name: 'Open Batchwatch', exact: true }).press('Enter');
-    // The first episode has nothing before it, so it offers no "earlier" action.
-    await expect(page.locator(`[data-mark-before="${one.id}"]`)).toHaveCount(0);
-    await page.getByRole('tab', { name: /Season 2/ }).click();
-    await page.locator(`[data-mark-before="${three.id}"]`).click();
-    await expect.poll(done).toEqual([one.id, two.id].sort());
+    // "Mark earlier watched" is gone from the rows; the show and season buttons remain.
     await expect(page.locator('[data-mark-before]')).toHaveCount(0);
     await page.getByRole('button', { name: 'Mark show watched' }).click();
     await expect.poll(done).toEqual([one.id, two.id, three.id].sort());
@@ -1220,57 +1353,122 @@ test('watch history lists what was played with dates and opens the title', async
     progress: { [one.id]: { position: 5, duration: 12, completed: false, updated: now }, [two.id]: { position: 11.9, duration: 12, completed: true, updated: now - 20 * 864e5 }, [three.id]: { position: 0, duration: 12, completed: true, updated: now } } }));
   const app = await electron.launch(launchOptions(profile)), page = await app.firstWindow();
   try {
-    await page.getByRole('button', { name: 'About Matro and this library' }).click();
-    await page.locator('#library-footer').getByRole('button', { name: 'Watch history', exact: true }).click();
+    await page.getByRole('button', { name: 'Settings', exact: true }).click();
+    const settings = page.getByRole('dialog', { name: 'Settings' });
+    await settings.getByRole('button', { name: /^Watch history/ }).click();
+    // A page, not a dialog box: the title, how many were played, a period, then each day with its rows.
     const dialog = page.getByRole('dialog', { name: 'Watch history' });
-    await expect(dialog.getByRole('heading', { name: 'Today' })).toBeVisible();
+    await expect(dialog.getByRole('heading', { name: 'Watch history', level: 1 })).toBeFocused();
+    await expect(dialog.getByRole('heading', { name: 'Today', level: 2 })).toBeVisible();
     await expect(dialog.locator('[data-history-item]')).toHaveCount(1);
     await expect(dialog.getByText('1 item played', { exact: true })).toBeVisible();
-    await expect(dialog).toContainText('Stopped at 0:05 of 0:12');
+    const first = dialog.locator(`[data-history-item="${one.id}"]`);
+    await expect(first.locator('.hist-kicker')).toHaveText('Historian · S1 E1');
+    await expect(first.locator('.hist-title')).toHaveText('One');
+    await expect(first.locator('.hist-state')).toContainText('Stopped at 0:05 of 0:12');
+    await expect(first).toHaveAccessibleName(/^Open Historian, S1 E1, One\. .+\. Stopped at 0:05 of 0:12$/);
+    await expect(first.locator('.hist-art')).toBeVisible();
     await dialog.getByRole('button', { name: 'Last 30 days' }).click();
+    await expect(dialog.getByRole('button', { name: 'Last 30 days' })).toBeFocused();
+    await expect(dialog.getByRole('button', { name: 'Last 30 days' })).toHaveAttribute('aria-pressed', 'true');
     await expect(dialog.locator('[data-history-item]')).toHaveCount(2);
+    await expect(dialog.getByRole('heading', { level: 2 })).toHaveCount(2);
     await expect(dialog.getByText('2 items played', { exact: true })).toBeVisible();
     await expect(dialog).toContainText('Finished');
     // A title that was only marked watched has no played position, so it is not history.
     await expect(dialog.locator(`[data-history-item="${three.id}"]`)).toHaveCount(0);
+    // Back to the shortest period.
+    await dialog.getByRole('button', { name: 'Last 7 days' }).click();
+    await expect(dialog.locator('[data-history-item]')).toHaveCount(1);
+    // Esc steps back out of the history page only; Settings underneath stays. Browser Back and Forward do the same.
     await page.keyboard.press('Escape');
     await expect(dialog).toBeHidden();
-    const about = page.getByRole('button', { name: 'About Matro and this library' });
-    if (await about.getAttribute('aria-expanded') !== 'true') await about.click();
-    await page.locator('#library-footer').getByRole('button', { name: 'Watch history', exact: true }).click();
+    await expect(settings).toBeVisible();
+    await page.goForward();
+    await expect(dialog).toBeVisible();
+    await page.goBack();
+    await expect(dialog).toBeHidden();
+    await expect(settings).toBeVisible();
+    await settings.getByRole('button', { name: /^Watch history/ }).click();
     await page.locator(`[data-history-item="${one.id}"]`).click();
     await expect(page.locator('#detail-overlay')).toBeVisible();
-  } finally { await app.close(); }
-});
-
-test('standalone can add a title to Watch Later and a manual list and keeps both after restart', async () => {
-  const f = await fixtures();
-  const profile = await fs.mkdtemp(path.join(f.dir, 'title-lists-profile-'));
-  const item = describe(path.join(f.dir, 'Northbound.mkv'));
-  await fs.writeFile(path.join(profile, 'library.json'), JSON.stringify({ libraryVersion: 2, items: [item] }));
-  const launch = launchOptions(profile);
-  let app = await electron.launch(launch);
-  try {
-    const page = await app.firstWindow();
-    await page.getByRole('button', { name: 'Open Northbound', exact: true }).click();
-    await page.getByRole('button', { name: 'Add to list', exact: true }).press('Enter');
-    const dialog = page.getByRole('dialog', { name: 'Add to list' });
-    await dialog.getByRole('button', { name: 'Watch Later', exact: true }).press('Enter');
-    await expect(dialog.getByRole('button', { name: 'Watch Later Added · tap to remove', exact: true })).toHaveAttribute('aria-pressed', 'true');
-    await dialog.getByRole('textbox', { name: 'New list' }).fill('Weekend');
-    await dialog.getByRole('button', { name: 'Create and add' }).click();
-    await expect(dialog.getByRole('button', { name: 'Weekend Added · tap to remove', exact: true })).toHaveAttribute('aria-pressed', 'true');
-    await page.keyboard.press('Escape');
     await expect(dialog).toBeHidden();
-    await app.close();
-    app = await electron.launch(launch);
-    const next = await app.firstWindow();
-    await expect(next.getByRole('heading', { name: 'Watch Later', exact: true })).toBeVisible();
-    await expect(next.getByRole('heading', { name: 'Weekend', exact: true })).toBeVisible();
+    await expect(settings).toBeHidden();
+    // Back from the title returns to the history it was opened from.
+    await page.goBack();
+    await expect(dialog).toBeVisible();
+    await expect(page.locator('#detail-overlay')).toHaveCount(0);
+    await expect(dialog.getByRole('heading', { name: 'Watch history', level: 1 })).toBeFocused();
+    // A second Esc in the same breath, before the browser's Back step lands, must not pop Settings as well.
+    await page.evaluate(() => { for (let i = 0; i < 2; i++) document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); });
+    await expect(dialog).toBeHidden();
+    await expect(settings).toBeVisible();
   } finally { await app.close(); }
 });
 
-test('player keeps the speed over a reload and stops at the ends of the queue', async () => {
+test('watch history says so when it is empty and keeps stills and lengths out of spoiler-safe rows', async () => {
+  const f = await fixtures(), folder = await fs.mkdtemp(path.join(f.dir, 'history-quiet-')), file = path.join(folder, 'Quiet.S01E01.Pilot.mkv');
+  await fs.copyFile(f.mkv, file);
+  // Local artwork next to the show gives it a backdrop for the history row to use.
+  const backdrop = path.join(folder, 'fanart.jpg');
+  await run(ffmpeg, ['-y', '-i', f.mkv, '-frames:v', '1', backdrop]);
+  await fs.copyFile(backdrop, path.join(folder, 'poster.jpg'));
+  const episode = describe(file), played = { [episode.id]: { position: 5, duration: 12, completed: false, updated: Date.now() } };
+  for (const [name, progress, preferences] of [['empty', {}, {}], ['art', played, {}], ['spoiler-safe', played, { spoilerSafe: true }]]) {
+    const profile = await fs.mkdtemp(path.join(f.dir, 'history-states-'));
+    await fs.writeFile(path.join(profile, 'library.json'), JSON.stringify({ libraryVersion: 2, folders: [folder], items: [episode], queue: [], progress, preferences: { autoplay: false, volume: .3, motion: 'off', ...preferences } }));
+    const launch = launchOptions(profile); launch.env.MATRO_METADATA = '';
+    const app = await electron.launch(launch), page = await app.firstWindow();
+    try {
+      // History builds its rows on open. Wait for the local art scan to reach the renderer first.
+      await expect(page.locator('#reel .reel-poster img')).toHaveCount(1);
+      await page.getByRole('button', { name: 'Settings', exact: true }).click();
+      await page.getByRole('dialog', { name: 'Settings' }).getByRole('button', { name: /^Watch history/ }).click();
+      const dialog = page.getByRole('dialog', { name: 'Watch history' });
+      if (name === 'empty') {
+        await expect(dialog.getByText('Nothing played in this period.', { exact: true })).toBeVisible();
+        await expect(dialog.locator('[data-history-item]')).toHaveCount(0);
+        await dialog.getByRole('button', { name: 'All time' }).click();
+        await expect(dialog.getByText('Your watch history is empty.', { exact: true })).toBeVisible();
+      } else {
+        await expect(dialog.locator('[data-history-item]')).toHaveCount(1);
+        // The same episode: its backdrop and length show, until spoiler-safe hides both.
+        await expect(dialog.locator('.hist-art img')).toHaveCount(name === 'art' ? 1 : 0);
+        await expect(dialog.locator('.hist-state')).toHaveText(name === 'art' ? /Stopped at 0:05 of 0:12$/ : /Stopped at 0:05$/);
+      }
+    } finally { await app.close(); }
+  }
+});
+
+test('local settings page opens from the gear, has no account or host sections, and closes with back and Escape', async () => {
+  const f = await fixtures();
+  const profile = await fs.mkdtemp(path.join(f.dir, 'settings-profile-'));
+  await fs.writeFile(path.join(profile, 'library.json'), JSON.stringify({ libraryVersion: 2, items: [], folders: [], queue: [], progress: {}, preferences: { autoplay: false, volume: .3, motion: 'off' } }));
+  const app = await electron.launch(launchOptions(profile)), page = await app.firstWindow();
+  try {
+    const gear = page.getByRole('button', { name: 'Settings', exact: true });
+    await expect(page.getByRole('button', { name: 'About Matro and this library' })).toHaveCount(0);
+    await gear.click();
+    await expect(gear).toHaveClass(/turned/);
+    const dialog = page.getByRole('dialog', { name: 'Settings' });
+    await expect(dialog.getByRole('navigation').getByRole('button')).toHaveText(['Playback', 'Appearance', 'Library', 'About']);
+    await expect(dialog.getByRole('button', { name: 'Sign out' })).toHaveCount(0);
+    await expect(dialog.getByRole('button', { name: /^Download to the server/ })).toHaveCount(0);
+    await expect(dialog).toContainText('Local files and SSH media. No account, no uploads.');
+    await dialog.getByRole('button', { name: /^Folders/ }).click();
+    await expect(dialog.getByRole('heading', { name: 'Folders' })).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(dialog.getByRole('heading', { name: 'Settings', exact: true })).toBeVisible();
+    await page.getByRole('button', { name: 'Close settings' }).click();
+    await expect(dialog).toHaveCount(0);
+    await expect(gear).not.toHaveClass(/turned/);
+    await gear.click();
+    await page.keyboard.press('Escape');
+    await expect(dialog).toHaveCount(0);
+  } finally { await app.close(); }
+});
+
+test('player keeps the speed over a reload and stops at the ends of a show', async () => {
   const f = await fixtures(), folder = path.join(f.dir, `player-parity-${Date.now()}`), profile = path.join(folder, 'profile'); await fs.mkdir(profile, { recursive: true });
   const chapters = path.join(folder, 'chapters.txt');
   await fs.writeFile(chapters, ';FFMETADATA1\n[CHAPTER]\nTIMEBASE=1/1000\nSTART=0\nEND=6000\n[CHAPTER]\nTIMEBASE=1/1000\nSTART=6000\nEND=12000\ntitle=The thaw\n');
@@ -1284,19 +1482,26 @@ test('player keeps the speed over a reload and stops at the ends of the queue', 
     await page.getByRole('button', { name: 'Play now', exact: true }).click();
     const video = page.locator('video');
     await expect.poll(() => video.evaluate(v => v.currentTime)).toBeGreaterThan(.2);
-    await expect(page.getByRole('button', { name: 'Previous in queue' })).toBeDisabled();
-    await expect(page.getByRole('button', { name: 'Next in queue' })).toBeEnabled();
-    await page.getByRole('button', { name: 'Change playback speed' }).press('Enter');
+    await expect(page.getByRole('button', { name: 'Previous episode' })).toBeDisabled();
+    await expect(page.getByRole('button', { name: 'Next episode' })).toBeEnabled();
+    // Speed and chapters live in the settings menu; each choice is a full-width row.
+    await page.getByRole('button', { name: 'Playback settings', exact: true }).click();
+    await page.getByRole('button', { name: /^Speed Normal/ }).press('Enter');
+    await page.getByRole('button', { name: '1.25×', exact: true }).press('Enter');
     await expect.poll(() => video.evaluate(v => v.playbackRate)).toBe(1.25);
-
-    await page.getByRole('button', { name: 'Audio and subtitles', exact: true }).click();
-    await expect(page.locator('.track-option[data-audio]').first()).toContainText('1 channel');
-    await expect(page.locator('.sub-sample, [data-action="size-reset"], [data-action="delay-reset"]')).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await page.getByRole('button', { name: /^Chapters/ }).click();
     const chapter = page.locator('.chapter-button');
     await expect(chapter).toHaveCount(2);
-    await expect(chapter.nth(1)).toHaveText('The thaw · 0:06');
+    await expect(chapter.nth(1)).toHaveText('The thaw0:06');
     await chapter.nth(1).press('Enter');
-    await expect(chapter.nth(1)).not.toHaveAttribute('aria-current', 'true');
+    await expect(chapter.nth(1)).toHaveAttribute('aria-pressed', 'true');
+    expect(await narrowRows(page)).toEqual([]);
+    await page.getByRole('button', { name: 'Close playback settings' }).click();
+
+    await page.getByRole('button', { name: 'Audio and subtitles', exact: true }).click();
+    await expect(page.locator('.track-option[data-audio]').first()).toContainText('Mono');
+    await expect(page.locator('.sub-sample, [data-action="size-reset"], [data-action="delay-reset"]')).toHaveCount(0);
 
     // A new audio track loads a new stream into the same element.
     const source = await video.getAttribute('src');
@@ -1307,9 +1512,9 @@ test('player keeps the speed over a reload and stops at the ends of the queue', 
 
     await page.getByRole('button', { name: 'Close audio and subtitles' }).click();
     await page.getByRole('button', { name: 'Mark watched', exact: true }).click();
-    await page.getByRole('button', { name: 'Next in queue' }).click();
-    await expect(page.getByRole('button', { name: 'Next in queue' })).toBeDisabled();
-    await expect(page.getByRole('button', { name: 'Previous in queue' })).toBeEnabled();
+    await page.getByRole('button', { name: 'Next episode' }).click();
+    await expect(page.getByRole('button', { name: 'Next episode' })).toBeDisabled();
+    await expect(page.getByRole('button', { name: 'Previous episode' })).toBeEnabled();
   } finally { await app.close(); }
 });
 
@@ -1345,5 +1550,92 @@ test('a file that cannot open offers details, Try again and Back, and a slow one
     await expect(page.locator('.stage-clock')).toHaveText('· 0:02');
     await page.getByRole('button', { name: 'Cancel and go back' }).press('Enter');
     await expect(page.locator('.player-layout')).toHaveCount(0);
+  } finally { await app.close(); }
+});
+
+test('desktop mouse back and forward step through title details and tabs', async ({}, testInfo) => {
+  const profile = testInfo.outputPath('profile'), file = path.join(profile, 'Northbound.mkv');
+  await fs.mkdir(profile, { recursive: true });
+  await fs.writeFile(file, '');
+  await fs.writeFile(path.join(profile, 'library.json'), JSON.stringify({ libraryVersion: 2, items: [describe(file)], folders: [], progress: {}, preferences: { motion: 'off' } }));
+  const app = await electron.launch(launchOptions(profile));
+  try {
+    const page = await app.firstWindow();
+    const command = name => app.evaluate(({ BrowserWindow }, cmd) => BrowserWindow.getAllWindows()[0].emit('app-command', {}, cmd), name);
+    await expect(page.getByRole('button', { name: 'Open Northbound', exact: true })).toBeVisible();
+
+    await page.getByRole('button', { name: 'Open Northbound', exact: true }).click();
+    await expect(page.locator('#detail-overlay')).toBeVisible();
+    await command('browser-backward');
+    await expect(page.locator('#detail-overlay')).toHaveCount(0);
+    await command('browser-forward');
+    await expect(page.locator('#detail-overlay')).toBeVisible();
+    await command('browser-backward');
+    await expect(page.locator('#detail-overlay')).toHaveCount(0);
+
+    await page.locator('.dock-item[data-tab="movie"]').click();
+    await expect(page.locator('.dock-item[data-tab="movie"]')).toHaveAttribute('aria-current', 'page');
+    await page.locator('.dock-item[data-tab="search"]').click();
+    await expect(page.locator('.dock-item[data-tab="search"]')).toHaveAttribute('aria-current', 'page');
+    await command('browser-backward');
+    await expect(page.locator('.dock-item[data-tab="movie"]')).toHaveAttribute('aria-current', 'page');
+    await command('browser-forward');
+    await expect(page.locator('.dock-item[data-tab="search"]')).toHaveAttribute('aria-current', 'page');
+  } finally { await app.close(); }
+});
+
+test('settings search filters rows, says when nothing matches and works from the keyboard', async ({}, testInfo) => {
+  const profile = testInfo.outputPath('profile'); await fs.mkdir(profile, { recursive: true });
+  const app = await electron.launch(launchOptions(profile));
+  try {
+    const page = await app.firstWindow();
+    await page.getByRole('button', { name: 'Settings', exact: true }).click();
+    const settings = page.getByRole('dialog', { name: 'Settings' }), search = settings.getByRole('searchbox', { name: 'Search settings' });
+    const sections = settings.locator('.set-section:visible'), tabs = settings.locator('.set-tab:visible');
+    await expect(sections).toHaveCount(4);
+    // "/" focuses the search; matching ignores case and accents and marks the matched letters.
+    const column = () => settings.locator('.set-page').evaluate(node => Math.round(node.getBoundingClientRect().width));
+    const normal = await column();
+    await page.keyboard.press('/');
+    await expect(search).toBeFocused();
+    await expect(search).toHaveValue('');
+    await page.keyboard.type('THÈME');
+    await expect(sections).toHaveCount(1);
+    await expect(tabs).toHaveText(['Appearance']);
+    await expect(settings.locator('mark')).toHaveText(['Theme']);
+    await expect(settings.getByText('Poster motion')).toBeHidden();
+    // Enter lands on the first match's control.
+    await page.keyboard.press('Enter');
+    await expect(settings.getByRole('button', { name: 'System', exact: true })).toBeFocused();
+    // A section name keeps the whole section.
+    await search.fill('playback');
+    await expect(settings.getByText('Poster motion')).toBeVisible();
+    await expect(settings.getByText('Hide episode spoilers')).toBeVisible();
+    // Nothing found says so and hides every section.
+    await search.fill('zzqx');
+    await expect(settings.getByRole('status').filter({ hasText: 'No settings match "zzqx"' })).toBeVisible();
+    await expect(sections).toHaveCount(0);
+    // The page column and the title keep their width whatever the results are, and the title never breaks mid-word.
+    expect(await column()).toBe(normal);
+    expect(await settings.locator('.set-page .page-title').evaluate(node => node.getClientRects().length && Math.round(node.getBoundingClientRect().height))).toBeLessThan(80);
+    // What lives inside a sub-panel surfaces as the row that opens it.
+    await search.fill('add folder');
+    const folders = settings.getByRole('button', { name: /^Folders/ });
+    await expect(folders).toContainText('Add folder');
+    await page.keyboard.press('Enter');
+    await expect(folders).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(settings.getByRole('heading', { name: 'Folders', level: 1 })).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(folders).toBeFocused();
+    // Ctrl+F comes back to the search; Esc clears it first, then closes settings.
+    await page.keyboard.press('Control+f');
+    await expect(search).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(search).toHaveValue('');
+    await expect(sections).toHaveCount(4);
+    await expect(settings).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(settings).toHaveCount(0);
   } finally { await app.close(); }
 });

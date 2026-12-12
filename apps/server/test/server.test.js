@@ -15,9 +15,9 @@ const { sessionHash } = require('../../../packages/core/server/auth');
 
 let base, close, database, app;
 const jar = {};
-function make(file, extra) {
+function make(file, extra, size = '160x120') {
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  execFileSync(ffmpeg, ['-v', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc=size=160x120:rate=10:duration=4', ...extra, file]);
+  execFileSync(ffmpeg, ['-v', 'error', '-y', '-f', 'lavfi', '-i', `testsrc=size=${size}:rate=10:duration=4`, ...extra, file]);
 }
 async function call(who, method, url, body, headers = {}) {
   const raw = body !== undefined && (Buffer.isBuffer(body) || typeof body === 'string');
@@ -76,7 +76,7 @@ test.before(async () => {
   const srt = path.join(root, 'in.srt');
   fs.writeFileSync(srt, '1\n00:00:00,500 --> 00:00:02,000\nHello there\n');
   for (const n of [1, 2]) make(path.join(mediaDir, 'Show', `Show.S01E0${n}.mkv`), ['-f', 'lavfi', '-i', 'sine=frequency=440:duration=4', '-f', 'lavfi', '-i', 'sine=frequency=880:duration=4', '-i', srt,
-    '-map', '0:v', '-map', '1:a', '-map', '2:a', '-map', '3:s', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-c:s', 'srt', '-metadata:s:a:0', 'language=eng', '-metadata:s:a:1', 'language=jpn', '-metadata:s:s:0', 'language=eng', '-shortest']);
+    '-map', '0:v', '-map', '1:a', '-map', '2:a', '-map', '3:s', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-c:s', 'srt', '-metadata:s:a:0', 'language=eng', '-metadata:s:a:1', 'language=jpn', '-metadata:s:s:0', 'language=eng', '-shortest'], '1280x720');
   // Subtitle files beside a video, as a download or the owner leaves them: language and flags come from the name.
   const heat = path.join(mediaDir, 'Heat (1995)');
   fs.writeFileSync(path.join(heat, 'Heat.1995.en.srt'), '1\n00:00:00,500 --> 00:00:02,000\nSidecar line\n');
@@ -103,8 +103,8 @@ test('a fresh server has no web setup; the head account comes from the command l
   const made = await call('admin', 'POST', '/api/login', { username: 'head', password: 'correct horse' });
   assert.equal(made.data.user.role, 'admin');
   assert.equal((await call('admin', 'GET', '/api/status')).data.user.username, 'head');
-  // Clients read the API level to tell this server from 0.7.12, which sends none.
-  assert.equal((await call(null, 'GET', '/api/status')).data.api, 2);
+  // Clients read the API level to tell this server from 0.7.12, which sends none; 3 is the level that keeps several offline audio tracks.
+  assert.equal((await call(null, 'GET', '/api/status')).data.api, 3);
 });
 
 test('the session cookie is Secure only for HTTPS requests', async () => {
@@ -162,7 +162,7 @@ test('only the head account manages users, folders and uploads', async () => {
 test('viewers see the catalog with no server paths', async () => {
   const { groups, folders, user, api } = await catalog('sam');
   assert.equal(user.role, 'viewer');
-  assert.equal(api, 2);
+  assert.equal(api, 3);
   assert.deepEqual(groups.map(g => [g[0].group, g[0].kind, g.length]), [['Heat', 'movie', 1], ['Show', 'show', 2]]);
   assert.deepEqual(groups[1].map(i => [i.season, i.episode]), [[1, 1], [1, 2]]);
   assert.deepEqual(folders, ['media']);
@@ -540,6 +540,14 @@ test('offline media preparation is authenticated and serves versioned, seekable 
   assert.equal(ready.size, whole.length);
   assert.equal((await call('sam', 'GET', episode + '?burn=' + info.embedded[0].index)).status, 400);
   assert.equal((await call('sam', 'GET', episode + '?quality=bogus')).status, 400);
+  // 720p is the picture's own height, so that tier is the original copy; 480p is below it and a different one.
+  const same = (await call('sam', 'GET', episode + '?audio=' + audio + '&quality=720p')).data;
+  assert.equal(same.state, 'ready');
+  assert.equal(same.version, ready.version);
+  // 1440p is a known tier too, and above this picture, so it is the original copy as well.
+  const tall = (await call('sam', 'GET', episode + '?audio=' + audio + '&quality=1440p')).data;
+  assert.equal(tall.state, 'ready');
+  assert.equal(tall.version, ready.version);
   let small;
   for (let i = 0; i < 100; i++) {
     small = (await call('sam', 'GET', episode + '?audio=' + audio + '&quality=480p')).data;
@@ -552,6 +560,32 @@ test('offline media preparation is authenticated and serves versioned, seekable 
   const sized = await fetch(base + episode + '/file?audio=' + audio + '&quality=480p&version=' + small.version, { headers });
   assert.equal(sized.status, 206);
   await sized.arrayBuffer();
+});
+
+test('an offline copy can keep several audio tracks, the first one as the default', async () => {
+  const { groups } = await catalog('sam');
+  const episode = `/api/items/${groups[1][0].id}/offline`, info = (await call('sam', 'GET', episode.replace('/offline', '/info'))).data;
+  const [english, japanese] = info.audio.map(track => track.index);
+  for (const bad of [`${english},${english}`, `${english},99`, `${english},`, 'x']) assert.equal((await call('sam', 'GET', `${episode}?audio=${bad}`)).status, 400, bad);
+  const copies = new Map();
+  for (const order of [[japanese, english], [english, japanese]]) {
+    const query = `?audio=${order.join(',')}`;
+    let ready;
+    for (let i = 0; i < 100; i++) {
+      ready = (await call('sam', 'GET', episode + query)).data;
+      if (ready.state === 'ready') break;
+      await new Promise(resolve => setTimeout(resolve, 50));
+    }
+    assert.equal(ready.state, 'ready');
+    const bytes = Buffer.from(await (await fetch(`${base}${episode}/file${query}&version=${ready.version}`, { headers: { cookie: jar.sam } })).arrayBuffer());
+    const file = path.join(root, `multi-${order.join('-')}.mp4`);
+    fs.writeFileSync(file, bytes);
+    const saved = await require('../../../packages/core/server/media').probe(file);
+    assert.deepEqual(saved.audio.map(track => track.language), order.map(track => track === english ? 'eng' : 'jpn'), 'every chosen track is kept, in the order asked');
+    assert.deepEqual(saved.audio.map(track => track.default), [true, false]);
+    copies.set(query, ready.version);
+  }
+  assert.equal(new Set(copies.values()).size, 2, 'the track set and its order are part of the copy identity');
 });
 
 test('subtitle files next to the video are listed and served as WebVTT', async () => {
@@ -671,37 +705,22 @@ test('online subtitle search limits each account so one viewer cannot spend the 
   }
 });
 
-test('title lists are isolated by account and membership changes are idempotent', async () => {
-  const movie = (await catalog('sam')).items.find(item => item.kind === 'movie');
-  const create = await call('sam', 'POST', '/api/lists', { action: 'create', name: 'Weekend', titleId: movie.id });
-  assert.equal(create.status, 200);
-  const [list] = create.data.lists;
-  assert.deepEqual(list.titles, [movie.id]);
-  assert.deepEqual((await catalog('admin')).lists, []);
-  assert.equal((await call('admin', 'POST', '/api/lists', { action: 'set', listId: list.id, titleId: movie.id, present: false })).status, 400);
-  const later = { action: 'set', listId: 'watch-later', titleId: movie.id, present: true };
-  assert.equal((await call('sam', 'POST', '/api/lists', later)).status, 200);
-  assert.deepEqual((await call('sam', 'POST', '/api/lists', later)).data.lists[0].titles, [movie.id]);
-  assert.deepEqual((await catalog('sam')).lists.map(item => item.name), ['Watch Later', 'Weekend']);
-  await call('sam', 'POST', '/api/lists', { ...later, present: false });
-  await call('sam', 'POST', '/api/lists', { action: 'delete', listId: list.id });
-  assert.deepEqual((await catalog('sam')).lists, [{ id: 'watch-later', name: 'Watch Later', titles: [] }]);
-});
-
 test('watch state is saved per person and merged into the catalog they load', async () => {
   const { groups } = await catalog('sam');
   const episode = groups[1][0];
-  const state = { progress: { [episode.id]: { position: 30, duration: 90, completed: false } }, queue: [episode.id], preferences: { volume: 0.4, tracks: { [episode.groupId]: { audio: { language: 'ja' }, off: true } } }, markers: {} };
+  const state = { progress: { [episode.id]: { position: 30, duration: 90, completed: false } }, preferences: { volume: 0.4, tracks: { [episode.groupId]: { audio: { language: 'ja' }, off: true } } }, markers: {} };
   assert.equal((await call('sam', 'PUT', '/api/state', state)).status, 200);
-  assert.equal((await call('sam', 'PUT', '/api/state', { queue: 'nope' })).status, 400);
   assert.equal((await call('sam', 'PUT', '/api/state', { progress: [] })).status, 400);
+  assert.equal((await call('sam', 'POST', '/api/lists', { action: 'create', name: 'Weekend' })).status, 404);
   const mine = await catalog('sam');
   assert.equal(mine.progress[episode.id].position, 30);
-  assert.deepEqual(mine.queue, [episode.id]);
+  assert.deepEqual(mine.queue, []);
+  assert.deepEqual(mine.lists, []);
   assert.equal(mine.preferences.tracks[episode.groupId].audio.language, 'ja');
   const theirs = await catalog('eve');
   assert.deepEqual(theirs.progress, {});
   assert.deepEqual(theirs.queue, []);
+  assert.deepEqual(theirs.lists, []);
   assert.equal(theirs.preferences.tracks, undefined);
   assert.equal((await call(null, 'PUT', '/api/state', state)).status, 401);
 });
@@ -794,7 +813,7 @@ test('dismissing a show from an older client preserves current playback and othe
   const older = { [first]: { position: 10, duration: 100, completed: false, updated: 400 },
     [movie]: { position: 20, duration: 100, completed: false, updated: 400 } };
   const put = body => call('eve', 'PUT', '/api/state', body);
-  assert.equal((await put({ progress: older, queue: [movie, first], preferences: { autoplay: false } })).status, 200);
+  assert.equal((await put({ progress: older, preferences: { autoplay: false } })).status, 200);
   const movieProgress = (await catalog('eve')).progress[movie];
   const advanced = { [first]: { position: 100, duration: 100, completed: true, updated: 500 },
     [second]: { position: 35, duration: 100, completed: false, updated: 510 } };
@@ -815,7 +834,6 @@ test('dismissing a show from an older client preserves current playback and othe
   await put({ progress: advanced });
   const after = await catalog('eve');
   assert.deepEqual(after.progress, { ...hidden, [movie]: movieProgress });
-  assert.deepEqual(after.queue, [movie, first]);
   assert.deepEqual(after.preferences, { autoplay: false, volume: 0.72 });
   assert.deepEqual((await catalog('sam')).progress, otherBefore.progress);
 
@@ -855,24 +873,29 @@ test('watch state uses account-bound operations and ignores invalid or stale che
   assert.equal((await join('state-viewer', 'state-viewer', 'viewer-pass-4')).status, 200);
   const { user, groups } = await catalog('state-viewer');
   const [first, second] = groups[1];
-  const movie = groups[0][0].id;
   const headers = { 'x-matro-account': String(user.id) };
   const put = body => call('state-viewer', 'PUT', '/api/state', body, headers);
-  const mismatch = await call('eve', 'PUT', '/api/state', { queue: [] }, headers);
+  const mismatch = await call('eve', 'PUT', '/api/state', { progress: {} }, headers);
   assert.equal(mismatch.status, 409);
   assert.equal(mismatch.data.code, 'account-changed');
   assert.equal((await call('eve', 'PATCH', `/api/items/${first.id}/progress`, { dismiss: true }, headers)).status, 409);
   assert.equal((await call('eve', 'GET', '/api/library', undefined, headers)).status, 409);
 
-  await put({ queueChange: { add: [movie, first.id], remove: [] }, preferences: { autoplay: false, tracks: { show: { off: true }, other: { delay: 1 } } } });
-  await put({ queueChange: { add: [second.id], remove: [first.id] }, preferences: { tracks: { show: { delay: 2 } } } });
-  await call('state-viewer', 'PUT', '/api/state', { progress: {}, queue: [first.id], preferences: { volume: .2 } });
+  await put({ preferences: { autoplay: false, tracks: { show: { off: true }, other: { delay: 1 } } } });
+  await put({ preferences: { tracks: { show: { delay: 2 } } } });
+  await call('state-viewer', 'PUT', '/api/state', { progress: {}, preferences: { volume: .2 } });
   const options = await catalog('state-viewer');
-  assert.deepEqual(options.queue, [movie, second.id]);
   assert.deepEqual(options.preferences, { autoplay: false, volume: .2, tracks: { show: { off: true, delay: 2 }, other: { delay: 1 } } });
-  const { queueChange } = await import('../../../packages/core/client/watch-progress.js');
-  await put({ queueChange: queueChange(options.queue, [second.id, movie]) });
-  assert.deepEqual((await catalog('state-viewer')).queue, [second.id, movie]);
+
+  // nearEndMinutes only accepts the known choices and drops untrusted values.
+  await put({ preferences: { nearEndMinutes: 10 } });
+  assert.equal((await catalog('state-viewer')).preferences.nearEndMinutes, 10);
+  await put({ preferences: { nearEndMinutes: 0 } });
+  assert.equal((await catalog('state-viewer')).preferences.nearEndMinutes, 0);
+  for (const bad of [99, -2, '5', null]) {
+    await put({ preferences: { nearEndMinutes: bad } });
+    assert.equal((await catalog('state-viewer')).preferences.nearEndMinutes, 0);
+  }
 
   const before = Date.now();
   const future = await put({ progress: { [first.id]: { position: 10, duration: 100, updated: 1e20 } } });

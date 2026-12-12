@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { compareTitles, sortKey, titleLetter } from '../../../../packages/core/client/library-browse.js';
-import { jumpIndex, letterAt, letterStarts } from './letters.ts';
+import { centreLetter, jumpIndex, letterAt, letterPos, letterStarts } from './letters.ts';
 
 test('title order ignores a leading article, case and accents, with "#" titles first as one block', () => {
   const names = ['The Matrix', 'alien', '12 Angry Men', 'An Education', 'Élite', 'A Quiet Place', 'Batman', 'Theodore', '千と千尋', '', '9 Songs'];
@@ -48,4 +48,22 @@ test('a finger position maps to a letter and clamps past either end', () => {
   assert.equal(letterAt(4, 399, 400), 3);
   assert.equal(letterAt(4, -20, 400), 0);
   assert.equal(letterAt(4, 900, 400), 3);
+});
+
+test('the bulge follows the finger between letter centres and stays on the strip', () => {
+  assert.equal(letterPos(4, 0, 100), 0);
+  assert.equal(letterPos(4, 12.5, 100), 0);
+  assert.equal(letterPos(4, 25, 100), .5);
+  assert.equal(letterPos(4, 100, 100), 3);
+  assert.equal(letterPos(4, -30, 100), 0);
+});
+
+test('the "you are here" letter is that of the title at the middle of the window', () => {
+  const starts = [{ letter: 'A', index: 0 }, { letter: 'H', index: 7 }, { letter: 'M', index: 14 }];
+  // Three columns, rows 100 dp tall below 50 dp of header, a 400 dp window.
+  assert.equal(centreLetter(starts, 0, 400, 50, 100, 3, 20), 'A'); // centre 200 is row 1, middle column: index 4
+  assert.equal(centreLetter(starts, 300, 400, 50, 100, 3, 20), 'H'); // row 4, index 13 -> H starts at 7, M at 14
+  assert.equal(centreLetter(starts, 500, 400, 50, 100, 3, 20), 'M');
+  assert.equal(centreLetter(starts, 9000, 400, 50, 100, 3, 20), 'M'); // past the end
+  assert.equal(centreLetter([], 0, 400, 50, 100, 3, 20), undefined);
 });

@@ -7,7 +7,7 @@ function createUserState(db) {
       revision = revision + (user_state.data <> excluded.data)`);
   const accountRevision = db.prepare(`SELECT COALESCE(s.revision, 0) AS revision FROM users u
     LEFT JOIN user_state s ON s.user_id = u.id WHERE u.id = ? AND u.account_key = ?`);
-  const defaults = () => ({ progress: {}, queue: [], preferences: { autoplay: true, volume: 0.72 }, markers: {}, markerDismissals: {}, ratings: {} });
+  const defaults = () => ({ progress: {}, preferences: { autoplay: true, volume: 0.72 }, markers: {}, markerDismissals: {}, ratings: {} });
   return {
     revision: (userId, accountKey) => accountRevision.get(userId, accountKey)?.revision,
     read(userId) {

@@ -20,9 +20,9 @@ type Props = {
 /** One 44 dp row: elapsed / total, the seeker, remaining time. Scrubbing raises a bubble (a frame when there is one) over the thumb. */
 export function SeekBar({ duration, position, buffered, scrub, chapters, markers, frames, hideDuration = false, onScrubStart, onScrub, onSeek }: Props) {
   const [width, setWidth] = useState(0), dragging = useRef(false), shown = scrub ?? position;
-  const elapsed = formatTime(shown), total = formatTime(duration);
+  const elapsed = formatTime(shown), total = formatTime(duration), remaining = remainingTime(duration, shown);
   return <View style={s.row}>
-    <Text numberOfLines={1} style={[s.time, s.pair]} accessibilityLabel={timePair(shown, duration, hideDuration)}>
+    <Text numberOfLines={1} style={[s.time, { width: labelWidth(hideDuration ? total : `${total} / ${total}`) }]} accessibilityLabel={timePair(shown, duration, hideDuration)}>
       <Text style={s.elapsed}>{elapsed}</Text>
       {!hideDuration && <Text style={s.duration}> / {total}</Text>}
     </Text>
@@ -33,17 +33,20 @@ export function SeekBar({ duration, position, buffered, scrub, chapters, markers
       <Slider accessibilityLabel="Seek" accessibilityValue={{ text: hideDuration ? elapsed : `${elapsed} of ${total}` }} minimumValue={0} maximumValue={duration || 1} value={shown} minimumTrackTintColor={colors.primary} maximumTrackTintColor={chrome.track} thumbTintColor={colors.primary} step={.1} style={s.slider}
         onSlidingStart={value => { dragging.current = true; onScrubStart(); onScrub(value); }} onValueChange={value => { if (dragging.current) onScrub(value); }} onSlidingComplete={value => { dragging.current = false; onScrub(null); onSeek(value); }} />
     </View>
-    {!hideDuration && <Text style={[s.time, { textAlign: 'right', minWidth: 54 }]}>{remainingTime(duration, shown)}</Text>}
+    {!hideDuration && <Text numberOfLines={1} style={[s.time, { textAlign: 'right', width: labelWidth(`-${total}`) }]}>{remaining}</Text>}
   </View>;
 }
 
+/** A time label's own width: monospace advance per character, from the longest value it can reach (the total), so the track never moves under it. */
+const labelWidth = (text: string) => Math.ceil(text.length * 7.3) + 2;
+
 const s = themed(() => StyleSheet.create({
   row: { height: 44, flexDirection: 'row', alignItems: 'center', gap: 4 },
-  seeker: { flex: 1, height: 44, justifyContent: 'center' },
+  // The slider hangs 13 dp past each end (thumb radius); the margin plus the row gap keep that hang between the labels.
+  seeker: { flex: 1, minWidth: 0, height: 44, justifyContent: 'center', marginHorizontal: 9 },
   slider: { height: 44, marginHorizontal: -13 },
   bufferTrack: { position: 'absolute', left: 0, right: 0, height: 3, backgroundColor: chrome.fillOn },
   time: { fontSize: 12, fontFamily: fonts.mono, color: colors.muted, fontVariant: ['tabular-nums'], flexShrink: 0 },
-  pair: { textAlign: 'left', minWidth: 54 },
   elapsed: { color: colors.text },
   duration: { color: colors.muted },
 }));

@@ -1,5 +1,6 @@
 const { contextBridge, ipcRenderer, webUtils } = require('electron');
 contextBridge.exposeInMainWorld('matro', {
+  localEditions: true,
   chooseSource: () => ipcRenderer.invoke('desktop:source-open'),
   setUpdateChecks: enabled => ipcRenderer.invoke('desktop:updates-set', enabled),
   openMovieRequests: () => ipcRenderer.invoke('desktop:movie-requests'),
@@ -19,7 +20,6 @@ contextBridge.exposeInMainWorld('matro', {
   downloadPreview: options => ipcRenderer.invoke('downloads:preview', options),
   downloadAdd: options => ipcRenderer.invoke('downloads:add', options),
   downloadList: target => ipcRenderer.invoke('downloads:list', target),
-  editLists: change => ipcRenderer.invoke('library:edit-lists', change),
   load: () => ipcRenderer.invoke('library:load'),
   addFolder: () => ipcRenderer.invoke('library:folder'),
   connectSSH: options => ipcRenderer.invoke('library:ssh', options),

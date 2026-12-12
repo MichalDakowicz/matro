@@ -437,6 +437,21 @@ test('the player is pinned to the audio track the app reports for an MKV with se
   assert.match(h.pending[1].source.uri, /\/transcode\?.*audio=2/);
 });
 
+test('a saved copy with several audio tracks pins the one in use and switches between them without reloading', async t => {
+  const h = harness(t, true, true, [], {}, 2, 800, {}, { audio: [{ index: 1 }, { index: 2 }] }); await flush();
+  assert.match(h.pending[0].source.uri, /saved\.mp4/);
+  h.pending[0].resolve(); await flush();
+  const tracks = [{ id: 'a' }, { id: 'b' }];
+  (h.player as any).availableAudioTracks = tracks; (h.player as any).audioTrack = tracks[1];
+  h.emit('availableAudioTracksChange', { availableAudioTracks: tracks });
+  assert.equal((h.player as any).audioTrack, tracks[0], 'the track the title opens with plays, not the loudest');
+  h.hook.chooseAudio(2); await flush();
+  assert.equal(h.pending.length, 1, 'the file is not reloaded');
+  assert.equal((h.player as any).audioTrack, tracks[1]);
+  h.hook.chooseAudio(1); await flush();
+  assert.equal((h.player as any).audioTrack, tracks[0]);
+});
+
 test('an MKV without Cues that resets to zero on readyToPlay falls back to the transcode once', async t => {
   const h = mkvHarness(t, {}, undefined, {}, 60); await flush();
   assert.match(h.pending[0].source.uri, /\/direct\?/);
@@ -488,13 +503,14 @@ test('the Play MKV directly switch on ServerPage is shown only on Android', () =
       '../lib/text': { plural: (n: number, w: string) => `${n} ${w}` },
       '../theme': { colors: {}, fonts: {}, radius: {}, themed: (fn: any) => fn() },
       '../components/Matro': { Chip: stub, Icon: stub, Pill: stub, Row: stub, SectionLabel: stub, styles: {} },
+      '../components/BackRow': { BackRow: stub },
       '../components/ServerParts': { QualityPicker: stub, SavedServers: stub, StorageMeter: stub },
       '../player/sheetParts': { SwitchRow },
     };
     const context = { exports: {} as any, React: { createElement }, require: (name: string) => { assert.ok(modules[name], name); return modules[name]; } };
     vm.runInNewContext(pageCode, context);
     const tree = context.exports.default({
-      base: 'http://server', data: { user: { id: 1, username: 'sam', role: 'viewer' }, items: [], progress: {}, queue: [], preferences: {}, metadata: {} },
+      base: 'http://server', data: { user: { id: 1, username: 'sam', role: 'viewer' }, items: [], progress: {}, preferences: {}, metadata: {} },
       offline: false, layout: { top: 0, bottom: 0 }, onGo: () => {}, onBrowseFolder: () => {}, onRefresh: () => {}, onChangeServer: () => {}, onSwitchServer: async () => {}, notify: () => {},
     });
     const hasSwitch = (node: any): boolean => {
@@ -577,4 +593,66 @@ test('repeated playback preferences send the final volume and subtitle size in o
   assert.equal(h.preferencesSent.length, 0);
   t.mock.timers.tick(1);
   assert.deepEqual(JSON.parse(JSON.stringify(h.preferencesSent)), [{ preferences: { volume: .6, subtitles: { size: 1.3 } } }]);
+});
+
+test('leaving near the end requires real playback, does not mark on background, and respects Off', async t => {
+  const samplePlayback = (h: ReturnType<typeof harness>, start: number) => {
+    h.player.playing = true;
+    h.player.currentTime = start; h.emit('timeUpdate');
+    h.player.currentTime = start + 1; h.emit('timeUpdate');
+  };
+
+  // Opening a film already saved near the end and leaving without playing must not mark it watched.
+  const unplayed = harness(t, true, false, [], {}, 2, undefined, {}, { duration: 1200 }, 1020);
+  await flush(); unplayed.pending[0].resolve(); await flush();
+  await unplayed.hook.persist(false, false, true);
+  assert.equal(unplayed.saved.at(-1).completed, false);
+
+  // After real playback, seeking near the end does not mark mid-playback; leaving marks watched (manual: false).
+  const on = harness(t, true, false, [], {}, 2, undefined, {}, { duration: 1200 });
+  await flush(); on.pending[0].resolve(); await flush();
+  samplePlayback(on, 0);
+  on.hook.seek(1020); await flush();
+  assert.equal(on.saved.at(-1).completed, false, 'seeking near the end does not mark watched mid-playback');
+  await on.hook.persist(false, false, true);
+  assert.equal(on.saved.at(-1).completed, true);
+  assert.equal(on.saved.at(-1).manual, false);
+
+  // App backgrounding saves position only and must not mark near-end watched.
+  const bg = harness(t, true, false, [], {}, 2, undefined, {}, { duration: 1200 });
+  await flush(); bg.pending[0].resolve(); await flush();
+  samplePlayback(bg, 0);
+  bg.hook.seek(1020); await flush();
+  assert.equal(bg.saved.at(-1).completed, false);
+  bg.app.currentState = 'background';
+  bg.emit('appState', 'background'); await flush();
+  assert.equal(bg.saved.at(-1).completed, false);
+
+  // With near-end Off (0), leaving at duration - 3 min does not mark watched or emit an extra save.
+  const off = harness(t, true, false, [], { nearEndMinutes: 0 }, 2, undefined, {}, { duration: 1200 });
+  await flush(); off.pending[0].resolve(); await flush();
+  samplePlayback(off, 0);
+  off.hook.seek(1020); await flush();
+  const callsBeforeLeave = off.saved.length;
+  await off.hook.persist(false, false, true);
+  assert.equal(off.saved.length, callsBeforeLeave);
+  assert.equal(off.saved.at(-1).completed, false);
+});
+
+test('manual unwatched inside near-end holds across leaving, but reaching the true end still completes', async t => {
+  const h = harness(t, true, false, [], {}, 2, undefined, {}, { duration: 1200 });
+  h.data.progress = { movie: { position: 1020, duration: 1200, completed: true, updated: 1 } };
+  await flush(); h.pending[0].resolve(); await flush();
+  h.player.playing = true;
+  h.player.currentTime = 0; h.emit('timeUpdate');
+  h.player.currentTime = 1; h.emit('timeUpdate');
+  h.hook.seek(1020); h.player.currentTime = 1020; h.emit('timeUpdate'); await flush();
+  await h.hook.markWatched(() => { h.data.progress.movie.completed = false; return true; });
+  // Periodic tick and leaving inside the near-end zone keep it unwatched.
+  h.advanceClock(10_000); h.player.currentTime = 1025; h.emit('timeUpdate'); await flush();
+  await h.hook.persist(false, false, true);
+  assert.equal(h.saved.at(-1).completed, false);
+  // Reaching the true end (within last 10 s) after the mark clears waitForReplay and completes.
+  h.advanceClock(10_000); h.player.currentTime = 1195; h.emit('timeUpdate'); await flush();
+  assert.equal(h.saved.at(-1).completed, true);
 });

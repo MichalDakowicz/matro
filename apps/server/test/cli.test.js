@@ -123,6 +123,30 @@ test('back up live state and restore it offline while keeping the replaced state
   assert.ok(fs.existsSync(path.join(fresh, 'matro.db')));
 });
 
+test('sign-in settings round-trip through backup and legacy restore keeps an opt-out', () => {
+  const dir = path.join(root, 'signin-data'), dest = path.join(root, 'signin-backup'), target = path.join(root, 'signin-target');
+  const settings = path.join('signin', 'settings.json');
+  assert.equal(cli(['setup', '--username', 'owner'], 'correct horse battery', dir).status, 0);
+  fs.mkdirSync(path.join(dir, 'signin'));
+  fs.writeFileSync(path.join(dir, settings), '{"enabled":false}');
+  fs.writeFileSync(path.join(dir, 'signin', 'catalogue.json'), '{}');
+  const saved = cli(['backup', dest], undefined, dir);
+  assert.equal(saved.status, 0, saved.stderr);
+  assert.equal(fs.readFileSync(path.join(dest, settings), 'utf8'), '{"enabled":false}');
+  assert.equal(fs.existsSync(path.join(dest, 'signin', 'catalogue.json')), false);
+
+  fs.mkdirSync(path.join(target, 'signin'), { recursive: true });
+  fs.writeFileSync(path.join(target, settings), '{"enabled":true}');
+  const restored = cli(['restore', dest], undefined, target);
+  assert.equal(restored.status, 0, restored.stderr);
+  assert.equal(fs.readFileSync(path.join(target, settings), 'utf8'), '{"enabled":false}');
+  fs.rmSync(path.join(dest, 'signin'), { recursive: true });
+  fs.unlinkSync(path.join(dest, 'backup.json'));
+  const legacy = cli(['restore', dest], undefined, target);
+  assert.equal(legacy.status, 0, legacy.stderr);
+  assert.equal(fs.readFileSync(path.join(target, settings), 'utf8'), '{"enabled":false}');
+});
+
 test('a backup records its versions and a newer one is refused before anything changes', () => {
   const dir = path.join(root, 'version-data'), dest = path.join(root, 'version-backup'), target = path.join(root, 'version-target');
   const made = cli(['setup', '--username', 'owner', '--library', path.join(root, 'films')], 'correct horse battery', dir); assert.equal(made.status, 0, made.stderr);

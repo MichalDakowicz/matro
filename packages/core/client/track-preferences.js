@@ -1,6 +1,7 @@
 // Which audio and subtitle track a title opens with. A choice made for that show or film always wins; the account's
 // defaults (preferences.trackDefaults) only decide titles nothing has been chosen for yet. Shared by every player.
 import { canonicalSubtitleIndex } from './subtitle-index.js';
+import { NEAR_END_CHOICES } from './watch-progress.js';
 
 export const SUBTITLE_MODES = ['off', 'forced', 'always'];
 export const LANGUAGES = 'en ja pl de fr es it pt ru uk cs sk hu ro nl sv no da fi el tr he ar zh ko hi th vi id bg hr sr sl lt lv et ca fa'.split(' ');
@@ -40,12 +41,14 @@ export function pickSubtitle(tracks, audioTrack, defaults) {
   const wanted = inLanguage(usable, defaults.subtitleLanguage);
   return (wanted.find(t => !isForced(t) && !isSdh(t)) || wanted.find(t => !isForced(t)) || wanted[0])?.index ?? null;
 }
-// Whether a saved copy (one audio track and its text subtitles) holds the tracks this title opens with, so it can play
-// instead of the stream. saved and full: { audio, subtitles }. Shared by the Android and web players.
-export function savedServes(saved, full, choice, preferences) {
+// Whether a saved copy (its audio tracks and text subtitles) holds the tracks this title opens with, so it can play
+// instead of the stream. saved and full: { audio, subtitles }. Shared by the Android and web players. `canSwitch`: the
+// player can pick among several saved audio tracks; otherwise only the first one plays.
+export function savedServes(saved, full, choice, preferences, canSwitch = true) {
   if (choice?.audioDelay) return false; // A saved copy plays the file as it is, so only the stream can shift the sound.
   const { audio, subtitle } = initialTracks(full, choice, preferences);
-  return audio === (saved.audio[0]?.index ?? null) && (subtitle === null || saved.subtitles.some(t => canonicalSubtitleIndex(t) === subtitle));
+  const kept = canSwitch ? saved.audio : saved.audio.slice(0, 1);
+  return (audio === null ? kept.length === 0 : kept.some(track => track.index === audio)) && (subtitle === null || saved.subtitles.some(t => canonicalSubtitleIndex(t) === subtitle));
 }
 // A save starts with the tracks the player would open: that audio, and the subtitle burned in only when it is a bitmap.
 export function offlineStart(details, choice, preferences) {
@@ -75,13 +78,18 @@ export function initialTracks({ audio, subtitles }, choice, preferences) {
 // The server applies patches with this; a client talking to an older server, which replaces preferences whole, sends the merged result.
 export function mergePreferences(previous, patch) {
   const isObject = value => value && typeof value === 'object' && !Array.isArray(value);
-  const { tracks, subtitles, ...fields } = patch;
+  const { tracks, subtitles, editions, nearEndMinutes, ...fields } = patch;
   const preferences = { ...previous, ...fields };
+  if (Object.hasOwn(patch, 'nearEndMinutes') && NEAR_END_CHOICES.includes(nearEndMinutes)) {
+    preferences.nearEndMinutes = nearEndMinutes;
+  }
   if (tracks === null) delete preferences.tracks;
   else if (isObject(tracks)) {
     preferences.tracks = { ...previous.tracks, ...Object.fromEntries(Object.entries(tracks).filter(([, choice]) => isObject(choice))
       .map(([key, choice]) => [key, { ...previous.tracks?.[key], ...choice }])) };
   }
+  // Which edition of a title plays: one item ID per edition group.
+  if (isObject(editions)) preferences.editions = { ...previous.editions, ...Object.fromEntries(Object.entries(editions).filter(([, id]) => typeof id === 'string')) };
   if (isObject(subtitles)) preferences.subtitles = { ...previous.subtitles, ...subtitles };
   return preferences;
 }

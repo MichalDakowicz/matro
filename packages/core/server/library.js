@@ -282,7 +282,7 @@ function createLibrary(db, {
     item = q.item.get(item.id);
     if (!item) throw new HttpError(404, 'That title is not in the library.');
     const cached = item.probe ? JSON.parse(item.probe) : null;
-    if (cached && !item.probe_stale && (!cached.video || cached.colorVersion === 2)) return cached;
+    if (cached && !item.probe_stale && (!cached.video || cached.colorVersion === 2) && cached.trackVersion === 2) return cached;
     // A probe from before HDR/Dolby Vision or track length detection still plays, so it stands in while a refresh is failing or backing off.
     if (item.retry_probe_after > Date.now()) { if (cached) return cached; throw probeUnavailable(item.probe_failures); }
     try { return await probeItem(item); } catch (error) { if (cached) return cached; throw error; }

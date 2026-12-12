@@ -1,7 +1,9 @@
+import './select.js';
 import { createQueueView } from './queue-view.js';
+import { patchInner } from './morph.js';
 import { createTitleActions } from './title-actions.js';
 import { createHistoryView } from './history-view.js';
-import { nextInQueue as nextQueued, nextLabel, playQueue, previousInQueue, queueItems, QUEUE_RECONNECT } from '../core/client/queue.js';
+import { nextEpisode, previousEpisode } from '../core/client/up-next.js';
 import { episodeState, markLabel, markSeasonLabel, markShowLabel, resumeLabel } from '../core/client/title-text.js';
 import { FILE_NOTE, productionFacts, starring } from '../core/client/title-facts.js';
 import { savedPlayback as savedDiagnostics } from '../core/client/playback-info.js';
@@ -10,22 +12,30 @@ import { browseTitles, searchText } from '../core/client/library-browse.js';
 import { formatBytes, runtimeText } from '../core/client/media-text.js';
 import { readyTitle, savingMany, savingOne } from '../core/client/offline-copy.js';
 import { coverSeed } from '../core/client/cover-seed.js';
-import { collectionShelves, listChoices, packCollections, titleShelves } from '../core/client/title-shelves.js';
+import { collectionShelves, packCollections } from '../core/client/title-shelves.js';
 import icons from './icons.json' with { type: 'json' };
 import { createDownloadBrowser } from './downloads.js';
 import { bufferPlayback, releaseBuffer } from './playback-buffer.js';
 import { createRecovery } from './recovery.js';
 import { randomReelStart } from '../core/client/reel-start.js';
-import { compareEditions, compareEpisodes, continueWatching, dismissedProgress, groupTitles, isCompleted, isContinueDismissed, markedProgress, normalizeProgress, playedLength, reconcileProgress, savedDuration, queueChange, reachedCompletion, reachedOutro, reachedPlaybackEnd, resumeTarget, sameRun, seasonKey, seasonKeys, seasonLabel } from '../core/client/watch-progress.js';
+import { compareEditions, compareEpisodes, continueWatching, dismissedProgress, episodeCompleted, episodeKey, episodeWatcher, groupTitles, includeEpisodeEditions, isCompleted, isContinueDismissed, markedProgress, NEAR_END_CHOICES, nearEndMinutes, nearEndSeconds, normalizeProgress, playedLength, reconcileProgress, savedDuration, reachedCompletion, reachedOutro, reachedPlaybackEnd, resumeTarget, seasonKey, seasonKeys, seasonLabel } from '../core/client/watch-progress.js';
 import { initialTracks, LANGUAGES, savedServes, SUBTITLE_MODES, trackDefaults } from '../core/client/track-preferences.js';
+import { chosenEdition, collapseEpisodes, editionDetail, editionKey, editionNames, editionServer, episodeEditionServer, editionsOf, rememberEdition, titleWithoutEdition } from '../core/client/editions.js';
+import { askEdition } from './edition-dialog.js';
+import { createEditionPicks } from '../core/client/edition-picks.js';
 import { createAutoSkip } from '../core/client/auto-skip.js';
+import { channelLabel, flagLabels, groupTracks, matchesTrack, trackFlags } from '../core/client/track-groups.js';
+import { resolutionLabel, titleQualities } from '../core/client/quality.js';
 import { createMnemoUi } from './mnemo-ui.js';
-import { createWatchSheet } from './watch-sheet.js';
+import { createWatchPage } from './watch-page.js';
 import { createPlayerStatus } from './player-status.js';
 import { failure, plainNotice } from '../core/client/playback-status.js';
 import { confirmDialog, emptyShelfMarkup, loadingMarkup, showLoadError, welcomeMarkup } from './library-states.js';
 import { createSearch } from './search-page.js';
 import { letterRail, wireLetterRail } from './letter-rail.js';
+import { createHistory } from './history.js';
+import { wireWindowStrip } from './window-strip.js';
+import { el, note, openSettingsPage, panelRow, pill, row, syncLayers } from './settings-page.js';
 const api = window.matro;
 if (api?.chooseSource && !document.querySelector('.desktop-source-button')) {
   const button = document.createElement('button'); button.className = 'pill desktop-source-button'; button.textContent = 'Server'; button.setAttribute('aria-label', 'Change server');
@@ -33,7 +43,7 @@ if (api?.chooseSource && !document.querySelector('.desktop-source-button')) {
   document.querySelector('.window-zone .brand')?.before(button);
 }
 const recovery = createRecovery(() => localStorage, api?.recoveryScope || 'desktop', message => toast(message));
-const downloads = createDownloadBrowser(api, { play: id => { void attempt(() => play(id, false, true)); } });
+const downloads = createDownloadBrowser(api, { play: id => { void attempt(() => play(id, true)); } });
 const $ = selector => document.querySelector(selector);
 const root = $('#app');
 const icon = name => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${icons[name] || icons.file}</svg>`;
@@ -47,7 +57,7 @@ const sameTitle = (left, right) => titleKey(left) === titleKey(right);
 const SKIP = 5;
 // Nothing is written back until the saved state has been read once: a reload that interrupts startup would otherwise save these empty defaults over the real progress.
 let stateLoaded = false;
-let library = { items: [], folders: [], progress: {}, queue: [], preferences: { autoplay: true, volume: .72 } };
+let library = { items: [], folders: [], progress: {}, preferences: { autoplay: true, volume: .72 } };
 let metadata = {}, metadataEnabled = false;
 const sshSource = file => (library.sshConnections || []).find(config => config.root && (file === config.root || file.startsWith(config.root + '\\') || file.startsWith(config.root + '/')));
 function sourcePath(file) {
@@ -67,22 +77,28 @@ $('#ssh-form').addEventListener('submit', async event => {
   button.disabled = true; status.textContent = 'Connecting and scanning the media folder…';
   try {
     library = await api.connectSSH(Object.fromEntries(new FormData(event.target)));
-    $('#ssh-dialog').close(); tab = 'folders'; folderFilter = null; renderLibrary(); toast('SSH media folder added.');
+    const prevScroll = $('.shell')?.scrollTop || 0;
+    $('#ssh-dialog').close(); tab = 'folders'; folderFilter = null; openCollection = null; renderLibrary(); navHistory.push(prevScroll); toast('SSH media folder added.');
   } catch (error) { status.textContent = failure(error); }
   finally { button.disabled = false; }
 });
+// Per tab: status, kind (search only), genre, sort and short films. History saves and restores it, so Back returns to the same filtered view.
 const browseOptions = new Map();
+const filtersOf = key => ({ status: 'all', sort: 'title', genre: '', short: false, kind: 'all', ...browseOptions.get(key) });
 const search = createSearch({ esc, icon });
 let refreshing = false;
-let tab = 'home', query = '', view = 'library', selected = null, folderFilter = null, collectionFilter = null, statusFilter = 'all';
-let current = null, info = null, video = null, offset = 0, audio = null, subtitle = null, subtitleText = null, subtitleUrl = null, delay = 0, audioDelay = 0;
+let tab = 'home', query = '', view = 'library', selected = null, folderFilter = null, openCollection = null;
+let current = null, info = null, video = null, offset = 0, audio = null, subtitle = null, lastSubtitle = null, lastExternalText = null, subtitleText = null, subtitleUrl = null, delay = 0, audioDelay = 0;
 let savedAsset = null; // the saved copy chosen for this title, if any
+// A saved copy can hold several audio tracks. Only browsers with media audioTracks (Safari, Firefox with the flag) can switch between them; Chrome and Electron play the first.
+const canSwitchSavedAudio = () => 'audioTracks' in HTMLMediaElement.prototype;
+let savedAudioHidden = 0;
 let queueOpen = false, sidePanel = null, generation = 0, lastSave = 0, idleTimer, toastTimer, subtitleGeneration = 0;
 let loading = false, playbackError = '', trackCues = [];
 const playerStatus = createPlayerStatus({ esc, fmt });
 let audioDelayTimer, playIntent = true, streamId = null, pendingStream = null, diagnostics = null, playerEvents;
 let sleepMode = 'off', sleepTimer, sleepDeadline = 0;
-let showPlaybackAdvanced = false, rewatchingShow = false, dismissedShow = false;
+let playbackAdvanced = false, rewatchingShow = false, dismissedShow = false;
 let segmentStatus = '', markerDraft = null;
 let scannerSummary = null;
 function renderScannerStatus() {
@@ -181,16 +197,21 @@ async function save(options) {
   }
   for (const [id, entry] of Object.entries(library.progress)) recovery.write(id, entry);
   recovery.persist(library.progress);
-  return api.save({ progress: library.progress, queue: library.queue, preferences: library.preferences, markers: library.markers || {} }, options);
+  return api.save({ progress: library.progress, preferences: library.preferences, markers: library.markers || {} }, options);
 }
 const savePreferences = patch => api.savePreferences ? api.savePreferences(patch) : save();
-function saveQueue(previous) {
-  if (!api.changeQueue) return save();
-  const change = queueChange(previous, library.queue);
-  if (change.add.length || change.remove.length) return api.changeQueue(change);
-}
-const completed = id => isCompleted(library.progress[id]);
-const orderedEpisodes = item => library.items.filter(i => i.kind === 'show' && sameTitle(i, item)).sort(compareEpisodes);
+let itemIndex = { items: null, byId: new Map() };
+const itemById = id => { if (itemIndex.items !== library.items) itemIndex = { items: library.items, byId: new Map(library.items.map(i => [i.id, i])) }; return itemIndex.byId.get(id); };
+// An episode counts as watched when any of its editions was; resume offsets stay per file (isCompleted).
+const completed = id => { const item = itemById(id); return item ? episodeCompleted(item, library.items, library.progress) : isCompleted(library.progress[id]); };
+// Films and episodes have their own edition support: an older server that groups films sends no episode editions.
+const editionsOn = () => api.localEditions || editionServer(library);
+const episodeEditionsOn = () => api.localEditions || episodeEditionServer(library);
+const withEditions = items => episodeEditionsOn() ? includeEpisodeEditions(items, library.items) : items;
+const runOptions = () => ({ preferences: library.preferences, progress: library.progress });
+const oneEpisodeEach = episodes => episodeEditionsOn() ? collapseEpisodes(episodes, library.preferences, library.progress) : episodes;
+const titleGroups = items => groupTitles(items).map(group => group[0].kind === 'show' ? oneEpisodeEach(group) : group);
+const orderedEpisodes = item => oneEpisodeEach(library.items.filter(i => i.kind === 'show' && sameTitle(i, item)).sort(compareEpisodes));
 function trackChoice(t) { return t ? { language: t.language, title: t.title, codec: t.codec, channels: t.channels } : null; }
 function rememberTracks(changed) {
   library.preferences.tracks ||= {};
@@ -207,7 +228,7 @@ const displayName = item => meta(item)?.title || item.group;
 // File names carry the show name and an S01E02 code; the row already shows both, so only the episode's own name is left.
 const plainEpisodeName = item => {
   if (item.kind !== 'show' || item.prelude) return item.title;
-  const rest = item.title.replace(item.group ?? '', '').replace(/\bS\d{1,2}\s?E\d{1,3}\b/i, '').replace(/[._]+/g, ' ').replace(/^[\s\-–·:]+|[\s\-–·:]+$/g, '');
+  const rest = titleWithoutEdition(item).replace(item.group ?? '', '').replace(/\bS\d{1,2}\s?E\d{1,3}\b/i, '').replace(/[._]+/g, ' ').replace(/^[\s\-–·:]+|[\s\-–·:]+$/g, '');
   return rest || item.title;
 };
 // Folder groups ("Director's Cut", files numbered by name) and preludes do not match the show's listed episodes.
@@ -227,39 +248,42 @@ async function markComplete(id) {
   if (!item) return;
   const old = library.progress[id] || { position: 0, duration: 0 };
   const done = !completed(id);
+  if (!done && item.episodeEditionGroup) { await markMany([item], false); if (view === 'player') { renderQueue(); renderSegments(); } return; }
   if (api.setCompleted) {
     const patch = normalizeProgress(await api.setCompleted(id, done, old));
     if (!library.progress[id] || library.progress[id] === old) applyProgress(patch);
   } else {
-    const hidden = item.kind === 'show' && (!!old.hidden || isContinueDismissed(orderedEpisodes(item), library.progress));
+    const hidden = item.kind === 'show' && (!!old.hidden || isContinueDismissed(withEditions(orderedEpisodes(item)), library.progress));
     applyProgress({ [id]: { ...old, duration: playedLength(item, old), completed: done, hidden, manual: true, updated: Date.now() } }, true);
     await save();
   }
   if (view === 'player') { renderQueue(); renderSegments(); }
-  else { const selectedId = selected?.id; renderLibrary(); if (selectedId) detail(selectedId); }
+  else { const selectedId = selected?.id; detailKeep = readDetail(); renderLibrary(); if (selectedId) detail(selectedId); }
 }
 // Marks several episodes watched or unwatched. A server takes one batch request; standalone builds the same change and saves it once.
 async function markMany(list, done) {
-  const todo = list.filter(i => completed(i.id) !== done);
+  // Unmarking clears every edition of an episode; marking is complete as soon as one edition is.
+  const watched = episodeWatcher(library.items, library.progress);
+  const todo = (done ? list : includeEpisodeEditions(list, library.items)).filter(i => done ? !watched(i) : isCompleted(library.progress[i.id]));
   if (!todo.length) return;
   const result = await api.setCompletedMany?.(todo.map(i => i.id), done);
   if (result) {
     const patch = normalizeProgress(result);
     applyProgress(Object.fromEntries(Object.entries(patch).filter(([id, entry]) => entry.updated >= (library.progress[id]?.updated || 0))));
   } else {
-    applyProgress(markedProgress(todo, library.progress, done, { episodesOf: orderedEpisodes }), true);
+    applyProgress(markedProgress(todo, library.progress, done, { episodesOf: item => withEditions(orderedEpisodes(item)) }), true);
     await save();
   }
-  toast(todo.length === 1 ? (done ? 'Marked as watched.' : 'Marked as unwatched.') : `Marked ${todo.length} episodes ${done ? 'watched' : 'unwatched'}.`);
-  const selectedId = selected?.id; renderLibrary(); if (selectedId) detail(selectedId);
+  const episodeCount = new Set(todo.map(episodeKey)).size;
+  toast(episodeCount === 1 ? (done ? 'Marked as watched.' : 'Marked as unwatched.') : `Marked ${episodeCount} episodes ${done ? 'watched' : 'unwatched'}.`);
+  const selectedId = selected?.id; detailKeep = readDetail(); renderLibrary(); if (selectedId) detail(selectedId);
 }
 // The buttons beside a season, the whole show, or an episode: what they mark follows what the page shows.
 function markTargets(button) {
   const items = selected ? orderedEpisodes(selected) : [];
   if (button.dataset.markSeason) return items.filter(i => String(seasonKey(i)) === button.dataset.markSeason);
   if (button.dataset.markShow !== undefined) return items;
-  const at = items.findIndex(i => i.id === button.dataset.markBefore);
-  return items.slice(0, Math.max(0, at)).filter(i => sameRun(i, items[at]));
+  return [];
 }
 function applyProgress(patch, local = false) {
   Object.assign(library.progress, patch);
@@ -271,7 +295,7 @@ function applyProgress(patch, local = false) {
 }
 async function removeContinue(id) {
   const item = library.items.find(i => i.id === id); if (!item) return;
-  const siblings = item.kind === 'show' ? orderedEpisodes(item) : [item];
+  const siblings = item.kind === 'show' ? withEditions(orderedEpisodes(item)) : [item];
   const previous = { ...library.progress };
   const resolved = api.dismissContinue ? normalizeProgress(await api.dismissContinue(id, previous)) : {};
   const patch = dismissedProgress(siblings, previous, library.progress, resolved);
@@ -281,26 +305,27 @@ async function removeContinue(id) {
 }
 // Progress is offset + currentTime of the stream that belongs to `current`. While a new stream is being requested (a seek,
 // an audio change, a resume) the target position counts instead, so exiting mid-load or mid-buffer still saves where you were.
-function remember() {
+function remember(leaving = false) {
   if (!current || !video || !info?.duration) return;
   settlePending?.();
   const pending = pendingStream?.id === current.id ? pendingStream.position : null;
   if (pending === null && streamId !== current.id) return;
   const old = library.progress[current.id] || {};
   const position = Math.min(info.duration || Infinity, pending ?? offset + video.currentTime);
-  if (current.kind === 'show' && !showPlaybackAdvanced) {
+  if (!playbackAdvanced) {
     // Played ranges include actual media playback, even if the user has already paused between samples.
     const played = video.played;
     for (let i = 0; i < played.length; i++) {
-      if (played.end(i) - played.start(i) > .03) { showPlaybackAdvanced = true; break; }
+      if (played.end(i) - played.start(i) > .03) { playbackAdvanced = true; break; }
     }
   }
   if (!position && !old.position) return;
-  const waitingForPlayback = current.kind === 'show' && !showPlaybackAdvanced;
+  const waitingForPlayback = current.kind === 'show' && !playbackAdvanced;
   if (waitingForPlayback && (rewatchingShow || position === old.position)) return;
   // Paused seeks can save a new position without overriding a dismissal on the server.
   const hidden = waitingForPlayback ? (old.hidden || dismissedShow || undefined) : false;
-  const reachedEnd = !waitingForPlayback && reachedCompletion(position, info.duration, library.markers?.[current.id]);
+  const nearEnd = leaving && playbackAdvanced ? nearEndSeconds(library.preferences) : 0;
+  const reachedEnd = !waitingForPlayback && reachedCompletion(position, info.duration, library.markers?.[current.id], nearEnd);
   const entry = { ...old, position, duration: info.duration, completed: (!rewatchingShow && !!old.completed) || (!hidden && reachedEnd), hidden, manual: false, updated: Date.now() };
   rewatchingShow = false;
   const sameVisibility = current.kind === 'show' ? old.hidden === hidden : !!old.hidden === hidden;
@@ -327,13 +352,13 @@ function checkpoint(now = false) {
   if (!now && wait > 0) { saveTimer ||= setTimeout(() => { saveTimer = null; checkpoint(true); }, wait); return; }
   clearTimeout(saveTimer); saveTimer = null; void attempt(save); lastSave = Date.now();
 }
-function groups(kind) {
-  const words = tab === 'search' ? query.trim().toLowerCase() : '';
-  return groupTitles(library.items.filter(i => i.kind === kind && (!folderFilter || i.root === folderFilter)))
-    .map(items => items[0].editionGroup ? items.sort(compareEditions) : items)
+function groups(kind, ignoreQuery = false) {
+  const words = tab === 'search' && !ignoreQuery ? query.trim().toLowerCase() : '';
+  return titleGroups(library.items.filter(i => i.kind === kind && (!folderFilter || i.root === folderFilter)))
+    .map(items => items[0].editionGroup && items[0].kind !== 'show' ? items.sort(compareEditions) : items)
     .filter(items => !words || searchText(items, meta(items[0])).includes(words));
 }
-const groupStatus = items => (items[0].editionGroup ? items.some(i => completed(i.id)) : items.every(i => completed(i.id))) ? 'done' : items.some(i => completed(i.id) || library.progress[i.id]?.position > 0) ? 'progress' : 'new';
+const groupStatus = items => (items[0].editionGroup && items[0].kind !== 'show' ? items.some(i => completed(i.id)) : items.every(i => completed(i.id))) ? 'done' : items.some(i => completed(i.id) || library.progress[i.id]?.position > 0) ? 'progress' : 'new';
 // A prelude is stored as episode 0 of the first season but is always labelled as the prelude.
 const code = item => item.prelude ? 'Prelude' : `S${item.season} E${item.episode}`;
 const itemMeta = item => item.kind === 'show' ? (item.prelude ? `${seasonLabel(item.season)} · Prelude` : `${seasonLabel(seasonKey(item))} · Episode ${item.episode}`) : item.kind === 'audio' ? `${item.format} · Audio` : `${item.format} · Movie`;
@@ -345,18 +370,17 @@ function cover(item, extra = '') {
   const m = meta(item);
   return `<span class="cover ${artFor(item)}">${m?.poster ? `<img src="${esc(m.poster)}" alt="" loading="lazy">` : `<span class="cover-title">${esc(displayName(item))}</span>`}${extra}</span>`;
 }
-function poster(items) {
+function poster(items, pack = '') {
   const item = items[0], status = groupStatus(items);
   // A show's bar is the episode that would resume, not a share of the whole show.
-  const at = item.kind === 'show' ? resumeTarget(items, library.progress) : item, saved = library.progress[at.id], p = saved && !saved.completed ? saved : null;
+  const at = item.kind === 'show' ? resumeTarget(withEditions(items), library.progress, undefined, library.preferences) : item, saved = library.progress[at.id], p = saved && !saved.completed ? saved : null;
   const length = playedLength(at, p), bar = status === 'progress' && length && p?.position ? `<span class="progress-track"><span class="progress-fill" data-progress="${Math.min(100, p.position / length * 100)}"></span></span>` : '';
-  const badge = status === 'done' ? `<span class="status-badge" aria-label="Watched">${icon('check')}</span>` : '';
-  return `<button class="card" data-detail="${item.id}" aria-label="Open ${esc(displayName(item))}">${cover(item, badge + bar)}<span class="card-name">${esc(displayName(item))}</span><span class="card-meta">${esc(groupMeta(items))}</span></button>`;
+  return `<button class="card" data-detail="${item.id}"${pack ? ` data-pack="${esc(pack)}"` : ''} aria-label="Open ${esc(displayName(item))}">${cover(item, bar)}<span class="card-name">${esc(displayName(item))}</span><span class="card-meta">${esc(groupMeta(items))}</span></button>`;
 }
 const hideEpisodeSpoilers = item => library.preferences.spoilerSafe === true && item.kind === 'show' && !completed(item.id);
 function continueCard(i) {
   const p = library.progress[i.id] || { position: 0, duration: 0 }, length = playedLength(i, p), backdrop = meta(i)?.backdrop;
-  return `<div class="continue-card"><button class="cw" data-play="${i.id}"><span class="cw-art ${artFor(i)}" data-frame="${i.kind === 'audio' || hideEpisodeSpoilers(i) ? '' : i.id}" data-time="${Math.max(0, (p.position || 0) - 1)}">${backdrop ? `<img src="${esc(backdrop)}" alt="">` : ''}<span class="cw-play">${icon('play')}</span><span class="cw-text"><span class="cw-line"><span class="card-name">${esc(displayName(i))}${i.kind === 'show' ? ` · ${code(i)}` : ''}</span><span class="card-meta">${length ? `${fmt(Math.max(0, length - p.position))} left` : 'Up next'}</span></span>${length ? `<span class="progress-track"><span class="progress-fill" data-progress="${Math.min(100, p.position / length * 100)}"></span></span>` : ''}</span></span></button><button class="remove-continue" data-remove-continue="${i.id}" aria-label="Remove ${esc(i.group)} from Continue watching">×</button></div>`;
+  return `<div class="continue-card"><button class="cw" data-play="${i.id}" data-exact><span class="cw-art ${artFor(i)}" data-frame="${i.kind === 'audio' || hideEpisodeSpoilers(i) ? '' : i.id}" data-time="${Math.max(0, (p.position || 0) - 1)}">${backdrop ? `<img src="${esc(backdrop)}" alt="">` : ''}<span class="cw-play">${icon('play')}</span><span class="cw-text"><span class="cw-line"><span class="card-name">${esc(displayName(i))}${i.kind === 'show' ? ` · ${code(i)}` : ''}</span><span class="card-meta">${length ? `${fmt(Math.max(0, length - p.position))} left` : 'Up next'}</span></span>${length ? `<span class="progress-track"><span class="progress-fill" data-progress="${Math.min(100, p.position / length * 100)}"></span></span>` : ''}</span></span></button><button class="remove-continue" data-remove-continue="${i.id}" aria-label="Remove ${esc(i.group)} from Continue watching">×</button></div>`;
 }
 // Real frames from one second before where you stopped (the moment you left, not a frame mid-cut), fetched one at a time (the preview decoder cancels overlapping requests).
 const frames = new Map();
@@ -373,78 +397,189 @@ async function loadFrames() {
   }
 }
 function dock() {
-  const items = [['movie', 'Movies', 'movies'], ['show', 'Shows', 'shows'], ...(library.items.some(i => i.kind === 'audio') ? [['audio', 'Music', 'music']] : []), ['search', 'Search', 'search'], ['folders', 'Folders', 'folder'], ['downloads', 'Downloads', 'download']];
+  const items = [['movie', 'Movies', 'movies'], ['show', 'Shows', 'shows'], ...(library.items.some(i => i.kind === 'audio') ? [['audio', 'Music', 'music']] : []), ['search', 'Search', 'search'], ...(api.settings ? [] : [['folders', 'Folders', 'folder']]), ['downloads', 'Downloads', 'download']];
   if (api.movieRequests || api.openMovieRequests) items.push(['movie-requests', api.movieRequests?.label || 'Movie requests', 'requests']);
-  return `<div class="dock-wrap"><button class="dock-back" data-action="close-detail" aria-label="Close details" title="Back (Esc)">${icon('back')}</button><nav class="dock" aria-label="Library">${items.filter(([id]) => !api.hiddenTabs?.includes(id)).map(([id, label, glyph]) => `<button class="dock-item" data-tab="${id}" ${['downloads', 'movie-requests'].includes(id) ? `aria-label="${esc(label)}"` : ''} ${tab === id && !folderFilter && !collectionFilter ? `aria-current="page" title="Back to the landing page"` : ''}>${icon(glyph)}<span class="dock-label">${esc(label)}</span>${['movie', 'show', 'audio'].includes(id) ? `<span class="sr-only"> ${groups(id).length}</span>` : ''}</button>`).join('')}</nav></div>`;
+  return `<div class="dock-wrap"><button class="dock-back" data-action="close-detail" aria-label="Close details" title="Back (Esc)">${icon('back')}</button><nav class="dock" aria-label="Library">${items.filter(([id]) => !api.hiddenTabs?.includes(id)).map(([id, label, glyph]) => `<button class="dock-item" data-tab="${id}" ${['downloads', 'movie-requests'].includes(id) ? `aria-label="${esc(label)}"` : ''} ${tab === id && !folderFilter ? `aria-current="page" title="Back to the landing page"` : ''}>${icon(glyph)}<span class="dock-label">${esc(label)}</span>${['movie', 'show', 'audio'].includes(id) ? `<span class="sr-only"> ${groups(id).length}</span>` : ''}</button>`).join('')}</nav></div>`;
 }
-let footerOpen = false, savingUpdateChecks = false, appVersion = api?.version || '';
+let savingUpdateChecks = false, appVersion = api?.version || '';
+let settingsPage = null, foldersPanel = null, hostDownloadsOpen = false, savedPage = null;
 const SUBTITLE_MODE_LABELS = { off: 'Off', forced: 'Forced only', always: 'Always' };
 const languageLabel = code => { try { return new Intl.DisplayNames(undefined, { type: 'language' }).of(code) || code; } catch { return code; } };
 const languageOptions = (value, blank) => `<option value="">${blank}</option>${LANGUAGES.map(code => `<option value="${code}"${code === value ? ' selected' : ''}>${esc(languageLabel(code))}</option>`).join('')}`;
 // Where a title nothing was chosen for starts: the account's audio language and subtitle mode. Choices made per show still win.
-function trackDefaultsSetting() {
+function trackDefaultsControl() {
   const d = trackDefaults(library.preferences);
-  return `<span class="theme-setting track-defaults" role="group" aria-label="Dub and subtitles for new titles"><span class="track-lead">Dub and subtitles for new titles</span><span>Audio</span><select data-track-default="audio" aria-label="Preferred audio language">${languageOptions(d.audio, 'Original audio')}</select><span>Subtitles</span>${SUBTITLE_MODES.map(mode => `<button class="chip" data-subtitle-mode="${mode}" aria-pressed="${d.subtitles === mode}">${SUBTITLE_MODE_LABELS[mode]}</button>`).join('')}<select id="subtitle-language" data-track-default="subtitleLanguage" aria-label="Preferred subtitle language" ${d.subtitles === 'always' ? '' : 'hidden'}>${languageOptions(d.subtitleLanguage, 'Choose…')}</select></span>`;
+  return `<div class="set-stack" role="group" aria-label="Dub and subtitles for new titles"><label class="set-field"><span>Audio</span><select data-track-default="audio" aria-label="Preferred audio language">${languageOptions(d.audio, 'Original audio')}</select></label><div class="set-field"><span>Subtitles</span><span class="chip-row">${SUBTITLE_MODES.map(mode => `<button class="chip" data-subtitle-mode="${mode}" aria-pressed="${d.subtitles === mode}">${SUBTITLE_MODE_LABELS[mode]}</button>`).join('')}</span></div><select id="subtitle-language" data-track-default="subtitleLanguage" aria-label="Preferred subtitle language" ${d.subtitles === 'always' ? '' : 'hidden'}>${languageOptions(d.subtitleLanguage, 'Choose…')}</select></div>`;
 }
 function setTrackDefaults(change) {
   library.preferences.trackDefaults = { ...trackDefaults(library.preferences), ...change };
   discardPrepared(); void attempt(() => savePreferences({ trackDefaults: library.preferences.trackDefaults }));
 }
 
-function footer() {
-  const updatesEnabled = library.checkForUpdates === true;
-  const updates = api.setUpdateChecks ? `<span class="theme-setting"><span>Check for updates</span><button type="button" class="switch ${updatesEnabled ? 'on' : ''}" data-update-checks role="switch" aria-label="Check for updates" aria-checked="${updatesEnabled}"></button></span>` : '';
-  return `<button class="help-button" data-action="about" aria-label="About Matro and this library" aria-controls="library-footer" aria-expanded="${footerOpen}">?</button><footer id="library-footer" class="library-footer ${footerOpen ? 'open' : ''}"><span class="local-status"><span class="status-dot"></span>Media library</span>${api.downloadHostOnly ? '' : '<span class="dim">Local files and SSH media. No account, no uploads.</span>'}${library.scanStatus ? `<span data-library-scan-status role="status">${esc(scanMessage(library.scanStatus))}</span>` : ''}<span id="scanner-status" class="scanner-status" role="status"></span>${metadataEnabled ? '<span class="dim">Metadata and artwork from TMDB. This product uses the TMDB API but is not endorsed or certified by TMDB.</span>' : ''}<span class="motion-setting" role="group" aria-label="Poster motion"><span>Motion</span>${[['system', `Match Windows${reduceMotion.matches ? ' (off)' : ' (on)'}`], ['on', 'On'], ['off', 'Off']].map(([id, label]) => `<button class="chip" data-motion="${id}" aria-pressed="${(library.preferences.motion || 'system') === id}">${label}</button>`).join('')}</span><span class="theme-setting" role="group" aria-label="Theme"><span>Theme</span>${[['system', 'System'], ['light', 'Light'], ['dark', 'Dark']].map(([id, label]) => `<button class="chip" data-theme-mode="${id}" aria-pressed="${window.matroTheme?.get() === id}">${label}</button>`).join('')}</span>${trackDefaultsSetting()}${updates}<button class="chip spoiler-setting" data-action="spoiler-safe" aria-pressed="${library.preferences.spoilerSafe === true}">Hide episode spoilers</button><button class="text-button" data-action="history">Watch history</button><button class="text-button" data-action="refresh">${api.isOffline ? 'Reconnect' : 'Refresh library'}</button><button class="text-button" data-action="shortcuts" aria-label="Keyboard shortcuts">Shortcuts</button>${appVersion ? `<span class="mono dim">Matro ${esc(appVersion)}</span>` : ''}</footer>`;
+// Settings: one page for every setting there is. This file owns the shared ones (playback, theme, library, about); on a
+// server the web layer adds the account (`api.settings.you`), the person's own subtitles and, for the head account, the host.
+const GEAR = icon('settings');
+const NEAR_END_OPTIONS = NEAR_END_CHOICES.map(minutes => [String(minutes), minutes ? `Last ${minutes} min` : 'Off']);
+const switchControl = (on, label, attrs) => `<button type="button" class="switch ${on ? 'on' : ''}" role="switch" aria-label="${label}" aria-checked="${on}" ${attrs}></button>`;
+const chips = (items, attr, pressed, label, extraClass = '') => `<span class="chip-row${extraClass ? ` ${extraClass}` : ''}"${label ? ` role="group" aria-label="${esc(label)}"` : ''}>${items.map(([id, text]) => `<button type="button" class="chip" ${attr}="${id}" aria-pressed="${pressed(id)}">${text}</button>`).join('')}</span>`;
+const canFolders = () => !api.isOffline && (api.settings ? api.settings.admin : true);
+function playbackRows(ctx) {
+  const remembered = Object.keys(library.preferences.tracks || {}).length;
+  const forget = pill('Forget them', async () => {
+    if (!await confirmDialog({ title: 'Forget remembered dub and subtitles?', body: 'Matro remembers the dub and subtitle choices you make for each show and film. They are picked up again as you watch.', action: 'Forget them' })) return;
+    await savePreferences({ tracks: null }); delete library.preferences.tracks; forget.disabled = true; toast('Forgot remembered tracks.');
+  });
+  forget.disabled = !remembered;
+  return [
+    row({ label: 'Poster motion', hint: 'Posters lift and tilt as you move over them.', control: chips([['system', `Match system${reduceMotion.matches ? ' (off)' : ' (on)'}`], ['on', 'On'], ['off', 'Off']], 'data-motion', id => (library.preferences.motion || 'system') === id) }),
+    row({ label: 'Dub and subtitles for new titles', hint: 'Where a show or film you have not chosen for starts. Choices made per title still win.', control: trackDefaultsControl(), block: true }),
+    row({ label: 'Hide episode spoilers', hint: 'Keeps the names and stills of episodes you have not watched out of sight.', control: switchControl(library.preferences.spoilerSafe === true, 'Hide episode spoilers', 'data-action="spoiler-safe"') }),
+    row({ label: 'Count as watched near the end', hint: 'Stopping in the last few minutes marks it watched.', terms: NEAR_END_OPTIONS.map(([, text]) => text), control: chips(NEAR_END_OPTIONS, 'data-near-end', id => String(nearEndMinutes(library.preferences)) === id, 'Count as watched near the end', 'near-end-choices') }),
+    row({ label: 'Remembered dub and subtitles', hint: remembered ? `Remembered for ${count(remembered, 'titles')}.` : 'Nothing remembered yet.', control: forget }),
+    api.settings?.playback?.(ctx),
+    api.remote && row({ label: 'Connected devices', hint: 'Play on another screen, or pick up where it left off.', control: pill('Connected devices', () => { ctx.close(); openDevices(); }) }),
+    !api.settings && api.configureSubtitleSearch && row({ label: 'OpenSubtitles', hint: 'Search subtitles from the player with your own API key.', control: el('button', { class: 'pill small', type: 'button', 'data-action': 'subtitle-search-settings' }, 'OpenSubtitles settings') })
+  ];
 }
-const sectionGrid = (title, items, count, more) => items.length ? `<section class="section"><div class="section-heading"><h2>${esc(title)}</h2><span>${count}${more ? ` · <button class="text-button" data-tab="${more}">See all</button>` : ''}</span></div><div class="grid">${items.map(poster).join('')}</div></section>` : '';
+const historyRow = () => el('button', { type: 'button', class: 'set-row set-link', onclick: () => document.dispatchEvent(new CustomEvent('matro:history')) }, el('div', { class: 'set-text' }, el('b', { class: 'set-label' }, 'Watch history'), el('span', { class: 'set-hint' }, 'What you played, and when')), el('span', { class: 'set-chevron', 'aria-hidden': 'true', html: icon('chevron') }));
+function libraryRows(ctx) {
+  const status = library.scanStatus;
+  return [
+    row({ label: 'Scan status', block: true, control: `<p class="set-status" ${status ? 'data-library-scan-status' : ''} role="status">${esc(status ? scanMessage(status) : 'Media library')}</p>${status ? `<ul class="scan-errors" data-library-scan-errors>${scanErrorsMarkup(status)}</ul>` : ''}<p id="scanner-status" class="set-status" role="status"></p>` }),
+    row({ label: 'Refresh library', hint: api.settings ? 'Read the library from the server again.' : 'Look for new and removed files in your folders.', control: el('button', { class: 'pill small', type: 'button', 'data-action': 'refresh' }, api.isOffline ? 'Reconnect' : 'Refresh library') }),
+    historyRow(),
+    canFolders() && panelRow({ label: 'Folders', hint: `${count(library.folders.length, 'sources')} · ${count(library.items.length, 'items')}`, push: ctx.push, wide: false, terms: ['Add folder', 'Open files', 'Rescan folders', ...library.folders.map(base)],
+      build: () => { foldersPanel = el('div', { class: 'set-folders', html: foldersPage(true) }); applyStyles(foldersPanel); return foldersPanel; }, onLeave: () => { foldersPanel = null; } })
+  ];
+}
+function settingsSections() {
+  const server = api.settings, offline = !!api.isOffline;
+  return [
+    server?.you && { id: 'you', label: 'You', build: ctx => server.you(ctx) },
+    !offline && { id: 'playback', label: 'Playback', build: playbackRows },
+    { id: 'appearance', label: 'Appearance', build: () => row({ label: 'Theme', hint: 'Follows your system unless you pick one here.', control: chips([['system', 'System'], ['light', 'Light'], ['dark', 'Dark']], 'data-theme-mode', id => window.matroTheme?.get() === id) }) },
+    // Offline there is no library to scan, but watch history still opens.
+    { id: 'library', label: 'Library', build: offline ? historyRow : libraryRows },
+    server?.host && { id: 'host', label: 'People and host', build: ctx => server.host({ ...ctx, downloadsRow: () => panelRow({ label: 'Download to the server', hint: 'Find films and series, add magnet links and watch transfers.', push: ctx.push, wide: true, terms: ['Download settings', 'qBittorrent', 'Add a magnet', 'Movies', 'Series', 'Anime'], build: mountHostDownloads, onLeave: leaveHostDownloads }) }) },
+    { id: 'about', label: 'About', build: () => [
+      api.setUpdateChecks && row({ label: 'Check for updates', hint: 'Look for a newer version of Matro.', control: switchControl(library.checkForUpdates === true, 'Check for updates', 'data-update-checks') }),
+      row({ label: 'Keyboard shortcuts', hint: 'Every key Matro listens for.', control: el('button', { class: 'pill small', type: 'button', 'data-action': 'shortcuts', 'aria-label': 'Keyboard shortcuts' }, 'Shortcuts') }),
+      appVersion && row({ label: 'Version', control: `<span class="mono">Matro ${esc(appVersion)}</span>` }),
+      metadataEnabled && note('Metadata and artwork from TMDB. This product uses the TMDB API but is not endorsed or certified by TMDB.'),
+      !api.settings && !api.downloadHostOnly && note('Local files and SSH media. No account, no uploads.')
+    ] }
+  ];
+}
+function mountHostDownloads() {
+  hostDownloadsOpen = true;
+  const node = el('div', { id: 'download-browser', 'aria-label': 'Movie, series, and anime downloads' });
+  queueMicrotask(() => { if (node.isConnected) void downloads.mount(node, { embedded: true }); });
+  return node;
+}
+function leaveHostDownloads() { hostDownloadsOpen = false; downloads.unmount(); }
+function openSettings(start) {
+  if (settingsPage?.layer.isConnected) return settingsPage;
+  const gear = $('.help-button');
+  gear?.setAttribute('aria-expanded', 'true'); gear?.classList.add('turned');
+  settingsPage = openSettingsPage({ sections: settingsSections(), start, label: api.settings ? 'Profile and settings' : 'Settings',
+    sub: api.settings ? library.user?.username || '' : '',
+    onClose: () => {
+      settingsPage = null; foldersPanel = null;
+      const trigger = $('.help-button') || $('.web-profile');
+      $('.help-button')?.classList.remove('turned'); $('.help-button')?.setAttribute('aria-expanded', 'false'); trigger?.focus({ preventScroll: true });
+      // Closing steps back over the entry Settings opened with. Pushing a new entry would leave that one behind, and Back from the page underneath would reopen Settings.
+      if (!navHistory.backIf(state => state.settings)) navHistory.push();
+    } });
+  applyStyles(settingsPage.layer); renderScannerStatus(); navHistory.push();
+  return settingsPage;
+}
+function openHostDownloads(returnTo) {
+  if (!api.settings) return goTab('downloads');
+  if (!api.settings.admin) return;
+  openSettings('host').push('Download to the server', mountHostDownloads, { wide: true, onLeave: leaveHostDownloads, returnTo });
+}
+// Leaving settings for somewhere else: the caller records the next history step, so closing adds none of its own.
+function closeSettingsQuietly() {
+  const open = historyView.isOpen() || watchPage.isOpen() || !!settingsPage?.layer.isConnected;
+  navHistory.withoutPush(() => { historyView.close(true); watchPage.close(true); if (settingsPage?.layer.isConnected) settingsPage.close(); });
+  return open;
+}
+window.matroSettings = { open: start => void openSettings(start) };
+// A server has no gear: the profile avatar opens the same page. Without one, the gear sits where the old footer button did.
+const settingsButton = () => api.settings ? '' : `<button class="help-button ${settingsPage ? 'turned' : ''}" data-action="settings" aria-label="Settings" aria-haspopup="dialog" aria-expanded="${!!settingsPage}">${GEAR}</button>`;
+// The heading is the link to the full list; the count is small type beside it, not a "See all" button.
+const sectionGrid = (title, entries, total, noun, more) => entries.length ? `<section class="section"><div class="section-heading"><h2>${more ? `<button class="heading-link" data-tab="${more}">${esc(title)}${icon('chevron')}</button>` : esc(title)}</h2><span class="section-count mono"><span aria-hidden="true">${total}</span><span class="sr-only">${count(total, noun)}</span></span></div><div class="grid">${entries.map(entry => gridEntry(entry)).join('')}</div></section>` : '';
 const kinds = [['show', 'Shows', 'shows'], ['movie', 'Movies', 'titles'], ['audio', 'Music & audio', 'files']];
+const watchEntry = () => api.mnemo && library.whatToWatchEnabled ? `<button class="reel-spin" data-action="what-to-watch">${icon('dice')}What to watch</button>` : '';
 function landingPage() {
   if (!library.items.length) return api.isOffline ? emptyShelfMarkup(false, library.user, true) : welcomeMarkup(library.user, icon);
-  const continues = continueWatching(groupTitles(library.items), library.progress).filter(item => !folderFilter || item.root === folderFilter);
+  const continues = continueWatching(titleGroups(library.items).map(withEditions), library.progress, library.preferences).filter(item => !folderFilter || item.root === folderFilter);
   const featured = !folderFilter ? featuredTitles() : [];
   return `${folderFilter ? `<div class="page-head"><div><h1 class="page-title">${esc(base(folderFilter))}</h1><p class="page-sub">${esc(folderFilter)}</p></div><button class="text-button" data-action="all-folders">Show all folders</button></div>` : ''}
-    ${featured.length ? reelMarkup(featured) : ''}
+    ${featured.length ? reelMarkup(featured) : watchEntry()}
     ${continues.length ? `<section class="section"><div class="section-heading"><h2>Continue watching</h2><button class="text-button" data-action="history">Watch history</button></div><div class="cw-row">${continues.map(continueCard).join('')}</div></section>` : ''}
-    ${api.mnemo && library.whatToWatchEnabled ? `<div class="landing-tools"><button class="pill" data-action="what-to-watch">${icon('play')}What to watch</button></div>` : ''}
-    ${!folderFilter ? titleShelves(groupTitles(library.items), library.lists, metaKey).map(shelf => sectionGrid(shelf.name, shelf.groups, shelf.groups.length + ' titles')).join('') : ''}
-    ${kinds.map(([kind, title, noun]) => { const items = groups(kind); return sectionGrid(title, items, count(items.length, noun), folderFilter ? '' : kind); }).join('')}`;
+    ${kinds.map(([kind, title, noun]) => { const items = groups(kind); return sectionGrid(title, kind === 'movie' ? packEntries(items) : items, items.length, noun, folderFilter ? '' : kind); }).join('')}`;
 }
-const collectionCard = shelf => `<button class="card collection-card" data-collection="${esc(shelf.id)}" aria-label="Open ${esc(shelf.name)}, ${shelf.groups.length} films">${cover(shelf.groups[0][0])}<span class="card-name">${esc(shelf.name)}</span><span class="card-meta">${shelf.groups.length} films</span></button>`;
-function browsePage(kind) {
-  const [, kindTitle, noun] = kinds.find(([k]) => k === kind), collection = kind === 'movie' && collectionFilter ? collectionShelves(groups(kind), meta).find(shelf => shelf.id === collectionFilter) : null;
-  if (!collection) collectionFilter = null;
-  const all = collection ? collection.groups : groups(kind), title = collection ? esc(collection.name) : kindTitle;
-  const options = { sort: 'title', genre: '', short: false, ...browseOptions.get(kind) };
-  const genres = [...new Set(all.flatMap(([item]) => meta(item)?.genres || []))].sort((a, b) => a.localeCompare(b));
-  const items = browseTitles(all.filter(group => statusFilter === 'all' || groupStatus(group) === statusFilter), options, meta, displayName, library.progress);
-  const entries = kind === 'movie' && !collection ? packCollections(items, meta) : items;
+const collectionCard = shelf => `<button class="card collection-card" data-collection="${esc(shelf.id)}" aria-expanded="false" aria-label="Open ${esc(shelf.name)}, ${shelf.groups.length} films"><span class="stack-edges" aria-hidden="true">${shelf.groups.slice(1, 4).map((group, at) => `<span class="stack-edge e${at + 1}">${cover(group[0])}</span>`).join('')}</span>${cover(shelf.groups[0][0])}<span class="card-name">${esc(shelf.name)}</span><span class="card-meta">${shelf.groups.length} films</span></button>`;
+// The open collection's films stand where its stack was, then a dashed card folds them back.
+const foldCard = shelf => `<button class="card fold-card" data-fold="${esc(shelf.id)}" aria-expanded="true" aria-label="Fold back ${esc(shelf.name)}"><span class="cover fold-cover">${icon('back')}<span>Fold back</span></span><span class="card-name">${esc(shelf.name)}</span><span class="card-meta">${shelf.groups.length} films</span></button>`;
+const gridEntry = entry => Array.isArray(entry) ? poster(entry) : entry.id === openCollection ? foldCard(entry) + entry.groups.map(group => poster(group, entry.id)).join('') : collectionCard(entry);
+// Movies with each TMDB collection packed into one entry. An open collection that no longer has two visible films folds itself.
+function packEntries(items) {
+  const entries = packCollections(items, meta);
+  if (openCollection && !entries.some(entry => entry.id === openCollection)) { openCollection = null; queueMicrotask(() => navHistory.replace()); }
+  return entries;
+}
+// The status chips, short-film toggle and kind/genre/sort selects shared by browse and search; `kind` only words the chips.
+function browseToolbar({ kind, genres, options, short, kinds: kindChoices }) {
   const sorts = [['title', 'Title'], ['added', 'Date added'], ['year', 'Year'], ['rating', 'Rating']];
   const option = (value, label, current) => `<option value="${esc(value)}"${value === current ? ' selected' : ''}>${esc(label)}</option>`;
   const select = (key, label, name, choices) => `<label class="select-pill"><span class="select-label">${label}</span><select data-browse-option="${key}" aria-label="${name}">${choices}</select>${icon('chevron')}</label>`;
   const chips = [['all', 'All'], ['new', kind === 'audio' ? 'Not played' : 'Unwatched'], ['progress', 'In progress'], ['done', kind === 'audio' ? 'Played' : 'Watched']];
-  const toolbar = `<div class="browse-bar">
-    <div class="segmented" role="group" aria-label="Filter by status">${chips.map(([id, label]) => `<button class="segment" data-status-filter="${id}" aria-pressed="${statusFilter === id}">${label}</button>`).join('')}</div>
-    ${kind === 'movie' ? `<label class="toggle-pill"><input type="checkbox" data-browse-option="short"${options.short ? ' checked' : ''}>${icon('check')}Under 40 minutes</label>` : ''}
+  return `<div class="browse-bar">
+    <div class="segmented" role="group" aria-label="Filter by status">${chips.map(([id, label]) => `<button class="segment" data-status-filter="${id}" aria-pressed="${options.status === id}">${label}</button>`).join('')}</div>
+    ${short ? `<label class="toggle-pill"><input type="checkbox" data-browse-option="short"${options.short ? ' checked' : ''}>${icon('check')}Under 40 minutes</label>` : ''}
     <div class="browse-selects">
+      ${kindChoices ? select('kind', 'Kind', 'Kind', kindChoices.map(([value, label]) => option(value, label, options.kind)).join('')) : ''}
       ${genres.length ? select('genre', 'Genre', 'Genre', option('', 'All', options.genre) + genres.map(name => option(name, name, options.genre)).join('')) : ''}
       ${select('sort', 'Sort', 'Sort by', sorts.map(([value, label]) => option(value, label, options.sort)).join(''))}
     </div>
   </div>`;
-  const sub = collection ? `${count(all.length, 'films')} · TMDB collection` : count(all.length, noun);
-  const rail = options.sort === 'title' ? letterRail(entries.map(entry => displayName(Array.isArray(entry) ? entry[0] : entry.groups[0][0]))) : '';
-  const back = collection ? '<button class="text-button" data-action="all-movies">All movies</button>' : '';
-  return `<div class="page-head"><div><h1 class="page-title"${collection ? ' tabindex="-1"' : ''}>${title}</h1><p class="page-sub">${sub}${items.length !== all.length ? ` · ${items.length} shown` : ''}</p></div><div class="head-actions">${back}<button class="icon-button" data-action="refresh" aria-label="Refresh library" title="Refresh library">${icon('refresh')}</button></div></div>
+}
+function browsePage(kind) {
+  const [, title, noun] = kinds.find(([k]) => k === kind), all = groups(kind);
+  const options = filtersOf(kind);
+  const genres = [...new Set(all.flatMap(([item]) => meta(item)?.genres || []))].sort((a, b) => a.localeCompare(b));
+  const items = browseTitles(all.filter(group => options.status === 'all' || groupStatus(group) === options.status), options, meta, displayName, library.progress);
+  const entries = kind === 'movie' ? packEntries(items) : items;
+  const toolbar = browseToolbar({ kind, genres, options, short: kind === 'movie' });
+  const sub = count(all.length, noun);
+  // One name per grid cell, so the rail's letters land on the right card while a collection is open.
+  const rail = options.sort === 'title' ? letterRail(entries.flatMap(entry => Array.isArray(entry) ? [displayName(entry[0])] : entry.id === openCollection ? [entry.groups[0], ...entry.groups].map(group => displayName(group[0])) : [displayName(entry.groups[0][0])])) : '';
+  return `<div class="page-head"><div><h1 class="page-title">${title}</h1><p class="page-sub">${sub}${items.length !== all.length ? ` · ${items.length} shown` : ''}</p></div><div class="head-actions"><button class="icon-button" data-action="refresh" aria-label="Refresh library" title="Refresh library">${icon('refresh')}</button></div></div>
     ${toolbar}
     ${kind === 'show' ? '<section class="shows-scan" id="shows-scan" aria-labelledby="shows-scan-title"><div class="scan-heading"><h2 id="shows-scan-title">Intro &amp; outro scanning</h2><span class="scan-count"></span></div><progress aria-label="Episodes checked for intros and outros" hidden></progress><p class="scan-activity"></p></section>' : ''}
-    ${items.length ? `<div class="grid">${entries.map(entry => Array.isArray(entry) ? poster(entry) : collectionCard(entry)).join('')}</div>${rail}` : emptyShelfMarkup(all.length > 0, library.user, api.isOffline)}`;
+    ${items.length ? `<div class="grid">${entries.map(entry => gridEntry(entry)).join('')}</div>${rail}` : emptyShelfMarkup(all.length > 0, library.user, api.isOffline)}`;
 }
+// Search shows the same filters as browse, in one row under the field, and one grid of titles like a browse page.
 function searchPage() {
-  const words = query.trim().toLowerCase();
-  const sections = kinds.map(([kind, title, noun]) => { const items = groups(kind); return sectionGrid(title, items, count(items.length, noun)); }).join('');
-  const files = words ? library.items.filter(i => i.path.toLowerCase().includes(words)).slice(0, 12) : [];
-  const total = kinds.reduce((sum, [kind]) => sum + groups(kind).length, 0) + files.length;
-  const fileSection = files.length ? `<section class="section"><div class="section-heading"><h2>Files</h2><span>${files.length}</span></div>${files.map(i => `<button class="file-row" data-play="${i.id}">${icon('file')}<span class="mono">${esc(sourcePath(i.path))}</span><small>${esc(i.format)}</small></button>`).join('')}</section>` : '';
-  return search.markup({ query, sections, files: fileSection, total, fileCount: library.items.length });
+  const words = query.trim().toLowerCase(), options = filtersOf('search');
+  const present = kinds.filter(([k]) => library.items.some(i => i.kind === k)), kind = present.some(([k]) => k === options.kind) ? options.kind : 'all';
+  // Genres come from the kind-filtered library before the typed text, so typing never drops the chosen genre.
+  const pool = present.filter(([k]) => kind === 'all' || k === kind).flatMap(([k]) => groups(k, true));
+  const genres = [...new Set(pool.flatMap(([item]) => meta(item)?.genres || []))].sort((a, b) => a.localeCompare(b));
+  const genre = genres.includes(options.genre) ? options.genre : '', short = options.short && kind === 'movie', status = options.status;
+  const passes = group => status === 'all' || groupStatus(group) === status;
+  const wanted = { ...options, genre, short };
+  const items = browseTitles(pool.filter(group => passes(group) && (!words || searchText(group, meta(group[0])).includes(words))), wanted, meta, displayName, library.progress);
+  // A file follows its own title's kind, status, genre and length.
+  const candidates = words ? library.items.filter(i => i.path.toLowerCase().includes(words) && (kind === 'all' || i.kind === kind) && passes([i])) : [];
+  const fits = new Set((genre || short ? browseTitles(candidates.map(i => [i]), wanted, meta, displayName, library.progress) : candidates.map(i => [i])).map(([i]) => i.id));
+  const files = candidates.filter(i => fits.has(i.id)).slice(0, 12);
+  const toolbar = browseToolbar({ kind: kind === 'audio' ? 'audio' : 'movie', genres, options: { ...options, kind, genre, short: options.short }, short: kind === 'movie', kinds: [['all', 'All'], ...present.map(([k, title]) => [k, title])] });
+  const results = items.length ? `<section class="section"><div class="grid">${items.map(group => poster(group)).join('')}</div></section>` : '';
+  const fileSection = files.length ? `<section class="section"><div class="section-heading"><h2>Files</h2><span>${files.length}</span></div>${files.map(i => `<button class="file-row" data-play-file="${i.id}">${icon('file')}<span class="mono">${esc(sourcePath(i.path))}</span><small>${esc(i.format)}</small></button>`).join('')}</section>` : '';
+  return search.markup({ query, toolbar, results, files: fileSection, total: items.length + files.length, fileCount: library.items.length, filtered: !!words || status !== 'all' || kind !== 'all' || !!genre || short });
 }
 const scanErrorsMarkup = status => status.errors.map(row => `<li>${esc(row.folder)}: ${esc(row.error)}</li>`).join('');
 function renderLibraryScanStatus(status) {
@@ -452,42 +587,50 @@ function renderLibraryScanStatus(status) {
   document.querySelectorAll('[data-library-scan-status]').forEach(node => { node.textContent = scanMessage(status); });
   document.querySelectorAll('[data-library-scan-errors]').forEach(node => { node.innerHTML = scanErrorsMarkup(status); });
 }
-function foldersPage() {
+function foldersPage(inPanel = false) {
   const loose = library.items.filter(i => !library.folders.includes(i.root)).length;
-  return `<div class="page-head"><div><h1 class="page-title">Folders</h1><p class="page-sub">${count(library.folders.length, 'sources')} · ${count(library.items.length, 'items')}</p></div><div class="show-actions"><button class="pill" data-action="files">${icon('plus')}Open files</button><button class="pill" data-action="rescan" aria-label="Rescan folders">${icon('refresh')}Rescan</button><button class="pill" data-action="ssh">${icon('network')}Connect SSH</button><button class="pill primary" data-action="folder">${icon('plus')}Add folder</button></div></div>
+  return `<div class="page-head"><div>${inPanel ? '' : '<h1 class="page-title">Folders</h1>'}<p class="page-sub">${count(library.folders.length, 'sources')} · ${count(library.items.length, 'items')}</p></div><div class="show-actions"><button class="pill" data-action="files">${icon('plus')}Open files</button><button class="pill" data-action="rescan" aria-label="Rescan folders">${icon('refresh')}Rescan</button><button class="pill" data-action="ssh">${icon('network')}Connect SSH</button><button class="pill primary" data-action="folder">${icon('plus')}Add folder</button></div></div>
     ${library.scanStatus ? `<div class="section"><p class="muted" data-library-scan-status role="status">${esc(scanMessage(library.scanStatus))}</p><ul class="scan-errors" data-library-scan-errors>${scanErrorsMarkup(library.scanStatus)}</ul></div>` : ''}
     <ul class="sources">${library.folders.map((f, index) => `<li class="source-row"><span class="source-icon">${icon(/^\\\\|^\/\//.test(f) ? 'network' : 'folder')}</span><span class="min"><span class="source-name">${esc(base(f))}</span><span class="source-path mono" title="${esc(sourcePath(f))}">${esc(sourcePath(f))}</span></span><span class="source-count">${count(library.items.filter(i => i.root === f).length, 'items')}</span><span class="source-actions"><button class="pill small" data-folder="${index}" aria-label="Browse ${esc(base(f))}">Browse</button><button class="icon-button" data-remove-folder="${index}" aria-label="Remove ${esc(base(f))} from library">${icon('trash')}</button></span></li>`).join('')}
     ${loose ? `<li class="source-row"><span class="source-icon">${icon('file')}</span><span><span class="source-name">Opened files</span><span class="source-path">Added one by one or dropped into the window</span></span><span class="source-count">${count(loose, 'items')}</span><span></span></li>` : ''}</ul>
     ${!library.folders.length && !loose ? '<p class="page-sub">No folders yet. Add one to build your library — mounted network drives work too.</p>' : ''}
     <div class="drop-hint">${icon('upload')}Drop folders or files anywhere to import · scanning is recursive</div>
-    <p class="note">Removing a folder never deletes files on disk. ${library.user ? 'Progress, queue entries, skip markers and uploaded subtitles' : 'Progress, queue entries and skip markers'} are kept; add the same path to bring them back.</p>`;
+    <p class="note">Removing a folder never deletes files on disk. ${library.user ? 'Progress, skip markers and uploaded subtitles' : 'Progress and skip markers'} are kept; add the same path to bring them back.</p>`;
 }
 function renderLibrary() {
   if (!stateLoaded) return;
-  downloads.unmount();
+  if (!hostDownloadsOpen) downloads.unmount();
+  savedPage?.(); savedPage = null;
   view = 'library'; document.body.classList.remove('in-player');
   const movieRequests = api.movieRequests;
   if (tab === 'movie-requests' && !movieRequests) tab = 'home';
-  const page = tab === 'movie-requests' ? '<div id="movie-requests"></div>' : tab === 'downloads' ? downloads.markup() : tab === 'search' ? searchPage() : tab === 'folders' ? foldersPage() : ['movie', 'show', 'audio'].includes(tab) ? browsePage(tab) : landingPage();
-  root.innerHTML = `<div class="shell">${dock()}<main class="page">${page}</main>${footer()}</div>`;
-  if (api.configureSubtitleSearch) $('#library-footer').insertAdjacentHTML('beforeend', '<button class="text-button" data-action="subtitle-search-settings">OpenSubtitles settings</button>');
+  const page = tab === 'movie-requests' ? '<div id="movie-requests"></div>' : tab === 'downloads' ? (api.savedDownloads ? '<div id="saved-downloads"></div>' : downloads.markup()) : tab === 'search' ? searchPage() : tab === 'folders' ? foldersPage() : ['movie', 'show', 'audio'].includes(tab) ? browsePage(tab) : landingPage();
+  // Background polls re-render the page; an unchanged dock stays mounted so its backdrop blur and view transition do not flash.
+  const oldDock = $('.dock-wrap'), focused = oldDock?.contains(document.activeElement) ? document.activeElement : null, focusVisible = focused?.matches(':focus-visible');
+  root.innerHTML = `<div class="shell">${dock()}<main class="page">${page}</main>${settingsButton()}</div>`;
+  const newDock = $('.dock-wrap'); syncLayers();
+  if (oldDock && oldDock.outerHTML === newDock.outerHTML) { newDock.replaceWith(oldDock); focused?.focus({ preventScroll: true, focusVisible }); }
   applyStyles(root);
   if (tab === 'search') search.wire($('.page'), { search: updateSearch });
   wireLetterRail($('.page'));
-  if (tab === 'downloads') void downloads.mount($('#download-browser'));
+  if (tab === 'downloads') { if (api.savedDownloads) savedPage = api.savedDownloads.mount($('#saved-downloads')); else void downloads.mount($('#download-browser')); }
+  if (foldersPanel?.isConnected) { foldersPanel.innerHTML = foldersPage(true); applyStyles(foldersPanel); }
   if (tab === 'movie-requests') movieRequests.mount($('#movie-requests'), request => {
     if (request.kind === 'series' || request.kind === 'season') downloads.openTitleSearch(request.title, request.year, true, request.season);
     else downloads.openMovieSearch(request.title, request.year);
-    goTab('downloads');
+    openHostDownloads();
   });
-  root.querySelectorAll('[data-browse-option]').forEach(control => control.addEventListener('change', () => {
-    const key = control.dataset.browseOption;
-    browseOptions.set(tab, { ...browseOptions.get(tab), [key]: key === 'short' ? control.checked : control.value });
-    renderLibrary();
-    root.querySelector('[data-browse-option="' + key + '"]')?.focus();
-  }));
   setupReel(); renderScannerStatus(); void loadFrames();
 }
+// Delegated: search redraws its toolbar on every keystroke, so a listener per control would be lost.
+root.addEventListener('change', event => {
+  const control = event.target.closest?.('[data-browse-option]');
+  if (!control) return;
+  const key = control.dataset.browseOption;
+  browseOptions.set(tab, { ...browseOptions.get(tab), [key]: key === 'short' ? control.checked : control.value });
+  renderLibrary(); navHistory.replace();
+  root.querySelector('[data-browse-option="' + key + '"]')?.focus();
+});
 // Typing re-draws everything under the field and leaves the field itself alone, so focus and caret stay.
 function updateSearch(value) {
   query = value;
@@ -499,19 +642,20 @@ function updateSearch(value) {
   while (hero.nextSibling) hero.nextSibling.remove();
   page.append(...[...next.children].filter(node => node !== fresh));
   applyStyles(page); search.wire(page, { search: updateSearch });
+  navHistory.replace();
 }
 function rerender() {
   if (!stateLoaded || view !== 'library' || tab === 'downloads' || tab === 'movie-requests') return;
   const active = document.activeElement;
   const caret = active?.id === 'search' ? active.selectionStart : null;
-  const title = active?.matches('.card[data-detail]') ? active.dataset.detail : null, pack = active?.matches('[data-collection]') ? active.dataset.collection : null;
+  const title = active?.matches('.card[data-detail]') ? active.dataset.detail : null, pack = active?.matches('[data-collection]') ? active.dataset.collection : active?.matches('[data-fold]') ? active.dataset.fold : null;
   const focusVisible = active?.matches(':focus-visible');
   const scroll = $('.shell')?.scrollTop || 0, open = selected?.id;
   renderLibrary(); if ($('.shell')) $('.shell').scrollTop = scroll;
   if (caret !== null && $('#search')) { $('#search').focus(); $('#search').setSelectionRange(caret, caret); }
   if (open) detail(open, false);
   else if (title) root.querySelector('.card[data-detail="' + CSS.escape(title) + '"]')?.focus({ preventScroll: true, focusVisible });
-  else if (pack) root.querySelector('[data-collection="' + CSS.escape(pack) + '"]')?.focus({ preventScroll: true, focusVisible });
+  else if (pack) root.querySelector('[data-collection="' + CSS.escape(pack) + '"],[data-fold="' + CSS.escape(pack) + '"]')?.focus({ preventScroll: true, focusVisible });
 }
 // Landing poster reel: an endless strip moved by sideways scroll, drag or arrow keys.
 const LINES = [
@@ -527,7 +671,8 @@ window.addEventListener('matro-theme', event => {
   document.querySelectorAll('[data-theme-mode]').forEach(chip => chip.setAttribute('aria-pressed', String(chip.dataset.themeMode === window.matroTheme.get())));
   if (document.querySelector('.reel')) updateReel();
 });
-function applyMotion() { document.body.classList.toggle('reduce-motion', motionReduced()); }
+function applyMotion() { document.body.classList.toggle('reduce-motion', motionReduced()); watchPage.motion(); }
+wireWindowStrip();
 reduceMotion.addEventListener('change', () => { applyMotion(); if (view === 'library') renderLibrary(); });
 // The reel is driven frame by frame: mode is 'idle', 'drag' (follows the pointer), 'wheel' (follows trackpad deltas),
 // 'free' (coasting on release velocity with friction) or 'spring' (easing into a poster with a soft, slightly bouncy spring).
@@ -620,12 +765,14 @@ function drawLines() {
 function renderShowMeta() {
   const panel = $('#show-meta'); if (!panel || !reel.list.length) return;
   const items = reel.list[reelCentre()], item = items[0], m = meta(item), name = displayName(item);
-  const target = resumeTarget(items, library.progress);
-  const resume = library.progress[target.id]?.position > 0 && !completed(target.id);
+  const target = resumeTarget(withEditions(items), library.progress, undefined, library.preferences);
+  const resume = library.progress[target.id]?.position > 0 && !isCompleted(library.progress[target.id]);
   const rows = m ? [[m.peopleLabel, m.people?.slice(0, 2).join(', ')], ['Year', m.year], ['Genre', m.genres?.slice(0, 2).join(', ')]] : [];
   if (!rows.some(([, value]) => value)) rows.splice(0, rows.length, ['Type', item.kind === 'show' ? 'Series' : 'Movie'], ...(item.kind === 'show' ? [['Seasons', String(new Set(items.map(i => i.season)).size)], ['Episodes', String(items.length)]] : [['Format', item.format]]), ['Folder', item.root ? base(item.root) : 'Opened file']);
-  panel.innerHTML = `<p class="show-kicker">${resume ? 'Pick up where you left off' : 'Featured from your library'}</p><h2 class="show-title ${name.length > 22 ? 'longer' : name.length > 12 ? 'long' : name.length > 7 ? 'mid' : ''}">${esc(name)}</h2><dl class="meta-list">${rows.filter(([, value]) => value).map(([label, value]) => `<div><dt>${esc(label)}</dt><dd title="${esc(value)}">${esc(value)}</dd></div>`).join('')}</dl><div class="show-actions"><button class="pill primary" data-play="${target.id}">${icon('play')}${resume ? 'Resume watching' : 'Play'}</button><button class="pill" data-detail="${item.id}">Details</button></div>${reel.list.length > 1 ? `<p class="show-hint">${icon('arrows')}Scroll sideways or drag to browse</p>` : ''}`;
-  $('#reel-ratings').innerHTML = m?.rating ? `<div><strong>${m.rating.toFixed(1)}</strong><img class="tmdb-logo" src="assets/tmdb.svg" alt="TMDB rating" draggable="false"></div>` : '';
+  panel.innerHTML = `<p class="show-kicker">${resume ? 'Pick up where you left off' : 'Featured from your library'}</p><h2 class="show-title ${name.length > 22 ? 'longer' : name.length > 12 ? 'long' : name.length > 7 ? 'mid' : ''}">${esc(name)}</h2><dl class="meta-list">${rows.filter(([, value]) => value).map(([label, value]) => `<div><dt>${esc(label)}</dt><dd title="${esc(value)}">${esc(value)}</dd></div>`).join('')}</dl><div class="show-actions"><button class="pill primary" data-play="${target.id}"${resume ? ' data-exact' : ''}>${icon('play')}${resume ? 'Resume watching' : 'Play'}</button><button class="pill" data-detail="${item.id}">Details</button></div>${watchEntry()}`;
+  // TMDB's score, then your own Mnemo overall when you have rated it; a missing one is left out, not shown as N/A.
+  const mine = mnemoUi.ratingFor(m, item.kind);
+  $('#reel-ratings').innerHTML = (m?.rating ? `<div><strong>${m.rating.toFixed(1)}</strong><img class="tmdb-logo" src="assets/tmdb.svg" alt="TMDB rating" draggable="false"></div>` : '') + (mine ? `<div aria-label="Your Mnemo rating, ${mine.toFixed(1)} out of 5"><strong>${mine.toFixed(1)}<small> / 5</small></strong><span>Mnemo</span></div>` : '');
 }
 // Ambient glow: the centre poster is shrunk once to 24×36 pixels and eight edge regions (corners and edge midpoints) are averaged.
 // Each colour then glows from the matching side of the poster. Results are cached per image, so browsing costs nothing extra.
@@ -790,46 +937,79 @@ function showSeasons(items, m) {
   return Array.from({ length: last }, (_, i) => i + 1);
 }
 const textCover = (key, title) => `<span class="cover ${artForKey(key)}"><span class="cover-title">${esc(title)}</span></span>`;
-const watchSheet = createWatchSheet({ api, getLibrary: () => library, esc, cover, textCover, displayName, applyStyles,
-  onOpen: id => void attempt(async () => openDetail(id)), onPlay: id => void attempt(() => play(id)),
-  onSearch: pick => { downloads.openTitleSearch(pick.title, pick.year ? String(pick.year) : '', pick.key.startsWith('tv:')); goTab('downloads'); },
-  onRequest: pick => { api.movieRequests.prefill?.({ title: pick.title, year: pick.year ? String(pick.year) : '', kind: pick.key.startsWith('tv:') ? 'series' : 'movie', tmdbId: Number(pick.key.split(':')[1]) }); goTab('movie-requests'); } });
+// A pick opens the file that was picked, so an edition or episode is not swapped for another.
+const watchPage = createWatchPage({ api, el, esc, icon, textCover, applyStyles, palette: posterPalette, pickCover: id => { const item = library.items.find(entry => entry.id === id); return item ? cover(item) : ''; }, reduced: motionReduced,
+  // Reels spin through the library's own covers, posters first.
+  reelCovers: () => groupTitles(library.items).filter(items => items[0].kind !== 'audio').sort((a, b) => !!meta(b[0])?.poster - !!meta(a[0])?.poster).slice(0, 40).map(items => cover(items[0])),
+  homeEntry: () => tab === 'home' ? $('[data-action=what-to-watch]') : null,
+  onOpen: id => void attempt(async () => openDetail(id)),
+  onSearch: pick => { downloads.openTitleSearch(pick.title, pick.year ? String(pick.year) : '', pick.key.startsWith('tv:')); openHostDownloads('What to watch'); },
+  onRequest: pick => { api.movieRequests.prefill?.({ title: pick.title, year: pick.year ? String(pick.year) : '', kind: pick.key.startsWith('tv:') ? 'series' : 'movie', tmdbId: Number(pick.key.split(':')[1]) });
+    // Already on Requests, goTab would read this as a second click on the dock and go Home; render the tab again so the form takes the prefill.
+    if (tab === 'movie-requests' && !api.openMovieRequests) goTabNow('movie-requests'); else goTab('movie-requests'); },
+  nav: () => navHistory, layers: syncLayers });
 const openTitlePage = site => { const m = selected && meta(selected); if (m) void api.openTitlePage({ site, type: m.type || (selected.kind === 'show' ? 'tv' : 'movie'), tmdbId: m.tmdbId, imdbId: m.imdbId }); };
 // Opening and closing a title hands focus to the Back button or the card so the keyboard keeps its place, without the
 // focus ring: nobody pointed at it, so it only looks like a stray selection. Tab still shows the ring as usual.
 function restoreFocus(element) { element?.focus({ preventScroll: true, focusVisible: false }); }
+// One compact line: TMDB's score and yours (when Mnemo is linked), which opens in place to the full controls.
+const ratingsLine = (m, kind, name, seasons) => {
+  const tmdb = m?.rating ? `<span class="rating-tmdb" ${m.votes ? ` title="${m.votes.toLocaleString()} votes"` : ''}><span class="rating-name">TMDB</span><strong class="mono">${m.rating.toFixed(1)}</strong><small class="mono">/ 10</small></span>` : '';
+  return mnemoUi.panel(m, kind, name, seasons, tmdb) || (tmdb ? `<div class="ratings">${tmdb}</div>` : '');
+};
+// The description shows as many lines as keep the heading section compact; "More" grows it to the full text. Measured, so no toggle when it fits.
+const OVERVIEW_LINES = 4;
+let overviewOpen = false, detailId = null, detailContext = null, detailKeep = null;
+// The open page's scroll and focused toggle; read before renderLibrary() wipes the page when it is about to be redrawn.
+const readDetail = () => { const open = $('#detail-overlay'); return open && { top: open.scrollTop, focus: document.activeElement?.dataset?.complete }; };
+function fitOverview(scope) {
+  const text = scope.querySelector('.detail-overview'), toggle = scope.querySelector('[data-more-toggle]'); if (!text || !toggle) return;
+  const open = toggle.getAttribute('aria-expanded') === 'true', line = parseFloat(getComputedStyle(text).lineHeight) || 24, collapsed = line * OVERVIEW_LINES;
+  const long = text.scrollHeight > collapsed + line / 2;
+  toggle.hidden = !long; text.classList.toggle('clamped', long && !open);
+  text.style.maxHeight = long ? `${open ? text.scrollHeight : collapsed}px` : '';
+}
+addEventListener('resize', () => { const scope = $('#detail-overlay'); if (scope) fitOverview(scope); });
 function detail(id, focus = true) {
   selected = library.items.find(i => i.id === id); if (!selected) return;
+  // Redrawing the page that is already open (a watched toggle, an offline change) keeps its scroll, its expanded description and the focused control.
+  const keep = detailId === id && (detailKeep || readDetail()); detailKeep = null;
+  if (!keep) overviewOpen = false;
+  detailId = id;
   const items = selected.kind === 'show' ? orderedEpisodes(selected)
     : selected.editionGroup ? library.items.filter(item => item.editionGroup === selected.editionGroup).sort(compareEditions) : [selected];
   const m = meta(selected), name = displayName(selected), seasons = new Set(items.map(i => i.season)).size;
-  const target = resumeTarget(items, library.progress, selected.editionGroup ? items[0] : selected), p = library.progress[target.id];
-  const resume = p?.position > 0 && !completed(target.id) ? target : null;
+  // A film with several editions plays the remembered one; until one is picked, Play asks.
+  const editionFilm = editionsOn() && selected.kind === 'movie' && selected.editionGroup && items.length > 1, choice = editionFilm ? chosenEdition(items, library.preferences, library.progress) : null;
+  const target = choice?.item ?? resumeTarget(withEditions(items), library.progress, selected.kind !== 'show' && selected.editionGroup ? items[0] : selected, library.preferences), p = library.progress[target.id];
+  const resume = p?.position > 0 && !isCompleted(p) ? target : null;
   const facts = [[m?.year, m?.genres?.slice(0, 3).join(' · ')], [selected.kind === 'show' ? `${seasons} ${seasons === 1 ? 'season' : 'seasons'} · ${items.length} ${items.length === 1 ? 'episode' : 'episodes'}` : runtimeText(m?.runtime)]].flat().filter(Boolean);
   const openSeason = selected.kind === 'show' ? shownSeason(items, target) : null;
+  detailContext = { items, target };
+  // A film with editions folds the choice into Play: "Play · Director's Cut" and a chevron that opens the edition list.
+  const splitOpen = editionFilm ? '<span class="split-play" data-dd-anchor>' : '', splitClose = editionFilm ? editionPick(items, choice, 'edition-split') + '</span>' : '';
+  const playText = editionFilm ? `<span class="split-label">Play${choice.ask ? '' : ' · ' + esc(editionNames(items).get(choice.item.id))}</span>` : 'Play now';
   const overlay = document.createElement('div'); overlay.className = 'detail'; overlay.id = 'detail-overlay'; overlay.setAttribute('role', 'dialog'); overlay.setAttribute('aria-labelledby', 'detail-title');
   overlay.innerHTML = `<div class="detail-hero"><span class="detail-hero-art ${artFor(selected)}">${m?.backdrop ? `<img src="${esc(m.backdrop)}" alt="" draggable="false">` : `<span class="cover-title">${esc(name)}</span>`}</span><span class="detail-hero-fade"></span></div>
     <div class="detail-body"><div class="detail-head">${m?.poster && !m.backdrop ? `<span class="detail-poster"><img src="${esc(m.poster)}" alt=""></span>` : ''}<div class="detail-title-row"><h2 id="detail-title">${esc(name)}</h2>${metadataEnabled && api.canEditMetadata !== false && selected.kind !== 'audio' ? `<button class="fix-match" data-action="fix-match">Fix metadata${icon('wrench')}</button>` : ''}</div>
       ${m?.tagline ? `<p class="detail-tagline">${esc(m.tagline)}</p>` : ''}
       ${m?.people?.length ? `<p class="detail-sub">${esc(m.peopleLabel)} <strong>${esc(m.people.slice(0, 3).join(', '))}</strong></p>` : ''}
       <p class="detail-sub">${[...facts, selected.kind === 'show' ? 'Series' : selected.kind === 'audio' ? 'Audio' : 'Movie', selected.format].map(esc).join(' <span aria-hidden="true">·</span> ')}</p>
-      ${m?.overview ? `<p class="detail-overview">${esc(m.overview)}</p>` : ''}
-      <div class="detail-actions"><button class="pill primary" data-play="${target.id}">${icon('play')}${resume ? `${resumeLabel(target.kind === 'show' ? code(target) : '', fmt(p.position))}${playedLength(target, p) ? `<span class="resume-bar" aria-hidden="true"><span data-progress="${Math.min(100, p.position / playedLength(target, p) * 100)}"></span></span>` : ''}` : 'Play now'}</button>
-      ${api.remote ? `<button class="pill remote-device-button" data-remote-title="${target.id}">Play on device</button>` : ''}${resume ? `<button class="pill" data-restart="${resume.id}">${icon('restart')}Play from start</button>` : ''}${titleActions.save(items, target)}${api.editLists && api.canEditLists !== false ? '<button class="pill" data-action="title-lists">' + icon('plus') + 'Add to list</button>' : ''}<button class="pill" data-enqueue="${target.id}">${icon('plus')}Add to queue</button>${titleActions.mark(target)}${selected.kind === 'movie' ? titleActions.subtitleButton(target) : ''}${api.offlineRemove ? `<button class="pill" data-offline-remove="${esc(items.map(item => item.id).join(','))}" hidden>Remove from this device</button>` : ''}</div>
-      ${mnemoUi.panel(m, selected.kind, name, showSeasons(items, m))}
-      ${m?.rating ? `<div class="ratings"><div><p class="rating-label">TMDB</p><strong>${m.rating.toFixed(1)}</strong><small>/10 · ${m.votes.toLocaleString()} votes</small></div></div>` : ''}</div>
-    <div class="detail-panels">${selected.kind === 'show' ? episodesPanel(selected, items, resume, openSeason) : ''}
-      ${selected.editionGroup && items.length > 1 ? editionsPanel(items) : ''}
+      ${m?.overview ? `<div class="detail-about"><p class="detail-overview" id="detail-overview">${esc(m.overview)}</p><button class="text-button more-toggle" data-more-toggle aria-expanded="${overviewOpen}" aria-controls="detail-overview" hidden>${overviewOpen ? 'Less' : 'More'}</button></div>` : ''}
+      <div class="detail-actions">${splitOpen}<button class="pill primary${editionFilm ? ' split-main' : ''}" data-play="${target.id}"${resume ? ' data-exact' : ''}>${icon('play')}${resume ? `${resumeLabel(target.kind === 'show' ? code(target) : '', fmt(p.position))}${playedLength(target, p) ? `<span class="resume-bar" aria-hidden="true"><span data-progress="${Math.min(100, p.position / playedLength(target, p) * 100)}"></span></span>` : ''}` : playText}</button>${splitClose}
+      ${resume ? `<button class="pill" data-restart="${resume.id}">${icon('restart')}Play from start</button>` : ''}${selected.kind === 'show' ? '' : titleActions.save(items, target)}${selected.kind === 'movie' ? titleActions.subtitleButton(target) : ''}${selected.kind === 'movie' ? titleActions.mark(target) : ''}${api.offlineRemove ? `<button class="pill" data-offline-remove="${esc(includeEpisodeEditions(items, library.items).map(item => item.id).join(','))}" hidden>Remove from this device</button>` : ''}</div>
+      ${ratingsLine(m, selected.kind, name, showSeasons(items, m))}</div>
+    <div class="detail-panels">${selected.kind === 'show' ? episodesPanel(selected, items, resume, openSeason, target) : ''}
+      ${selected.kind !== 'show' && selected.editionGroup && items.length > 1 ? editionsPanel(items) : ''}
       ${castPanel(m)}${productionPanel(m)}${filePanel(selected, m)}</div></div>`;
   $('#title-links').hidden = !m?.tmdbId; $('#imdb-link').hidden = !m?.imdbId;
-  document.querySelectorAll('.detail').forEach(old => old.remove()); root.append(overlay); applyStyles(overlay); titleActions.paint(overlay);
-  mnemoUi.paint(overlay); mnemoUi.syncLink(m, selected.kind); void mnemoUi.refresh(m, selected.kind, showSeasons(items, m));
-  if (focus) restoreFocus($('.dock-back'));
+  document.querySelectorAll('.detail').forEach(old => old.remove()); root.append(overlay); syncLayers(); applyStyles(overlay); titleActions.paint(overlay);
+  fitOverview(overlay); mnemoUi.paint(overlay); mnemoUi.syncLink(m, selected.kind); void mnemoUi.refresh(m, selected.kind, showSeasons(items, m));
+  if (keep) { overlay.scrollTop = keep.top; restoreFocus(keep.focus && overlay.querySelector(`[data-complete="${CSS.escape(keep.focus)}"]`)); }
+  else if (focus) restoreFocus($('.dock-back'));
 }
-// A phone action menu: the toggle shows on phones only, and on wider screens the buttons inside sit in the row as plain buttons (the CSS decides).
-const menu = (toggle, items, cls = '') => `<span class="menu ${cls}">${toggle}<span class="menu-items">${items}</span></span>`;
 const menuToggle = (cls, label, content) => `<button class="${cls} menu-toggle" data-menu aria-haspopup="true" aria-expanded="false" aria-label="${esc(label)}">${content}</button>`;
-const titleActions = createTitleActions({ api, $, esc, icon, code, episodeName, completed, menu, menuToggle, toast });
+const titleActions = createTitleActions({ api, $, esc, icon, code, completed, menuToggle, toast });
 api.onOfflineChange?.(() => titleActions.paint());
 // Cast and production come from TMDB; a missing portrait gets the generated cover, like missing posters do.
 const castPanel = m => m?.cast?.length ? `<section class="panel flat cast-panel" aria-labelledby="cast-h"><div class="panel-head"><h3 id="cast-h">Cast</h3></div><div class="cast-grid">${m.cast.map(c => `<div class="cast-member"><span class="cast-photo art" data-hue="${coverSeed(c.name).hue}">${c.photo ? `<img src="${esc(c.photo)}" alt="" loading="lazy" draggable="false">` : icon('person')}</span><strong>${esc(c.name)}</strong>${c.role ? `<small>${esc(c.role)}</small>` : ''}</div>`).join('')}</div></section>` : '';
@@ -842,85 +1022,47 @@ function productionPanel(m) {
   const facts = productionFacts(m);
   return facts.length ? `<section class="panel flat" aria-labelledby="production-h"><div class="panel-head"><h3 id="production-h">Production</h3></div><div class="facts">${facts.map(([label, value, sub]) => `<div><p>${esc(label)}</p><strong>${esc(value)}</strong>${sub ? `<small>${esc(sub)}</small>` : ''}</div>`).join('')}</div></section>` : '';
 }
+// Which edition Play opens lives in the shared dropdown. Closed it stays quiet: a chevron beside Play, or "2 editions" on an episode.
+// Picking changes the default; it does not start playback. Each row carries its runtime and size.
+function editionPick(editions, choice, variant) {
+  const names = editionNames(editions);
+  const ask = choice.ask ? `<option value="" selected data-trigger="${editions.length} editions">Ask each time</option>` : '';
+  const options = editions.map(e => `<option value="${esc(e.id)}" data-detail="${esc(editionDetail(e))}"${!choice.ask && e.id === choice.item.id ? ' selected' : ''}>${esc(names.get(e.id))}</option>`).join('');
+  return `<span class="edition-pick ${variant}"><select data-edition-pick="${esc(editionKey(editions[0]))}" aria-label="Edition">${ask}${options}</select></span>`;
+}
 function editionsPanel(items) {
   return `<section class="panel flat" aria-labelledby="editions-title"><div class="panel-head"><h3 id="editions-title">Editions</h3></div>
     ${items.map(item => {
       const size = formatBytes(item.size || undefined);
-      const p = library.progress[item.id], label = item.editionLabel || item.title;
-      return `<button class="match-row edition-row" data-play="${item.id}">
-        ${icon('play')}<span class="min"><strong>${esc(label)}</strong><small>${esc([item.format, size, p?.position > 0 && !completed(item.id) ? 'Resume at ' + fmt(p.position) : ''].filter(Boolean).join(' · '))}</small></span>
+      const p = library.progress[item.id], label = editionNames(items).get(item.id);
+      return `<button class="match-row edition-row" data-play="${item.id}" data-play-edition="${item.id}">
+        ${icon('play')}<span class="min"><strong>${esc(label)}</strong><small>${esc([size, p?.position > 0 && !completed(item.id) ? 'Resume at ' + fmt(p.position) : ''].filter(Boolean).join(' · '))}</small></span>
       </button>`;
     }).join('')}</section>`;
 }
 
-function openTitleLists() {
-  const titleId = metaKey(selected);
-  const dialog = document.createElement('dialog');
-  dialog.className = 'match-dialog title-lists-dialog';
-  dialog.setAttribute('aria-labelledby', 'title-lists-heading');
-  dialog.innerHTML = `<div class="section-heading"><h2 id="title-lists-heading">Add to list</h2><button class="icon-button" aria-label="Close">${icon('close')}</button></div>
-    <div class="match-results"></div>
-    <form><label>New list <input name="name" maxlength="60" required></label><button class="pill" type="submit">Create and add</button></form>
-    <p class="match-note" role="status"></p>`;
-  document.body.append(dialog);
-  const rows = dialog.querySelector('.match-results'), form = dialog.querySelector('form'), status = dialog.querySelector('[role=status]');
-  const render = () => {
-    rows.innerHTML = listChoices(library.lists).map(list => `<div class="title-list-row">
-      <button class="match-row" data-list="${esc(list.id)}" aria-pressed="${list.titles.includes(titleId)}"><span><strong>${esc(list.name)}</strong>${list.titles.includes(titleId) ? '<small>Added · tap to remove</small>' : ''}</span></button>
-      ${list.id !== 'watch-later' ? `<button class="icon-button" data-delete-list="${esc(list.id)}" aria-label="Delete ${esc(list.name)}">${icon('trash')}</button>` : ''}
-    </div>`).join('');
-  };
-  let busy = false;
-  async function update(change) {
-    if (busy) return false;
-    busy = true;
-    try {
-      library.lists = await api.editLists(change);
-      rerender();
-      if (dialog.open) {
-        render();
-        rows.querySelector(`[data-list="${CSS.escape(change.listId || '')}"]`)?.focus();
-        status.textContent = 'Lists saved.';
-      }
-      return true;
-    } catch (error) {
-      status.textContent = failure(error);
-      return false;
-    } finally { busy = false; }
-  }
-  dialog.querySelector('.section-heading button').addEventListener('click', () => dialog.close());
-  rows.addEventListener('click', event => {
-    const button = event.target.closest('button');
-    if (button?.dataset.list) void update({ action: 'set', listId: button.dataset.list, titleId, present: button.getAttribute('aria-pressed') !== 'true' });
-    if (button?.dataset.deleteList && confirm('Delete this list?')) void update({ action: 'delete', listId: button.dataset.deleteList });
-  });
-  form.addEventListener('submit', async event => {
-    event.preventDefault();
-    if (await update({ action: 'create', name: form.elements.name.value, titleId })) form.reset();
-  });
-  dialog.addEventListener('close', () => {
-    dialog.remove();
-    root.querySelector('[data-action=title-lists]')?.focus();
-  }, { once: true });
-  render();
-  dialog.showModal();
-}
 // Episodes: one season at a time behind season tabs, each episode a card with its TMDB still, summary and progress.
 let detailSeason = null;
 const episodeInfo = item => hideEpisodeSpoilers(item) ? null : listedEpisode(item);
-function episodeCard(i, resume, firstUnwatched) {
+function episodeCard(i, resume) {
   const e = episodeInfo(i), p = library.progress[i.id], done = completed(i.id), now = resume?.id === i.id, pct = playedLength(i, p) ? Math.min(100, p.position / playedLength(i, p) * 100) : 0;
-  const facts = [runtimeText(e?.runtime), i.format, episodeState(p, fmt)].filter(Boolean);
-  return `<div class="episode-entry ${now ? 'current' : ''}"><button class="episode-row" data-play="${i.id}"><span class="episode-still ${artFor(i)}">${e?.still ? `<img src="${esc(e.still)}" alt="" loading="lazy" draggable="false">` : ''}<span class="episode-code">${code(i)}</span>${done ? `<span class="status-badge" aria-label="Watched">${icon('check')}</span>` : ''}${pct && !done ? `<span class="progress-track"><span class="progress-fill" data-progress="${pct}"></span></span>` : ''}<span class="episode-play">${icon('play')}</span></span><span class="episode-text min"><strong>${i.prelude ? '' : `${i.episode}. `}${esc(episodeName(i))}</strong><small>${facts.map(esc).join(' · ')}</small>${e?.overview ? `<span class="episode-overview">${esc(e.overview)}</span>` : ''}</span></button>${titleActions.episodeMenu(i)}${firstUnwatched && compareEpisodes(firstUnwatched, i) < 0 ? `<button class="mark-before" data-mark-before="${i.id}" aria-label="Mark episodes before ${esc(code(i))} watched">Mark earlier watched</button>` : ''}</div>`;
+  const facts = [runtimeText(e?.runtime), episodeState(p, fmt, done)].filter(Boolean);
+  return `<div class="episode-entry ${now ? 'current' : ''}"><button class="episode-row" data-play="${i.id}"><span class="episode-still ${artFor(i)}">${e?.still ? `<img src="${esc(e.still)}" alt="" loading="lazy" draggable="false">` : ''}<span class="episode-code">${code(i)}</span>${pct && !done ? `<span class="progress-track"><span class="progress-fill" data-progress="${pct}"></span></span>` : ''}<span class="episode-play">${icon('play')}</span></span><span class="episode-text min"><strong>${esc(episodeName(i))}</strong><small>${facts.map(esc).join(' · ')}</small>${e?.overview ? `<span class="episode-overview">${esc(e.overview)}</span>` : ''}</span></button>${episodeEditionsOn() && i.episodeEditionGroup ? episodeEditions(i) : ''}</div>`;
+}
+function episodeEditions(item) {
+  const all = editionsOf(library.items.filter(other => other.kind === 'show' && sameTitle(other, item)), item);
+  return all.length > 1 ? `<div class="episode-edition">${editionPick(all, chosenEdition(all, library.preferences, library.progress), 'edition-quiet')}</div>` : '';
 }
 function shownSeason(items, target) {
   return seasonKeys(items).find(s => detailSeason?.key === titleKey(target) && String(s) === detailSeason.season) ?? seasonKey(target);
 }
-function episodesPanel(selected, items, resume, open) {
+// What the Save control saves follows the season on show: the episode Play would start in it, or its first episode.
+const saveTarget = (items, target, season) => String(seasonKey(target)) === String(season) ? target : items.find(i => String(seasonKey(i)) === String(season)) || target;
+// Three flat areas, no panel behind them: season pills (left), show actions (right), then the episodes, each its own bordered row.
+function episodesPanel(selected, items, resume, open, target) {
   const seasons = seasonKeys(items);
-  const firstUnwatched = s => items.find(i => !completed(i.id) && sameRun(i, { seasonGroup: typeof s === 'string' ? s : '' }));
   const stats = s => { const eps = items.filter(i => seasonKey(i) === s); return { eps, watched: eps.filter(i => completed(i.id)).length }; };
-  return `<section class="panel wide episodes" aria-labelledby="episodes-h"><div class="panel-head"><h3 id="episodes-h">Episodes</h3>${seasons.length > 1 ? `<div class="chip-row season-tabs" role="tablist" aria-label="Seasons">${seasons.map(s => { const { eps, watched } = stats(s); return `<button class="chip" role="tab" data-season-tab="${esc(s)}" aria-selected="${s === open}" aria-pressed="${s === open}">${esc(seasonLabel(s))}<span class="season-count">${watched}/${eps.length}</span></button>`; }).join('')}</div>` : ''}<span class="panel-actions">${preludeActions(items)}<button class="text-button" data-mark-show>${markShowLabel(items.every(i => completed(i.id)))}</button><button class="text-button" data-enqueue-show="${selected.id}">Queue all</button></span></div>${seasons.map(s => { const { eps, watched } = stats(s); return `<section class="season" data-season-panel="${esc(s)}" ${s === open ? '' : 'hidden'}><div class="season-bar"><h3 class="season-heading">${esc(seasonLabel(s))} · ${eps.length} ${eps.length === 1 ? 'episode' : 'episodes'} · ${watched} watched</h3><button class="text-button" data-mark-season="${esc(s)}">${markSeasonLabel(watched === eps.length)}</button></div><div class="episode-grid">${eps.map(i => episodeCard(i, resume, firstUnwatched(s))).join('')}</div></section>`; }).join('')}</section>`;
+  return `<section class="episodes" aria-labelledby="episodes-h"><h3 id="episodes-h" class="sr-only">Episodes</h3><div class="episodes-bar">${seasons.length > 1 ? `<div class="chip-row season-tabs" role="tablist" aria-label="Seasons">${seasons.map(s => { const { eps, watched } = stats(s); return `<button class="chip" role="tab" data-season-tab="${esc(s)}" aria-selected="${s === open}" aria-pressed="${s === open}">${esc(seasonLabel(s))}<span class="season-count">${watched}/${eps.length}</span></button>`; }).join('')}</div>` : ''}<div class="episodes-actions"><span class="save-slot">${titleActions.save(items, saveTarget(items, target, open))}</span><button class="text-button" data-mark-show>${markShowLabel(items.every(i => completed(i.id)))}</button>${preludeActions(items)}</div></div>${seasons.map(s => { const { eps, watched } = stats(s); return `<section class="season" data-season-panel="${esc(s)}" ${s === open ? '' : 'hidden'}><div class="season-bar"><h3 class="season-heading">${esc(seasonLabel(s))} · ${eps.length} ${eps.length === 1 ? 'episode' : 'episodes'} · ${watched} watched</h3><button class="text-button" data-mark-season="${esc(s)}">${markSeasonLabel(watched === eps.length)}</button></div><div class="episode-grid">${eps.map(i => episodeCard(i, resume)).join('')}</div></section>`; }).join('')}</section>`;
 }
 // Any file can be the prelude, whatever it is called: the picker opens in the show's folder.
 const preludeActions = items => api.canEditPrelude === false ? '' : items.some(i => i.prelude) ? `<button class="text-button" data-action="pick-prelude">Change prelude…</button><button class="text-button" data-action="clear-prelude">Remove prelude</button>` : '<button class="text-button" data-action="pick-prelude">Add prelude…</button>';
@@ -931,13 +1073,25 @@ async function setPrelude(clear) {
   const reopen = library.items.find(i => i.groupId === key && i.kind === 'show' && !i.prelude) || library.items.find(i => i.groupId === key);
   selected = reopen || null; rerender();
 }
+function toggleOverview(button) {
+  const open = button.getAttribute('aria-expanded') !== 'true', text = $('#detail-overview'); if (!text) return;
+  overviewOpen = open; button.setAttribute('aria-expanded', String(open)); button.textContent = open ? 'Less' : 'More';
+  text.classList.toggle('clamped', !open);
+  text.style.maxHeight = `${open ? text.scrollHeight : (parseFloat(getComputedStyle(text).lineHeight) || 24) * OVERVIEW_LINES}px`;
+}
 function showSeason(season) {
   if (!selected) return;
   detailSeason = { key: titleKey(selected), season };
   document.querySelectorAll('[data-season-panel]').forEach(panel => { panel.hidden = panel.dataset.seasonPanel !== season; });
   document.querySelectorAll('[data-season-tab]').forEach(tab => { const on = tab.dataset.seasonTab === season; tab.setAttribute('aria-selected', String(on)); tab.setAttribute('aria-pressed', String(on)); });
+  const slot = document.querySelector('.save-slot');
+  if (slot && detailContext) { slot.innerHTML = titleActions.save(detailContext.items, saveTarget(detailContext.items, detailContext.target, season)); titleActions.paint($('#detail-overlay')); }
+  navHistory.replace();
 }
-const historyView = createHistoryView({ $, getLibrary: () => library, esc, displayName, episodeName, code, fmt });
+// A show's still, then the title's backdrop, then its poster; none while spoilers are hidden, so the generated cover shows.
+const historyView = createHistoryView({ el, getLibrary: () => library, displayName, episodeName, code, fmt, artKey: metaKey, hidden: hideEpisodeSpoilers, year: item => meta(item)?.year,
+  image: item => hideEpisodeSpoilers(item) ? '' : listedEpisode(item)?.still || meta(item)?.backdrop || meta(item)?.poster || '',
+  openTitle: id => { closeSettingsQuietly(); if (library.items.some(item => item.id === id)) openDetail(id); else navHistory.replace(); }, nav: () => navHistory, layers: syncLayers });
 // Manual TMDB matching: search, then pin a result (or none) to the title.
 let matchItem = null, matchTimer, matchRun = 0;
 const cleanName = text => String(text).replace(/[._]+/g, ' ').replace(/\s*[[(]?\b(?:19|20)\d{2}\b[\])]?.*$/, '').trim() || String(text);
@@ -1006,12 +1160,15 @@ async function assignMatch(tmdbId) {
   $('#match-dialog')?.close(); matchItem = null;
   toast(tmdbId === null ? 'Using the file name for this title.' : `Matched with ${displayName(item)}.`); rerender();
 }
-function closeDetail() {
+function closeDetail(internal = false) {
+  if (!internal && selected && navHistory.backIf(s => s.detail === selected.id)) return;
   closeMenus();
   const id = selected?.id, card = document.querySelector(`.card[data-detail="${id}"]`), centre = document.querySelector(`.reel-poster[data-slot="${centreSlot()}"]`);
   // Shrink back into the card (or the centre reel poster) the title came from, when it is on screen.
   const back = card?.querySelector('.cover') || (reel.list[reelCentre()]?.some(i => i.id === id) ? centre : null);
   const overlay = $('#detail-overlay'); selected = null;
+  if ($('#reel')) renderShowMeta(); // a rating changed in Details shows on the reel
+  if (!internal) { if (id && navHistory.stateMatches(s => s.detail === id)) navHistory.replace(); else navHistory.push(); }
   if (overlay && canAnimate()) {
     // Drop the id at once so the page underneath (and the dock's Back button) behave as closed while this plays out.
     overlay.removeAttribute('id'); overlay.style.pointerEvents = 'none';
@@ -1028,16 +1185,57 @@ function stopPlayback(token, keepUrl, options) {
   stopping = stopping.catch(() => {}).then(() => { if (token === generation) return api.stop(keepUrl, options); });
   return stopping;
 }
-async function play(id, keepQueue = false, compareEdition = false, remotePosition) {
+// The edition picked on purpose becomes the default for its title.
+const editionPicks = createEditionPicks();
+function setEdition(item) {
+  const key = editionKey(item), token = editionPicks.start(key, library.preferences.editions?.[key]);
+  library.preferences.editions = { ...library.preferences.editions, ...rememberEdition(item).editions };
+  void attempt(async () => {
+    try { await savePreferences(rememberEdition(item)); editionPicks.settle(key, token, item.id); }
+    catch (error) {
+      const { rollback, to } = editionPicks.settle(key, token, undefined);
+      if (rollback) {
+        const editions = { ...library.preferences.editions };
+        if (to === undefined) delete editions[key]; else editions[key] = to;
+        library.preferences.editions = editions;
+        if (detailId && $('#detail-overlay')) detail(detailId, false);
+        renderShowMeta();
+      }
+      throw error;
+    }
+  });
+}
+async function pickEdition(id) {
+  const item = library.items.find(i => i.id === id); if (!item) return;
+  if (editionKey(item) && (item.kind === 'show' ? episodeEditionsOn() : editionsOn())) setEdition(item);
+  return play(id, true);
+}
+// Play on a title with several editions and none chosen yet asks which one.
+async function playOrAsk(id) {
+  const item = library.items.find(i => i.id === id), on = item?.kind === 'show' ? episodeEditionsOn() : editionsOn();
+  const editions = on && item && editionKey(item) ? editionsOf(library.items, item) : [];
+  if (editions.length < 2) return play(id);
+  const choice = chosenEdition(editions, library.preferences, library.progress);
+  // Title-level Play opens the edition the title plays, whichever file the button carried; the exact file is explicit.
+  // A remembered pick is explicit; a file chosen only by progress still yields to a download-upgrade favourite.
+  if (!choice.ask) return play(choice.item.id, library.preferences.editions?.[editionKey(item)] === choice.item.id);
+  // A fresh Play with a saved download-upgrade favourite plays it without asking.
+  if (Object.values(library.movieEditions || {}).some(group => group.editions.includes(id) && group.favorite && library.items.some(other => other.id === group.favorite))) return play(id);
+  const pick = await askEdition({ editions, title: displayName(item), esc, icon, resumeAt: edition => library.progress[edition.id]?.position > 0 && !completed(edition.id) ? 'Resume at ' + fmt(library.progress[edition.id].position) : '' });
+  if (pick) return pickEdition(pick.id);
+}
+async function play(id, compareEdition = false, remotePosition, fromHistory = false) {
   const editions = !compareEdition && remotePosition === undefined && Object.values(library.movieEditions || {}).find(group => group.editions.includes(id));
-  const favorite = editions?.favorite && library.items.some(item => item.id === editions.favorite);
+  const favorite = !fromHistory && editions?.favorite && library.items.some(item => item.id === editions.favorite);
   if (favorite) id = editions.favorite;
   const item = library.items.find(i => i.id === id); if (!item) return;
   const token = ++generation; subtitleGeneration++;
   if (sleepMode === 'episode' && current?.id !== id) setSleepTimer('off');
-  // Starting playback from the library always opens with the queue closed; next, previous and autoplay keep it as it was.
-  if (view !== 'player') queueOpen = false;
-  hidePreview(); remember();
+  // Starting playback from the library always opens with Up next closed; next, previous and autoplay keep it as it was.
+  const fromLibrary = view !== 'player';
+  const prevScroll = fromLibrary ? $('.shell')?.scrollTop || 0 : undefined;
+  if (fromLibrary) queueOpen = false;
+  hidePreview(); remember(true);
   // The web checkpoint is already durable locally. Playback can switch while it syncs.
   if (api.savedPlayback) void attempt(save);
   else await save();
@@ -1048,43 +1246,33 @@ async function play(id, keepQueue = false, compareEdition = false, remotePositio
   if (saved && api.inspectOnline) {
     const full = await api.inspectOnline(id).catch(() => null);
     if (token !== generation) return;
-    if (full && !savedServes(saved.info, full, library.preferences.tracks?.[titleKey(item)], library.preferences)) saved = null;
+    if (full && !savedServes(saved.info, full, library.preferences.tracks?.[titleKey(item)], library.preferences, canSwitchSavedAudio())) saved = null;
   }
   loading = true; frameRun++; selected = null;
   // A preloaded stream is used only if its track choice still matches what this title would pick now.
   const fresh = remotePosition === undefined && prepared?.id === id && (!saved || prepared.url.split('#')[0] === saved.url)
     && (({ audio: a, subtitle: s, delay: d, audioDelay: x }) => a === prepared.audio && s === prepared.subtitle && d === prepared.delay && x === prepared.audioDelay)(chooseTracks(item, prepared.info));
   const ready = fresh ? prepared : null; if (ready) prepared = null; discardPrepared();
+  closeSettingsQuietly(); savedPage?.(); savedPage = null;
   resetPlayer(); playIntent = true;
   await stopPlayback(token, saved?.url || ready?.url, saved ? { background: true } : undefined);
   if (token !== generation) { if (ready) releaseBuffer(ready.element); return; }
-  current = item; savedAsset = saved || null; view = 'player'; sidePanel = null; subtitle = null; subtitleText = null; delay = 0; audioDelay = 0; playbackError = ''; markerDraft = null; segmentStatus = '';
-  const previousQueue = library.queue;
-  // Server-backed comparison plays use the queue's usual append order.
-  if (compareEdition && !api.changeQueue) library.queue = [id, ...library.queue.filter(queued => queued !== id)];
-  else if (favorite) library.queue = [...new Set(library.queue.map(queued => editions.editions.includes(queued) ? id : queued))];
+  current = item; savedAsset = saved || null; view = 'player'; sidePanel = null; subtitle = null; lastSubtitle = null; lastExternalText = null; subtitleText = null; delay = 0; audioDelay = 0; playbackError = ''; markerDraft = null; segmentStatus = '';
   if (item.kind === 'show') {
     rewatchingShow = completed(id);
-    dismissedShow = isContinueDismissed(orderedEpisodes(item), library.progress);
+    dismissedShow = isContinueDismissed(withEditions(orderedEpisodes(item)), library.progress);
   }
-  if (keepQueue) {
-    if (!library.queue.includes(id)) library.queue = [...library.queue, id];
-  } else {
-    const byId = new Map(queueItems(library.queue, library.items).map(entry => [entry.id, entry]));
-    const queued = library.queue.map(id => byId.get(id) || { id });
-    library.queue = playQueue(queued, item, orderedEpisodes(item)).map(entry => entry.id);
-  }
-  if (api.changeQueue && api.isOffline) {
-    const change = queueChange(previousQueue, library.queue);
-    if (change.add.length || change.remove.length) { library.queue = previousQueue; toast(QUEUE_RECONNECT); }
-  } else if (api.changeQueue) void attempt(() => queueView.commit(previousQueue));
   info = { duration: 0, audio: [], subtitles: [], chapters: [] }; renderPlayer(ready?.element);
+  if (!fromHistory) { if (fromLibrary) navHistory.push(prevScroll); else navHistory.replace(); }
   try {
     if (ready) {
       // Preloaded: tracks were chosen and the stream has been buffering; the inspect call only tells the scanner what plays.
       ({ info, audio, subtitle, delay, audioDelay, subtitleText } = ready); if (!saved) void api.inspect(id).catch(() => {});
     } else {
       const metadata = saved ? { ...saved.info, qualities: [] } : await api.inspect(id); if (token !== generation) return; info = metadata;
+      // Without audioTracks only the first saved track can play, so the others are not offered.
+      savedAudioHidden = saved && !canSwitchSavedAudio() ? Math.max(0, info.audio.length - 1) : 0;
+      if (savedAudioHidden) info = { ...info, audio: info.audio.slice(0, 1) };
       ({ audio, subtitle, delay, audioDelay } = chooseTracks(item, info));
       if (info.subtitles.find(t => t.index === subtitle)?.text) {
         const text = saved ? saved.subtitles[subtitle] ?? null : await api.subtitles({ id, index: subtitle }).catch(() => null);
@@ -1114,7 +1302,7 @@ function chooseTracks(item, details) {
 }
 function startAt(item, duration) {
   const progress = library.progress[item.id];
-  if (!progress || completed(item.id)) return 0;
+  if (!progress || isCompleted(progress)) return 0;
   if (item.kind === 'show') return Math.min(progress.position, Math.max(0, duration - .1));
   return reachedPlaybackEnd(progress.position, duration) ? 0 : progress.position;
 }
@@ -1126,7 +1314,7 @@ let prepared = null, preparing = null;
 function discardPrepared() { preparing = null; if (!prepared) return; releaseBuffer(prepared.element); prepared.element.removeAttribute('src'); prepared.element.load(); prepared = null; }
 async function prepareNext(position) {
   if (!current || !info?.duration || preparing || loading) return;
-  const id = nextInQueue(1); if (!id || prepared?.id === id) return;
+  const id = adjacentEpisode(1); if (!id || prepared?.id === id) return;
   const inOutro = reachedOutro(position, info.duration, library.markers?.[current.id] || []);
   if (info.duration - position > PRELOAD_LEAD && !inOutro) return;
   discardPrepared();
@@ -1158,6 +1346,17 @@ async function adoptStream(ready, token) {
 }
 const inPictureInPicture = player => !!player && document.pictureInPictureElement === player;
 const canPictureInPicture = player => !!(document.pictureInPictureEnabled && player?.videoWidth && !player.disablePictureInPicture && typeof player.requestPictureInPicture === 'function');
+function updateFullscreenButton() {
+  const button = $('#fullscreen-button'); if (!button) return;
+  const label = fullscreenActive ? 'Exit fullscreen (F)' : 'Fullscreen (F)';
+  button.innerHTML = icon(fullscreenActive ? 'exitFullscreen' : 'fullscreen'); button.setAttribute('aria-label', label); button.title = label;
+}
+// The picture's size as it plays (after any quality tier), not the file's codec or container.
+function updateQualityBadge() {
+  const badge = $('#quality-badge'); if (!badge) return;
+  badge.textContent = info?.video && video?.videoWidth ? resolutionLabel(video.videoWidth, video.videoHeight) : '';
+  badge.parentElement.classList.toggle('has-badge', !!badge.textContent);
+}
 function updatePictureInPicture() {
   const button = $('[data-action="picture-in-picture"]');
   if (!button) return;
@@ -1176,12 +1375,17 @@ let autoSkip;
 function renderPlayer(adopt = null) {
   autoSkip = createAutoSkip();
   document.body.classList.add('in-player');
-  const heading = current.kind === 'show' ? `${displayName(current)} · ${code(current)}` : current.kind === 'movie' ? [meta(current)?.year, runtimeText(meta(current)?.runtime)].filter(Boolean).join(' · ') || current.format : itemMeta(current);
-  root.innerHTML = `<div class="player-layout"><main class="stage"><video id="video" playsinline crossorigin="anonymous"></video><div id="subtitle-overlay" class="subtitle-overlay"><div id="subtitle-caption" class="subtitle-caption"></div></div><div class="player-top">${ib('back', 'Back to library (Esc)', 'library')}<div class="player-heading"><h1>${esc(current.kind === 'show' ? episodeName(current) : displayName(current))}</h1><p>${esc(heading)}</p><div class="player-chips" id="player-chips"></div></div><div class="player-actions" id="player-actions"></div>${api.remote ? '<button class="pill remote-device-button player-device-button" data-action="devices">Devices</button>' : ''}</div><div class="stage-message" id="stage-message"></div><div class="player-controls"><div class="timeline"><span class="time time-pair"><span id="position">0:00</span><span class="time-sep" aria-hidden="true">/</span><span id="duration">0:00</span></span><div class="seek-area"><div class="seek-marks" id="seek-marks" aria-hidden="true"></div><input class="seek" id="seek" type="range" min="0" max="1" step=".1" value="0" aria-label="Seek"><div id="seek-preview" class="seek-preview" role="tooltip" aria-label="Seek preview" hidden><img id="seek-preview-image" alt="Frame preview" hidden><span id="seek-preview-status">Loading preview…</span><strong id="seek-preview-section" hidden></strong><output id="seek-preview-time"></output></div></div><span class="time" id="remaining" title="Time left">-0:00</span></div><div class="control-row"><div class="control-group">${ib('prev', 'Previous in queue', 'previous')}<button class="icon-button skip-button" data-action="backward" aria-label="Back ${SKIP} seconds" title="Back ${SKIP} seconds (←)">${skipIcon(true, SKIP)}</button><button class="icon-button play-toggle" id="play-toggle" data-action="toggle" aria-label="Play">${icon('play')}</button><button class="icon-button skip-button" data-action="forward" aria-label="Forward ${SKIP} seconds" title="Forward ${SKIP} seconds (→)">${skipIcon(false, SKIP)}</button>${ib('next', 'Next in queue', 'next')}${ib('volume', 'Mute (M)', 'mute')}<input id="volume" class="volume" type="range" min="0" max="${MAX_VOLUME}" step=".01" value="${library.preferences.volume}" aria-label="Volume"><output class="volume-value" id="volume-value"></output></div><div class="control-group"><button class="icon-button speed" data-action="speed" aria-label="Change playback speed">1×</button><button class="icon-button" id="tracks-button" data-action="tracks" aria-label="Audio and subtitles" title="Audio and subtitles">${icon('tracks')}</button>${ib('queue', 'Queue', 'queue', queueOpen ? 'active' : '')}<button class="icon-button" data-action="picture-in-picture" aria-label="Picture-in-picture" aria-pressed="false" title="Picture-in-picture" hidden>${icon('pictureInPicture')}</button>${ib('fullscreen', 'Fullscreen (F)', 'fullscreen')}</div></div></div><div id="segment-tools" class="segment-tools"></div><div id="tracks"></div></main><aside id="queue" class="queue-panel" aria-label="Queue" ${queueOpen ? '' : 'hidden'}></aside></div>`;
+  const heading = current.kind === 'show' ? `${displayName(current)} · ${code(current)}` : current.kind === 'movie' ? [meta(current)?.year, runtimeText(meta(current)?.runtime)].filter(Boolean).join(' · ') : itemMeta(current);
+  const isShow = current.kind === 'show';
+  root.innerHTML = `<div class="player-layout"><main class="stage" tabindex="-1"><video id="video" playsinline crossorigin="anonymous"></video><div id="subtitle-overlay" class="subtitle-overlay"><div id="subtitle-caption" class="subtitle-caption"></div></div><div class="player-top">${ib('back', 'Back to library (Esc)', 'library')}<div class="player-heading"><h1><span>${esc(isShow ? episodeName(current) : displayName(current))}</span></h1><p>${esc(heading)}</p></div><div class="player-actions" id="player-actions"></div></div><div class="stage-message" id="stage-message"></div><div class="player-controls"><div class="timeline"><span class="time time-pair"><span id="position">0:00</span><span class="time-sep" aria-hidden="true">/</span><span id="duration">0:00</span></span><div class="seek-area"><div class="seek-marks" id="seek-marks" aria-hidden="true"></div><input class="seek" id="seek" type="range" min="0" max="1" step=".1" value="0" aria-label="Seek"><div id="seek-preview" class="seek-preview" role="tooltip" aria-label="Seek preview" hidden><img id="seek-preview-image" alt="Frame preview" hidden><span id="seek-preview-status">Loading preview…</span><strong id="seek-preview-section" hidden></strong><output id="seek-preview-time"></output></div></div><span class="time" id="remaining" title="Time left">-0:00</span></div><div class="control-row"><div class="control-group">${ib('prev', 'Previous episode', 'previous')}<button class="icon-button skip-button" data-action="backward" aria-label="Back ${SKIP} seconds" title="Back ${SKIP} seconds (←)">${skipIcon(true, SKIP)}</button><button class="icon-button play-toggle" id="play-toggle" data-action="toggle" aria-label="Play">${icon('play')}</button><button class="icon-button skip-button" data-action="forward" aria-label="Forward ${SKIP} seconds" title="Forward ${SKIP} seconds (→)">${skipIcon(false, SKIP)}</button>${ib('next', 'Next episode', 'next')}${ib('volume', 'Mute (M)', 'mute')}<input id="volume" class="volume" type="range" min="0" max="${MAX_VOLUME}" step=".01" value="${library.preferences.volume}" aria-label="Volume"><output class="volume-value" id="volume-value"></output></div><div class="control-group"><button class="icon-button" id="tracks-button" data-action="tracks" aria-label="Audio and subtitles" title="Audio and subtitles" aria-expanded="false">${icon('tracks')}</button><button class="icon-button settings-button" id="settings-button" data-action="player-settings" aria-label="Playback settings" title="Playback settings" aria-expanded="false">${icon('settings')}<span class="quality-badge" id="quality-badge"></span></button>${isShow ? ib('queue', 'Up next', 'queue', queueOpen ? 'active' : '') : ''}<button class="icon-button" data-action="picture-in-picture" aria-label="Picture-in-picture" aria-pressed="false" title="Picture-in-picture" hidden>${icon('pictureInPicture')}</button><button class="icon-button" id="fullscreen-button" data-action="fullscreen"></button></div></div></div><div id="segment-tools" class="segment-tools"></div><div id="tracks"></div></main><aside id="queue" class="queue-panel" aria-label="Up next" tabindex="-1" ${isShow && queueOpen ? '' : 'hidden'}></aside></div>`;
   if (adopt) { $('#video').replaceWith(adopt); adopt.id = 'video'; adopt.dataset.preloaded = String(adopt.readyState); }
-  video = $('#video'); applyVolume(library.preferences.volume); updateVolume(); applySubStyle();
+  video = $('#video'); applyVolume(library.preferences.volume); updateVolume(); applySubStyle(); updateFullscreenButton();
+  trackFilter = ''; unfolded = new Set(); panelView = null;
+  $('#tracks').addEventListener('keydown', panelKeys); $('#tracks').addEventListener('input', panelInput);
   const player = video, events = playerEvents = new AbortController();
   setupSubtitleOverlay(events.signal);
+  // The stage narrows when Up next docks beside it (and with the window): an open panel follows its button and stays inside.
+  const stageSize = new ResizeObserver(() => { if (sidePanel) anchorPanel($('#tracks .tracks-panel')); }); stageSize.observe($('.stage')); events.signal.addEventListener('abort', () => stageSize.disconnect());
   startMediaSession();
   let skipping = false;
   let recoveryTimer, recoveryAttempts = 0;
@@ -1199,6 +1403,7 @@ function renderPlayer(adopt = null) {
   const watchBuffering = () => { clearTimeout(recoveryTimer); const token = generation; recoveryTimer = setTimeout(() => { if (token === generation) recover(); }, 25000); };
   const listen = (name, callback) => player.addEventListener(name, event => { if (video === player && view === 'player') callback(event); }, { signal: events.signal });
   for (const event of ['loadedmetadata', 'resize', 'emptied', 'enterpictureinpicture']) listen(event, updatePictureInPicture);
+  for (const event of ['loadedmetadata', 'resize', 'emptied']) listen(event, updateQualityBadge);
   listen('leavepictureinpicture', () => {
     updatePictureInPicture();
     if (!loading && !pendingStream) { playIntent = !player.paused; updateToggle(); }
@@ -1231,7 +1436,7 @@ function renderPlayer(adopt = null) {
     const stop = sleepMode === 'episode' || (sleepDeadline && Date.now() >= sleepDeadline);
     if (stop) expireSleepTimer();
     else setPlaying(false);
-    remember(); void attempt(save); if (!stop && library.preferences.autoplay) void step(1);
+    remember(true); void attempt(save); if (!stop && library.preferences.autoplay) void step(1);
   });
   listen('error', recover);
   listen('durationchange', measureSaved);
@@ -1280,14 +1485,22 @@ function applyVolume(value) {
 const currentVolume = () => boost?.element === video ? video.volume * boost.gain.gain.value : video.volume;
 function updateVolume() { const input = $('#volume'), output = $('#volume-value'); if (!input || !video) return; const volume = currentVolume(); input.value = volume; fillRange(input); output.textContent = video.muted ? 'Muted' : `${Math.round(volume * 100)}%`; output.classList.toggle('boosted', !video.muted && volume > 1.005); }
 function scheduleIdle() { clearTimeout(idleTimer); idleTimer = setTimeout(() => { if (view === 'player' && !video.paused && !sidePanel && !loading && !previewHovered && !$('.stage').querySelector(':focus-visible')) $('.stage').classList.add('idle'); }, 3200); }
+// The saved file holds the kept tracks in the order its info lists them.
+function applySavedAudio() {
+  const tracks = video?.audioTracks, at = info.audio.findIndex(track => track.index === audio);
+  if (!savedAsset || !tracks || tracks.length < 2 || at < 0) return;
+  for (let i = 0; i < tracks.length; i++) tracks[i].enabled = i === at;
+}
 function updateMetadata() {
-  $('#player-chips').innerHTML = `<span class="chip">${esc(current.format)}</span>${info.video ? `<span class="chip">${info.video.height}p · ${esc(info.video.codec.toUpperCase())}</span>` : '<span class="chip">Audio</span>'}${info.audio.length ? `<span class="chip">${esc(info.audio.find(a => a.index === audio)?.codec.toUpperCase())}</span>` : ''}`;
+  updateQualityBadge();
   $('#seek').max = info.duration || 1; $('#duration').textContent = fmt(info.duration); showTimes(offset + (video?.currentTime || 0)); renderSeekMarks();
+  // A panel opened while the file was still being inspected fills in now, keeping its focus.
+  if (sidePanel) renderTracks();
 }
 async function loadStream(position, shouldPlay = true, token = generation, savedUrl) {
   playIntent = shouldPlay; loading = true; playbackError = ''; showMessage(); updateToggle(); pendingStream = { id: current.id, position };
   const result = savedUrl ? { url: savedUrl, offset: 0, diagnostics: savedDiagnostics } : await api.stream({ id: current.id, offset: position, audio, bitmapSubtitle: bitmapTrack()?.index ?? null, subtitleDelay: delay, audioDelay, ...playbackOptions(info, audio, video.dataset.forceTranscode === 'true') }); if (token !== generation) return;
-  diagnostics = result.diagnostics; if (sidePanel === 'tracks') renderTracks();
+  diagnostics = result.diagnostics; if (panelRoot(sidePanel) === 'settings') renderTracks();
   offset = result.offset; streamId = current.id;
   const player = video, start = Math.max(0, position - offset);
   // Preserve the target until this source has reached it. load() emits zero-time
@@ -1304,6 +1517,7 @@ async function loadStream(position, shouldPlay = true, token = generation, saved
   settlePending = settle;
   player.addEventListener('loadedmetadata', () => { if (token === generation && video === player && start) player.currentTime = start; }, { once: true });
   player.addEventListener('timeupdate', settle);
+  if (savedAsset && String(result.url).split('#')[0] === savedAsset.url) player.addEventListener('loadedmetadata', () => { if (video === player) applySavedAudio(); }, { once: true });
   releaseBuffer(video);
   video.src = result.progressive ? result.url : bufferPlayback(video, result.url, info.duration - offset, !!info.video); video.load(); applySubtitle(); updateTime();
   if (playIntent) { try { await video.play(); } catch (error) { if (token === generation && error.name !== 'AbortError') playbackFailed(error); } }
@@ -1345,7 +1559,7 @@ async function setRemotePlaying(playing) {
 async function receiveRemote({ action, itemId, position }) {
   if (action === 'start') {
     if (!library.items.some(item => item.id === itemId)) throw new Error('That title is unavailable on this device.');
-    await play(itemId, false, false, position);
+    await play(itemId, false, position);
     if (remotePlayback()?.itemId !== itemId || video.paused) throw new Error('Could not start playback here.');
     return;
   }
@@ -1359,7 +1573,7 @@ function openDevices(itemId) {
   const player = itemId ? null : video;
   const start = itemId ? {
     label: 'Play on selected device',
-    snapshot: () => ({ itemId, position: completed(itemId) ? 0 : library.progress[itemId]?.position || 0 }),
+    snapshot: () => ({ itemId, position: isCompleted(library.progress[itemId]) ? 0 : library.progress[itemId]?.position || 0 }),
   } : view === 'player' ? {
     label: 'Continue on selected device',
     snapshot: () => {
@@ -1382,7 +1596,7 @@ function updateTime() {
   showTimes(position); if (document.activeElement !== seek) seek.value = position;
   const loaded = video.dataset.bufferComplete === 'true' ? info.duration : offset + (video.buffered.length ? video.buffered.end(video.buffered.length - 1) : 0);
   seek.style.setProperty('--buffered', `${info.duration ? Math.min(100, loaded / info.duration * 100) : 0}%`);
-  fillRange(seek); updateSkip(position);
+  fillRange(seek); updateSkip(position); markChapter(playhead());
   if (Number.isFinite(info.duration) && info.duration > 0) navigator.mediaSession?.setPositionState?.({
     duration: info.duration, position: Math.min(info.duration, Math.max(0, pendingStream?.position ?? position)), playbackRate: video.playbackRate
   });
@@ -1405,7 +1619,7 @@ function setSleepTimer(mode) {
   const delayMs = Number(mode) * 60_000;
   sleepDeadline = delayMs > 0 ? Date.now() + delayMs : 0;
   if (sleepDeadline) sleepTimer = setTimeout(expireSleepTimer, delayMs);
-  const select = $('#sleep-timer'); if (select) select.value = mode;
+  if (panelRoot(sidePanel) === 'settings') renderTracks();
 }
 function expireSleepTimer() {
   setSleepTimer('off'); setPlaying(false); toast('Sleep timer ended.');
@@ -1456,7 +1670,7 @@ function playbackFailed(error) {
 }
 async function retryPlayback() {
   // Nothing was inspected yet, so there is no stream to ask for again: start the title over.
-  if (!info.duration) return play(current.id, true);
+  if (!info.duration) return play(current.id);
   const token = ++generation;
   try { await loadStream(pendingStream?.id === current.id ? pendingStream.position : offset + video.currentTime, true, token); }
   catch (error) { if (token === generation) playbackFailed(error); }
@@ -1466,21 +1680,30 @@ function refreshQueue() {
   if (view === 'player') renderQueue();
 }
 const queueView = createQueueView({ getLibrary: () => library, getCurrent: () => view === 'player' ? current : null,
-  completed, saveQueue, refresh: refreshQueue, toast, sameTitle, displayName, episodeName, episodeInfo, hideEpisodeSpoilers, meta, artFor, code, fmt, icon, esc });
+  completed, displayName, episodeName, episodeInfo, hideEpisodeSpoilers, artFor, code, fmt, icon, esc });
 function renderQueue() {
-  const panel = $('#queue'); if (!panel) return; const visible = fullscreenActive ? fullscreenQueueOpen : queueOpen; panel.hidden = !visible;
+  const panel = $('#queue'); if (!panel) return;
+  const isShow = current?.kind === 'show';
+  const visible = isShow && (fullscreenActive ? fullscreenQueueOpen : queueOpen);
+  panel.hidden = !visible;
   document.querySelector('[data-action="queue"]')?.classList.toggle('active', visible);
   $('.player-layout')?.classList.toggle('with-queue', visible);
-  panel.innerHTML = queueView.markup();
+  const focused = panel.contains(document.activeElement) ? document.activeElement : null, key = focused && focusKey(focused);
+  const at = focused ? [...panel.querySelectorAll('.queue-row')].findIndex(row => row.contains(focused)) : -1;
+  patchInner(panel, isShow ? queueView.markup() : '');
+  if (key && document.activeElement !== panel.querySelector(key)) {
+    // A focused episode that left the list hands focus to the row now in its place (or the one before), else the panel.
+    const rows = panel.querySelectorAll('.queue-row'), row = rows[Math.min(at, rows.length - 1)], name = key.startsWith('[') && key.slice(1, key.indexOf('='));
+    (panel.querySelector(key) || (at >= 0 && row && ((name && row.querySelector(`[${name}]`)) || row.querySelector('button'))) || panel).focus({ preventScroll: true });
+  }
   applyStyles(panel); updateSkip(offset + (video?.currentTime || 0));
-  for (const [action, direction] of [['previous', -1], ['next', 1]]) { const button = $(`.control-row [data-action="${action}"]`); if (button) button.disabled = !nextInQueue(direction); }
+  for (const [action, direction] of [['previous', -1], ['next', 1]]) { const button = $(`.control-row [data-action="${action}"]`); if (button) button.disabled = !adjacentEpisode(direction); }
 }
-function nextInQueue(direction) {
-  if (!current) return null;
-  const items = queueItems(library.queue, library.items);
-  return (direction < 0 ? previousInQueue(items, current) : nextQueued(items, current, item => completed(item.id)))?.id ?? null;
+function adjacentEpisode(direction) {
+  if (!current || current.kind !== 'show') return null;
+  return (direction < 0 ? previousEpisode(library.items, current.id, runOptions()) : nextEpisode(library.items, current.id, runOptions()))?.id ?? null;
 }
-async function step(direction) { const id = nextInQueue(direction); if (id) await play(id, true); }
+async function step(direction) { const id = adjacentEpisode(direction); if (id) await play(id); }
 const scanningSegments = new Set();
 function acceptMarkers(id, detected) {
   library.markers ||= {};
@@ -1515,8 +1738,13 @@ async function detectMarkers(id, force = false) {
 }
 function renderSegments() {
   const actionsPanel = $('#player-actions'), tools = $('#segment-tools'); if (!actionsPanel || !tools || !current) return;
-  actionsPanel.innerHTML = `<button class="pill" data-action="complete-current">${markLabel(completed(current.id))}</button><button class="pill ${sidePanel === 'segments' ? 'active' : ''}" id="segments-button" data-action="segments" aria-label="Skip segment settings" aria-expanded="${sidePanel === 'segments'}">Skip segments${isScanning(current.id) ? ' · Scanning…' : ''}</button>`;
-  if (!$('#skip-segment')) tools.innerHTML = '<button class="pill" id="skip-segment" data-action="skip-segment" aria-keyshortcuts="Enter" hidden></button><button class="pill" id="credits-next" data-action="next" hidden>Next episode</button>';
+  const done = completed(current.id), scanning = isScanning(current.id), focused = actionsPanel.contains(document.activeElement) && document.activeElement.dataset.action;
+  const chip = (action, label, name, { id = '', on = false, aria = label, expanded } = {}) => `<button class="action-chip ${on ? 'on' : ''}" ${id ? `id="${id}"` : ''} data-action="${action}" aria-label="${aria}" ${expanded === undefined ? '' : `aria-expanded="${expanded}"`}><span class="action-label" aria-hidden="true">${label}</span><span class="action-icon">${icon(name)}</span></button>`;
+  actionsPanel.innerHTML = (api.remote ? chip('devices', 'Devices', 'devices') : '')
+    + chip('segments', scanning ? 'Scanning for skips…' : 'Skip segments', 'segments', { id: 'segments-button', on: sidePanel === 'segments', aria: scanning ? 'Skip segment settings, scanning for skips' : 'Skip segment settings', expanded: panelRoot(sidePanel) === 'segments' })
+    + chip('complete-current', markLabel(done), 'check', { on: done });
+  if (focused) actionsPanel.querySelector(`[data-action="${focused}"]`)?.focus({ preventScroll: true });
+  if (!$('#skip-segment')) tools.innerHTML = '<button class="pill" id="skip-segment" data-action="skip-segment" aria-keyshortcuts="Enter" disabled>Skip</button><button class="pill" id="credits-next" data-action="next" hidden>Next episode</button>';
   renderSeekMarks(); updateSkip(offset + (video?.currentTime || 0));
 }
 // Seek bar sections: skip ranges are drawn and labelled on the bar, chapters get a tick at each start. Hovering names the
@@ -1539,61 +1767,191 @@ function updateSkip(position) {
   const button = $('#skip-segment'); if (!button || !current) return;
   const marker = activeMarker(position);
   const next = $('#credits-next');
-  const nextId = current.kind === 'show' && reachedOutro(position, info?.duration, library.markers?.[current.id] || []) ? nextInQueue(1) : null;
-  const nextItem = nextId ? library.items.find(item => item.id === nextId) : null;
-  next.hidden = !nextItem;
-  if (nextItem) next.textContent = nextLabel(nextItem);
-  button.hidden = !marker;
-  if (!button.hidden) button.innerHTML = `Skip ${esc(marker.type)}<kbd class="key-hint" aria-hidden="true">Enter</kbd>`;
+  const nextId = current.kind === 'show' && reachedOutro(position, info?.duration, library.markers?.[current.id] || []) ? adjacentEpisode(1) : null;
+  next.hidden = !nextId;
+  if (nextId) next.textContent = 'Next episode';
+  // Always on screen; it names and enables itself inside an intro, recap or outro.
+  button.disabled = !marker;
+  button.innerHTML = marker ? `Skip ${esc(marker.type)}<kbd class="key-hint" aria-hidden="true">Enter</kbd>` : 'Skip';
 }
 function activeMarker(position) {
   return (library.markers?.[current?.id] || []).find(s => position >= s.start && position < s.end);
 }
-function openPanel(name) {
-  sidePanel = sidePanel === name ? null : name;
-  renderTracks();
-}
 function segmentsPanel() {
   const markers = library.markers?.[current.id] || [];
   const rows = markers.map((s, index) => `<div class="marker-row"><span class="marker-type">${esc(s.type)}</span><span class="mono">${fmt(s.start)} – ${fmt(s.end)}</span><span class="dim">${s.source === 'automatic' ? 'Detected' : 'Manual'}</span><button class="text-button" data-marker-seek="${index}">Jump</button><button class="text-button" data-marker-remove="${index}" aria-label="Remove ${esc(s.type)} marker">Remove</button></div>`).join('');
-  return `<section class="tracks-panel segments-panel" aria-label="Skip segments"><div class="tracks-heading"><h3>Skip segments</h3><button class="icon-button" data-action="segments" aria-label="Close skip segments">×</button></div>
-    <label class="player-setting"><span>Auto-skip intros and recaps</span><input id="auto-skip" type="checkbox" ${library.preferences.autoSkip === true ? 'checked' : ''}></label>
-    <p class="scan-note">A skip button appears while playback is inside one of these ranges.${current.kind === 'show' ? ' Matro compares episodes of this season to find intros, recaps and outros.' : ''}</p>
-    <div class="marker-list">${rows || '<p class="scan-note">No skip ranges for this file yet.</p>'}</div>
+  return panelShell('segments', 'Skip segments', `${panelHead('Skip segments', null, 'Close skip segments')}
+    <label class="panel-setting"><span>Auto-skip intros and recaps</span><input id="auto-skip" type="checkbox" ${library.preferences.autoSkip === true ? 'checked' : ''}></label>
+    <p class="panel-note">A skip button appears while playback is inside one of these ranges.${current.kind === 'show' ? ' Matro compares episodes of this season to find intros, recaps and outros.' : ''}</p>
+    <div class="panel-list marker-list">${rows || '<p class="panel-note">No skip ranges for this file yet.</p>'}</div>
     <div class="marker-actions">${markerDraft ? `<span>${esc(markerDraft.type)} starts at ${fmt(markerDraft.start)} — seek to its end</span><button class="pill" data-action="marker-end">Save end here</button><button class="text-button" data-action="marker-cancel">Cancel</button>` : ['intro', 'outro', 'recap'].map(type => `<button class="text-button" data-marker-start="${type}">Mark ${type} start</button>`).join('')}</div>
-    ${current.kind === 'show' ? `<div class="marker-scan">${markers.some(s => s.source === 'manual') ? '<button class="text-button" data-action="markers-season">Apply manual marks to this season</button><p class="scan-note">Opening marks keep their times. Outro marks stay the same distance from each episode’s end.</p>' : ''}<button class="text-button" data-action="detect-segments" ${isScanning(current.id) ? 'disabled' : ''}>Compare season again</button><p class="scan-note" role="status">${esc(segmentStatus)}</p></div>` : ''}</section>`;
+    ${current.kind === 'show' ? `<div class="marker-scan">${markers.some(s => s.source === 'manual') ? '<button class="text-button" data-action="markers-season">Apply manual marks to this season</button><p class="panel-note">Opening marks keep their times. Outro marks stay the same distance from each episode’s end.</p>' : ''}<button class="text-button" data-action="detect-segments" ${isScanning(current.id) ? 'disabled' : ''}>Compare season again</button><p class="panel-note" role="status">${esc(segmentStatus)}</p></div>` : ''}`, 'panel-menu wide from-top segments-panel');
+}
+// Player panels: one open at a time (sidePanel), anchored to the button that opened it. A panel has views ('tracks',
+// 'tracks/timing', 'settings', 'settings/quality', …). Rows fill the panel's width; a check and weight mark the current choice.
+const PANEL_TRIGGERS = { tracks: '#tracks-button', settings: '#settings-button', segments: '#segments-button' };
+const panelRoot = name => name?.split('/')[0] || null;
+const SUBTITLE_FILTER_AT = 8, SUBTITLE_GROUP_AT = 6;
+const RATES = [.5, .75, 1, 1.25, 1.5, 2];
+const rateText = rate => rate === 1 ? 'Normal' : `${rate}×`;
+const SLEEP_CHOICES = [['off', 'Off'], ['episode', 'End of episode'], ['15', '15 minutes'], ['30', '30 minutes'], ['60', '60 minutes']];
+let trackFilter = '', unfolded = new Set(), panelView = null;
+const panelShell = (view, label, body, extra = '') => `<section class="tracks-panel ${extra}" data-view="${view}" aria-label="${label}">${body}</section>`;
+function panelHead(title, back, closeLabel = `Close ${title.toLowerCase()}`) {
+  return `<header class="panel-head">${back ? `<button class="icon-button panel-back" data-panel="${back}" aria-label="Back">${icon('back')}</button>` : ''}<h3>${esc(title)}</h3><button class="icon-button panel-close" data-action="close-panel" aria-label="${closeLabel}">${icon('close')}</button></header>`;
+}
+// One full-width row. `pressed` makes it a choice (check and aria-pressed); `next` opens another view of the panel.
+function menuRow({ attrs = '', label, meta = '', pressed, next = false, disabled = false, cls = '' }) {
+  const choice = pressed !== undefined;
+  return `<button class="menu-row ${cls} ${pressed ? 'selected' : ''}" ${attrs} ${choice ? `aria-pressed="${pressed}"` : ''} ${disabled ? 'disabled' : ''}>${choice ? `<span class="row-check" aria-hidden="true">${pressed ? icon('check') : ''}</span>` : ''}<span class="row-label">${label}</span>${meta ? `<small class="row-meta">${meta}</small>` : ''}${next ? `<span class="row-next" aria-hidden="true">${icon('chevron')}</span>` : ''}</button>`;
+}
+const signed = value => `${value > 0 ? '+' : ''}${value.toFixed(1)} s`;
+function subtitleRow(group) {
+  return ({ track, title, labels, usable, position, detail }) => {
+    const name = group.language === 'und' ? `Track ${position}` : group.name;
+    const note = track.sidecar ? 'File next to video' : track.bitmap ? 'Image' : usable ? '' : 'Can’t play';
+    return menuRow({ attrs: `data-subtitle="${track.index}" data-key="subtitle-${track.index}"`, cls: 'track-option', pressed: track.index === subtitle, disabled: !usable,
+      label: `<span class="track-heading"><strong>${esc(name)}</strong>${title ? `<span class="track-title">${esc(title)}</span>` : ''}</span>`, meta: esc([...labels, detail, note].filter(Boolean).join(' · ')) });
+  };
+}
+// Subtitles grouped by language, the account's and the audio's languages first; repeats and unplayable tracks fold under
+// "N more" per language. Off always leads. A filter narrows long lists (and searches the folded tracks too).
+function subtitleList() {
+  const query = trackFilter.trim();
+  const groups = groupTracks(info.subtitles, { preferences: library.preferences, audioLanguage: info.audio.find(a => a.index === audio)?.language, selected: subtitle });
+  const sections = info.subtitles.length > SUBTITLE_GROUP_AT && !query && groups.some(g => g.preferred);
+  let html = menuRow({ attrs: 'data-subtitle="off"', cls: 'track-option row-off', pressed: subtitle === null, label: '<strong>Off</strong>' }), shown = 0, section = '';
+  for (const group of groups) {
+    const open = !!query || unfolded.has(group.language);
+    const entries = (open ? [...group.tracks, ...group.folded] : group.tracks).filter(entry => !query || matchesTrack(group, entry, query));
+    if (!entries.length && (query || !group.folded.length)) continue;
+    const name = group.preferred ? 'Your languages' : 'Other languages';
+    if (sections && name !== section) { html += `<h5 class="row-section">${name}</h5>`; section = name; }
+    const more = group.folded.length && !query ? `<button class="menu-row row-more" data-unfold="${esc(group.language)}" aria-expanded="${open}"><span class="row-label">${open ? `Fewer ${esc(group.name)} tracks` : `${group.folded.length} more ${esc(group.name)}`}</span></button>` : '';
+    html += `<div class="track-group" data-language="${esc(group.language)}" data-key="group-${esc(group.language)}">${entries.map(subtitleRow(group)).join('')}${more}</div>`;
+    shown += entries.length;
+  }
+  if (subtitle === 'external') html += menuRow({ cls: 'track-option', pressed: true, disabled: true, label: '<strong>External file</strong>', meta: 'Loaded subtitles' });
+  if (query && !shown) html += `<p class="panel-note">No subtitles match “${esc(query)}”.</p>`;
+  else if (!info.subtitles.length && subtitle !== 'external') html += '<p class="panel-note">No subtitles in this file.</p>';
+  return html;
+}
+function tracksView() {
+  const audioRows = info.audio.map(a => menuRow({ attrs: `data-audio="${a.index}"`, cls: 'track-option', pressed: a.index === audio, label: trackHeading(a),
+    meta: esc([channelLabel(a.channels), ...flagLabels(trackFlags(a))].filter(Boolean).join(' · ')) })).join('');
+  const usable = info.subtitles.filter(s => s.text || s.bitmap).length;
+  const filter = usable > SUBTITLE_FILTER_AT ? `<label class="panel-filter">${icon('search')}<input id="track-filter" type="search" placeholder="Filter ${usable} subtitles" aria-label="Filter subtitles" value="${esc(trackFilter)}" autocomplete="off" spellcheck="false"></label>` : '';
+  const timing = [delay && `Subtitles ${signed(delay)}`, audioDelay && `Audio ${signed(audioDelay)}`].filter(Boolean).join(' · ');
+  return panelShell('tracks', 'Audio and subtitles', `${panelHead('Audio & subtitles', null, 'Close audio and subtitles')}
+    <div class="track-columns"><div class="track-column"><h4 class="panel-label">Audio</h4><div class="panel-list" role="group" aria-label="Audio">${audioRows || '<p class="panel-note">No audio tracks</p>'}${savedAudioHidden ? '<p class="panel-note">This browser plays the first saved audio track only.</p>' : ''}</div></div>
+    <div class="track-column"><h4 class="panel-label">Subtitles</h4>${filter}<div class="panel-list" id="subtitle-list" role="group" aria-label="Subtitles">${subtitleList()}</div></div></div>
+    <div class="panel-foot">${menuRow({ attrs: 'data-panel="tracks/timing"', label: 'Timing & style', meta: esc(timing), next: true })}${menuRow({ attrs: 'data-action="subtitle-file"', label: 'Load subtitle file…' })}${onlineSubtitles ? menuRow({ attrs: 'data-action="find-subtitles"', label: 'Find subtitles online…' }) : ''}</div>`, 'tracks-main');
+}
+function timingView() {
+  const bitmap = !!bitmapTrack();
+  const stepper = (cls, label, value, down, up, what) => `<div class="panel-setting ${cls}"><span>${label}</span><div class="stepper"><button class="icon-button" data-action="${down}" aria-label="${what} earlier by 0.1 seconds">−</button><output>${signed(value)}</output><button class="icon-button" data-action="${up}" aria-label="${what} later by 0.1 seconds">+</button></div></div>`;
+  return panelShell('tracks/timing', 'Timing and style', `${panelHead('Timing & style', 'tracks', 'Close audio and subtitles')}<div class="panel-body">
+    ${stepper('delay-controls', 'Subtitle delay', delay, 'delay-down', 'delay-up', 'Subtitles')}
+    ${diagnostics?.mode === savedDiagnostics.mode ? '<p class="panel-note">Audio delay is not available while the saved copy plays.</p>' : `${stepper('audio-delay', 'Audio delay', audioDelay, 'audio-delay-down', 'audio-delay-up', 'Audio')}${audioDelay ? '<div class="panel-setting"><span></span><button class="text-button" data-action="audio-delay-reset">Reset</button></div>' : ''}`}
+    ${subStylePanel(bitmap)}
+    ${bitmap ? '<p class="panel-note">Bitmap subtitles are part of the picture. Track or delay changes briefly reload playback.</p>' : ''}</div>`, 'panel-menu wide');
+}
+// A saved tier this title does not list (it would not shrink the picture) plays as Original.
+// The menu is built from the current choice, so a chosen tier is listed (and checked) even at or above the picture's size.
+const menuQualities = () => info.qualities?.length ? titleQualities(info.video, api.quality?.()) : [];
+function qualityText() {
+  const chosen = api.quality?.(), now = $('#quality-badge')?.textContent || '';
+  const tier = menuQualities().find(q => q.id === chosen);
+  return chosen === 'auto' && now ? `Auto · ${now}` : tier?.label || now;
+}
+const playhead = () => pendingStream?.id === current?.id ? pendingStream.position : offset + (video?.currentTime || 0);
+const chapterAt = position => [...(info.chapters || [])].reverse().find(c => position >= c.start);
+// Keeps the open chapter list's check (and the settings row's chapter name) on the chapter playing now, or on a restart's target.
+let shownChapter = null;
+function markChapter(position) {
+  const now = chapterAt(position) || null; if (now === shownChapter) return; shownChapter = now;
+  if (panelView === 'settings' || panelView === 'settings/chapters') renderTracks();
+}
+function settingsView() {
+  const sleep = SLEEP_CHOICES.find(([id]) => id === sleepMode)?.[1] || 'Off';
+  const rows = [
+    menuQualities().length > 1 && menuRow({ attrs: 'data-panel="settings/quality"', label: 'Quality', meta: esc(qualityText()), next: true }),
+    menuRow({ attrs: 'data-panel="settings/speed"', label: 'Speed', meta: rateText(video.playbackRate), next: true }),
+    menuRow({ attrs: 'data-panel="settings/sleep"', label: 'Sleep timer', meta: esc(sleep), next: true }),
+    info.chapters.length > 0 && menuRow({ attrs: 'data-panel="settings/chapters"', label: 'Chapters', meta: esc(chapterAt(playhead())?.title || ''), next: true }),
+    diagnostics && menuRow({ attrs: 'data-panel="settings/info"', label: 'Playback info', meta: esc(diagnostics.mode), next: true }),
+  ].filter(Boolean).join('');
+  return panelShell('settings', 'Playback settings', `${panelHead('Playback settings')}<div class="panel-list">${rows}</div>`, 'panel-menu');
+}
+const settingsChoice = (view, title, rows) => panelShell(view, title, `${panelHead(title, 'settings', 'Close playback settings')}<div class="panel-list">${rows}</div>`, 'panel-menu');
+const SETTINGS_VIEWS = {
+  'settings/quality': () => { const chosen = api.quality?.(); return settingsChoice('settings/quality', 'Quality', menuQualities().map(q => menuRow({ attrs: `data-quality="${q.id}"`, pressed: chosen === q.id, label: esc(q.label), meta: esc(q.id === 'auto' && chosen === 'auto' ? $('#quality-badge')?.textContent || q.detail : q.detail) })).join('')); },
+  'settings/speed': () => settingsChoice('settings/speed', 'Speed', RATES.map(rate => menuRow({ attrs: `data-speed="${rate}"`, pressed: video.playbackRate === rate, label: rateText(rate) })).join('')),
+  'settings/sleep': () => settingsChoice('settings/sleep', 'Sleep timer', SLEEP_CHOICES.filter(([id]) => id !== 'episode' || current.kind === 'show').map(([id, label]) => menuRow({ attrs: `data-sleep="${id}"`, pressed: sleepMode === id, label })).join('')),
+  'settings/chapters': () => { const now = shownChapter = chapterAt(playhead()) || null; return settingsChoice('settings/chapters', 'Chapters', info.chapters.map((c, index) => menuRow({ attrs: `data-chapter="${index}"`, cls: 'chapter-button', pressed: c === now, label: esc(c.title), meta: `<span class="mono">${fmt(c.start)}</span>` })).join('')); },
+  'settings/info': () => panelShell('settings/info', 'Playback info', `${panelHead('Playback info', 'settings', 'Close playback settings')}<div class="panel-body"><p class="panel-lead">${esc(diagnostics?.mode || '')}</p><p class="panel-note">${esc(diagnostics?.reason || '')}</p></div>`, 'panel-menu'),
+};
+const PANEL_VIEWS = { tracks: tracksView, 'tracks/timing': timingView, settings: settingsView, segments: segmentsPanel, ...SETTINGS_VIEWS };
+// Keeps a panel beside its button: right edges line up, and it opens above the seek bar (or below the top actions).
+function anchorPanel(panel) {
+  const trigger = $(PANEL_TRIGGERS[panelRoot(sidePanel)]), stage = $('.stage'); if (!panel || !trigger || !stage) return;
+  const s = stage.getBoundingClientRect(), t = trigger.getBoundingClientRect();
+  panel.style.setProperty('--panel-right', `${Math.max(16, Math.round(s.right - t.right))}px`);
+  if (panel.classList.contains('from-top')) panel.style.setProperty('--panel-top', `${Math.round(t.bottom - s.top + 10)}px`);
+  else panel.style.setProperty('--panel-bottom', `${Math.round(s.bottom - ($('.timeline') || trigger).getBoundingClientRect().top + 8)}px`);
+}
+const FOCUS_KEYS = ['data-play', 'data-complete', 'data-audio', 'data-subtitle', 'data-quality', 'data-speed', 'data-sleep', 'data-chapter', 'data-unfold', 'data-panel', 'data-sub-style', 'data-sub-position', 'data-action', 'id'];
+function focusKey(element) {
+  const name = element && FOCUS_KEYS.find(key => element.hasAttribute(key));
+  return name ? (name === 'id' ? `#${CSS.escape(element.id)}` : `[${name}="${CSS.escape(element.getAttribute(name))}"]`) : null;
 }
 function renderTracks() {
-  const panel = $('#tracks'); if (!panel) return;
-  $('#tracks-button').classList.toggle('active', sidePanel === 'tracks');
-  $('#tracks-button').setAttribute('aria-expanded', String(sidePanel === 'tracks'));
-  const segments = $('#segments-button'); if (segments) { segments.classList.toggle('active', sidePanel === 'segments'); segments.setAttribute('aria-expanded', String(sidePanel === 'segments')); }
-  if (!sidePanel) { panel.innerHTML = ''; return; }
+  const host = $('#tracks'); if (!host) return;
+  const open = panelRoot(sidePanel);
+  for (const [name, selector] of Object.entries(PANEL_TRIGGERS)) { const button = $(selector); if (button) { button.classList.toggle('active', open === name); button.setAttribute('aria-expanded', String(open === name)); } }
+  if (!sidePanel) { host.innerHTML = ''; panelView = null; return; }
   $('.stage').classList.remove('idle');
-  if (sidePanel === 'segments') {
-    panel.innerHTML = segmentsPanel();
-    $('#auto-skip').addEventListener('change', event => { library.preferences.autoSkip = event.target.checked; void attempt(() => savePreferences({ autoSkip: library.preferences.autoSkip })); });
-    return;
+  const view = PANEL_VIEWS[sidePanel] ? sidePanel : open;
+  const same = view === panelView && host.firstElementChild, key = host.contains(document.activeElement) ? focusKey(document.activeElement) : null;
+  // A change within a view updates its rows in place; only entering another view builds (and animates) a new panel.
+  if (same) patchInner(host, PANEL_VIEWS[view]());
+  else {
+    host.innerHTML = PANEL_VIEWS[view]();
+    if (view === 'segments') $('#auto-skip').addEventListener('change', event => { library.preferences.autoSkip = event.target.checked; void attempt(() => savePreferences({ autoSkip: library.preferences.autoSkip })); });
   }
-  const bitmap = !!bitmapTrack();
-  const audioRows = info.audio.map(a => `<button class="track-option ${a.index === audio ? 'selected' : ''}" data-audio="${a.index}" aria-pressed="${a.index === audio}"><span class="radio"></span><span class="track-copy">${trackHeading(a)}<small>${esc(a.codec.toUpperCase())} · ${count(a.channels, 'channels')}${a.default ? ' · Default' : ''}</small></span></button>`).join('');
-  const subtitleRows = info.subtitles.map(s => `<button class="track-option ${s.index === subtitle ? 'selected' : ''}" data-subtitle="${s.index}" aria-pressed="${s.index === subtitle}" ${s.text || s.bitmap ? '' : 'disabled'}><span class="radio"></span><span class="track-copy">${trackHeading(s)}<small>${esc(s.codec.toUpperCase())} · ${s.sidecar ? 'File next to video' : s.bitmap ? 'Bitmap' : s.text ? 'Text' : 'Unsupported format'}</small></span></button>`).join('');
-  panel.innerHTML = `<section class="tracks-panel" aria-label="Audio and subtitles">
-    <div class="tracks-heading"><h3>Audio & subtitles</h3><button class="icon-button" data-action="tracks" aria-label="Close audio and subtitles">×</button></div>
-    ${diagnostics ? `<details class="sub-style" ${panel.querySelector('details')?.open ? 'open' : ''}><summary>Playback info · ${esc(diagnostics.mode)}</summary><p class="scan-note">${esc(diagnostics.reason)}</p></details>` : ''}
-    <div class="track-columns"><div><h3>Audio</h3>${audioRows || '<p class="scan-note">No audio tracks</p>'}</div>
-    <div><h3>Subtitles</h3><button class="track-option ${subtitle === null ? 'selected' : ''}" data-subtitle="off" aria-pressed="${subtitle === null}"><span class="radio"></span><span><strong>Off</strong><small>No subtitles</small></span></button>${subtitleRows}
-    ${subtitle === 'external' ? '<button class="track-option selected" disabled><span class="radio"></span><span><strong>External file</strong><small>Loaded subtitles</small></span></button>' : ''}</div></div>
-    ${qualityRow()}
-    <div class="track-bottom"><div class="delay-controls"><span>Sub delay</span><button class="icon-button" data-action="delay-down" aria-label="Subtitles earlier by 0.1 seconds">−</button><output>${delay > 0 ? '+' : ''}${delay.toFixed(1)} s</output><button class="icon-button" data-action="delay-up" aria-label="Subtitles later by 0.1 seconds">+</button></div>
-    <button class="text-button" data-action="subtitle-file">Load subtitle file…</button>${onlineSubtitles ? '<button class="text-button" data-action="find-subtitles">Find subtitles…</button>' : ''}</div>
-    ${diagnostics?.mode === savedDiagnostics.mode ? '<p class="bitmap-note">Audio delay is not available while the saved copy plays.</p>' : `<div class="track-bottom"><div class="audio-delay"><span>Audio delay</span><button class="icon-button" data-action="audio-delay-down" aria-label="Audio earlier by 0.1 seconds">−</button><output>${audioDelay > 0 ? '+' : ''}${audioDelay.toFixed(1)} s</output><button class="icon-button" data-action="audio-delay-up" aria-label="Audio later by 0.1 seconds">+</button></div>${audioDelay ? '<button class="text-button" data-action="audio-delay-reset">Reset</button>' : ''}</div>`}
-    ${subStylePanel(bitmap)}
-    ${bitmap ? '<p class="bitmap-note">Bitmap subtitles are part of the picture. Track or delay changes briefly reload playback.</p>' : ''}
-    <label class="player-setting"><span>Sleep timer</span><select id="sleep-timer"><option value="off">Off</option><option value="episode">End of episode</option><option value="15">15 minutes</option><option value="30">30 minutes</option><option value="60">60 minutes</option></select></label>
-    ${info.chapters.length ? `<div class="player-chapters">${info.chapters.map((c, index) => `<button class="chapter-button" data-chapter="${index}">${esc(c.title)} · ${fmt(c.start)}</button>`).join('')}</div>` : ''}</section>`;
-  const timer = $('#sleep-timer'); timer.value = sleepMode;
-  timer.addEventListener('change', () => setSleepTimer(timer.value));
+  panelView = view;
+  anchorPanel(host.firstElementChild);
+  if (key && document.activeElement !== host.querySelector(key)) host.querySelector(key)?.focus({ preventScroll: true });
+}
+// Focus the current choice (or the first row) so arrows, Enter and Escape work straight away.
+function focusPanel(from) {
+  const panel = $('#tracks .tracks-panel'); if (!panel) return;
+  const target = (from && panel.querySelector(`.menu-row[data-panel="${from}"]`)) || panel.querySelector('.panel-list .menu-row[aria-pressed="true"]') || panel.querySelector('.menu-row:not(:disabled)') || panel.querySelector('.panel-close');
+  target?.focus({ preventScroll: true }); target?.scrollIntoView({ block: 'nearest' });
+}
+function openPanel(name) {
+  if (panelRoot(sidePanel) === name) { closePanel(); return; }
+  if (name === 'tracks') { trackFilter = ''; unfolded = new Set(); }
+  sidePanel = name; renderTracks(); focusPanel();
+}
+function showView(name) { const from = sidePanel; sidePanel = name; renderTracks(); focusPanel(from); }
+function closePanel() {
+  const root = panelRoot(sidePanel), inside = $('#tracks')?.contains(document.activeElement);
+  sidePanel = null; renderTracks();
+  if (inside) $(PANEL_TRIGGERS[root])?.focus({ preventScroll: true });
+}
+// Escape steps back a view and then closes, and typing on the subtitle list jumps to the filter. Arrows, Space, M and C
+// stay the player's (see playerKey); rows are reached with Tab and picked with Enter.
+function panelKeys(event) {
+  const panel = event.currentTarget.querySelector('.tracks-panel'); if (!panel) return;
+  const { key, target } = event;
+  if (key === 'Escape') { event.preventDefault(); event.stopPropagation(); const back = panel.querySelector('.panel-back'); if (back) showView(back.dataset.panel); else closePanel(); return; }
+  const filter = panel.querySelector('#track-filter');
+  if (filter && target.closest('#subtitle-list') && key.length === 1 && key !== ' ' && !event.ctrlKey && !event.metaKey && !event.altKey) { event.stopPropagation(); filter.focus(); }
+}
+function panelInput(event) {
+  if (event.target.id !== 'track-filter') return;
+  trackFilter = event.target.value; patchInner($('#subtitle-list'), subtitleList());
 }
 let onlineSubtitles = false;
 async function openTracks() {
@@ -1679,11 +2037,6 @@ async function useLoadedSubtitle(loaded, message) {
   applySubtitle(); renderTracks(); if (wasBitmap) await restartStream();
 }
 
-function qualityRow() {
-  if (!(info.qualities?.length > 1)) return '';
-  const chosen = api.quality();
-  return `<div class="sub-style"><div class="sub-style-row"><span>Quality</span><div class="size-options" role="group" aria-label="Stream quality">${info.qualities.map(q => `<button class="${chosen === q.id ? 'selected' : ''}" data-quality="${q.id}" aria-pressed="${chosen === q.id}" title="${esc(q.detail)}">${esc(q.label)}</button>`).join('')}</div></div></div>`;
-}
 // Subtitle look is one global preference: size (50–200%), font, background box, weight/slant and an edge effect.
 // The caption overlay reads these CSS variables, so restyling never reloads the track.
 const SUB_FONTS = [['sans', 'Sans', "Geist, 'Segoe UI', system-ui, sans-serif"], ['classic', 'Classic', 'Arial, Helvetica, sans-serif'], ['serif', 'Serif', "Georgia, 'Times New Roman', serif"], ['mono', 'Mono', "'Geist Mono', Consolas, monospace"], ['casual', 'Casual', "'Comic Sans MS', 'Segoe Print', cursive"]];
@@ -1814,12 +2167,33 @@ function refreshCues() {
 async function pickSubtitle(value) {
   const token = ++subtitleGeneration; const id = current.id;
   const wasBitmap = !!bitmapTrack();
+  // Remember what was on (a session-only external file too) so C can bring it back.
+  if (subtitle !== null) { lastSubtitle = subtitle; if (subtitle === 'external') lastExternalText = subtitleText; }
   if (value === 'off') { subtitle = null; subtitleText = null; rememberTracks(['subtitle', 'off']); applySubtitle(); renderTracks(); if (wasBitmap) await restartStream(); return; }
   const selectedTrack = info.subtitles.find(track => track.index === Number(value));
   if (selectedTrack?.bitmap) { subtitle = selectedTrack.index; subtitleText = null; rememberTracks(['subtitle', 'off']); applySubtitle(); renderTracks(); await restartStream(); return; }
-  const text = await api.subtitles({ id, index: Number(value) }); if (token !== subtitleGeneration || current.id !== id) return;
-  subtitle = Number(value); subtitleText = text; rememberTracks(['subtitle', 'off']); applySubtitle(); renderTracks();
+  if (value === 'external') { subtitle = 'external'; subtitleText = lastExternalText; applySubtitle(); renderTracks(); if (wasBitmap) await restartStream(); return; }
+  // The choice shows at once and the text follows; a later pick bumps the generation, so a slow response can't undo it.
+  const previous = [subtitle, subtitleText];
+  subtitle = Number(value); subtitleText = null; applySubtitle(); renderTracks();
+  let text;
+  try { text = await api.subtitles({ id, index: Number(value) }); }
+  catch (error) { if (token === subtitleGeneration && current?.id === id) { [subtitle, subtitleText] = previous; applySubtitle(); renderTracks(); } throw error; }
+  if (token !== subtitleGeneration || current?.id !== id) return;
+  subtitleText = text; rememberTracks(['subtitle', 'off']); applySubtitle(); renderTracks();
   if (wasBitmap) await restartStream();
+}
+// C turns subtitles off, or back on with the last track used, else the preferred or first usable one.
+function toggleSubtitles() {
+  if (!info) return;
+  if (subtitle !== null) { toast('Subtitles off'); return pickSubtitle('off'); }
+  const groups = groupTracks(info.subtitles, { preferences: library.preferences, audioLanguage: info.audio.find(a => a.index === audio)?.language });
+  if (lastSubtitle === 'external' && lastExternalText) { toast('Subtitles on · External file'); return pickSubtitle('external'); }
+  const pick = info.subtitles.some(t => t.index === lastSubtitle) ? lastSubtitle : groups.flatMap(g => g.tracks).find(e => e.usable)?.track.index;
+  if (pick === undefined) { toast('This file has no subtitles.'); return; }
+  const track = info.subtitles.find(t => t.index === pick);
+  toast(['Subtitles on', track.language !== 'und' && languageName(track.language), track.title].filter(Boolean).join(' · '));
+  return pickSubtitle(String(pick));
 }
 // Audio offset needs FFmpeg, so a change reloads the stream at the current position (direct play falls back to a transcode).
 async function changeAudioDelay(change, reset = false) {
@@ -1836,21 +2210,23 @@ function resetPlayer() {
   // load() resets currentTime and queues media events. Invalidate the stream
   // first so those events cannot overwrite the checkpoint we just saved.
   streamId = null; pendingStream = null; settlePending = null;
-  showPlaybackAdvanced = false; rewatchingShow = false; dismissedShow = false;
+  playbackAdvanced = false; rewatchingShow = false; dismissedShow = false;
   playerEvents?.abort();
   stopMediaSession();
   if (video && inPictureInPicture(video)) void document.exitPictureInPicture().catch(() => {});
   clearTimeout(saveTimer); saveTimer = null;
   if (video) { video.pause(); releaseBuffer(video); video.removeAttribute('src'); video.load(); }
 }
-async function backToLibrary() {
+async function backToLibrary(fromHistory = false) {
+  const exitedId = current?.id;
   setSleepTimer('off');
   const token = ++generation; ++subtitleGeneration;
   hidePreview(); discardPrepared(); if (fullscreenActive) await api.window('fullscreen');
   if (token !== generation) return;
-  remember(); await save(); if (token !== generation) return;
+  remember(true); await save(); if (token !== generation) return;
   resetPlayer(); await stopPlayback(token); if (token !== generation) return;
   if (subtitleUrl) URL.revokeObjectURL(subtitleUrl); current = null; video = null; renderLibrary();
+  if (!fromHistory) { if (exitedId && navHistory.stateMatches(s => s.player === exitedId)) navHistory.replace(); else navHistory.push(); }
 }
 // Page transitions run through the View Transitions API and are skipped when motion is reduced.
 const canAnimate = () => !!document.startViewTransition && !motionReduced();
@@ -1872,28 +2248,80 @@ const artFrom = source => source?.matches?.('.reel-poster') ? source : source?.q
 function openDetail(id, source) {
   const from = artFrom(source)?.getBoundingClientRect();
   detail(id);
+  if (selected) navHistory.push();
   const overlay = $('#detail-overlay'); if (!overlay || !canAnimate()) return;
   const hero = overlay.querySelector('.detail-hero');
   overlay.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 280, easing: 'ease-out' });
   if (from) hero.animate([{ clipPath: insetFrom(from, hero.getBoundingClientRect()) }, { clipPath: 'inset(0px 0px 0px 0px round 0px)' }], { duration: 700, easing: EASE });
   overlay.querySelector('.detail-body').animate([{ opacity: 0, transform: 'translateY(24px)' }, { opacity: 1, transform: 'none' }], { duration: 520, delay: 140, easing: EASE, fill: 'backwards' });
 }
+// Unstack or fold a collection in place; one is open at a time. Unstacking: the films grow out of the stack's slot. Folding: they shrink back into it and its edges re-form.
+function setCollection(id, keyboard) {
+  if (id === openCollection) return;
+  const shell = $('.shell'), was = openCollection, prevScroll = shell?.scrollTop || 0, ease = 'cubic-bezier(.2,.75,.15,1)';
+  const key = el => el.dataset.detail || el.dataset.collection || `fold:${el.dataset.fold}`, hook = (name, value) => `[data-${name}="${CSS.escape(value)}"]`;
+  const grids = [...root.querySelectorAll('.grid')], oldGrid = root.querySelector(was ? hook('fold', was) : hook('collection', id))?.closest('.grid'), at = grids.indexOf(oldGrid);
+  const animate = !motionReduced() && oldGrid;
+  // Reads first: where every card of this grid stands now, and a clone of each one that is about to go.
+  const before = new Map(), ghosts = [];
+  if (animate) for (const el of oldGrid.querySelectorAll('.card')) {
+    const rect = el.getBoundingClientRect(); before.set(key(el), rect);
+    if (el.dataset.pack === was || el.dataset.fold === was || el.dataset.collection === id) ghosts.push({ el: el.cloneNode(true), rect, member: el.dataset.pack === was });
+  }
+  openCollection = id; renderLibrary(); if (shell) $('.shell').scrollTop = prevScroll;
+  const grid = root.querySelectorAll('.grid')[at];
+  if (animate && grid) {
+    const cards = [...grid.querySelectorAll('.card')].map(el => [el, key(el), el.getBoundingClientRect()]), slot = before.get(id), stack = was && cards.find(([, k]) => k === was)?.[2];
+    const moves = [], visible = rect => rect.bottom > 0 && rect.top < innerHeight;
+    for (const [el, k, to] of cards) {
+      const from = before.get(k);
+      if (from) { if ((Math.abs(from.left - to.left) > 1 || Math.abs(from.top - to.top) > 1) && (visible(from) || visible(to))) moves.push([el, [{ transform: `translate(${from.left - to.left}px,${from.top - to.top}px)` }, { transform: 'none' }]]); }
+      else if (slot && visible(to)) moves.push([el, [{ transform: `translate(${slot.left - to.left}px,${slot.top - to.top}px) scale(.9)`, opacity: 0 }, { transform: 'none', opacity: 1 }]]);
+      else if (k === was) for (const edge of el.querySelectorAll('.stack-edge')) moves.push([edge, [{ transform: 'translate(0,0) scale(1)', opacity: 0 }, { opacity: 1 }]]);
+    }
+    for (const [el, frames] of moves) el.animate(frames, { duration: 400, easing: ease });
+    for (const { el, rect, member } of ghosts) {
+      Object.assign(el.style, { position: 'fixed', left: rect.left + 'px', top: rect.top + 'px', width: rect.width + 'px', margin: '0', zIndex: '90', pointerEvents: 'none' });
+      el.removeAttribute('data-detail'); el.removeAttribute('data-collection'); el.removeAttribute('data-fold'); el.removeAttribute('data-pack'); el.tabIndex = -1; el.setAttribute('aria-hidden', 'true'); document.body.append(el);
+      const into = member && stack ? `translate(${stack.left - rect.left}px,${stack.top - rect.top}px) scale(.9)` : 'none';
+      el.animate([{ transform: 'none', opacity: 1 }, { transform: into, opacity: 0 }], { duration: 400, easing: ease, fill: 'forwards' }).finished.then(() => el.remove(), () => el.remove());
+    }
+  }
+  const target = id ? root.querySelector(`[data-pack="${CSS.escape(id)}"]`) : root.querySelector(hook('collection', was));
+  target?.focus({ preventScroll: true, focusVisible: keyboard });
+  navHistory.push(prevScroll);
+}
 const TAB_ORDER = ['home', 'movie', 'show', 'audio', 'search', 'folders', 'downloads', 'movie-requests'];
 function goTab(next) {
-  if (next === 'movie-requests' && api.openMovieRequests) return api.openMovieRequests();
+  const visible = !!document.activeElement?.matches?.(':focus-visible');
+  if (next === 'movie-requests' && api.openMovieRequests) { if (closeSettingsQuietly()) navHistory.replace(); return api.openMovieRequests(); }
   if (api.hiddenTabs?.includes(next)) return;
+  // The dock stays reachable over a settings or history page: picking a tab leaves the page first, and is then not a second click on the tab beneath it.
+  const left = closeSettingsQuietly() && { visible };
   // Clicking the selected dock item again deselects it, which is the landing page.
-  if (next === tab && next !== 'home' && !folderFilter && !collectionFilter && !selected) next = 'home';
+  if (next === tab && next !== 'home' && !folderFilter && !selected && !left) next = 'home';
   // Back to the landing page slides vertically; moving between tabs slides in the dock's direction.
   const from = TAB_ORDER.indexOf(folderFilter ? 'home' : tab), to = TAB_ORDER.indexOf(next);
-  if (from === to && !selected) return goTabNow(next);
+  if (from === to && !selected) return goTabNow(next, left);
   // Home rises from the bottom; leaving home slides the landing page down out of view; tabs swipe sideways.
   const [x, y] = next === 'home' ? ['0px', '100vh'] : from === 0 ? ['0px', '-100vh'] : [to >= from ? '100vw' : '-100vw', '0px'];
-  pageTransition(x, y, () => goTabNow(next));
+  pageTransition(x, y, () => goTabNow(next, left));
 }
-function goTabNow(next) {
+function goTabNow(next, left) {
   if (api.hiddenTabs?.includes(next)) return;
-  if (selected) { $('#detail-overlay')?.remove(); selected = null; } if (next !== tab) statusFilter = 'all'; tab = next; folderFilter = null; collectionFilter = null; renderLibrary(); $('.shell')?.scrollTo(0, 0); }
+  const prevTab = tab, prevScroll = $('.shell')?.scrollTop || 0;
+  if (selected) { $('#detail-overlay')?.remove(); selected = null; } tab = next; folderFilter = null; openCollection = null; renderLibrary(); $('.shell')?.scrollTo(0, 0); if (tab === 'search' && prevTab !== 'search') focusSearch(focusWanted); focusWanted = false; if (left) landFocus(left.visible); navHistory.push(prevScroll); }
+// Entering Search puts the caret in its field, from the tab, Ctrl/Cmd+K or a history step.
+// Touch screens would pop the keyboard, so only the explicit Ctrl/Cmd+K focuses there.
+const coarse = matchMedia('(pointer:coarse)');
+let focusWanted = false;
+// A page change that closed a layer lands focus on the destination: the search field on Search, else the selected dock item. Nothing to do while a layer, dialog or title is on top.
+function landFocus(visible) {
+  if (document.querySelector('.web-layer, dialog[open], #detail-overlay')) return;
+  if (tab === 'search' && !coarse.matches) return focusSearch();
+  ($('.dock-item[aria-current="page"]') || $('.dock-item'))?.focus({ preventScroll: true, focusVisible: visible });
+}
+const focusSearch = explicit => { if (explicit || !coarse.matches) $('#search')?.focus({ preventScroll: true }); };
 // Desktop rescans its folders; a server keeps its own library, so a client only has to read it again.
 async function refreshLibrary() {
   if (api.isOffline) return location.reload();
@@ -1920,28 +2348,25 @@ const actions = {
   files: async () => { const before = new Set(library.items.map(i => i.id)); library = await api.openFiles(); const added = library.items.find(i => !before.has(i.id)); if (added) await play(added.id); else if (view === 'library') renderLibrary(); },
   rescan: async () => { toast('Refreshing your folders…'); library = await api.rescan(); renderLibrary(); toast(library.warnings?.join('\n') || 'Library is up to date.'); },
   refresh: refreshLibrary,
-  'all-folders': () => { folderFilter = null; renderLibrary(); }, 'all-movies': () => { const id = collectionFilter; collectionFilter = null; renderLibrary(); root.querySelector(`[data-collection="${CSS.escape(id)}"]`)?.focus(); }, 'close-detail': closeDetail,
-  about: () => { footerOpen = !footerOpen; $('#library-footer')?.classList.toggle('open', footerOpen); $('.help-button')?.setAttribute('aria-expanded', String(footerOpen)); },
-  'fix-match': () => openMatch(selected), 'open-tmdb': () => openTitlePage('tmdb'), 'open-imdb': () => openTitlePage('imdb'), 'open-mnemo': () => mnemoUi.open(selected && meta(selected), selected?.kind), 'what-to-watch': () => watchSheet.open(), 'pick-prelude': () => setPrelude(false), 'clear-prelude': () => setPrelude(true), 'close-match': () => { $('#match-dialog')?.close(); matchItem = null; },
+  'all-folders': () => { if (folderFilter && navHistory.backIf(s => s.folder === folderFilter)) return; const prevScroll = $('.shell')?.scrollTop || 0; folderFilter = null; openCollection = null; renderLibrary(); navHistory.push(prevScroll); }, 'close-detail': () => closeDetail(),
+  settings: () => { if (settingsPage?.layer.isConnected) settingsPage.close(); else openSettings(); },
+  'fix-match': () => openMatch(selected), 'open-tmdb': () => openTitlePage('tmdb'), 'open-imdb': () => openTitlePage('imdb'), 'open-mnemo': () => mnemoUi.open(selected && meta(selected), selected?.kind), 'what-to-watch': () => watchPage.open(), 'pick-prelude': () => setPrelude(false), 'clear-prelude': () => setPrelude(true), 'close-match': () => { $('#match-dialog')?.close(); matchItem = null; },
   'spoiler-safe': async () => {
     library.preferences.spoilerSafe = library.preferences.spoilerSafe !== true;
     rerender();
     await savePreferences({ spoilerSafe: library.preferences.spoilerSafe });
-    root.querySelector('[data-action=spoiler-safe]')?.focus();
+    const control = document.querySelector('[data-action=spoiler-safe]');
+    control?.classList.toggle('on', library.preferences.spoilerSafe); control?.setAttribute('aria-checked', String(library.preferences.spoilerSafe)); control?.focus();
   },
-  history: historyView.open, 'close-history': () => $('#history-dialog')?.close(),
-  'title-lists': openTitleLists,
-  shortcuts: () => $('#shortcuts').showModal(), library: backToLibrary,
+  history: historyView.open,
+  shortcuts: () => $('#shortcuts').showModal(), library: () => backToLibrary(),
   devices: () => openDevices(),
   toggle, backward: () => seek(offset + video.currentTime - SKIP), forward: () => seek(offset + video.currentTime + SKIP),
   previous: () => step(-1), next: () => step(1), fullscreen: () => api.window('fullscreen'),
   'picture-in-picture': togglePictureInPicture,
-  queue: () => { if (fullscreenActive) fullscreenQueueOpen = !fullscreenQueueOpen; else queueOpen = !queueOpen; renderQueue(); },
-  tracks: openTracks, segments: () => openPanel('segments'), mute: () => { video.muted = !video.muted; const btn = document.querySelector('[data-action="mute"]'); btn.innerHTML = icon(video.muted ? 'mute' : 'volume'); btn.setAttribute('aria-label', video.muted ? 'Unmute (M)' : 'Mute (M)'); updateVolume(); },
-  // defaultPlaybackRate is what load() restores after a seek or track change.
-  speed: () => { const rates = [.5, .75, 1, 1.25, 1.5, 2]; video.defaultPlaybackRate = video.playbackRate = rates[(rates.indexOf(video.playbackRate) + 1) % rates.length]; document.querySelector('[data-action="speed"]').textContent = `${video.playbackRate}×`; },
+  queue: () => { if (current?.kind !== 'show') return; if (fullscreenActive) fullscreenQueueOpen = !fullscreenQueueOpen; else queueOpen = !queueOpen; renderQueue(); },
+  tracks: openTracks, segments: () => openPanel('segments'), 'player-settings': () => openPanel('settings'), 'close-panel': closePanel, mute: () => { video.muted = !video.muted; const btn = document.querySelector('[data-action="mute"]'); btn.innerHTML = icon(video.muted ? 'mute' : 'volume'); btn.setAttribute('aria-label', video.muted ? 'Unmute (M)' : 'Mute (M)'); updateVolume(); },
   autoplay: async () => { library.preferences.autoplay = !library.preferences.autoplay; await savePreferences({ autoplay: library.preferences.autoplay }); refreshQueue(); },
-  'clear-watched': () => queueView.clear(true), 'clear-queue': () => queueView.clear(false),
   'audio-delay-down': () => changeAudioDelay(-.1),
   'audio-delay-up': () => changeAudioDelay(.1),
   'audio-delay-reset': () => changeAudioDelay(0, true),
@@ -2010,13 +2435,20 @@ async function openDeepLink() {
 addEventListener('hashchange', () => void attempt(openDeepLink));
 document.addEventListener('matro:saved-title', event => {
   if (!library.items.some(item => item.id === event.detail)) { toast('That title is no longer in this library.'); return; }
-  void attempt(async () => { if (view === 'player') await backToLibrary(); detail(event.detail); });
+  void attempt(async () => { if (view === 'player') await backToLibrary(true); openDetail(event.detail); });
 });
+// The whole show for the Save offline picker, with the episodes already on this device marked. Null for a film.
+async function saveEpisodes(ids) {
+  const shows = (detailContext?.items || []).filter(item => item.kind === 'show');
+  if (shows.length < 2 || !ids.every(id => shows.some(item => item.id === id))) return null;
+  const unsaved = new Set(await api.offlineUnsaved(shows.map(item => item.id)));
+  return [...shows].sort(compareEpisodes).map(item => ({ id: item.id, season: seasonKey(item), seasonName: seasonLabel(seasonKey(item)), code: code(item), name: episodeName(item), saved: !unsaved.has(item.id), saving: unsaved.has(item.id) && api.offlineState?.(item.id) === 'saving' }));
+}
 document.addEventListener('click', event => {
   const btn = event.target.closest('button'); if (!btn || btn.disabled) return;
-  if (btn.dataset.markSeason || btn.dataset.markShow !== undefined || btn.dataset.markBefore) {
-    const targets = markTargets(btn);
-    return void attempt(() => markMany(targets, btn.dataset.markBefore ? true : !targets.every(i => completed(i.id))));
+  if (btn.dataset.markSeason || btn.dataset.markShow !== undefined) {
+    const targets = markTargets(btn), watched = episodeWatcher(library.items, library.progress);
+    return void attempt(() => markMany(targets, !targets.every(watched)));
   }
   void attempt(async () => {
     if (btn.dataset.offlineRemove) return titleActions.remove(btn.dataset.offlineRemove, displayName(selected));
@@ -2029,27 +2461,30 @@ document.addEventListener('click', event => {
     if (btn.dataset.offlineMany && api.offlineSaveMany) {
       const ids = await api.offlineUnsaved(btn.dataset.offlineMany.split(','));
       if (!ids.length) return toast('These episodes are already saved on this device.');
-      const choices = await api.offlineSaveOptions(ids);
+      const choices = await api.offlineSaveOptions(ids, await saveEpisodes(ids));
       if (!choices) return;
-      toast(savingMany(ids.length));
-      try { await api.offlineSaveMany(ids, choices); }
+      toast(savingMany(choices.ids.length));
+      try { await api.offlineSaveMany(choices.ids, choices); }
       catch (error) { if (error.name !== 'AbortError') throw error; }
       return;
     }
     if (btn.dataset.offlineSave && api.offlineSave) {
       const id = btn.dataset.offlineSave;
       if (!(await api.offlineUnsaved([id])).length) return toast('This title is already saved on this device.');
-      const choices = await api.offlineSaveOptions([id]);
+      const choices = await api.offlineSaveOptions([id], await saveEpisodes([id]));
       if (!choices) return;
       const saving = library.items.find(item => item.id === id);
       const name = saving.kind === 'show' ? saving.title : meta(saving)?.title || saving.title;
+      if (choices.ids.length !== 1 || choices.ids[0] !== id) {
+        toast(savingMany(choices.ids.length));
+        try { await api.offlineSaveMany(choices.ids, choices); } catch (error) { if (error.name !== 'AbortError') throw error; }
+        return;
+      }
       toast(savingOne(name));
       try { await api.offlineSave(id, choices); toast(readyTitle(name)); }
       catch (error) { if (error.name !== 'AbortError') throw error; }
       return;
     }
-    if (btn.dataset.historyDays) return historyView.setDays(Number(btn.dataset.historyDays));
-    if (btn.dataset.historyItem) { $('#history-dialog')?.close(); return openDetail(btn.dataset.historyItem); }
     if (btn.dataset.complete) return markComplete(btn.dataset.complete);
     if (btn.dataset.removeContinue) return removeContinue(btn.dataset.removeContinue);
     if (btn.dataset.markerStart) { markerDraft = { type: btn.dataset.markerStart, start: offset + video.currentTime }; renderTracks(); return; }
@@ -2058,15 +2493,18 @@ document.addEventListener('click', event => {
     if (btn.dataset.window) { btn.blur(); return api.window(btn.dataset.window); }
     if (btn.dataset.slot !== undefined) return reelPick(Number(btn.dataset.slot));
     if (btn.dataset.seasonTab) return showSeason(btn.dataset.seasonTab);
+    if (btn.dataset.moreToggle !== undefined) return toggleOverview(btn);
     if (btn.dataset.matchPick) return assignMatch(Number(btn.dataset.matchPick));
     if (btn.dataset.matchNone !== undefined) return assignMatch(null);
-    if (btn.dataset.remoteTitle) return openDevices(btn.dataset.remoteTitle);
-    if (btn.dataset.restart) { const id = btn.dataset.restart, old = library.progress[id]; if (old) applyProgress({ [id]: { ...old, position: 0, updated: Date.now() } }, true); return play(id); }
+    if (btn.dataset.restart) { const id = btn.dataset.restart, old = library.progress[id]; if (old) applyProgress({ [id]: { ...old, position: 0, updated: Date.now() } }, true); return play(id, true); }
     if (btn.dataset.upgrade && api.canCompareEditions !== false) { await downloads.openUpgrade(btn.dataset.upgrade); goTab('downloads'); return; }
-    if (btn.dataset.play) return play(btn.dataset.play, !!btn.closest('.queue-panel'));
+    // A file result plays that exact file and leaves the remembered edition alone.
+    if (btn.dataset.playFile) return play(btn.dataset.playFile, true);
+    if (btn.dataset.playEdition) return pickEdition(btn.dataset.playEdition);
+    // Continue watching names the file to resume; only a fresh title goes through the edition choice.
+    if (btn.dataset.play && btn.dataset.exact !== undefined) return play(btn.dataset.play, true);
+    if (btn.dataset.play) return playOrAsk(btn.dataset.play);
     if (btn.dataset.detail) return openDetail(btn.dataset.detail, btn);
-    if (btn.dataset.enqueue) return queueView.enqueue(btn.dataset.enqueue);
-    if (btn.dataset.enqueueShow) return queueView.enqueue(btn.dataset.enqueueShow, true);
     if (btn.dataset.tab) return goTab(btn.dataset.tab);
     if (btn.dataset.themeMode) { window.matroTheme.set(btn.dataset.themeMode); return; }
     if (btn.hasAttribute('data-update-checks') && api.setUpdateChecks) {
@@ -2093,27 +2531,50 @@ document.addEventListener('click', event => {
       document.querySelectorAll('[data-motion]').forEach(chip => chip.setAttribute('aria-pressed', String(chip.dataset.motion === btn.dataset.motion)));
       reel.hover = null; updateReel(); return;
     }
-    if (btn.dataset.statusFilter) { statusFilter = btn.dataset.statusFilter; renderLibrary(); return; }
-    if (btn.dataset.collection) { collectionFilter = btn.dataset.collection; renderLibrary(); $('.shell')?.scrollTo(0, 0); $('.page-title')?.focus(); return; }
-    if (btn.dataset.folder !== undefined) { folderFilter = library.folders[Number(btn.dataset.folder)]; tab = 'home'; renderLibrary(); $('.shell')?.scrollTo(0, 0); return; }
+    if (btn.dataset.nearEnd !== undefined) {
+      const previous = library.preferences.nearEndMinutes;
+      const value = nearEndMinutes({ nearEndMinutes: Number(btn.dataset.nearEnd) });
+      library.preferences.nearEndMinutes = value;
+      try { await savePreferences({ nearEndMinutes: value }); }
+      catch (error) {
+        if (library.preferences.nearEndMinutes === value) library.preferences.nearEndMinutes = previous;
+        throw error;
+      }
+      if (library.preferences.nearEndMinutes === value) {
+        document.querySelectorAll('[data-near-end]').forEach(chip => chip.setAttribute('aria-pressed', String(Number(chip.dataset.nearEnd) === value)));
+      }
+      return;
+    }
+    if (btn.dataset.statusFilter) {
+      browseOptions.set(tab, { ...browseOptions.get(tab), status: btn.dataset.statusFilter }); renderLibrary(); navHistory.replace();
+      root.querySelector('[data-status-filter="' + btn.dataset.statusFilter + '"]')?.focus({ preventScroll: true, focusVisible: event.detail === 0 });
+      return;
+    }
+    if (btn.dataset.collection || btn.dataset.fold) return setCollection(btn.dataset.collection || null, event.detail === 0);
+    if (btn.dataset.folder !== undefined) { closeSettingsQuietly(); const prevScroll = $('.shell')?.scrollTop || 0; folderFilter = library.folders[Number(btn.dataset.folder)]; openCollection = null; tab = 'home'; renderLibrary(); $('.shell')?.scrollTo(0, 0); navHistory.push(prevScroll); return; }
     if (btn.dataset.removeFolder !== undefined) {
       const folder = library.folders[Number(btn.dataset.removeFolder)];
       if (!await confirmDialog({ title: 'Remove folder from the library?', body: 'Files on disk will be kept.', action: 'Remove' })) return;
       library = await api.removeFolder(folder); renderLibrary(); return;
     }
-    if (btn.dataset.removeQueue) return queueView.remove(btn.dataset.removeQueue);
+    if (btn.dataset.audio && savedAsset && canSwitchSavedAudio()) { audio = Number(btn.dataset.audio); rememberTracks(['audio']); updateMetadata(); renderTracks(); applySavedAudio(); return; }
     if (btn.dataset.audio) { const position = offset + video.currentTime, playing = playIntent; audio = Number(btn.dataset.audio); rememberTracks(['audio']); updateMetadata(); renderTracks(); const token = ++generation; await loadStream(position, playing, token); return; }
     if (btn.dataset.quality) { if (btn.dataset.quality === api.quality()) return; api.setQuality(btn.dataset.quality); discardPrepared(); renderTracks(); await restartStream(); return; }
+    if (btn.dataset.panel) { showView(btn.dataset.panel); return; }
+    // defaultPlaybackRate is what load() restores after a seek or track change.
+    if (btn.dataset.speed) { video.defaultPlaybackRate = video.playbackRate = Number(btn.dataset.speed); renderTracks(); return; }
+    if (btn.dataset.sleep) { setSleepTimer(btn.dataset.sleep); return; }
+    if (btn.dataset.unfold) { const language = btn.dataset.unfold; if (!unfolded.delete(language)) unfolded.add(language); $('#subtitle-list').innerHTML = subtitleList(); $(`#subtitle-list [data-unfold="${CSS.escape(language)}"]`)?.focus({ preventScroll: true }); return; }
     if (btn.dataset.subtitle) return pickSubtitle(btn.dataset.subtitle);
     if (btn.dataset.subPosition) { setSubtitlePosition(SUBTITLE_PRESETS[btn.dataset.subPosition] || SUBTITLE_PRESETS.Bottom); return; }
     if (btn.dataset.subStyle) { const [key, value] = btn.dataset.subStyle.split(':'); const style = subStyle(); setSubStyle({ [key]: ['bold', 'italic'].includes(key) ? !style[key] : value }); return; }
-    if (btn.dataset.chapter !== undefined) return seek(info.chapters[Number(btn.dataset.chapter)].start);
+    if (btn.dataset.chapter !== undefined) { await seek(info.chapters[Number(btn.dataset.chapter)].start); renderTracks(); return; }
     const action = actions[btn.dataset.action]; if (action) { btn.classList.add('busy'); try { await action(); } finally { btn.classList.remove('busy'); } }
   });
 });
 document.addEventListener('matro:refresh', () => void attempt(refreshLibrary));
 document.addEventListener('matro:devices', () => { openDevices(); });
-// Menus (the Save split pill, per-episode ⋯ on phones): a tap on the toggle opens or closes it; a tap anywhere else, choosing an item or Escape closes it.
+// Menus (the Save split pill): a tap on the toggle opens or closes it; a tap anywhere else, choosing an item or Escape closes it.
 const closeMenus = keep => document.querySelectorAll('.menu.open').forEach(open => { if (open !== keep) { open.classList.remove('open'); open.querySelector('[data-menu]').setAttribute('aria-expanded', 'false'); } });
 const setMenu = (owner, open) => { closeMenus(open ? owner : null); owner.querySelector('[data-menu]').setAttribute('aria-expanded', String(open)); owner.classList.toggle('open', open); };
 document.addEventListener('click', event => {
@@ -2127,40 +2588,79 @@ document.addEventListener('keydown', event => {
   event.preventDefault(); setMenu(owner, true);
   items[event.key === 'Home' || at < 0 ? 0 : event.key === 'End' ? items.length - 1 : (at + (event.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length].focus();
 });
+document.addEventListener('change', event => {
+  const pick = event.target.closest?.('[data-edition-pick]'); if (!pick?.value) return;
+  const item = library.items.find(i => i.id === pick.value); if (!item) return;
+  setEdition(item);
+  if (detailId && $('#detail-overlay')) { detail(detailId, false); $(`#detail-overlay [data-edition-pick="${CSS.escape(pick.dataset.editionPick)}"]`)?.focus(); }
+});
 document.addEventListener('change', event => { const select = event.target.closest?.('[data-track-default]'); if (select) setTrackDefaults({ [select.dataset.trackDefault]: select.value }); });
 document.addEventListener('keydown', event => {
   const open = document.querySelector('.menu.open'); if (event.key !== 'Escape' || !open) return;
   event.stopPropagation(); closeMenus(); open.querySelector('[data-menu]').focus();
 }, true);
 document.addEventListener('keydown', event => {
-  if (document.querySelector('dialog[open] .remote-device, #watch-dialog[open]')) return;
-  const typing = /INPUT|TEXTAREA|SELECT/.test(event.target.tagName) && (event.target.type !== 'range' || event.target.dataset.subPositionAxis);
+  if (document.querySelector('dialog[open] .remote-device')) return;
+  // A dropdown trigger or its list takes the arrow keys and typed letters itself.
+  const typing = event.target.closest?.('.dd-trigger, .dd-list') || /INPUT|TEXTAREA|SELECT/.test(event.target.tagName) && (event.target.type !== 'range' || event.target.dataset.subPositionAxis);
   if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'o') { event.preventDefault(); void attempt(actions.files); return; }
-  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k' && view === 'library' && stateLoaded) { event.preventDefault(); if (tab !== 'search') goTab('search'); $('#search')?.focus(); return; }
-  if (event.key === 'Escape') { if ($('dialog[open]')) return; if (footerOpen && view === 'library') { actions.about(); return; } if (fullscreenActive) { void api.window('fullscreen'); return; } if (selected) closeDetail(); else if (collectionFilter && view === 'library') actions['all-movies'](); else if (sidePanel) { sidePanel = null; renderTracks(); } else if (view === 'player') void attempt(backToLibrary); return; }
+  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k' && view === 'library' && stateLoaded) {
+    if ($('dialog[open]')) return;
+    event.preventDefault(); const closed = closeSettingsQuietly();
+    // Closing a layer records no step of its own: when Search is already showing, the entry that still says "settings" is brought up to date.
+    if (tab !== 'search') { focusWanted = true; goTab('search'); } else { if (selected) closeDetail(); focusSearch(true); if (closed) navHistory.replace(); }
+    return;
+  }
+  if (event.key === 'Escape') { if ($('dialog[open]')) return; if (view === 'player' && sidePanel) { const back = $('#tracks .panel-back'); if (back) showView(back.dataset.panel); else closePanel(); return; } if (fullscreenActive) { void api.window('fullscreen'); return; } if (selected) { if (!document.querySelector('.web-layer') && mnemoUi.fold()) return; closeDetail(); } else if (openCollection && view === 'library') setCollection(null, true); else if (view === 'player') void attempt(backToLibrary); return; }
   if (typing || $('dialog[open]') || view !== 'player') return;
+  // A panel's buttons and steppers keep their keys: no seeking, volume, fullscreen or mute from inside one.
+  if (event.target.closest?.('#tracks')) return;
   // Enter takes a visible skip (intro, recap, outro) unless a control has focus and Enter belongs to it.
-  if (event.key === 'Enter' && !$('#skip-segment')?.hidden && !event.target.closest('button, a, input, select, textarea')) { event.preventDefault(); void attempt(actions['skip-segment']); return; }
-  const key = event.key.toLowerCase(); const keyActions = { ' ': toggle, arrowleft: actions.backward, arrowright: actions.forward, arrowup: () => setVolume(currentVolume() + .05), arrowdown: () => setVolume(currentVolume() - .05), f: actions.fullscreen, m: actions.mute };
-  if (keyActions[key]) { if (key === ' ' && event.target.closest('button')) return; event.preventDefault(); void attempt(keyActions[key]); $('.stage')?.classList.remove('idle'); scheduleIdle(); }
+  if (event.key === 'Enter' && $('#skip-segment')?.disabled === false && !event.target.closest('button, a, input, select, textarea')) { event.preventDefault(); void attempt(actions['skip-segment']); return; }
+  if (event.key.toLowerCase() === 'f' && !event.ctrlKey && !event.metaKey && !event.altKey) { event.preventDefault(); void attempt(actions.fullscreen); $('.stage')?.classList.remove('idle'); scheduleIdle(); }
+});
+// On the player these keys always drive playback, whatever has focus: a focused button, menu row or slider never takes
+// them, so Space can't press the last clicked control again and arrows don't walk between controls. Text fields keep typing.
+const PLAYER_KEYS = { ' ': () => toggle(), arrowleft: () => actions.backward(), arrowright: () => actions.forward(), arrowup: () => setVolume(currentVolume() + .05), arrowdown: () => setVolume(currentVolume() - .05), m: () => actions.mute(), c: () => toggleSubtitles() };
+const typingIn = target => !!target?.closest?.('textarea, select, [contenteditable]:not([contenteditable=false])') || !!target?.matches?.('input') && !/^(range|checkbox|radio|button|submit)$/.test(target.type);
+function playerKey(event) {
+  const run = PLAYER_KEYS[event.key.toLowerCase()];
+  if (!run || view !== 'player' || $('dialog[open]') || typingIn(event.target)) return null;
+  // Modified keys stay the browser's and the OS's, except that a focused slider never moves on its own.
+  if (event.ctrlKey || event.metaKey || event.altKey) { if (event.key.startsWith('Arrow') && event.target.matches?.('input[type=range]')) event.preventDefault(); return null; }
+  event.preventDefault(); event.stopImmediatePropagation();
+  return event.repeat && !event.key.startsWith('Arrow') ? null : run;
+}
+document.addEventListener('keydown', event => {
+  // Space is the player's, so Enter flips a focused checkbox (Auto-skip) instead.
+  if (event.key === 'Enter' && view === 'player' && event.target.matches?.('input[type=checkbox]')) { event.preventDefault(); event.target.click(); return; }
+  const run = playerKey(event); if (!run) return; void attempt(run); $('.stage')?.classList.remove('idle'); scheduleIdle(); }, true);
+// A focused button activates on Space's keyup; the player has already used the key.
+document.addEventListener('keyup', playerKey, true);
+// A pointer press leaves no control holding focus: it returns to the stage without a ring, so the next key is the player's.
+document.addEventListener('pointerup', event => {
+  if (view !== 'player' || !event.target.closest?.('.player-layout button, .player-layout input[type=range]')) return;
+  setTimeout(() => { const active = document.activeElement; if (!typingIn(active) && (active === document.body || $('.player-layout')?.contains(active))) $('.stage')?.focus({ preventScroll: true }); });
 });
 let dragDepth = 0;
 document.addEventListener('dragenter', event => { event.preventDefault(); if (!event.dataTransfer.types.includes('Files')) return; if (++dragDepth === 1) { const el = document.createElement('div'); el.id = 'drop-overlay'; el.className = 'drop-overlay'; el.textContent = 'Drop your files. Settle in.'; document.body.append(el); } });
 document.addEventListener('dragover', event => event.preventDefault());
 document.addEventListener('dragleave', event => { event.preventDefault(); if (--dragDepth <= 0) { dragDepth = 0; $('#drop-overlay')?.remove(); } });
 document.addEventListener('drop', event => { event.preventDefault(); dragDepth = 0; $('#drop-overlay')?.remove(); const files = Array.from(event.dataTransfer.files); void attempt(async () => { const before = new Set(library.items.map(i => i.id)); library = await api.importDrop(files); const item = library.items.find(i => !before.has(i.id)); if (item) await play(item.id); else toast('No new supported media files found. Use Add folder for directories.'); }); });
-window.addEventListener('beforeunload', () => { remember(); void save({ keepalive: true }).catch(() => {}); });
+window.addEventListener('beforeunload', () => { remember(true); void save({ keepalive: true }).catch(() => {}); });
 window.addEventListener('pagehide', () => { if (video) { void api.playbackHeartbeat?.(false); releaseBuffer(video); } discardPrepared(); });
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') { remember(); void attempt(save); } });
 // Closing the window waits for the latest position to be written before the app quits.
-api?.onClosing?.(async () => { try { remember(); await save(); } finally { void api.window('close'); } });
-api?.onFullscreen(active => { fullscreenActive = active; fullscreenQueueOpen = false; document.body.classList.toggle('fullscreen', active); hidePreview(); if (view === 'player') { renderQueue(); $('.stage')?.classList.remove('idle'); scheduleIdle(); } });
+api?.onClosing?.(async () => { try { remember(true); await save(); } finally { void api.window('close'); } });
+api?.onFullscreen(active => { fullscreenActive = active; fullscreenQueueOpen = false; document.body.classList.toggle('fullscreen', active); hidePreview(); updateFullscreenButton(); if (sidePanel) anchorPanel($('#tracks .tracks-panel')); if (view === 'player') { renderQueue(); $('.stage')?.classList.remove('idle'); scheduleIdle(); } });
 api?.onDownloads?.(state => {
   library = { ...library, ...state };
   if (state.items) library.progress = reconcileProgress(library.progress, library.items);
   if (state.metadata) metadata = state.metadata;
   renderLibraryScanStatus(state.scanStatus);
   if (state.items || state.folders || state.metadata) rerender();
+  // A download that lands during playback joins Up next (and the Next button) straight away.
+  if (state.items && view === 'player') renderQueue();
 });
 api?.onMetadata?.(update => { metadata = update || {}; rerender(); });
 api?.onSegments(update => {
@@ -2176,11 +2676,74 @@ let openReady = false;
 async function playRequested() {
   if (!openReady || !api.takeOpen) return;
   const id = await api.takeOpen(); if (!id) return;
-  library.items = (await api.load()).items; await play(id);
+  library.items = (await api.load()).items; await play(id, true);
 }
 api?.onOpen?.(() => void attempt(playRequested));
 if (!api) { root.innerHTML = '<main class="page"><h1 class="page-title">Open Matro in its desktop app.</h1><p class="page-sub">Run npm start from the project folder.</p></main>'; }
 else void start();
+async function applyHistory(state, withoutPush) {
+  if (state.player && library.items.some(item => item.id === state.player)) {
+    if (view !== 'player' || current?.id !== state.player) await play(state.player, false, undefined, true);
+    return;
+  }
+  const fromPlayer = view === 'player';
+  if (fromPlayer) {
+    await backToLibrary(true);
+    if (view === 'player') return;
+  }
+  withoutPush(() => {
+    const nextTab = api.hiddenTabs?.includes(state.tab) || (state.tab === 'movie-requests' && !api.movieRequests) ? 'home' : (state.tab || 'home');
+    const nextFolder = state.folder && library.folders.includes(state.folder) ? state.folder : null;
+    const prevFolder = folderFilter;
+    folderFilter = nextFolder;
+    const nextCollection = (nextTab === 'movie' || nextTab === 'home') && state.collection && collectionShelves(groups('movie'), meta).some(shelf => shelf.id === state.collection) ? state.collection : null;
+    folderFilter = prevFolder;
+    const nextQuery = nextTab === 'search' && typeof state.query === 'string' ? state.query : query;
+    const nextSettings = !!state.settings;
+    const prevCollection = openCollection, prevTab = tab;
+    const viewChanged = fromPlayer || nextTab !== tab || nextCollection !== openCollection || nextFolder !== folderFilter || (nextTab === 'search' && nextQuery !== query) || (state.filters && JSON.stringify(state.filters) !== JSON.stringify(filtersOf(nextTab)));
+    if (viewChanged) {
+      for (const key of ['movie', 'show', 'audio', 'search']) if (nextTab === key && state.filters) browseOptions.set(key, { ...state.filters });
+      tab = nextTab; openCollection = nextCollection; folderFilter = nextFolder;
+      if (nextTab === 'search') query = nextQuery;
+      if (selected) { $('#detail-overlay')?.remove(); selected = null; }
+      renderLibrary();
+      if ($('.shell')) $('.shell').scrollTop = state.scroll || 0;
+      if (prevCollection && !nextCollection && (nextTab === 'movie' || nextTab === 'home')) root.querySelector(`[data-collection="${CSS.escape(prevCollection)}"]`)?.focus({ preventScroll: true });
+    } else {
+      if (typeof state.scroll === 'number' && $('.shell') && !state.detail && !selected) $('.shell').scrollTop = state.scroll;
+    }
+    // Layers that are leaving close first (title, history, settings), then the ones that are entering open (settings, history, title), so the
+    // page that ends up on top takes focus and remembers the right opener. Back closes a layer, Forward opens it again.
+    const hadLayer = !!document.querySelector('.web-layer');
+    const detailItem = state.detail ? library.items.find(item => item.id === state.detail) : null;
+    if (!detailItem && selected) closeDetail(true);
+    if (!state.history && historyView.isOpen()) historyView.close(true);
+    if (state.watch !== watchPage.visit()) watchPage.close(true);
+    if (!nextSettings && settingsPage?.layer.isConnected) settingsPage.close();
+    if (nextSettings && !settingsPage?.layer.isConnected) openSettings();
+    if (state.history && !historyView.isOpen()) historyView.open();
+    if (state.watch && !watchPage.isOpen()) watchPage.open({ visit: state.watch });
+    if (viewChanged && !state.detail && !state.watch && (hadLayer || (nextTab === 'search' && prevTab !== 'search'))) landFocus(false);
+    if (detailItem) {
+      const season = state.season !== null && state.season !== undefined ? String(state.season) : null;
+      detailSeason = season !== null ? { key: titleKey(detailItem), season } : null;
+      if (selected?.id !== detailItem.id) openDetail(detailItem.id);
+      else if (season !== null) showSeason(season);
+    }
+  });
+}
+const navHistory = createHistory({
+  capture: () => ({
+    tab, collection: openCollection, folder: folderFilter,
+    detail: selected?.id || null, player: view === 'player' ? current?.id || null : null,
+    settings: !!settingsPage?.layer.isConnected, history: historyView.isOpen(), watch: watchPage.visit(), query: tab === 'search' ? query : '', filters: ['movie', 'show', 'audio', 'search'].includes(tab) ? filtersOf(tab) : null,
+    season: selected?.kind === 'show' && detailSeason?.key === titleKey(selected) ? detailSeason.season : null
+  }),
+  apply: applyHistory,
+  getScroll: () => $('.shell')?.scrollTop || 0
+});
+root.addEventListener('scroll', event => { if (event.target.classList?.contains('shell')) navHistory.noteScroll(); }, true);
 // A failed load offers Try again; nothing is drawn or saved until the saved state has been read.
 async function start() {
   root.innerHTML = loadingMarkup();
@@ -2195,7 +2758,7 @@ async function start() {
     library.markers ||= {};
     api.remote?.attach({ playback: remotePlayback, receive: receiveRemote });
     if (api.movieRequests?.openOnLoad) tab = 'movie-requests';
-    applyMotion(); renderLibrary(); if (restored.recovered) void attempt(save);
+    applyMotion(); renderLibrary(); await navHistory.init(!api.movieRequests?.openOnLoad); if (restored.recovered) void attempt(save);
     openReady = true;
   } catch (error) { showLoadError(root, error, () => void start()); return; }
   await attempt(async () => { await playRequested(); await openDeepLink(); });

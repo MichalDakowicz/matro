@@ -6,8 +6,9 @@ const plural = (count, noun) => `${count} ${noun}${count === 1 ? '' : 's'}`;
 export const resumeLabel = (code, time) => `Resume ${[code, time].filter(Boolean).join(' · ')}`;
 
 /** Episode row state: `Watched`, `{m:ss} watched`, or nothing. `format` turns seconds into a time. */
-export function episodeState(entry, format) {
-  if (isCompleted(entry)) return 'Watched';
+export function episodeState(entry, format, watched = false) {
+  // `watched`: another edition of the episode was finished; this file's own position still counts for resuming.
+  if (watched || isCompleted(entry)) return 'Watched';
   return entry?.position > 0 ? `${format(entry.position)} watched` : '';
 }
 
@@ -30,4 +31,12 @@ export const saveLabel = (state, episode) => ({ saved: 'Saved offline', saving: 
 /** `Save season 1 offline`, `Save specials offline`, `Save {group} offline` from a seasonKey. */
 export const saveSeasonLabel = key => `Save ${typeof key === 'string' ? key : key === 0 ? 'specials' : `season ${key}`} offline`;
 export const saveFromLabel = (code, group) => `Save from ${code} to ${group ? `the end of ${group}` : 'season end'}`;
+export const saveAllLabel = 'Save all episodes';
 export const savePace = count => `${plural(count, 'episode')} · saved two at a time`;
+
+/** Line above a history or Up next entry: `Show · S1 E2` (just `S1 E2` without a `name`), `Movie · 2024`, `Audio`; watched entries are prefixed.
+ * @param {{ kind?: string }} item @param {{ name?: string, code?: string, year?: string | number, watched?: boolean }} [info] */
+export function itemKicker(item, { name, code, year, watched } = {}) {
+  const line = item.kind === 'show' ? [name, code].filter(Boolean).join(' · ') : item.kind === 'audio' ? 'Audio' : year ? `Movie · ${year}` : 'Movie';
+  return watched ? `Watched · ${line}` : line;
+}

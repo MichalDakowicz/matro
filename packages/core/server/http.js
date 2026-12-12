@@ -6,7 +6,10 @@ const { pipeline } = require('node:stream');
 
 // What this server's API can do, sent as `api` by /api/status and /api/library. Servers up to 0.7.12 send none: their
 // clients fall back to per-title progress writes, whole-preference saves and hide the features those servers lack.
-const API_LEVEL = 2;
+// 3: an offline copy can keep several audio tracks (`?audio=3,1`) and be saved at 1440p; older servers take one track and no 1440p.
+const API_LEVEL = 3;
+// episodeEditions: shows carry episodeEditionGroup. editionPrefs: a preferences write merges edition choices one key at a time.
+const FEATURES = ['episodeEditions', 'editionPrefs'];
 class HttpError extends Error { constructor(status, message, code) { super(message); this.status = status; this.code = code; } }
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml',
   '.woff2': 'font/woff2', '.txt': 'text/plain; charset=utf-8', '.png': 'image/png', '.ico': 'image/x-icon', '.json': 'application/json', '.webmanifest': 'application/manifest+json',
@@ -62,10 +65,10 @@ async function sendRange(req, res, size, type, extra, send) {
   let start = 0, end = size - 1, status = 200;
   if (req.headers.range) {
     const range = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range);
-    if (!range || (!range[1] && !range[2])) { res.writeHead(416, { 'Content-Range': `bytes */${size}` }).end(); return; }
+    if (!range || (!range[1] && !range[2])) { res.writeHead(416, { ...extra, 'Content-Range': `bytes */${size}` }).end(); return; }
     if (range[1] === '') start = Math.max(0, size - Number(range[2]));
     else { start = Number(range[1]); if (range[2] !== '') end = Math.min(end, Number(range[2])); }
-    if (start > end || start >= size) { res.writeHead(416, { 'Content-Range': `bytes */${size}` }).end(); return; }
+    if (start > end || start >= size) { res.writeHead(416, { ...extra, 'Content-Range': `bytes */${size}` }).end(); return; }
     status = 206;
   }
   const headers = { 'Content-Type': type, 'Accept-Ranges': 'bytes', 'Content-Length': end - start + 1, ...extra };
@@ -188,4 +191,4 @@ function createServer({ router, publicDir, authenticate, config }) {
     }
   });
 }
-module.exports = { API_LEVEL, HttpError, createRouter, createServer, readJson, readBody, sendJson, sendFile, sendOpenFile, sendBytes, sessionCookie, MIME };
+module.exports = { API_LEVEL, FEATURES, HttpError, createRouter, createServer, readJson, readBody, sendJson, sendFile, sendOpenFile, sendBytes, sessionCookie, MIME };
