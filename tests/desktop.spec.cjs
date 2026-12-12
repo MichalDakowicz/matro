@@ -240,6 +240,14 @@ test('desktop picture-in-picture keeps playback and watch progress on the same v
     await page.getByRole('button', { name: 'Open Northbound', exact: true }).click();
     await page.getByRole('button', { name: 'Play now', exact: true }).click();
     await expect.poll(() => video.evaluate(v => v.currentTime)).toBeGreaterThan(.1);
+    // The skip button is on screen for a file without subtitles too, disabled while there is nothing to skip.
+    await page.getByRole('button', { name: 'Audio and subtitles', exact: true }).press('Enter');
+    await expect(page.locator('[data-audio]')).toHaveCount(1);
+    await expect(page.locator('[data-subtitle]:not([data-subtitle="off"])')).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await expect(page.locator('#skip-segment')).toBeVisible();
+    await expect(page.locator('#skip-segment')).toBeDisabled();
+    await expect(page.locator('#skip-segment')).toHaveText('Skip');
     const supported = await page.evaluate(() => document.pictureInPictureEnabled && typeof HTMLVideoElement.prototype.requestPictureInPicture === 'function');
     if (!supported) { await expect(pip).toBeHidden(); return; }
     await expect(pip).toBeVisible();
