@@ -85,7 +85,7 @@ const filtersOf = key => ({ status: 'all', sort: 'title', genre: '', short: fals
 const search = createSearch({ esc, icon });
 let refreshing = false;
 let tab = 'home', query = '', view = 'library', selected = null, folderFilter = null, openCollection = null;
-let current = null, info = null, video = null, offset = 0, audio = null, subtitle = null, lastSubtitle = null, subtitleText = null, subtitleUrl = null, delay = 0, audioDelay = 0;
+let current = null, info = null, video = null, offset = 0, audio = null, subtitle = null, lastSubtitle = null, lastExternalText = null, subtitleText = null, subtitleUrl = null, delay = 0, audioDelay = 0;
 let savedAsset = null; // the saved copy chosen for this title, if any
 // A saved copy can hold several audio tracks. Only browsers with media audioTracks (Safari, Firefox with the flag) can switch between them; Chrome and Electron play the first.
 const canSwitchSavedAudio = () => 'audioTracks' in HTMLMediaElement.prototype;
@@ -1183,7 +1183,7 @@ async function play(id, compareEdition = false, remotePosition, fromHistory = fa
   resetPlayer(); playIntent = true;
   await stopPlayback(token, saved?.url || ready?.url, saved ? { background: true } : undefined);
   if (token !== generation) { if (ready) releaseBuffer(ready.element); return; }
-  current = item; savedAsset = saved || null; view = 'player'; sidePanel = null; subtitle = null; lastSubtitle = null; subtitleText = null; delay = 0; audioDelay = 0; playbackError = ''; markerDraft = null; segmentStatus = '';
+  current = item; savedAsset = saved || null; view = 'player'; sidePanel = null; subtitle = null; lastSubtitle = null; lastExternalText = null; subtitleText = null; delay = 0; audioDelay = 0; playbackError = ''; markerDraft = null; segmentStatus = '';
   if (item.kind === 'show') {
     rewatchingShow = completed(id);
     dismissedShow = isContinueDismissed(orderedEpisodes(item), library.progress);
@@ -2093,12 +2093,20 @@ function refreshCues() {
 async function pickSubtitle(value) {
   const token = ++subtitleGeneration; const id = current.id;
   const wasBitmap = !!bitmapTrack();
-  if (typeof subtitle === 'number') lastSubtitle = subtitle;
+  // Remember what was on (a session-only external file too) so C can bring it back.
+  if (subtitle !== null) { lastSubtitle = subtitle; if (subtitle === 'external') lastExternalText = subtitleText; }
   if (value === 'off') { subtitle = null; subtitleText = null; rememberTracks(['subtitle', 'off']); applySubtitle(); renderTracks(); if (wasBitmap) await restartStream(); return; }
   const selectedTrack = info.subtitles.find(track => track.index === Number(value));
   if (selectedTrack?.bitmap) { subtitle = selectedTrack.index; subtitleText = null; rememberTracks(['subtitle', 'off']); applySubtitle(); renderTracks(); await restartStream(); return; }
-  const text = await api.subtitles({ id, index: Number(value) }); if (token !== subtitleGeneration || current.id !== id) return;
-  subtitle = Number(value); subtitleText = text; rememberTracks(['subtitle', 'off']); applySubtitle(); renderTracks();
+  if (value === 'external') { subtitle = 'external'; subtitleText = lastExternalText; applySubtitle(); renderTracks(); if (wasBitmap) await restartStream(); return; }
+  // The choice shows at once and the text follows; a later pick bumps the generation, so a slow response can't undo it.
+  const previous = [subtitle, subtitleText];
+  subtitle = Number(value); subtitleText = null; applySubtitle(); renderTracks();
+  let text;
+  try { text = await api.subtitles({ id, index: Number(value) }); }
+  catch (error) { if (token === subtitleGeneration && current?.id === id) { [subtitle, subtitleText] = previous; applySubtitle(); renderTracks(); } throw error; }
+  if (token !== subtitleGeneration || current?.id !== id) return;
+  subtitleText = text; rememberTracks(['subtitle', 'off']); applySubtitle(); renderTracks();
   if (wasBitmap) await restartStream();
 }
 // C turns subtitles off, or back on with the last track used, else the preferred or first usable one.
@@ -2106,6 +2114,7 @@ function toggleSubtitles() {
   if (!info) return;
   if (subtitle !== null) { toast('Subtitles off'); return pickSubtitle('off'); }
   const groups = groupTracks(info.subtitles, { preferences: library.preferences, audioLanguage: info.audio.find(a => a.index === audio)?.language });
+  if (lastSubtitle === 'external' && lastExternalText) { toast('Subtitles on · External file'); return pickSubtitle('external'); }
   const pick = info.subtitles.some(t => t.index === lastSubtitle) ? lastSubtitle : groups.flatMap(g => g.tracks).find(e => e.usable)?.track.index;
   if (pick === undefined) { toast('This file has no subtitles.'); return; }
   const track = info.subtitles.find(t => t.index === pick);
@@ -2517,7 +2526,7 @@ document.addEventListener('keydown', event => {
     if (tab !== 'search') { focusWanted = true; goTab('search'); } else { if (selected) closeDetail(); focusSearch(true); if (closed) navHistory.replace(); }
     return;
   }
-  if (event.key === 'Escape') { if ($('dialog[open]')) return; if (fullscreenActive) { void api.window('fullscreen'); return; } if (selected) { if (!document.querySelector('.web-layer') && mnemoUi.fold()) return; closeDetail(); } else if (openCollection && view === 'library') setCollection(null, true); else if (sidePanel) { const back = $('#tracks .panel-back'); if (back) showView(back.dataset.panel); else closePanel(); } else if (view === 'player') void attempt(backToLibrary); return; }
+  if (event.key === 'Escape') { if ($('dialog[open]')) return; if (view === 'player' && sidePanel) { const back = $('#tracks .panel-back'); if (back) showView(back.dataset.panel); else closePanel(); return; } if (fullscreenActive) { void api.window('fullscreen'); return; } if (selected) { if (!document.querySelector('.web-layer') && mnemoUi.fold()) return; closeDetail(); } else if (openCollection && view === 'library') setCollection(null, true); else if (view === 'player') void attempt(backToLibrary); return; }
   if (typing || $('dialog[open]') || view !== 'player') return;
   // A panel's buttons and steppers keep their keys: no seeking, volume, fullscreen or mute from inside one.
   if (event.target.closest?.('#tracks')) return;
@@ -2531,11 +2540,16 @@ const PLAYER_KEYS = { ' ': () => toggle(), arrowleft: () => actions.backward(), 
 const typingIn = target => !!target?.closest?.('textarea, select, [contenteditable]:not([contenteditable=false])') || !!target?.matches?.('input') && !/^(range|checkbox|radio|button|submit)$/.test(target.type);
 function playerKey(event) {
   const run = PLAYER_KEYS[event.key.toLowerCase()];
-  if (!run || view !== 'player' || event.ctrlKey || event.metaKey || event.altKey || $('dialog[open]') || typingIn(event.target)) return null;
+  if (!run || view !== 'player' || $('dialog[open]') || typingIn(event.target)) return null;
+  // Modified keys stay the browser's and the OS's, except that a focused slider never moves on its own.
+  if (event.ctrlKey || event.metaKey || event.altKey) { if (event.key.startsWith('Arrow') && event.target.matches?.('input[type=range]')) event.preventDefault(); return null; }
   event.preventDefault(); event.stopImmediatePropagation();
   return event.repeat && !event.key.startsWith('Arrow') ? null : run;
 }
-document.addEventListener('keydown', event => { const run = playerKey(event); if (!run) return; void attempt(run); $('.stage')?.classList.remove('idle'); scheduleIdle(); }, true);
+document.addEventListener('keydown', event => {
+  // Space is the player's, so Enter flips a focused checkbox (Auto-skip) instead.
+  if (event.key === 'Enter' && view === 'player' && event.target.matches?.('input[type=checkbox]')) { event.preventDefault(); event.target.click(); return; }
+  const run = playerKey(event); if (!run) return; void attempt(run); $('.stage')?.classList.remove('idle'); scheduleIdle(); }, true);
 // A focused button activates on Space's keyup; the player has already used the key.
 document.addEventListener('keyup', playerKey, true);
 // A pointer press leaves no control holding focus: it returns to the stage without a ring, so the next key is the player's.

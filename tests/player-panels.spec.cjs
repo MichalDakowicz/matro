@@ -214,6 +214,60 @@ test('player panels: fullscreen icon, quality menu, long subtitle lists, actions
     await page.keyboard.press('Escape'); await page.keyboard.press('Escape');
     await expect(page.locator('.tracks-panel')).toHaveCount(0);
 
+    // Skip stays on screen: quiet while there is nothing to skip, through idle controls and beside an open lower panel.
+    const skip = page.locator('#skip-segment'), onScreen = el => el.evaluate(node => node.checkVisibility({ opacityProperty: true, visibilityProperty: true }));
+    await expect(skip).toBeDisabled();
+    expect(await onScreen(skip)).toBe(true);
+    await page.locator('.stage').evaluate(stage => stage.classList.add('idle'));
+    expect(await onScreen(skip)).toBe(true);
+    await page.locator('.stage').evaluate(stage => stage.classList.remove('idle'));
+    await tracksButton.press('Enter');
+    await expect.poll(() => page.evaluate(() => {
+      const a = document.querySelector('#skip-segment').getBoundingClientRect(), b = document.querySelector('.tracks-panel').getBoundingClientRect();
+      return a.right <= b.left || a.left >= b.right || a.bottom <= b.top || a.top >= b.bottom;
+    })).toBe(true);
+    expect(await onScreen(skip)).toBe(true);
+    await page.keyboard.press('Escape');
+
+    // Space belongs to the player, so Enter flips the Auto-skip checkbox.
+    await page.getByRole('button', { name: 'Skip segment settings', exact: true }).press('Enter');
+    const autoSkip = page.getByLabel('Auto-skip intros and recaps'), autoBefore = await autoSkip.isChecked();
+    await autoSkip.focus();
+    await page.keyboard.press('Enter');
+    await expect(autoSkip).toBeChecked({ checked: !autoBefore });
+    await page.keyboard.press('Enter');
+    await expect(autoSkip).toBeChecked({ checked: autoBefore });
+    await page.keyboard.press('Escape');
+    await expect(page.locator('.tracks-panel')).toHaveCount(0);
+
+    // Two quick C presses while the track is still loading end with subtitles off: the last press wins and the late
+    // response is ignored.
+    await page.locator('.stage').focus();
+    await page.keyboard.press('c'); await expect(toastBox).toHaveText('Subtitles off');
+    let releaseSubtitle; const subtitleHeld = new Promise(resolve => { releaseSubtitle = resolve; });
+    await page.route(/\/api\/items\/[^/]+\/subtitles\//, async route => { await subtitleHeld; await route.continue(); });
+    await page.keyboard.press('c'); await expect(toastBox).toHaveText(/^Subtitles on/);
+    await page.keyboard.press('c'); await expect(toastBox).toHaveText('Subtitles off');
+    releaseSubtitle();
+    await page.waitForTimeout(800);
+    await tracksButton.press('Enter');
+    await expect(page.locator('#subtitle-list [data-subtitle="off"]')).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.locator('#subtitle-caption')).toBeEmpty();
+    await page.keyboard.press('Escape');
+    await page.unrouteAll({ behavior: 'ignoreErrors' });
+    await page.keyboard.press('c'); await expect(toastBox).toHaveText(/^Subtitles on/);
+
+    // Escape closes a panel opened with the mouse before it leaves fullscreen.
+    await fullscreen.click();
+    await expect(page.locator('body')).toHaveClass(/fullscreen/);
+    await page.getByRole('button', { name: 'Playback settings', exact: true }).click();
+    await expect(page.locator('.tracks-panel')).toHaveCount(1);
+    await page.keyboard.press('Escape');
+    await expect(page.locator('.tracks-panel')).toHaveCount(0);
+    await expect(page.locator('body')).toHaveClass(/fullscreen/);
+    await page.keyboard.press('Escape');
+    await expect(page.locator('body')).not.toHaveClass(/fullscreen/);
+
     // A narrow stage (Up next docked beside it) keeps the whole Audio & subtitles panel inside it, re-anchored as it narrows.
     await page.setViewportSize({ width: 1024, height: 700 });
     await page.getByRole('button', { name: 'Audio and subtitles', exact: true }).click();
