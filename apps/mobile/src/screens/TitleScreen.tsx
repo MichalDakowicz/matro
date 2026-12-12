@@ -7,7 +7,7 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { File } from 'expo-file-system';
 import type { Item, Library, Metadata } from '../lib/server';
 import type { SubtitleKind } from '../lib/admin';
-import { episodeKey, includeEpisodeEditions, seasonKey, seasonKeys, seasonLabel, seasonOf } from '../../../../packages/core/client/watch-progress.js';
+import { episodeKey, episodeWatcher, includeEpisodeEditions, seasonKey, seasonKeys, seasonLabel, seasonOf } from '../../../../packages/core/client/watch-progress.js';
 import { chosenEdition, editionDetail, editionKey, editionNames, editionsOf, episodeCode, episodeEditionServer, episodeWatched, formatTime, metadataFor, nameFor, resumeItem, titleKey } from '../../../../packages/core/client/library';
 import { markLabel, markSeasonLabel, markShowLabel, resumeLabel, saveLabel as saveText, seasonChip } from '../../../../packages/core/client/title-text.js';
 import { plural, titleFacts } from '../lib/text';
@@ -54,7 +54,8 @@ export default function TitleScreen({ data, items, onBack, onPlay, onEdition, on
   const insets = useSafeAreaInsets(), seasons = seasonKeys(items);
   const [season, setSeason] = useState(() => seasons.find(value => initialSeason !== undefined && String(value) === String(initialSeason)) ?? seasonKey(target)), [menu, setMenu] = useState<Menu>(null), [scrolled, setScrolled] = useState(false), [picked, setPicked] = useState<{ item: Item; file: File } | null>(null);
   const resume = p?.position > 0 && !p.completed, show = item.kind === 'show';
-  const done = (list: Item[]) => list.length > 0 && list.every(i => episodeWatched(data, i));
+  // The watched lookup is built once per call, not once per episode.
+  const done = (list: Item[]) => { const watched = episodeWatcher(data.items ?? [], data.progress); return list.length > 0 && list.every(i => watched(i)); };
   const inSeason = items.filter(i => seasonKey(i) === season);
   const facts = titleFacts(item, m, new Set(items.map(seasonOf)).size, items.length);
   const state = (id: string) => savedIds?.has(id) ? 'saved' : savingIds?.has(id) ? 'saving' : unavailableIds?.has(id) ? 'unavailable' : 'idle';

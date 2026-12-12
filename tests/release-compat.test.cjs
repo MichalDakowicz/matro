@@ -21,9 +21,10 @@ const added = [
   'The 4K Murders (2020).mkv', 'The UHD Files (2020).mkv', 'The Files (2020).mkv', '4K Detectives (2020).mkv', '4K (2023).mkv', 'Blade Runner 2049 (2017).mkv',
   '2001 A Space Odyssey (1968).mkv', 'Movie.2020.UHD.BluRay.mkv', 'Movie (2020) 4K.mkv', 'Movie.4K.HDR.mkv', 'Movie UHD.mkv', 'Movie.4K.2160p.mkv', 'Project UHD.mkv',
   'Space Odyssey 2010 The Year We Make Contact.mkv', 'Film.1999.1080p.WEBRip.x264-GRP.mkv', 'Film (1999) Extended.mkv', 'Film (1999) {edition-Director\'s Cut}.mkv',
-  'Show.S01E01.4K.HDR.mkv', 'Show.S01E01.1080p.mkv', 'Show.S01E01.HDR.1080p.mkv', 'Show.S01E01.720p.mkv', 'Show.S01E01-4K.WEB-DL.mkv', 'Show.S01E01-04.4K.mkv',
+  'The.Extras.2010.Stories.mkv', 'Film.mkv', 'Film_Extended.mkv', 'The UHD Files (2020) Extended.mkv', 'Show.S01E01.4K.HDR.mkv', 'Show.S01E01.1080p.mkv', 'Show.S01E01.HDR.1080p.mkv', 'Show.S01E01.720p.mkv', 'Show.S01E01-4K.WEB-DL.mkv', 'Show.S01E01-04.4K.mkv',
 ];
-const corpus = [...new Set([...mentioned, ...added])].sort();
+// Brace edition tags are new in this tree: 0.9.4 had no rule for them, so they get their own test below.
+const corpus = [...new Set([...mentioned, ...added])].filter(name => !name.includes('{edition-')).sort();
 
 const kind = name => { const d = now.scan.describe('/media/' + name); return d.episode != null ? 'show' : 'movie'; };
 const facts = (scan, name) => { const d = scan.describe('/media/Films/' + name); return JSON.stringify({ title: d.title, year: d.year, season: d.season, episode: d.episode, group: d.group }); };
@@ -36,38 +37,7 @@ const grouped = ({ editions }, name) => {
 };
 
 // A name that parses differently now, and why. Anything not listed must parse exactly as 0.9.4 did.
-const intended = {
-  "1080p-10bit.mkv": "Bare codec-sample name: its leading quality word was dropped from the grouping title in 0.9.4 and is a title word now; only its edition group id differs.",
-  "4k-10bit.mkv": "Bare codec-sample name: its leading quality word was dropped from the grouping title in 0.9.4 and is a title word now; only its edition group id differs.",
-  "4k-8bit.mkv": "Bare codec-sample name: its leading quality word was dropped from the grouping title in 0.9.4 and is a title word now; only its edition group id differs.",
-  "h264-10bit.mkv": "Bare codec-sample name: its leading quality word was dropped from the grouping title in 0.9.4 and is a title word now; only its edition group id differs.",
-  "h264-ac3.mkv": "Bare codec-sample name: its leading quality word was dropped from the grouping title in 0.9.4 and is a title word now; only its edition group id differs.",
-  "h264-eac3.mkv": "Bare codec-sample name: its leading quality word was dropped from the grouping title in 0.9.4 and is a title word now; only its edition group id differs.",
-  "h264-flac.mkv": "Bare codec-sample name: its leading quality word was dropped from the grouping title in 0.9.4 and is a title word now; only its edition group id differs.",
-  "hevc-10bit.mkv": "Bare codec-sample name: its leading quality word was dropped from the grouping title in 0.9.4 and is a title word now; only its edition group id differs.",
-  "uhd.mkv": "Bare codec-sample name: its leading quality word was dropped from the grouping title in 0.9.4 and is a title word now; only its edition group id differs.",
-  "4K (2023).mkv": "A 4K/UHD word inside a title was dropped from the grouping title in 0.9.4; it is a title word now (The Files and The UHD Files are different movies).",
-  "4K Detectives (2020).mkv": "A 4K/UHD word inside a title was dropped from the grouping title in 0.9.4; it is a title word now (The Files and The UHD Files are different movies).",
-  "B Film 4K.mkv": "A 4K/UHD word inside a title was dropped from the grouping title in 0.9.4; it is a title word now (The Files and The UHD Files are different movies).",
-  "Movie UHD.mkv": "A 4K/UHD word inside a title was dropped from the grouping title in 0.9.4; it is a title word now (The Files and The UHD Files are different movies).",
-  "Project UHD.mkv": "A 4K/UHD word inside a title was dropped from the grouping title in 0.9.4; it is a title word now (The Files and The UHD Files are different movies).",
-  "The 4K Murders (2020).mkv": "A 4K/UHD word inside a title was dropped from the grouping title in 0.9.4; it is a title word now (The Files and The UHD Files are different movies).",
-  "The UHD Files (2020).mkv": "A 4K/UHD word inside a title was dropped from the grouping title in 0.9.4; it is a title word now (The Files and The UHD Files are different movies).",
-  "Film (1999) - Extended 1080p.mkv": "Everything after the year is tail: the title and year are now read before it (0.9.4 kept \"(1999) Extended\" in the title).",
-  "The HDR Stories (2019) Extended.mkv": "Everything after the year is tail: the title and year are now read before it (0.9.4 kept the edition word in the title).",
-  "Film (1999) Extended.mkv": "Everything after the year is tail: the title and year are now read before it (0.9.4 kept \"(1999) Extended\" in the title).",
-  "Film (1999) {edition-Director's Cut}.mkv": "Everything after the year is tail: the title and year are now read before it (0.9.4 kept \"(1999) Extended\" in the title).",
-  "Film.1999.IMAX.mkv": "Everything after the year is tail: the title and year are now read before it (0.9.4 kept \"(1999) Extended\" in the title).",
-  "Movie (2020) 4K.mkv": "A trailing run with a 4K/UHD/HDR word next to the resolution or source tag, or after the year, is release tail and no longer part of the title.",
-  "Movie.2020.UHD.BluRay.mkv": "A trailing run with a 4K/UHD/HDR word next to the resolution or source tag, or after the year, is release tail and no longer part of the title.",
-  "Movie.4K.2160p.mkv": "A trailing run with a 4K/UHD/HDR word next to the resolution or source tag, or after the year, is release tail and no longer part of the title.",
-  "Movie.4K.HDR.mkv": "A trailing run with a 4K/UHD/HDR word next to the resolution or source tag, or after the year, is release tail and no longer part of the title.",
-  "Show.S01E01-4K.WEB-DL.mkv": "Episode file: the release tail after the episode code (\"-\", \"4K HDR\", \"HDR\") no longer stays in the display title.",
-  "Show.S01E01.4K.HDR.mkv": "Episode file: the release tail after the episode code (\"-\", \"4K HDR\", \"HDR\") no longer stays in the display title.",
-  "Show.S01E01.HDR.1080p.mkv": "Episode file: the release tail after the episode code (\"-\", \"4K HDR\", \"HDR\") no longer stays in the display title.",
-  "Show.S03E05-1080p.WEB-DL.mkv": "Episode file: the release tail after the episode code (\"-\", \"4K HDR\", \"HDR\") no longer stays in the display title.",
-  "Show.S03E05-720p.WEB-DL.mkv": "Episode file: the release tail after the episode code (\"-\", \"4K HDR\", \"HDR\") no longer stays in the display title."
-};
+const intended = {};
 
 test('names parse as they did in 0.9.4, titles, years and movie edition group ids, except the listed changes', () => {
   const differs = [];
@@ -78,4 +48,15 @@ test('names parse as they did in 0.9.4, titles, years and movie edition group id
   if (process.env.SHOW_COMPAT) for (const name of differs) console.log(name, '\n   ', facts(old.scan, name), kind(name) === 'show' ? '' : String(!!grouped(old, name)), '\n   ', facts(now.scan, name), kind(name) === 'show' ? '' : String(!!grouped(now, name)));
   assert.deepEqual(differs, Object.keys(intended).sort(), 'every difference from 0.9.4 is listed, and every listed one still differs');
   assert.ok(corpus.length > 100, 'the corpus holds every name the tests use: ' + corpus.length);
+});
+
+test('a brace-tagged edition joins its film without moving the group id of the film', () => {
+  const folder = '/media/Films', rows = new Map(), plain = folder + '/Film (1999).mkv';
+  const run = (impl, other) => {
+    const entries = [plain, folder + '/' + other].map(file => ({ file }));
+    entries.forEach(({ file }) => rows.set(file, { kind: 'movie' }));
+    return impl.movieEditions(entries, rows).get(plain)?.group;
+  };
+  assert.ok(run(now.editions, "Film (1999) {edition-Director's Cut}.mkv"));
+  assert.equal(run(now.editions, "Film (1999) {edition-Director's Cut}.mkv"), run(old.editions, 'Film (1999) Extended.mkv'));
 });

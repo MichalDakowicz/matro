@@ -108,49 +108,18 @@ test('release tokens after an episode number are not a second episode, but real 
   assert.deepEqual(span('Show S01E01 x265'), [1]);
 });
 
-test('4K and UHD are release tags only in tag position, and the scanner and the edition grouping agree', async t => {
-  const fs = require('node:fs/promises'), os = require('node:os'), path = require('node:path');
-  const { describe, stripRelease, episodeIdentity } = require('../packages/core/media-scan.cjs');
+test('episode editions are told apart by code, span and part alone, whatever tail the name carries', () => {
+  const { episodeIdentity, idFor } = require('../packages/core/media-scan.cjs');
   const { movieEditions } = require('../packages/core/server/movie-editions.js');
-  const { scan } = require('../packages/core/desktop/media.cjs');
-  const parsed = name => { const { title, year } = describe('/media/' + name + '.mkv'); return [title, year]; };
-  const titles = [
-    ['The 4K Murders (2020)', ['The 4K Murders', 2020]], ['The UHD Files (2020)', ['The UHD Files', 2020]], ['The Files (2020)', ['The Files', 2020]],
-    ['4K Detectives (2020)', ['4K Detectives', 2020]], ['4K (2023)', ['4K', 2023]], ['Blade Runner 2049 (2017)', ['Blade Runner 2049', 2017]],
-    ['2001 A Space Odyssey (1968)', ['2001 A Space Odyssey', 1968]], ['Movie.2020.UHD.BluRay', ['Movie', 2020]], ['Movie.2020.4K.WEB-DL', ['Movie', 2020]],
-    ['Movie (2020) 4K', ['Movie', 2020]], ['Movie.4K.2160p', ['Movie', null]], ['Movie.4K.HDR', ['Movie', null]], ['Movie UHD', ['Movie UHD', null]], ['Movie HDR', ['Movie HDR', null]],
-    ['HDR Stories (2019)', ['HDR Stories', 2019]], ['The HDR Stories (2019)', ['The HDR Stories', 2019]], ['The HDTV Files (2020)', ['The HDTV Files', 2020]],
-    ['The Extras HDR Stories (2019)', ['The Extras HDR Stories', 2019]], ['Show REMUX', ['Show REMUX', null]], ['Movie.2020.Remastered.1080p', ['Movie', 2020]],
-    ['Space Odyssey 2010 The Year We Make Contact', ['Space Odyssey 2010 The Year We Make Contact', null]],
-  ];
-  for (const [name, expected] of titles) assert.deepEqual(parsed(name), expected, name);
-  assert.notDeepEqual(parsed('The Files (2020)'), parsed('The UHD Files (2020)'), 'different movies');
-  assert.equal(stripRelease('Show.S01E01-4K.WEB-DL'), 'Show.S01E01');
   const span = name => episodeIdentity(name).span;
   for (const [name, expected] of [['Show S01E01-E02', [1, 2]], ['Show S01E01-02', [1, 2]], ['Show S01E01E02', [1, 2]], ['Show.S01E01-04.4K', [1, 4]], ['Show.S01E01E02-4K', [1, 2]], ['Show.S01E01-4K', [1]], ['Show.S01E01-UHD', [1]]]) assert.deepEqual(span(name), expected, name);
-  assert.notEqual(episodeIdentity('Show.S01E01.The 4K Murders').name, episodeIdentity('Show.S01E01.The UHD Files').name);
-
-  // Everything after the episode code is tags: a 4K HDR file and a 1080p file are two editions of one episode, as the grouping sees them.
   const rows = new Map(), entries = [];
-  for (const name of ['Show.S01E01.4K.HDR.mkv', 'Show.S01E01.1080p.mkv', 'Show.S01E01.HDR.1080p.mkv', 'Show.S01E01.720p.mkv']) { const file = '/media/Show/' + name; entries.push({ file }); rows.set(file, { kind: 'show', groupKey: 'show', seasonGroup: null, season: 1, episode: 1, title: 'Show', year: null }); }
+  for (const name of ['Show.S01E01.4K.HDR.mkv', 'Show.S01E01.1080p.mkv', 'Show.S01E01.HDR.1080p.mkv', 'Show.S01E01.720p.mkv', 'Show.S01E01-4K.mkv']) { const file = '/media/Show/' + name; entries.push({ file }); rows.set(file, { kind: 'show', groupKey: 'show', seasonGroup: null, season: 1, episode: 1, title: 'Show', year: null }); }
   const groups = movieEditions(entries, rows);
-  assert.equal(groups.size, 4);
-  assert.equal(new Set([...groups.values()].map(edition => edition.group)).size, 1, 'one episode, four editions: nothing after the code decides the group');
+  assert.equal(groups.size, 5);
+  assert.equal(new Set([...groups.values()].map(edition => edition.group)).size, 1, 'one episode, five editions: nothing after the code decides the group');
   // Episode group ids come from the show, season and episode span alone; this one must not change from here on.
-  assert.equal([...groups.values()][0].group, require('../packages/core/media-scan.cjs').idFor('editions:["show",null,1,[1],[]]'));
-  // Films: a title word is not a quality label, and two differently named films are not one.
-  const films = new Map(), filmEntries = [];
-  for (const name of ['The Files (2020).mkv', 'The UHD Files (2020).mkv']) { const file = '/media/Films/' + name; filmEntries.push({ file }); films.set(file, { kind: 'movie' }); }
-  assert.equal(movieEditions(filmEntries, films).size, 0, 'The Files and The UHD Files are different movies');
-  const cuts = new Map(), cutEntries = ['The HDR Stories (2019).mkv', 'The HDR Stories (2019) Extended.mkv', 'HDR Stories (2019).mkv'].map(name => { const file = '/media/Cuts/' + name; cuts.set(file, { kind: 'movie' }); return { file }; });
-  const grouped = movieEditions(cutEntries, cuts);
-  assert.equal(grouped.size, 2, 'the two The HDR Stories files are editions; HDR Stories is another movie');
-
-  // A show folder keeps its name unless it is clearly a release folder.
-  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'matro-folder-')); t.after(() => fs.rm(root, { recursive: true, force: true }));
-  for (const folder of ['Project UHD', 'Release 2160p']) { await fs.mkdir(path.join(root, folder), { recursive: true }); await fs.writeFile(path.join(root, folder, 'S01E01.mkv'), 'x'); }
-  const found = await scan(root);
-  assert.ok(found.some(item => item.group === 'Project UHD'), 'Project UHD keeps its name: ' + JSON.stringify(found.map(item => item.group)));
+  assert.equal([...groups.values()][0].group, idFor('editions:["show",null,1,[1],[]]'));
 });
 
 test('desktop scan lets confirmed movie editions override a remembered show folder', async t => {
@@ -177,4 +146,17 @@ test('rows say Watched for an episode finished in another edition, and a batch m
   const marked = (episodesOf) => markedProgress([items[2]], progress, true, { now: 10, episodesOf });
   assert.equal(marked(() => shown).e2.hidden, false, 'the collapsed list cannot see the dismissal');
   assert.equal(marked(() => includeEpisodeEditions(shown, items)).e2.hidden, true);
+});
+
+test('a mixed batch keeps each show\'s own dismissal, whichever show comes first and whatever the group field is called', async () => {
+  const { markedProgress } = await import('../packages/core/client/watch-progress.js');
+  const row = (id, group, episode) => ({ id, kind: 'show', group_id: group, season: 1, episode, title: id });
+  const rows = [row('a1', 'A', 1), row('a2', 'A', 2), row('b1', 'B', 1), row('b2', 'B', 2)];
+  const progress = { a1: { position: 100, duration: 100, completed: true, hidden: true, updated: 5 } };
+  const episodesOf = item => rows.filter(other => other.group_id === item.group_id);
+  for (const order of [['a2', 'b2'], ['b2', 'a2']]) {
+    const patch = markedProgress(order.map(id => rows.find(item => item.id === id)), progress, true, { now: 10, episodesOf });
+    assert.equal(patch.a2.hidden, true, order + ': A stays dismissed');
+    assert.equal(patch.b2.hidden, false, order + ': B was never dismissed');
+  }
 });

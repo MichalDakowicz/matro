@@ -230,7 +230,8 @@ export function markedProgress(items, progress, completed, { now = Date.now(), e
   /** A show is dismissed or not for the whole batch, so it is worked out once per show. @type {Map<string, boolean>} */
   const dismissed = new Map();
   const showDismissed = (/** @type {Item} */ item) => {
-    const key = item.groupId || item.group;
+    // Server rows name the show group_id, library items groupId or group.
+    const key = item.groupId || item.group_id || item.group || item.id;
     if (!dismissed.has(key)) dismissed.set(key, isContinueDismissed(episodesOf(item), progress));
     return dismissed.get(key);
   };

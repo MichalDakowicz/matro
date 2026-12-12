@@ -2441,8 +2441,8 @@ async function saveEpisodes(ids) {
 document.addEventListener('click', event => {
   const btn = event.target.closest('button'); if (!btn || btn.disabled) return;
   if (btn.dataset.markSeason || btn.dataset.markShow !== undefined) {
-    const targets = markTargets(btn);
-    return void attempt(() => markMany(targets, !targets.every(i => completed(i.id))));
+    const targets = markTargets(btn), watched = episodeWatcher(library.items, library.progress);
+    return void attempt(() => markMany(targets, !targets.every(watched)));
   }
   void attempt(async () => {
     if (btn.dataset.offlineRemove) return titleActions.remove(btn.dataset.offlineRemove, displayName(selected));
