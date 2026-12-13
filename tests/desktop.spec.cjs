@@ -4,6 +4,7 @@ const http = require('node:http');
 const path = require('node:path');
 const { fixtures, bitmapFixture, narrowRows } = require('./fixtures.cjs');
 const { dropdown } = require('./dropdown.cjs');
+const { dragBandHoles, hitTest } = require('./window-chrome.cjs');
 const { describe, ffmpeg, probe, run } = require('../packages/core/desktop/media.cjs');
 
 function launchOptions(profile) {
@@ -147,6 +148,46 @@ test('window chrome: drag band, hidden controls strip and a dock that survives b
   } finally { await app.close(); }
 });
 
+test('restored window: the whole band drags, the corner reveals the strip and the page has no scrollbar gutter', async ({}, testInfo) => {
+  const profile = testInfo.outputPath('profile');
+  await fs.mkdir(profile, { recursive: true });
+  const items = await Promise.all(['North', 'South', 'East'].map(async name => { const file = path.join(profile, `${name}.mkv`); await fs.writeFile(file, ''); return describe(file); }));
+  await fs.writeFile(path.join(profile, 'library.json'), JSON.stringify({ libraryVersion: 2, items, folders: [], preferences: { motion: 'off' } }));
+  const app = await electron.launch(launchOptions(profile));
+  try {
+    const page = await app.firstWindow();
+    await expect(page.locator('.reel-glow')).toHaveCount(1);
+    // A restored frameless window keeps a resize border along its top edge, which is where the 4px hot zones used to be.
+    await expect.poll(() => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].isMaximized())).toBe(true);
+    await app.evaluate(({ BrowserWindow }) => { const win = BrowserWindow.getAllWindows()[0]; win.unmaximize(); win.setBounds({ x: 80, y: 80, width: 1200, height: 800 }); });
+    await expect.poll(() => page.evaluate(() => innerWidth)).toBe(1200);
+    await page.evaluate(() => { document.querySelector('.page').style.minHeight = '4000px'; });
+    // The reel's glow and everything scrolled up under the band used to cut it away, since they come later in the document.
+    expect(await dragBandHoles(page)).toEqual([]);
+    await page.evaluate(() => { document.querySelector('.shell').scrollTop = 700; });
+    expect(await dragBandHoles(page)).toEqual([]);
+    const band = [100, 300, 500, 700, 860].map(x => [x, 8]), corner = [[1100, 8], [1195, 40]];
+    const hits = await hitTest(app, [...band, ...corner]);
+    if (hits) expect(hits).toEqual([...band.map(() => 2), ...corner.map(() => 1)]);
+    for (const [x, y] of corner) expect(await page.evaluate(([x, y]) => document.elementFromPoint(x, y).className, [x, y])).toMatch(/corner-hot/);
+    // Shoving the pointer past the corner leaves the page; that reveals the strip. Leaving through the top elsewhere does not.
+    const strip = page.locator('.win-strip'), leave = (x, y) => page.evaluate(([x, y]) => document.documentElement.dispatchEvent(new PointerEvent('pointerleave', { clientX: x, clientY: y })), [x, y]);
+    await page.mouse.move(400, 40); await leave(400, 2); await page.waitForTimeout(400);
+    await expect(strip).toHaveCSS('opacity', '0');
+    await page.mouse.move(1100, 40); await leave(1100, 2);
+    await expect(strip).toHaveCSS('opacity', '1', { timeout: 3000 });
+    await page.mouse.move(600, 400); await expect(strip).toHaveCSS('opacity', '0', { timeout: 3000 });
+    // The page scroller has no gutter; a thumb floats over the page while it scrolls, in both themes.
+    for (const theme of ['dark', 'light']) {
+      await page.evaluate(theme => { document.documentElement.dataset.theme = theme; }, theme);
+      expect(await page.locator('.shell').evaluate(el => el.offsetWidth - el.clientWidth)).toBe(0);
+      await page.mouse.move(600, 400); await page.mouse.wheel(0, 300);
+      await expect(page.locator('.scroll-rail')).toHaveClass(/on/);
+      await expect(page.locator('.scroll-rail')).not.toHaveClass(/on/, { timeout: 3000 });
+    }
+  } finally { await app.close(); }
+});
+
 test('the featured reel starts on a different title when reopened', async ({}, testInfo) => {
   const profile = testInfo.outputPath('profile');
   await fs.mkdir(profile, { recursive: true });
@@ -240,14 +281,12 @@ test('desktop picture-in-picture keeps playback and watch progress on the same v
     await page.getByRole('button', { name: 'Open Northbound', exact: true }).click();
     await page.getByRole('button', { name: 'Play now', exact: true }).click();
     await expect.poll(() => video.evaluate(v => v.currentTime)).toBeGreaterThan(.1);
-    // The skip button is on screen for a file without subtitles too, disabled while there is nothing to skip.
+    // Outside a segment the skip button is gone, subtitles or not.
     await page.getByRole('button', { name: 'Audio and subtitles', exact: true }).press('Enter');
     await expect(page.locator('[data-audio]')).toHaveCount(1);
     await expect(page.locator('[data-subtitle]:not([data-subtitle="off"])')).toHaveCount(0);
     await page.keyboard.press('Escape');
-    await expect(page.locator('#skip-segment')).toBeVisible();
-    await expect(page.locator('#skip-segment')).toBeDisabled();
-    await expect(page.locator('#skip-segment')).toHaveText('Skip');
+    await expect(page.locator('#skip-segment')).toBeHidden();
     const supported = await page.evaluate(() => document.pictureInPictureEnabled && typeof HTMLVideoElement.prototype.requestPictureInPicture === 'function');
     if (!supported) { await expect(pip).toBeHidden(); return; }
     await expect(pip).toBeVisible();

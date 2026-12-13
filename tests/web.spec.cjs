@@ -1583,7 +1583,7 @@ test('receiver saves manual episode sections, maps the season and removes marker
     await expect.poll(() => season.every(i => saved()[i.id]?.some(m => m.type === 'intro' && m.start === 1 && m.end === 3))).toBe(true);
     for (const item of catalog.filter(i => !season.includes(i))) expect(saved()[item.id]?.length || 0).toBe(0);
     await page.getByRole('button', { name: 'Close skip segments' }).click();
-    await seek(2); await expect(page.locator('#skip-segment')).toBeEnabled();
+    await seek(2); await expect(page.locator('#skip-segment')).toBeVisible();
     await page.locator('#skip-segment').click(); await expect(page.locator('#position')).toHaveText('0:03');
     await page.getByRole('button', { name: 'Skip segment settings' }).click();
     const autoSkip = page.getByLabel('Auto-skip intros and recaps');
@@ -1603,10 +1603,10 @@ test('receiver saves manual episode sections, maps the season and removes marker
     }), time);
     await seek(2);
     expect(await playUntil(2.2)).toBeLessThan(3);
-    await expect(page.locator('#skip-segment')).toBeEnabled();
+    await expect(page.locator('#skip-segment')).toBeVisible();
     await seek(0);
     expect(await playUntil(1.2)).toBeGreaterThanOrEqual(3);
-    await expect(page.locator('#skip-segment')).toBeDisabled();
+    await expect(page.locator('#skip-segment')).toBeHidden();
     await seek(0);
     expect(await playUntil(1.2)).toBeLessThan(3);
     const removal = page.waitForResponse(response => response.request().method() === 'POST' && new URL(response.url()).pathname.endsWith('/segments/remove'));

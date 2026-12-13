@@ -35,6 +35,7 @@ import { createSearch } from './search-page.js';
 import { letterRail, wireLetterRail } from './letter-rail.js';
 import { createHistory } from './history.js';
 import { wireWindowStrip } from './window-strip.js';
+import { wireOverlayScroll } from './overlay-scroll.js';
 import { el, note, openSettingsPage, panelRow, pill, row, syncLayers } from './settings-page.js';
 const api = window.matro;
 if (api?.chooseSource && !document.querySelector('.desktop-source-button')) {
@@ -672,7 +673,7 @@ window.addEventListener('matro-theme', event => {
   if (document.querySelector('.reel')) updateReel();
 });
 function applyMotion() { document.body.classList.toggle('reduce-motion', motionReduced()); watchPage.motion(); }
-wireWindowStrip();
+wireWindowStrip(); wireOverlayScroll();
 reduceMotion.addEventListener('change', () => { applyMotion(); if (view === 'library') renderLibrary(); });
 // The reel is driven frame by frame: mode is 'idle', 'drag' (follows the pointer), 'wheel' (follows trackpad deltas),
 // 'free' (coasting on release velocity with friction) or 'spring' (easing into a poster with a soft, slightly bouncy spring).
@@ -1744,7 +1745,7 @@ function renderSegments() {
     + chip('segments', scanning ? 'Scanning for skips…' : 'Skip segments', 'segments', { id: 'segments-button', on: sidePanel === 'segments', aria: scanning ? 'Skip segment settings, scanning for skips' : 'Skip segment settings', expanded: panelRoot(sidePanel) === 'segments' })
     + chip('complete-current', markLabel(done), 'check', { on: done });
   if (focused) actionsPanel.querySelector(`[data-action="${focused}"]`)?.focus({ preventScroll: true });
-  if (!$('#skip-segment')) tools.innerHTML = '<button class="pill" id="skip-segment" data-action="skip-segment" aria-keyshortcuts="Enter" disabled>Skip</button><button class="pill" id="credits-next" data-action="next" hidden>Next episode</button>';
+  if (!$('#skip-segment')) tools.innerHTML = '<button class="pill" id="skip-segment" data-action="skip-segment" aria-keyshortcuts="Enter" hidden></button><button class="pill" id="credits-next" data-action="next" hidden>Next episode</button>';
   renderSeekMarks(); updateSkip(offset + (video?.currentTime || 0));
 }
 // Seek bar sections: skip ranges are drawn and labelled on the bar, chapters get a tick at each start. Hovering names the
@@ -1770,9 +1771,8 @@ function updateSkip(position) {
   const nextId = current.kind === 'show' && reachedOutro(position, info?.duration, library.markers?.[current.id] || []) ? adjacentEpisode(1) : null;
   next.hidden = !nextId;
   if (nextId) next.textContent = 'Next episode';
-  // Always on screen; it names and enables itself inside an intro, recap or outro.
-  button.disabled = !marker;
-  button.innerHTML = marker ? `Skip ${esc(marker.type)}<kbd class="key-hint" aria-hidden="true">Enter</kbd>` : 'Skip';
+  button.hidden = !marker;
+  if (marker) button.innerHTML = `Skip ${esc(marker.type)}<kbd class="key-hint" aria-hidden="true">Enter</kbd>`;
 }
 function activeMarker(position) {
   return (library.markers?.[current?.id] || []).find(s => position >= s.start && position < s.end);
@@ -2616,7 +2616,7 @@ document.addEventListener('keydown', event => {
   // A panel's buttons and steppers keep their keys: no seeking, volume, fullscreen or mute from inside one.
   if (event.target.closest?.('#tracks')) return;
   // Enter takes a visible skip (intro, recap, outro) unless a control has focus and Enter belongs to it.
-  if (event.key === 'Enter' && $('#skip-segment')?.disabled === false && !event.target.closest('button, a, input, select, textarea')) { event.preventDefault(); void attempt(actions['skip-segment']); return; }
+  if (event.key === 'Enter' && !$('#skip-segment')?.hidden && !event.target.closest('button, a, input, select, textarea')) { event.preventDefault(); void attempt(actions['skip-segment']); return; }
   if (event.key.toLowerCase() === 'f' && !event.ctrlKey && !event.metaKey && !event.altKey) { event.preventDefault(); void attempt(actions.fullscreen); $('.stage')?.classList.remove('idle'); scheduleIdle(); }
 });
 // On the player these keys always drive playback, whatever has focus: a focused button, menu row or slider never takes
