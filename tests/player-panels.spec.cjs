@@ -28,6 +28,7 @@ test('player panels: fullscreen icon, quality menu, long subtitle lists, actions
     await browser.evaluate(({ BrowserWindow }) => { BrowserWindow.getAllWindows()[0].show(); });
     await page.setViewportSize({ width: 1280, height: 800 });
     await page.emulateMedia({ reducedMotion: 'reduce' });
+    await fetch(`${base}/api/segments/manual`, { method: 'POST', headers: { ...headers, cookie }, body: JSON.stringify({ changes: [{ id: db.prepare('SELECT id FROM items').get().id, markers: [{ type: 'intro', start: 1, end: 9 }] }] }) }).then(r => expect(r.ok).toBe(true));
     await page.getByLabel('Username', { exact: true }).fill('head');
     await page.getByLabel('Password', { exact: true }).fill('fixture-panels');
     await page.getByRole('button', { name: 'Sign in', exact: true }).click();
@@ -214,10 +215,12 @@ test('player panels: fullscreen icon, quality menu, long subtitle lists, actions
     await page.keyboard.press('Escape'); await page.keyboard.press('Escape');
     await expect(page.locator('.tracks-panel')).toHaveCount(0);
 
-    // Skip stays on screen: quiet while there is nothing to skip, through idle controls and beside an open lower panel.
+    // Skip shows whenever playback is inside a segment, subtitles off or on, controls shown or idle, and not outside one.
     const skip = page.locator('#skip-segment'), onScreen = el => el.evaluate(node => node.checkVisibility({ opacityProperty: true, visibilityProperty: true }));
-    await expect(skip).toBeDisabled();
-    expect(await onScreen(skip)).toBe(true);
+    const at = time => page.locator('#seek').evaluate((el, time) => { el.value = String(time); el.dispatchEvent(new Event('change', { bubbles: true })); }, time);
+    await expect(page.locator('[data-subtitle]:not([data-subtitle="off"])[aria-pressed="true"]')).toHaveCount(0);
+    await at(10); await expect(skip).toBeHidden();
+    await at(3); await expect(skip).toBeVisible(); await expect(skip).toHaveText(/^Skip intro/);
     await page.locator('.stage').evaluate(stage => stage.classList.add('idle'));
     expect(await onScreen(skip)).toBe(true);
     await page.locator('.stage').evaluate(stage => stage.classList.remove('idle'));
@@ -228,6 +231,16 @@ test('player panels: fullscreen icon, quality menu, long subtitle lists, actions
     })).toBe(true);
     expect(await onScreen(skip)).toBe(true);
     await page.keyboard.press('Escape');
+    // The controls really auto-hide while it plays through the intro; the pill is still there and clickable.
+    await at(1.2); await page.evaluate(() => document.activeElement?.blur()); await page.keyboard.press('Space');
+    await expect(page.locator('.stage.idle')).toHaveCount(1, { timeout: 8000 });
+    await expect(page.locator('.player-controls')).toHaveCSS('opacity', '0');
+    await page.screenshot({ path: path.join(root, 'skip-idle-no-subtitles.png') });
+    console.log('skip screenshot', path.join(root, 'skip-idle-no-subtitles.png'));
+    await expect(skip).toBeVisible(); await skip.click();
+    await expect.poll(() => page.locator('#seek').evaluate(el => Number(el.value))).toBeGreaterThanOrEqual(9);
+    await expect(skip).toBeHidden();
+    await video.evaluate(v => v.pause());
 
     // Space belongs to the player, so Enter flips the Auto-skip checkbox.
     await page.getByRole('button', { name: 'Skip segment settings', exact: true }).press('Enter');
