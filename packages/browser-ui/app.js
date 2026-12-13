@@ -35,6 +35,7 @@ import { createSearch } from './search-page.js';
 import { letterRail, wireLetterRail } from './letter-rail.js';
 import { createHistory } from './history.js';
 import { wireWindowStrip } from './window-strip.js';
+import { wireOverlayScroll } from './overlay-scroll.js';
 import { el, note, openSettingsPage, panelRow, pill, row, syncLayers } from './settings-page.js';
 const api = window.matro;
 if (api?.chooseSource && !document.querySelector('.desktop-source-button')) {
@@ -672,7 +673,7 @@ window.addEventListener('matro-theme', event => {
   if (document.querySelector('.reel')) updateReel();
 });
 function applyMotion() { document.body.classList.toggle('reduce-motion', motionReduced()); watchPage.motion(); }
-wireWindowStrip();
+wireWindowStrip(); wireOverlayScroll();
 reduceMotion.addEventListener('change', () => { applyMotion(); if (view === 'library') renderLibrary(); });
 // The reel is driven frame by frame: mode is 'idle', 'drag' (follows the pointer), 'wheel' (follows trackpad deltas),
 // 'free' (coasting on release velocity with friction) or 'spring' (easing into a poster with a soft, slightly bouncy spring).
