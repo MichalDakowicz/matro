@@ -3,6 +3,7 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const { fixtures } = require('./fixtures.cjs');
 const { createApp } = require('../packages/core/server');
+const { dragBandHoles, hitTest } = require('./window-chrome.cjs');
 
 test('receiver has no native bars, exposes its source switch before sign-in, and enters/exits native fullscreen', async () => {
   const f = await fixtures(), root = await fs.mkdtemp(path.join(f.dir, 'receiver-window-'));
@@ -40,6 +41,14 @@ test('receiver has no native bars, exposes its source switch before sign-in, and
     await page.getByLabel('Password', { exact: true }).fill('receiver-window-test');
     await page.getByRole('button', { name: 'Sign in', exact: true }).click();
     await expect(page.getByRole('button', { name: 'Change server', exact: true })).toHaveCount(0);
+    // Restored window: the band drags past the page's reel, and the corner zone reaches below the resize border.
+    await browser.evaluate(({ BrowserWindow }) => { const win = BrowserWindow.getAllWindows()[0]; win.unmaximize(); win.setBounds({ x: 80, y: 80, width: 1200, height: 800 }); });
+    await expect.poll(() => page.evaluate(() => innerWidth)).toBe(1200);
+    await expect(page.locator('.reel-glow')).toHaveCount(1);
+    expect(await dragBandHoles(page)).toEqual([]);
+    const hits = await hitTest(browser, [[100, 8], [500, 8], [860, 8], [1100, 8]]);
+    if (hits) expect(hits).toEqual([2, 2, 2, 1]);
+    expect(await page.locator('.shell').evaluate(el => el.offsetWidth - el.clientWidth)).toBe(0);
     await page.getByRole('button', { name: 'Profile: head' }).click();
     await expect(page.getByRole('button', { name: 'Change server', exact: true })).toHaveCount(1);
     await page.keyboard.press('Escape');

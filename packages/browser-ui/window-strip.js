@@ -30,13 +30,20 @@ export function wireWindowStrip() {
     });
     zone.addEventListener('pointerleave', event => { if (!event.relatedTarget?.closest?.('.corner-hot')) reset(); });
   });
+  let lastMove = null;
   document.addEventListener('pointermove', event => {
+    lastMove = event;
     if (!strip.classList.contains('show') || strip.matches(':focus-within')) return;
     const box = strip.getBoundingClientRect();
     clearTimeout(hideTimer);
     if (event.clientY > box.bottom + MARGIN || event.clientX < box.left - MARGIN) hideTimer = setTimeout(hide, HIDE_MS);
   });
-  document.documentElement.addEventListener('pointerleave', () => {
+  // Shoving past the corner leaves the page, into the resize border of a restored window or off a screen edge: the strongest push there is.
+  // The pointer must have been heading there, so moving the window or leaving it elsewhere never pops the strip.
+  const nearCorner = event => event && event.clientX >= innerWidth - 320 && event.clientY < 80;
+  const pastCorner = event => nearCorner(lastMove) && nearCorner(event) && (event.clientY < 12 || event.clientX >= innerWidth - 12);
+  document.documentElement.addEventListener('pointerleave', event => {
+    if (pastCorner(event) && !away()) return show();
     reset();
     if (strip.classList.contains('show') && !strip.matches(':focus-within')) { clearTimeout(hideTimer); hideTimer = setTimeout(hide, HIDE_MS); }
   });
