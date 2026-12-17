@@ -15,3 +15,9 @@ test('the Movies grid packs each collection where its first member stood', () =>
   assert.deepEqual(packed.map(entry => Array.isArray(entry) ? entry[0].id : entry.id), ['x', 'tmdb-1', 'c']);
   assert.deepEqual(packed[1].groups.map(items => items[0].id), ['b', 'a']);
 });
+
+test('a Prequel collection joins its parent, which keeps the lower id and name', () => {
+  const groups = [movie('p', { id: 9, name: 'Saga Prequel Collection' }), movie('a', { id: 1, name: 'Saga Collection' })];
+  const [shelf] = collectionShelves(groups, item => ({ collection: item.collection }));
+  assert.deepEqual([shelf.id, shelf.name, shelf.groups.length], ['tmdb-1', 'Saga Collection', 2]);
+});

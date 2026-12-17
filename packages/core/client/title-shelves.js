@@ -4,17 +4,20 @@
  * @param {(item: import('./server.ts').Item) => import('./server.ts').Metadata | null} metadata
  */
 export function collectionShelves(groups, metadata) {
-  /** @type {Map<string, { id: string, name: string, groups: import("./server.ts").Item[][] }>} */
+  /** @type {Map<string, { id: string, name: string, groups: import("./server.ts").Item[][], rank: number }>} */
   const collections = new Map();
   for (const items of groups) {
     const collection = metadata(items[0])?.collection;
     if (!collection || items[0].kind !== 'movie') continue;
-    const id = 'tmdb-' + collection.id;
-    const shelf = collections.get(id);
-    if (shelf) shelf.groups.push(items);
-    else collections.set(id, { id, name: collection.name, groups: [items] });
+    // TMDB files "X Prequel Collection" apart from "X Collection"; one franchise reads as one shelf.
+    const base = collection.name.replace(/\s+(?:prequel|sequel|reboot|spin-?off)s?\b/i, '').trim().toLowerCase();
+    const shelf = collections.get(base);
+    if (!shelf) { collections.set(base, { id: 'tmdb-' + collection.id, name: collection.name, groups: [items], rank: collection.id }); continue; }
+    shelf.groups.push(items);
+    // The lowest id is the original collection: it names the shelf and keeps its id stable.
+    if (collection.id < shelf.rank) Object.assign(shelf, { id: 'tmdb-' + collection.id, name: collection.name, rank: collection.id });
   }
-  return [...collections.values()].filter(shelf => shelf.groups.length > 1);
+  return [...collections.values()].filter(shelf => shelf.groups.length > 1).map(({ rank, ...shelf }) => shelf);
 }
 
 /**
