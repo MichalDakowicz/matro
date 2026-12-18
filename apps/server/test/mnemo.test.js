@@ -231,6 +231,8 @@ test('unknown watches and ratings retry only on a periodic pull using the same e
   assert.equal(attempts.length, 2);
   assert.deepEqual(attempts[1], attempts[0]);
   assert.equal(attempts[0][0].tmdb_id, 603);
+  assert.equal(attempts[0][0].title, 'The Matrix'); // lets Mnemo add a title it lacks
+  assert.equal(attempts[0][0].year, 1999);
   assert.deepEqual(calls.filter(call => call.name === 'link_push_rating').map(call => call.body.p_ratings), [scores(4.7, { story: 4 }), scores(4.7, { story: 4 })]);
   const pulls = calls.filter(call => call.name === 'link_pull').map(call => call.body);
   assert.deepEqual(pulls[0], { p_token: 'linked-token', p_cursor: null });

@@ -1,4 +1,5 @@
 const { randomUUID } = require('node:crypto');
+const { keyFor } = require('../desktop/metadata.cjs');
 const { matchedTitleKey, parseTitleKey } = require('./title-catalog');
 const { ratingScores } = require('./ratings');
 
@@ -51,7 +52,11 @@ function createOutbox(db, catalog, rpc, currentLink, clock) {
     if (type === 'tv' && (season === 0 || !validEpisode(season, episode))) return false;
     if (!q.recentlyWatched.run(userId, item.id, now, now - watchDedupeMs).changes) return false;
     const id = randomUUID();
+    // title and year let Mnemo add a title the user does not have yet, then log the watch on it.
+    const { title, year } = metadata[keyFor(item)] || {};
     const payload = { event_id: id, tmdb_id: tmdbId, type, watched_at: new Date(at).toISOString(),
+      ...(typeof title === 'string' && title ? { title: title.slice(0, 300) } : {}),
+      ...(/^\d{4}$/.test(year) ? { year: Number(year) } : {}),
       ...(type === 'tv' ? { season, episode } : {}) };
     q.insert.run(id, userId, 'watch', JSON.stringify(payload), now);
     return true;
