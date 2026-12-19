@@ -626,7 +626,7 @@ function renderLibrary() {
     if (request.kind === 'series' || request.kind === 'season') downloads.openTitleSearch(request.title, request.year, true, request.season);
     else downloads.openMovieSearch(request.title, request.year, () => requestsPage?.handled?.(request.id));
     if (!split) openHostDownloads();
-    else if (!matchMedia('(min-width:1100px)').matches) $('#download-browser')?.scrollIntoView({ block: 'start' });
+    else if (!matchMedia('(min-width:1000px)').matches) $('#download-browser')?.scrollIntoView({ block: 'start' });
   });
   setupReel(); renderScannerStatus(); void loadFrames();
 }
