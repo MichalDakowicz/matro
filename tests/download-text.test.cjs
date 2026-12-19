@@ -62,7 +62,7 @@ test('episode labels keep the catalog numbering and distinguish unnumbered relea
 test('download cards use the shared title, state and rate', () => {
   const card = transferCard({ name: 'Dune.Part.Two.2024.2160p.WEB-DL', state: 'stalledDL', speed: 512 * 1024, progress: 0.5 }, null);
   assert.match(card, /class="card-name">Dune Part Two \(2024\)</);
-  assert.match(card, />Waiting for sources</);
-  assert.match(card, />512 KiB\/s</);
+  assert.match(card, />Waiting for sources · 2160p · WEB-DL</);
+  assert.match(card, />512 KiB\/s · 50%</);
   assert.match(transferCard({ name: 'Dune', state: 'stoppedUP', progress: 1 }, null), />Complete</);
 });

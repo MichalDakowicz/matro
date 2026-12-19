@@ -20,6 +20,8 @@ const setSeg = (node, value) => {
   buttons.forEach((button, position) => button.setAttribute('aria-selected', String(position === index)));
 };
 
+// Where each catalogue comes from, for every media type at once.
+const SOURCES = `<div class="st-block dl-sources"><h3>Sources</h3><dl><dt>Movies</dt><dd>YTS and configured sources</dd><dt>Series</dt><dd>Titles from TVmaze · season packs from The RarBg · episodes from EZTV</dd><dt>Anime</dt><dd>Season packs from The RarBg · releases from Nyaa and configured sources</dd></dl></div>`;
 export function createSettingsDialog({ hostOnly = false, labels, defaults, getConfig, configure, announce, saved }) {
   if (hostOnly) return createHostSettingsDialog({ getConfig, configure, announce, saved });
   let drafts = {}, editing = 'local', seed = 'ask', tab = 'conn', saving = false;
@@ -43,6 +45,7 @@ export function createSettingsDialog({ hostOnly = false, labels, defaults, getCo
           <label class="field">Username<input name="username" autocomplete="off"></label>
           <label class="field">Password<span class="with-ico pw"><input name="password" type="password" autocomplete="off"><button type="button" class="eye" data-eye aria-label="Show password"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="3"/></svg></button></span></label>
         </div></div>
+      ${SOURCES}
     </div>
     <div class="st-panel" data-panel="files" hidden>
       <div class="st-block"><h3>Library folders</h3><p class="hint">Downloads use these folders, including while they are incomplete.</p><div class="fields">
@@ -150,6 +153,8 @@ function createHostSettingsDialog({ getConfig, configure, announce, saved }) {
     <div class="fields"><label class="field">Username<input name="username" autocomplete="username" required></label>
     <label class="field">Password<input name="password" type="password" autocomplete="current-password"></label></div>
     <div class="st-block host-seed"><h3>${SEED_COPY.title}</h3><p class="hint">${SEED_COPY.shares}</p><div class="seg" data-seg="seed" role="group" aria-label="${SEED_COPY.title}"><i class="seg-thumb"></i>${seedButtons}</div></div>
+    <div class="st-block host-folders"><h3>Saves to</h3><p class="hint">Set on the server. Finished downloads land here and join the library.</p><dl><dt>Movies</dt><dd class="mono" data-root="movieRoot"></dd><dt>Series</dt><dd class="mono" data-root="showRoot"></dd></dl></div>
+    ${SOURCES}
     <p class="settings-status" role="status" aria-live="polite"></p>
     <div class="st-foot"><button class="pill primary" type="submit">Connect</button><button class="pill" type="button" data-close>Close settings</button></div></form>`;
   const form = dialog.querySelector('form'), status = dialog.querySelector('[role="status"]'), seeding = dialog.querySelector('[data-seg="seed"]');
@@ -177,6 +182,8 @@ function createHostSettingsDialog({ getConfig, configure, announce, saved }) {
     open() {
       form.elements.username.value = getConfig().server?.username || '';
       seed = seedValue(getConfig().seeding); setSeg(seeding, seed);
+      const storage = getConfig().server?.storage;
+      for (const node of dialog.querySelectorAll('[data-root]')) node.textContent = storage?.[node.dataset.root] || 'Not set';
       form.elements.password.value = ''; form.elements.password.placeholder = getConfig().server?.passwordSaved ? 'Saved. Leave blank to keep' : 'qBittorrent password';
       status.textContent = ''; status.classList.remove('bad');
       if (!dialog.open) dialog.showModal();

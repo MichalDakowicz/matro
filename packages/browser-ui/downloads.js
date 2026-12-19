@@ -1,4 +1,6 @@
 import { enhanceIn } from './select.js';
+import glyphs from './icons.json' with { type: 'json' };
+const glyph = name => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${glyphs[name]}</svg>`;
 import { createSettingsDialog } from './downloads-settings.js';
 import { esc, icons, paint, movieCard, showCard, discoveryCard, transferCard, jobCard, movieDetail, seriesDetail, discoveryDetail, setCardPreview, setDetailPreview, upgradePanel } from './downloads-view.js';
 import { groupReleases, kinds, previewTitle } from './downloads-discovery.js';
@@ -37,7 +39,7 @@ function askSeed() {
 }
 
 export function createDownloadBrowser(api, { play = () => {} } = {}) {
-  let embedded = false; // inside Settings the page already has its title
+  let embedded = false, pane = false; // inside Settings the page already has its title; beside requests it is a pane
   const hostOnly = api.downloadHostOnly === true;
   const labels = hostOnly ? { server: 'the server' } : { local: 'This PC', server: 'Server' };
   const defaults = hostOnly ? { server: 'http://127.0.0.1:8080' } : { local: 'http://127.0.0.1:8080', server: '' };
@@ -55,6 +57,7 @@ export function createDownloadBrowser(api, { play = () => {} } = {}) {
   let previewsDisabled = false;
   const sending = new Set(), sent = new Set(), resolvedSelections = new Map();
   let seasonDownload = null, seasonNotice = '', episodeSearch = null;
+  let movieAdded = null; // set while a movie request's search is showing: told once a movie download starts
   const current = () => container?.isConnected;
   // What a send carries about seeding. The saved choice is read again and applied by the host, so only an answer given here is sent.
   async function seedChoice() {
@@ -163,9 +166,10 @@ export function createDownloadBrowser(api, { play = () => {} } = {}) {
     const heading = state.mode === 'browse' ? 'Browse titles' : kind === 'anime' ? 'Anime releases' : 'Additional releases';
     const show = standalone || groups.length || warnings.length || state.pending || state.response?.prowlarrEnabled;
     const focused = node.contains(document.activeElement) ? document.activeElement : null;
-    node.innerHTML = !show ? '' : `<div class="discovery-heading section-heading"><h3>${heading}</h3>${state.response ? `<span>${plural(groups.length, 'title')}</span>` : ''}</div>
+    const anime = kind === 'anime' && state.mode === 'search';
+    node.innerHTML = !show ? '' : `${anime ? '' : `<div class="discovery-heading section-heading"><h3>${heading}</h3>${state.response ? `<span>${plural(groups.length, 'title')}</span>` : ''}</div>`}
       ${warnings.length ? `<p class="download-error" role="status">${esc(warnings.join(' '))} <button class="text-button" type="button" data-discovery-retry>Retry</button></p>` : ''}
-      ${groups.length ? `<div class="grid">${groups.slice(0, state.limit).map(discoveryCard).join('')}</div>` : `<div class="empty-results"><p>${state.pending ? 'Loading releases…' : state.response ? 'No matching releases from these sources.' : 'Search for a title or browse available titles.'}</p></div>`}
+      ${groups.length ? `<div class="grid">${groups.slice(0, state.limit).map(discoveryCard).join('')}</div>` : `<div class="empty-results">${anime && !state.pending && !state.response ? '<h2>Find an anime to watch.</h2><p>Search by title. If nothing turns up, try its Japanese or English name.</p>' : `<p>${state.pending ? 'Loading releases…' : state.response ? 'No matching releases from these sources.' : 'Search for a title or browse available titles.'}</p>`}</div>`}
       ${groups.length > state.limit ? '<button type="button" class="pill discovery-more" data-discovery-more>Show more titles</button>' : ''}
       ${kind === 'anime' && state.mode === 'search' && state.value && !previewsDisabled ? `<button type="button" class="text-button discovery-alias-retry" data-search-aliases ${state.pending ? 'disabled' : ''}>Try alternate titles</button>` : ''}`;
     node.setAttribute('aria-busy', String(state.pending)); paint(node); hydratePosters();
@@ -174,16 +178,14 @@ export function createDownloadBrowser(api, { play = () => {} } = {}) {
     }
   }
   function drawResults() {
-    const node = container.querySelector('#download-results'), count = container.querySelector('#download-count');
+    const node = container.querySelector('#download-results');
     const focused = node.contains(document.activeElement) ? document.activeElement : null;
     container.querySelector('#download-browse').setAttribute('aria-pressed', String(catalogs[kind].mode === 'browse'));
     if (catalogs[kind].mode === 'browse' || kind === 'anime') {
-      count.textContent = ''; node.innerHTML = '';
+      node.innerHTML = '';
     } else if (kind === 'show') {
-      count.textContent = seriesShows?.length ? `${plural(seriesShows.length, 'series', 'series')} · metadata: TVmaze` : '';
       node.innerHTML = seriesShows === null ? '<div class="empty-results"><h2>Find your next series.</h2><p>Search for a show and choose a season to download.</p></div>' : seriesShows.length ? `<div class="grid">${seriesShows.map(showCard).join('')}</div><p class="series-credit dim">Metadata from TVmaze · summaries shortened · <button class="text-button" data-series-source="license">CC BY-SA 4.0</button></p>` : '<div class="empty-results"><h2>No series found.</h2><p>Try another title or spelling, or add a series magnet.</p></div>';
     } else {
-      count.textContent = results ? `${results.catalogTotal ? `${results.total} of ${results.catalogTotal} movies` : plural(results.total, 'movie')} · page ${results.page} · catalog: YTS` : '';
       node.innerHTML = results ? (results.movies.length ? `<div class="grid">${results.movies.map(movie => movieCard(movie, addedMovie(movie))).join('')}</div>` : '<div class="empty-results"><h2>No movies found.</h2><p>Try another title or spelling.</p></div>') + `<div class="show-actions pager"><button class="pill" data-results-page="${results.page - 1}" ${results.page <= 1 || searching ? 'disabled' : ''}>Previous page</button><button class="pill" data-results-page="${results.page + 1}" ${results.page * 20 >= results.total || searching ? 'disabled' : ''}>Next page</button></div>` : `<div class="empty-results"><h2>Find your next movie.</h2><p>Search the catalog, choose a release, and send it to ${esc(labels[target])}.</p></div>`;
     }
     node.insertAdjacentHTML('beforeend', '<div id="discovery-results"></div>');
@@ -204,7 +206,7 @@ export function createDownloadBrowser(api, { play = () => {} } = {}) {
     const fold = container.querySelector('#download-done'), focused = fold.contains(document.activeElement) && document.activeElement.matches('summary');
     fold.hidden = !done.length;
     fold.querySelector('span').textContent = done.length;
-    fold.querySelector('.cw-row').innerHTML = done.join('');
+    fold.querySelector('.xfer-list').innerHTML = done.join('');
     if (focused) fold.querySelector('summary').focus({ preventScroll: true });
     paint(section);
   }
@@ -352,21 +354,26 @@ export function createDownloadBrowser(api, { play = () => {} } = {}) {
     }
   }
   function draw() {
-    const titleKind = kinds[kind][1], magnetKind = kind === 'anime' ? 'show' : kind, storage = roots(), article = kind === 'anime' ? 'an' : 'a';
-    const paths = kind === 'anime' ? [['Movies', storage?.movieRoot], ['Series', storage?.showRoot]].filter(([, value]) => value).map(([name, value]) => `${name} · ${value}`).join(' / ') : storage?.[kind === 'show' ? 'showRoot' : 'movieRoot'];
+    const titleKind = kinds[kind][1], magnetKind = kind === 'anime' ? 'show' : kind, article = kind === 'anime' ? 'an' : 'a';
     const connected = !!config[target];
-    container.innerHTML = `${embedded ? '' : '<div class="page-head"><div><h1 class="page-title">Downloads</h1><p class="page-sub">Find movies, series, and anime.</p></div></div>'}
-      ${hostOnly ? '' : `<div class="download-destination"><div class="chip-row" role="group" aria-label="Download to">${Object.entries(labels).map(([id, label]) => `<button class="chip" data-destination="${id}" aria-pressed="${target === id}" aria-label="${label}${config[id] ? '' : ' — not configured'}">${label}</button>`).join('')}</div></div>`}
-      <div class="dl-status"><p class="dl-line"><span class="status-dot${connected ? '' : ' off'}"></span><span>${connected ? `Connected to qBittorrent${paths ? ` · <span class="mono dl-path">${esc(paths)}</span>` : ''}` : 'Not connected'}</span></p><button class="pill" id="open-download-settings">Download settings</button></div>
-      <p id="download-message" role="status" aria-live="polite">${esc(message)}</p>${loaded && !connected ? `<section class="download-connect" aria-labelledby="download-connect-title"><h2 id="download-connect-title">Connect a download client</h2><p class="muted">Downloads go through qBittorrent on ${esc(labels[target])}. Connect it to add downloads; you can browse and search the catalog first.</p><button class="pill primary" type="button" data-connect>Connect download client</button></section>` : ''}<div id="download-upgrade-panel"></div>
-      <div class="download-catalog-controls"><div class="segmented" role="group" aria-label="Media type">${Object.entries(kinds).map(([key, [label]]) => `<button type="button" class="segment" data-download-kind="${key}" aria-pressed="${kind === key}">${label}</button>`).join('')}</div></div>
-      <form id="torrent-search-form" class="search-hero" role="search"><label for="torrent-query" class="sr-only">Search ${titleKind} torrents</label><div class="search-field">${icons.search}<input id="torrent-query" type="search" maxlength="200" placeholder="Search ${article} ${titleKind} title" value="${esc(kind === 'show' ? seriesQuery : kind === 'anime' ? animeQuery : query)}" required autocomplete="off"><button class="pill small" type="submit">Search</button></div></form>
-      <div class="chip-row dl-chips"><button type="button" class="chip" id="download-browse" aria-pressed="${catalogs[kind].mode === 'browse'}">Browse titles</button></div>
-      <section class="section" id="download-activity" hidden><div class="section-heading"><h2>On ${labels[target]}</h2><span><button class="text-button" id="refresh-downloads">Refresh downloads</button></span></div><div class="cw-row" id="download-transfers" aria-live="off"></div><details class="download-done" id="download-done" hidden><summary>Done <span class="dim"></span></summary><div class="cw-row"></div></details></section>
-      <section class="section"><div class="section-heading" id="download-results-head"><h2>Results</h2><span id="download-count"></span></div><div id="download-results"></div></section>
-      <div class="dl-add"><button type="button" class="pill" id="download-add-magnet">Add a magnet</button></div>
-      <dialog id="download-magnet-dialog" class="match-dialog" aria-label="Add ${article} ${titleKind} magnet"><div class="section-heading"><h2>Add ${article} ${titleKind} magnet</h2><button type="button" class="icon-button" data-close-magnet aria-label="Close">×</button></div><form id="download-magnet-form" class="download-fields">${kind === 'anime' ? '<label>Save as<select name="kind"><option value="show">Series</option><option value="movie">Movie</option></select></label>' : `<input type="hidden" name="kind" value="${magnetKind}">`}<label>Title<input name="title" required maxlength="200"></label><label>Year (optional)<input name="year" pattern="[0-9]{4}" maxlength="4"></label>${magnetKind === 'show' ? '<label>Fallback season<input name="season" type="number" min="0" max="99" value="1"></label>' : ''}<label class="download-wide">Magnet link<input name="magnet" required maxlength="20000" placeholder="magnet:?xt=urn:btih:…"></label><p class="download-wide set-status" data-magnet-error role="alert"></p><button class="pill primary" ${!connected ? 'disabled' : ''}>Add selected download</button></form></dialog>
-      <p class="dl-credit">${kind === 'show' ? 'Titles from TVmaze · season packs from The RarBg · episodes from EZTV.' : kind === 'anime' ? 'Season packs from The RarBg · releases from Nyaa and configured sources.' : 'Movies from YTS and configured sources.'}</p>`;
+    const state = `<span class="dl-line"><span class="status-dot${connected ? '' : ' off'}"></span>${connected ? 'Ready' : 'Not connected'}</span>`;
+    const head = pane ? '<h2 class="page-title">Downloads</h2>' : embedded ? '' : '<div><h1 class="page-title">Downloads</h1><p class="page-sub">Find movies, series, and anime.</p></div>';
+    container.innerHTML = `<div class="page-head dl-status">${head}<div class="dl-head-actions">${hostOnly ? '' : `<div class="chip-row" role="group" aria-label="Download to">${Object.entries(labels).map(([id, label]) => `<button class="chip" data-destination="${id}" aria-pressed="${target === id}" aria-label="${label}${config[id] ? '' : ' — not configured'}">${label}</button>`).join('')}</div>`}${state}<button type="button" class="icon-button dl-icon" id="download-add-magnet" aria-label="Add a magnet" title="Add a magnet">${glyph('magnet')}</button><button type="button" class="icon-button dl-icon" id="open-download-settings" aria-label="Download settings" title="Download settings">${glyph('settings')}</button></div></div>
+      ${loaded && !connected ? `<section class="download-connect" aria-labelledby="download-connect-title"><h2 id="download-connect-title">Connect a download client</h2><p class="muted">Downloads go to ${esc(labels[target])}. Connect it to add downloads; you can browse and search the catalog first.</p><button class="pill primary" type="button" data-connect>Connect download client</button></section>` : ''}<div id="download-upgrade-panel"></div>
+      <div class="dl-layout"><div class="dl-main">
+      <div class="dl-search-row"><form id="torrent-search-form" class="search-hero" role="search"><label for="torrent-query" class="sr-only">Search ${titleKind} torrents</label><div class="search-field">${icons.search}<input id="torrent-query" type="search" maxlength="200" placeholder="Search ${article} ${titleKind} title" value="${esc(kind === 'show' ? seriesQuery : kind === 'anime' ? animeQuery : query)}" required autocomplete="off"><button class="pill small" type="submit">Search</button></div></form>
+      <div class="download-catalog-controls"><div class="segmented" role="group" aria-label="Media type">${Object.entries(kinds).map(([key, [label]]) => `<button type="button" class="segment" data-download-kind="${key}" aria-pressed="${kind === key}">${label}</button>`).join('')}</div><button type="button" class="pill" id="download-browse" aria-pressed="${catalogs[kind].mode === 'browse'}">Browse titles</button></div></div>
+      <p id="download-message" role="status" aria-live="polite">${esc(message)}</p>
+      <section class="section" aria-label="Results"><div id="download-results"></div></section>
+</div>
+      <section class="section dl-rail" id="download-activity" hidden><div class="section-heading"><h2>On ${labels[target]}</h2><button class="text-button" id="refresh-downloads">Refresh</button></div><div class="xfer-list" id="download-transfers" aria-live="off"></div><details class="download-done" id="download-done" hidden><summary>Done <span class="dim"></span></summary><div class="xfer-list"></div></details></section></div>
+      <dialog id="download-magnet-dialog" class="match-dialog magnet-dialog" aria-labelledby="magnet-title"><div class="section-heading"><h2 id="magnet-title">Add a magnet</h2><button type="button" class="icon-button" data-close-magnet aria-label="Close">×</button></div><p class="muted magnet-lede">Paste a magnet link and say what it is. Matro files it in your library under this title.</p>
+      <form id="download-magnet-form"><input type="hidden" name="kind" value="${magnetKind}">
+      <label class="field">Magnet link<input name="magnet" class="mono" required maxlength="20000" placeholder="magnet:?xt=urn:btih:…" autocomplete="off"></label>
+      <div class="segmented magnet-kind" role="group" aria-label="Type"><button type="button" class="segment" data-magnet-kind="movie" aria-pressed="${magnetKind === 'movie'}">Movie</button><button type="button" class="segment" data-magnet-kind="show" aria-pressed="${magnetKind === 'show'}">Series</button></div>
+      <div class="magnet-fields"><label class="field magnet-title">Title<input name="title" required maxlength="200" autocomplete="off"></label><label class="field">Year<input name="year" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" placeholder="Optional"></label><label class="field" data-magnet-season${magnetKind === 'show' ? '' : ' hidden'}>Season if unnamed<input name="season" type="number" min="0" max="99" value="1"${magnetKind === 'show' ? '' : ' disabled'}></label></div>
+      <p class="set-status" data-magnet-error role="alert"></p>
+      <div class="show-actions magnet-actions"><button type="button" class="pill" data-close-magnet>Cancel</button><button class="pill primary" ${!connected ? 'disabled' : ''}>Add download</button></div></form></dialog>`;
     drawResults(); drawList(); drawUpgrade();
   }
   function chooseTarget(id) { target = id; localStorage.setItem('download-destination', target); listId++; refreshing = false; list = []; jobs = []; listError = ''; listRetryable = false; nextRefreshAt = 0; connectionFailures = 0; draw(); void refresh(); }
@@ -400,6 +407,8 @@ export function createDownloadBrowser(api, { play = () => {} } = {}) {
         for (const episodeHash of [...result.queued, ...result.duplicates]) sent.add(`${destination}:${episodeHash}`);
       }
       report(addMessage(result, labels[destination], { batch: !!batchId }));
+      const movieSend = open === 'movie' || (open === 'discovery' && (downloadKind || groupSelected?.downloadKind) === 'movie');
+      if (movieAdded && movieSend) { movieAdded(); movieAdded = null; }
     } catch (error) { report(failure(error)); }
     finally {
       sending.delete(key);
@@ -507,6 +516,13 @@ export function createDownloadBrowser(api, { play = () => {} } = {}) {
     if (button.id === 'open-download-settings' || button.dataset.connect !== undefined) { settings.open(target); return; }
     if (button.id === 'download-add-magnet') { container.querySelector('#download-magnet-dialog').showModal(); return; }
     if (button.dataset.closeMagnet !== undefined) { button.closest('dialog').close(); return; }
+    if (data.magnetKind) {
+      const dialog = button.closest('dialog'), series = data.magnetKind === 'show', season = dialog.querySelector('[data-magnet-season]');
+      dialog.querySelector('[name="kind"]').value = data.magnetKind;
+      dialog.querySelectorAll('[data-magnet-kind]').forEach(node => node.setAttribute('aria-pressed', String(node === button)));
+      season.hidden = !series; season.querySelector('input').disabled = !series;
+      return;
+    }
     if (button.id === 'refresh-downloads') { button.disabled = true; await refresh(true); if (button.isConnected) button.disabled = false; return; }
     if (button.id === 'close-upgrade') {
       upgrade = null; results = null; query = searchText = ''; searchId++; searching = false;
@@ -535,7 +551,7 @@ export function createDownloadBrowser(api, { play = () => {} } = {}) {
       return;
     }
     if (event.target.id === 'download-magnet-form') {
-      const values = Object.fromEntries(new FormData(event.target)), destination = target, mount = mountId, button = event.target.querySelector('button');
+      const values = Object.fromEntries(new FormData(event.target)), destination = target, mount = mountId, button = event.target.querySelector('.pill.primary');
       // The dialog is modal, so a failure is said inside it rather than on the page behind.
       const error = event.target.querySelector('[data-magnet-error]'); error.textContent = '';
       button.disabled = true;
@@ -573,27 +589,29 @@ export function createDownloadBrowser(api, { play = () => {} } = {}) {
     // The box shows the query of the catalog being opened: a series fills the series one, and what an earlier series search left is dropped.
     if (searchKind === 'show') { seriesQuery = title; seriesShows = null; seriesSelected = null; seriesData = null; } else query = title;
     searchText = ''; results = null; message = ''; searchOnMount = true;
+    if (current() && loaded) { searchOnMount = false; draw(); void search(); }
   }
   return {
-    openMovieSearch(title, year) {
+    openMovieSearch(title, year, onAdded = null) {
       upgrade = null;
       requestedSeries = null;
       prepareMovieSearch(title);
+      movieAdded = onAdded;
     },
     // A suggestion from What to watch: a film searches the movie catalog, a series the show catalog.
     openTitleSearch(title, year, series, season) {
-      upgrade = null;
+      upgrade = null; movieAdded = null;
       requestedSeries = series && Number.isInteger(season) && season >= 0 && season <= 99 ? { title, season: String(season) } : null;
       prepareMovieSearch(title, series ? 'show' : 'movie');
     },
     async openUpgrade(id) {
-      upgrade = await api.downloadUpgrade(id);
+      upgrade = await api.downloadUpgrade(id); movieAdded = null;
       requestedSeries = null;
       prepareMovieSearch(upgrade.title);
     },
     markup: () => '<div id="download-browser" aria-label="Movie, series, and anime downloads"></div>',
-    async mount(node, { embedded: inside = false } = {}) {
-      this.unmount(); container = node; embedded = inside; const mount = mountId;
+    async mount(node, { embedded: inside = false, pane: asPane = false } = {}) {
+      this.unmount(); container = node; embedded = inside; pane = asPane; const mount = mountId;
       detail = document.createElement('dialog'); detail.id = 'download-detail'; detail.className = 'detail-dialog'; detail.setAttribute('aria-labelledby', 'download-detail-title'); document.body.append(detail);
       detail.addEventListener('close', () => {
         if (detail?.open) return;

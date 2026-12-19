@@ -1,6 +1,6 @@
 /* Downloads: poster grid, glass search, transfer cards and the settings and release dialogs.
    Shared pieces (.pill, .chip, .card, .cover, .grid, .search-field, .cw-row) come from styles.css. */
-#download-message{min-height:24px;margin-bottom:14px;color:var(--muted);overflow-wrap:anywhere}
+#download-message{min-height:20px;margin:6px 0 10px;font-size:13px;color:var(--muted);overflow-wrap:anywhere}
 .download-connect{display:grid;justify-items:start;gap:10px;max-width:520px;margin:0 0 22px;padding:18px;border:1px solid var(--line);border-radius:14px;background:var(--panel)}.download-connect h2{font-size:16px}.download-connect p{line-height:1.6}
 .download-destination{display:flex;flex-wrap:wrap;align-items:center;gap:10px 16px;margin-bottom:24px}
 .status-dot.off{background:var(--warn)}
@@ -20,24 +20,18 @@
 
 /* transfers */
 .download-done summary{cursor:pointer;width:fit-content;padding:8px 14px;margin-left:-14px;border-radius:999px;font-weight:600}.download-done summary:focus:not(:focus-visible){outline:0}.download-done summary:focus-visible{outline:2px solid var(--white);outline-offset:2px}.download-done summary span{font-weight:400;margin-left:6px}
-.xfer{position:relative;flex:none;width:300px;min-height:172px;border-radius:10px;overflow:hidden;display:flex;flex-direction:column;justify-content:space-between;gap:30px;padding:12px 14px;box-shadow:0 14px 30px #0007,0 0 0 1px #ffffff0d;transition:transform .35s cubic-bezier(.2,.75,.15,1)}
-.xfer:hover{transform:translateY(-3px)}
-.xfer:after{content:'';position:absolute;inset:0;background:linear-gradient(180deg,#0008 0%,#0007 25%,#000e 78%);pointer-events:none;z-index:1}
-.xfer>*{position:relative;z-index:2}
-.xfer>img.xfer-banner{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;z-index:0;pointer-events:none}
-.xfer-state{display:flex;align-items:center;justify-content:space-between;gap:6px;font-size:12px;color:var(--text)}
-.xfer-state .mono{margin-left:auto}
-.xfer-remove{margin-left:auto;flex:none;display:grid;place-items:center;width:32px;height:32px;padding:0;border:1px solid #ffffff40;border-radius:50%;background:#0008;color:#fff;font-size:23px;line-height:1;cursor:pointer;opacity:0;pointer-events:none;transition:opacity .15s}
-.xfer-state .mono + .xfer-remove{margin-left:0}
-.xfer:hover .xfer-remove,.xfer:focus-within .xfer-remove{opacity:1;pointer-events:auto}
-@media (hover:none){.xfer .xfer-remove{opacity:1;pointer-events:auto}}
-.xfer-remove:hover{background:#a52b35;border-color:#ffb3b3}.xfer-remove:focus-visible{outline:2px solid #fff;outline-offset:3px}.xfer-remove:disabled{opacity:.5;cursor:wait}
-.xfer-state b{font-weight:600;font-size:9px;letter-spacing:.09em;padding:4px 7px;border-radius:5px;background:#0006;text-transform:uppercase}
-.xfer-line{display:flex;justify-content:space-between;align-items:baseline;gap:10px;margin-bottom:8px}
-.xfer .card-name{font-size:14px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--text)}.xfer .card-meta{font-size:12px;color:var(--text);white-space:nowrap}
-.xfer .progress-fill{transition:width .6s linear}.xfer.done .progress-fill{background:var(--good)}
-.xfer-path{display:block;margin-top:7px;font-size:11px;line-height:1.4;color:var(--text);overflow-wrap:anywhere}
-.xfer .pill{margin-top:12px}
+.xfer-list{display:flex;flex-direction:column}
+.xfer{display:grid;grid-template-columns:34px minmax(0,1fr) 32px;align-items:center;gap:14px;padding:8px 0}.xfer-list{gap:6px}
+.xfer-thumb{position:relative;width:34px;aspect-ratio:2/3;border-radius:4px;overflow:hidden;box-shadow:0 0 0 1px rgb(var(--ink) / .06)}.xfer-thumb img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.xfer-line{display:flex;justify-content:space-between;align-items:baseline;gap:12px}
+.xfer .card-name{font-size:14px;font-weight:500;letter-spacing:-.01em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--text)}.xfer .card-meta{flex:none;font-size:11.5px;color:var(--soft);white-space:nowrap}
+.xfer-path{display:block;margin-top:3px;font-size:12px;color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.xfer .progress-track{display:block;margin-top:8px;height:2px}.xfer .progress-fill{transition:width .6s linear}
+.xfer.done .card-name{color:var(--soft)}.xfer.failed .card-meta{color:var(--warn)}
+.xfer-remove{display:grid;place-items:center;width:32px;height:32px;padding:0;border-radius:50%;color:var(--dim);font-size:20px;line-height:1;opacity:0;transition:opacity .15s,background .15s,color .15s}
+.xfer:hover .xfer-remove,.xfer:focus-within .xfer-remove{opacity:1}@media (hover:none){.xfer-remove{opacity:1}}
+.xfer-remove:hover{background:rgb(var(--ink) / .08);color:var(--warn)}.xfer-remove:focus-visible{outline:2px solid var(--white);outline-offset:2px}.xfer-remove:disabled{opacity:.5;cursor:wait}
+.xfer .pill{margin-top:10px}
 
 /* release dialog */
 .detail-dialog{width:min(560px,calc(100vw - 32px))}
@@ -93,6 +87,7 @@
 .st-panel{padding:26px 0 8px;animation:st-in .4s cubic-bezier(.2,.75,.15,1)}
 @keyframes st-in{from{opacity:0;transform:translateY(8px)}}
 .st-block+.st-block{margin-top:30px}.host-seed{margin-top:22px}
+.host-folders dl,.dl-sources dl{display:grid;grid-template-columns:auto minmax(0,1fr);gap:8px 18px;margin:0}.host-folders dt,.dl-sources dt{color:var(--dim);font-size:13px}.host-folders dd,.dl-sources dd{margin:0;font-size:12.5px;color:var(--soft);overflow-wrap:anywhere}
 .st-block>h3{margin-bottom:4px}.st-block>.hint{font-size:13px;color:var(--dim);line-height:1.55;margin-bottom:14px;max-width:520px}
 .dest-cards{display:grid;grid-template-columns:1fr 1fr;gap:12px}
 .dest-card,.layout-card,.switch-row{border:1px solid rgb(var(--ink) / 0.15);background:var(--surface);text-align:left;min-width:0;transition:background .25s,border-color .25s,transform .35s cubic-bezier(.2,.75,.15,1)}
@@ -136,17 +131,31 @@ body.reduce-motion .st-panel,body.reduce-motion .xfer,body.reduce-motion .seg-th
 @media(prefers-reduced-motion:reduce){.st-panel{animation:none}}
 .detail-dialog .section-heading h2{display:block}
 @media(max-width:420px){.seg[data-seg=seed]{grid-template-columns:1fr;border-radius:20px}.seg[data-seg=seed] .seg-thumb{display:none}.seg[data-seg=seed] button[aria-selected=true]{background:var(--primary)}}
-:root[data-theme=light] .xfer,:root[data-theme=light] .xfer:hover{box-shadow:none}
-#download-activity .cw-row{scrollbar-color:rgb(var(--ink) / .25) transparent}
-@media(pointer:coarse){#download-activity .cw-row{scrollbar-width:none}}
-/* Host downloads: one left-aligned column. Status, catalog, transfers, results, then the quiet extras. */
-#download-browser{max-width:1040px;text-align:left}
-.dl-status{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px 16px;margin-bottom:22px;padding:14px 0;border-block:1px solid var(--line)}
-.dl-line{display:flex;align-items:center;gap:10px;min-width:0;margin:0;font-size:14px;color:var(--muted)}.dl-path{font-size:12px;color:var(--dim);overflow-wrap:anywhere}
-/* Page inputs sit in one centred column: media type, search, chips, results heading and the magnet button. */
-#download-browser .search-hero,#download-browser .download-catalog-controls,#download-browser .dl-chips,#download-browser .dl-add,#download-browser #download-results-head{max-width:760px;margin-inline:auto}
-#download-browser .search-hero{margin-bottom:12px}#download-browser .download-catalog-controls,#download-browser .dl-chips,#download-browser .dl-add{justify-content:center}#download-browser .dl-add,#download-browser .dl-credit{text-align:center;margin-inline:auto}
-.dl-chips{margin-bottom:30px}#download-browse[aria-pressed=true]{background:var(--white);color:var(--on-primary);border-color:var(--white)}
-.dl-add{margin:8px 0 0}.dl-credit{max-width:760px;margin:30px 0 0;font-size:12px;line-height:1.6;color:var(--dim)}
-#download-magnet-dialog .download-fields{margin-top:16px}
-@media(max-width:720px){#download-activity .cw-row{display:grid;grid-template-columns:minmax(0,1fr);overflow:visible}#download-activity .xfer{width:100%}.dl-status .pill{width:100%}}
+/* Download page: head with state and settings, one search row, results beside a rail of transfers when there is room. */
+#download-browser{container-type:inline-size;text-align:left;scroll-margin-top:96px}
+.dl-status{align-items:center;margin-bottom:18px}.dl-icon{width:44px;height:44px;border:1px solid rgb(var(--ink) / .16);color:var(--soft)}.dl-icon svg{width:18px;height:18px}.dl-icon:hover{background:rgb(var(--ink) / .08);color:var(--text)}.dl-icon:focus-visible{outline:2px solid var(--white);outline-offset:2px}.dl-head-actions{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin-left:auto}.dl-head-actions .dl-line{margin-right:6px}
+.dl-line{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--muted)}.dl-path{font-size:11.5px;overflow-wrap:anywhere}
+.dl-search-row{display:grid;grid-template-columns:minmax(0,1fr);gap:12px}.dl-search-row .search-hero{margin:0;max-width:none}
+.download-catalog-controls{margin:0;display:flex;flex-wrap:wrap;align-items:stretch;justify-content:space-between;gap:8px}#download-browse{height:auto;min-height:44px}
+#download-browse[aria-pressed=true]{background:var(--white);color:var(--on-primary);border-color:var(--white)}
+.dl-layout{display:grid;grid-template-columns:minmax(0,1fr);gap:8px 48px}
+.dl-rail{order:-1;margin-bottom:12px}.dl-rail .section-heading{margin-bottom:4px}.dl-rail h2{font-size:16px}
+@container (min-width:980px){.dl-layout:has(>.dl-rail:not([hidden])){grid-template-columns:minmax(0,1fr) minmax(300px,360px)}.dl-rail{order:0;position:sticky;top:24px;align-self:start;margin-top:0}}
+
+#download-magnet-dialog [hidden]{display:none}
+.magnet-dialog{width:min(520px,calc(100vw - 32px))}.magnet-lede{margin:6px 0 20px;font-size:13px;line-height:1.55;max-width:420px}
+#download-magnet-form{display:grid;gap:16px}
+.magnet-kind{width:fit-content;border:1px solid rgb(var(--ink) / .1);border-radius:999px}.magnet-kind .segment{min-height:38px;padding:0 18px}
+.magnet-fields{display:grid;grid-template-columns:minmax(0,1fr) 92px;gap:12px}.magnet-fields:has([data-magnet-season]:not([hidden])){grid-template-columns:minmax(0,1fr) 92px 128px}
+.magnet-dialog .set-status:empty{display:none}.magnet-dialog .set-status{margin:0;color:var(--warn);font-size:13px}
+.magnet-actions{justify-content:flex-end;margin-top:4px}
+@media(max-width:520px){.magnet-fields,.magnet-fields:has([data-magnet-season]:not([hidden])){grid-template-columns:1fr 1fr}.magnet-title{grid-column:1/-1}}
+/* Requests beside downloads: two panes that scroll on their own; stacked when narrow. */
+.requests-split{display:grid;grid-template-columns:minmax(0,1fr);gap:56px}
+.requests-split .split-pane{min-width:0}
+@media(min-width:1000px){.page:has(>.requests-split){padding-bottom:0}
+  .requests-split{grid-template-columns:minmax(360px,.8fr) 1px minmax(0,1.2fr);gap:0 40px;height:calc(100vh - 98px)}
+  .requests-split:before{content:'';grid-column:2;grid-row:1;align-self:start;height:calc(100% - 98px);background:var(--line)}
+  .requests-split .split-pane{grid-row:1;overflow:hidden auto;padding-bottom:48px;scrollbar-width:thin}
+  .requests-split .split-pane:first-of-type{grid-column:1}.requests-split .split-pane+.split-pane{grid-column:3}}
+

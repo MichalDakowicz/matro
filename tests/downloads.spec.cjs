@@ -195,7 +195,7 @@ test('Downloads ranks movie titles by IMDb and previews anime releases before an
     const page = await app.firstWindow(); page.on('pageerror', error => errors.push(error.message));
     await page.evaluate(value => window.matro.downloadConfigure(value), { target: 'local', url: base, storage: { movieRoot: path.join(profile, 'Movies'), showRoot: path.join(profile, 'Shows') } });
     await page.getByRole('button', { name: 'Downloads', exact: true }).click();
-    await expect(page.locator('.dl-line')).toContainText('Connected to qBittorrent');
+    await expect(page.locator('.dl-line')).toHaveText('Ready');
     await page.evaluate(() => window.matroTheme.set('dark'));
     await page.getByRole('searchbox', { name: 'Search movie torrents' }).fill('Fixture');
     await page.getByRole('search').getByRole('button', { name: 'Search', exact: true }).click();

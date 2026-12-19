@@ -29,7 +29,7 @@ function installSourceSwitch(server) {
   async function openRequests(url, parent) {
     if (requestsWindow) { requestsWindow.focus(); return; }
     const destination = new URL('/?view=movie-requests', url);
-    const win = new BrowserWindow({ width: 1120, height: 800, minWidth: 420, minHeight: 480, show: false, title: 'Matro · Movie requests',
+    const win = new BrowserWindow({ width: 1360, height: 860, minWidth: 420, minHeight: 480, show: false, title: 'Matro · Movie requests',
       backgroundColor: '#0a0a0b', autoHideMenuBar: true, parent,
       webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false } });
     requestsWindow = win;

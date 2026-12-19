@@ -598,6 +598,7 @@ function foldersPage(inPanel = false) {
     <div class="drop-hint">${icon('upload')}Drop folders or files anywhere to import · scanning is recursive</div>
     <p class="note">Removing a folder never deletes files on disk. ${library.user ? 'Progress, skip markers and uploaded subtitles' : 'Progress and skip markers'} are kept; add the same path to bring them back.</p>`;
 }
+let requestsPage = null;
 function renderLibrary() {
   if (!stateLoaded) return;
   if (!hostDownloadsOpen) downloads.unmount();
@@ -605,7 +606,10 @@ function renderLibrary() {
   view = 'library'; document.body.classList.remove('in-player');
   const movieRequests = api.movieRequests;
   if (tab === 'movie-requests' && !movieRequests) tab = 'home';
-  const page = tab === 'movie-requests' ? '<div id="movie-requests"></div>' : tab === 'downloads' ? (api.savedDownloads ? '<div id="saved-downloads"></div>' : downloads.markup()) : tab === 'search' ? searchPage() : tab === 'folders' ? foldersPage() : ['movie', 'show', 'audio'].includes(tab) ? browsePage(tab) : landingPage();
+  // The head account manages requests and the server's downloads side by side.
+  const split = tab === 'movie-requests' && movieRequests?.withDownloads;
+  requestsPage = null;
+  const page = split ? `<div class="requests-split"><div class="split-pane" id="movie-requests"></div><div class="split-pane">${downloads.markup()}</div></div>` : tab === 'movie-requests' ? '<div id="movie-requests"></div>' : tab === 'downloads' ? (api.savedDownloads ? '<div id="saved-downloads"></div>' : downloads.markup()) : tab === 'search' ? searchPage() : tab === 'folders' ? foldersPage() : ['movie', 'show', 'audio'].includes(tab) ? browsePage(tab) : landingPage();
   // Background polls re-render the page; an unchanged dock stays mounted so its backdrop blur and view transition do not flash.
   const oldDock = $('.dock-wrap'), focused = oldDock?.contains(document.activeElement) ? document.activeElement : null, focusVisible = focused?.matches(':focus-visible');
   root.innerHTML = `<div class="shell">${dock()}<main class="page">${page}</main>${settingsButton()}</div>`;
@@ -616,10 +620,13 @@ function renderLibrary() {
   wireLetterRail($('.page'));
   if (tab === 'downloads') { if (api.savedDownloads) savedPage = api.savedDownloads.mount($('#saved-downloads')); else void downloads.mount($('#download-browser')); }
   if (foldersPanel?.isConnected) { foldersPanel.innerHTML = foldersPage(true); applyStyles(foldersPanel); }
-  if (tab === 'movie-requests') movieRequests.mount($('#movie-requests'), request => {
+  if (split) void downloads.mount($('#download-browser'), { pane: true });
+  // Starting a movie download settles the movie request it was searched for.
+  if (tab === 'movie-requests') requestsPage = movieRequests.mount($('#movie-requests'), request => {
     if (request.kind === 'series' || request.kind === 'season') downloads.openTitleSearch(request.title, request.year, true, request.season);
-    else downloads.openMovieSearch(request.title, request.year);
-    openHostDownloads();
+    else downloads.openMovieSearch(request.title, request.year, () => requestsPage?.handled?.(request.id));
+    if (!split) openHostDownloads();
+    else if (!matchMedia('(min-width:1000px)').matches) $('#download-browser')?.scrollIntoView({ block: 'start' });
   });
   setupReel(); renderScannerStatus(); void loadFrames();
 }
