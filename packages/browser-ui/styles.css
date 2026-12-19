@@ -328,7 +328,7 @@ body.in-player .desktop-source-button{display:none}
 :root[data-theme=light] .formats span{border-color:rgb(var(--ink) / .28);color:var(--soft)}
 :root[data-theme=light] .reel-poster{color:#fff}
 /* Dark again while a title plays */
-:root[data-theme=light] body.in-player,:root[data-theme=light] .player-layout,:root[data-theme=light] .xfer{color-scheme:dark;--ink:255 255 255;--ink-inv:10 10 11;--bg-rgb:10 10 11;--panel-rgb:22 22 24;--glass:26 26 28;--glass-hi:42 42 45;--glass-solid:18 18 20;--bg:#0a0a0b;--panel:#161618;--text:#ece9e4;--muted:#a9a59d;--dim:#8f8c87;--soft:#bebab3;--faint:#6f6c68;--line:#ffffff14;--white:#f3f1ec;--primary:#f3f1ec;--primary-hi:#fff;--on-primary:#0a0a0b;--good:#9fd6b0;--warn:#e3a58b;color:var(--text)}
+:root[data-theme=light] body.in-player,:root[data-theme=light] .player-layout{color-scheme:dark;--ink:255 255 255;--ink-inv:10 10 11;--bg-rgb:10 10 11;--panel-rgb:22 22 24;--glass:26 26 28;--glass-hi:42 42 45;--glass-solid:18 18 20;--bg:#0a0a0b;--panel:#161618;--text:#ece9e4;--muted:#a9a59d;--dim:#8f8c87;--soft:#bebab3;--faint:#6f6c68;--line:#ffffff14;--white:#f3f1ec;--primary:#f3f1ec;--primary-hi:#fff;--on-primary:#0a0a0b;--good:#9fd6b0;--warn:#e3a58b;color:var(--text)}
 /* Theme setting beside Motion in the footer */
 
 
@@ -338,7 +338,7 @@ body.in-player .desktop-source-button{display:none}
 :root[data-theme=light] .cw-text .card-name{color:var(--text);text-shadow:none}:root[data-theme=light] .cw-line .card-meta{color:var(--soft)}
 :root[data-theme=light] .cw-text .progress-track{background:rgb(var(--ink) / .16)}
 /* Light theme: no drop shadows under artwork cards (a hairline ring stays), a lighter hero fade and a quieter glow. */
-:root[data-theme=light] .cover,:root[data-theme=light] .cw-art,:root[data-theme=light] .cast-photo,:root[data-theme=light] .detail-poster,:root[data-theme=light] .episode-still,:root[data-theme=light] .queue-thumb,:root[data-theme=light] .xfer,:root[data-theme=light] .card:hover .cover,:root[data-theme=light] .card:focus-visible .cover,:root[data-theme=light] .cast-member:hover .cast-photo{box-shadow:0 0 0 1px #0000000d}
+:root[data-theme=light] .cover,:root[data-theme=light] .cw-art,:root[data-theme=light] .cast-photo,:root[data-theme=light] .detail-poster,:root[data-theme=light] .episode-still,:root[data-theme=light] .queue-thumb,:root[data-theme=light] .xfer-thumb,:root[data-theme=light] .card:hover .cover,:root[data-theme=light] .card:focus-visible .cover,:root[data-theme=light] .cast-member:hover .cast-photo{box-shadow:0 0 0 1px #0000000d}
 :root[data-theme=light] .reel-poster{box-shadow:0 0 0 1px #0000000f}
 @media(min-width:721px){
   :root[data-theme=light] .detail-hero-art{mask-image:linear-gradient(to right,var(--text) 40%,rgb(var(--ink) / .75) 60%,rgb(var(--ink) / .2) 85%,transparent),linear-gradient(to bottom,var(--text) 45%,rgb(var(--ink) / .7) 68%,rgb(var(--ink) / .16) 90%,transparent);mask-composite:intersect}
@@ -348,7 +348,7 @@ body.in-player .desktop-source-button{display:none}
 :root[data-theme=light] .reel-glow span.on{opacity:.18}:root[data-theme=light] .reel-glow.hot span.on{opacity:.24}
 :root[data-theme=light] .win-strip button:last-child:hover{background:#f2d4d0;color:#9f2f27}
 /* The generated cover under a loaded picture peeks out as a dark 1px fringe on the rounded corners; drop it once the picture is in. */
-:root[data-theme=light] .cw-art,:root[data-theme=light] .xfer,:root[data-theme=light] .xfer:hover{box-shadow:none}
+:root[data-theme=light] .cw-art{box-shadow:none}
 /* Clip the card as one group: with overflow alone, the dark cover and the fade over it are each anti-aliased at the rounded corner, which leaves a dark 1px fringe on a light page. */
 :root[data-theme=light] .cw-art{background:linear-gradient(180deg,rgb(var(--bg-rgb) / 0) 30%,rgb(var(--bg-rgb) / .8) 72%,var(--bg)),var(--art-bg)}
 :root[data-theme=light] .cw-art:after{display:none}:root[data-theme=light] .cw-art img{-webkit-mask-image:linear-gradient(180deg,#000 30%,rgb(0 0 0 / .2) 72%,transparent);mask-image:linear-gradient(180deg,#000 30%,rgb(0 0 0 / .2) 72%,transparent)}

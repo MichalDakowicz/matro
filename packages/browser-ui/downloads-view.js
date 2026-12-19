@@ -53,15 +53,20 @@ export function discoveryCard(group) {
   const { hue, variant } = coverSeed(group.title);
   return `<button class="card download-discovery" data-open-discovery="${esc(group.key)}" data-title-year="${esc(group.year)}"><span class="cover art v${variant}" data-hue="${hue}" aria-hidden="true"><span class="cover-title">${esc(group.title)}</span></span><span class="card-name">${esc(group.title)}</span><span class="card-meta">${esc([group.year, plural(group.releases.length, 'release'), seedText(best.seeds)].filter(Boolean).join(' · '))}</span></button>`;
 }
-const banner = item => artworkPath(item?.banner) ? `<img class="xfer-banner" src="${esc(item.banner)}" alt="" draggable="false">` : '';
+const thumb = (item, key) => {
+  const { hue, variant } = coverSeed(key);
+  return `<span class="xfer-thumb art v${variant}" data-hue="${hue}" aria-hidden="true">${artworkPath(item?.banner) ? `<img src="${esc(item.banner)}" alt="" draggable="false">` : ''}</span>`;
+};
 const removeButton = (hash, title) => `<button type="button" class="xfer-remove" data-remove-download="${esc(hash)}" aria-label="Remove ${esc(title)} from downloads" title="Remove download (keep files)">×</button>`;
+// One row per transfer: cover, name, a quiet detail line and a hairline of progress. Paths live in the tooltip.
 export function transferCard(item, job, seedLabel) {
   const percent = Math.round(item.progress * 100), done = ['ready', 'complete'].includes(job?.phase);
   const { title, detail } = releaseName(item.name ?? '');
   const state = transferLabel(item.state, item.progress);
-  return `<div class="download-transfer xfer art${item.progress >= 1 ? ' done' : ''}" data-hue="${coverSeed(item.name).hue}">${banner(item)}<div class="xfer-state"><b>${esc(state)}</b><span class="mono">${item.progress < 1 ? transferRate(item.speed) : ''}</span>${removeButton(item.hash, title)}</div>
-    <div class="xfer-text"><div class="xfer-line"><span class="card-name">${esc(title)}</span><span class="card-meta mono">${percent}%</span></div><span class="progress-track" role="progressbar" aria-label="${esc(title)} download progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${percent}"><span class="progress-fill" data-p="${percent}"></span></span>
-    ${detail ? `<span class="xfer-path">${esc(detail)}</span>` : ''}    <span class="xfer-path mono">Final: ${esc(job?.finalRoot || item.savePath)}</span>${item.temporaryPath && item.temporaryPath !== item.savePath ? `<span class="xfer-path mono">Temporary: ${esc(item.temporaryPath)}</span>` : ''}${job ? `<span class="xfer-path">${esc(seedLabel(job))}${done ? ` · ${job.selected} media/subtitle files · ${job.skipped} extras skipped` : ''}</span>` : ''}</div></div>`;
+  const where = [`Final: ${job?.finalRoot || item.savePath}`, item.temporaryPath && item.temporaryPath !== item.savePath && `Temporary: ${item.temporaryPath}`, job && seedLabel(job), done && `${job.selected} media/subtitle files · ${job.skipped} extras skipped`].filter(Boolean).join('\n');
+  return `<div class="download-transfer xfer${item.progress >= 1 ? ' done' : ''}" title="${esc(where)}">${thumb(item, item.name)}
+    <div class="xfer-text"><div class="xfer-line"><span class="card-name">${esc(title)}</span><span class="card-meta mono">${item.progress < 1 ? `${transferRate(item.speed)}${item.speed ? ' · ' : ''}${percent}%` : ''}</span></div>
+    <span class="xfer-path">${esc([state, detail].filter(Boolean).join(' · '))}</span>${item.progress < 1 ? `<span class="progress-track" role="progressbar" aria-label="${esc(title)} download progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${percent}"><span class="progress-fill" data-p="${percent}"></span></span>` : ''}</div>${removeButton(item.hash, title)}</div>`;
 }
 export function jobCard(job) {
   const code = job.kind === 'show' && job.episode > 0 ? ` · ${episodeLabel(job)}` : '';
@@ -69,7 +74,7 @@ export function jobCard(job) {
   const state = { error: 'Error', reconnecting: 'Reconnecting', queued: 'Queued' }[job.phase] || 'Preparing';
   const note = job.phase === 'reconnecting' ? 'Connection interrupted. Preparation will continue automatically when the server is available.'
     : job.error || (job.phase === 'queued' ? 'Waiting for a season download slot.' : 'Fetching metadata, selecting media and arranging files…');
-  return `<div class="download-job xfer art" data-hue="${coverSeed(job.title).hue}">${banner(job)}<div class="xfer-state"><b>${state}</b>${removeButton(job.hash, title)}</div><div class="xfer-text"><div class="xfer-line"><span class="card-name">${esc(title)}</span></div><span class="xfer-path">${esc(note)}</span>${job.phase === 'error' ? `<button class="pill small" data-retry-job="${esc(job.id)}">Retry preparation</button>` : ''}</div></div>`;
+  return `<div class="download-job xfer${job.phase === 'error' ? ' failed' : ''}">${thumb(job, job.title)}<div class="xfer-text"><div class="xfer-line"><span class="card-name">${esc(title)}</span><span class="card-meta">${state}</span></div><span class="xfer-path">${esc(note)}</span>${job.phase === 'error' ? `<button class="pill small" data-retry-job="${esc(job.id)}">Retry preparation</button>` : ''}</div>${removeButton(job.hash, title)}</div>`;
 }
 
 const dialogHead = (title, year) => `<div class="section-heading"><h2 id="download-detail-title"><span data-preview-title>${esc(title)}</span> <span class="dim year" data-preview-year>${esc(year)}</span></h2><button class="icon-button" data-close-detail aria-label="Close">×</button></div>`;

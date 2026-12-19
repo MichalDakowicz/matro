@@ -28,6 +28,7 @@
   "devices": "<path d=\"M17 8V6a1 1 0 0 0-1-1H3a1 1 0 0 0-1 1v9a1 1 0 0 0 1 1h9M6 20h6M9 16v4\"/><rect x=\"15\" y=\"10\" width=\"7\" height=\"10\" rx=\"1.2\"/>",
   "segments": "<path d=\"M4 6v12M20 6v12M8 12h8M13 9l3 3-3 3\"/>",
   "check": "<path d=\"m5 12.5 4.5 4.5L19 7.5\"/>",
+  "magnet": "<g transform=\"translate(-2 2) rotate(45 12 12)\"><path d=\"M5 3.5h4V12a3 3 0 0 0 6 0V3.5h4V12a7 7 0 0 1-14 0z\"/><path d=\"M5 7.5h4M15 7.5h4\"/></g>",
   "close": "<path d=\"M6.5 6.5l11 11M17.5 6.5l-11 11\"/>",
   "more": "<circle cx=\"5.5\" cy=\"12\" r=\"1\"/><circle cx=\"12\" cy=\"12\" r=\"1\"/><circle cx=\"18.5\" cy=\"12\" r=\"1\"/>",
   "trash": "<path d=\"M4 7h16M9 7V4.5h6V7M6.5 7l1 13h9l1-13\"/>",

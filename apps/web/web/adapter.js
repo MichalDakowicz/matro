@@ -625,6 +625,7 @@ export function createAdapter(session, remote = null) {
       const admin = session.user.role === 'admin';
       return {
         label: admin ? 'Movie requests' : 'Request a movie',
+        withDownloads: admin,
         openOnLoad: session.openMovieRequests,
         prefill: value => { requestPrefill = value; },
         mount: (node, search) => { const prefill = requestPrefill; requestPrefill = null; return mountMovieRequests(node, { admin, search, prefill }); },

@@ -355,6 +355,68 @@ test('the sign-in page shows the library wall from the server and still signs in
   }
 });
 
+test('starting a movie download beside a request marks the request handled', async () => {
+  const root = await fs.mkdtemp(path.join(require('node:os').tmpdir(), 'matro-request-download-'));
+  const media = path.join(root, 'media'), hash = 'c'.repeat(40), added = [];
+  await fs.mkdir(path.join(media, 'Movies'), { recursive: true }); await fs.mkdir(path.join(media, 'Shows'));
+  // qBittorrent stand-in: signs in, takes the magnet and lists nothing yet.
+  const qbit = require('node:http').createServer(async (req, res) => {
+    let raw = ''; for await (const chunk of req) raw += chunk;
+    const route = req.url.split('?')[0];
+    if (route.endsWith('/auth/login')) { res.setHeader('Set-Cookie', 'SID=fixture; path=/'); return res.end('Ok.'); }
+    if (route.endsWith('/app/version')) return res.end('v5.1.4');
+    if (route.endsWith('/torrents/add')) { added.push(new URLSearchParams(raw).get('urls')); return res.end('Ok.'); }
+    res.setHeader('Content-Type', 'application/json'); res.end('[]');
+  });
+  await new Promise(resolve => qbit.listen(0, '127.0.0.1', resolve));
+  const qbitUrl = `http://127.0.0.1:${qbit.address().port}`;
+  const { app, server, db, library } = createApp({
+    dataDir: path.join(root, 'data'), tmdb: { env: {} }, movieRequests: { env: {} },
+    downloads: { catalog: 'https://catalog.example/', imdb: false, hostConfig: { url: qbitUrl, movieRoot: path.join(media, 'Movies'), showRoot: path.join(media, 'Shows') },
+      fetch: async (url, init) => {
+        if (String(url).startsWith(qbitUrl)) return fetch(url, init);
+        if (new URL(url).pathname !== '/list_movies.json') return Response.json([]);
+        return Response.json({ status: 'ok', data: { movie_count: 1, movies: [{ id: 1, title: 'Wanted Film', year: 2024, torrents: [{ hash, quality: '1080p', seeds: 9 }] }] } });
+      } },
+  });
+  let browser;
+  try {
+    await app.createUser('head', 'request-download-test', 'admin');
+    const viewer = await app.createUser('viewer', 'request-download-test', 'viewer');
+    await library.addFolder(media);
+    await app.downloads.configure({ username: 'fixture', password: 'fixture', seeding: 'no' });
+    app.movieRequests.submit({ id: viewer }, { title: 'Wanted Film', year: 2024 });
+    app.movieRequests.submit({ id: viewer }, { title: 'Another Show', kind: 'series' });
+    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+    const base = `http://127.0.0.1:${server.address().port}`;
+    const env = { ...process.env, MATRO_USER_DATA: path.join(root, 'profile'), MATRO_WEB_URL: base };
+    delete env.ELECTRON_RUN_AS_NODE;
+    browser = await electron.launch({ args: [path.resolve(__dirname, 'web-host.cjs')], env });
+    const page = await browser.firstWindow();
+    await page.setViewportSize({ width: 1280, height: 850 });
+    await page.getByRole('textbox', { name: 'Username', exact: true }).fill('head');
+    await page.getByLabel('Password', { exact: true }).fill('request-download-test');
+    await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+    await page.getByRole('button', { name: 'Movie requests', exact: true }).click();
+    await page.getByRole('button', { name: 'Search releases for Wanted Film (2024)' }).click();
+    await page.locator('.download-movie').click();
+    await page.getByRole('button', { name: 'Download to the server', exact: true }).click();
+    await expect.poll(() => added.length).toBe(1);
+    expect(added[0]).toContain(hash);
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('button', { name: 'Search releases for Wanted Film (2024)' })).toHaveCount(0);
+    await expect(page.getByText('Wanted Film (2024) marked handled.', { exact: true })).toBeVisible();
+    expect(app.movieRequests.list({ role: 'admin' }).handled.map(row => row.title)).toEqual(['Wanted Film']);
+    // A series request stays open: only the head account decides when a whole series is done.
+    await expect(page.getByRole('button', { name: 'Search releases for Another Show' })).toBeVisible();
+  } finally {
+    await browser?.close();
+    server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); db.close();
+    qbit.closeAllConnections(); await new Promise(resolve => qbit.close(resolve));
+    await fs.rm(root, { recursive: true, force: true, maxRetries: 8, retryDelay: 100 });
+  }
+});
+
 test('viewers request a movie and the owner searches for a release without starting a transfer', async () => {
   const root = await fs.mkdtemp(path.join(require('node:os').tmpdir(), 'matro-request-ui-'));
   const queries = [], hash = 'a'.repeat(40);
@@ -383,7 +445,7 @@ test('viewers request a movie and the owner searches for a release without start
   let browser;
   try {
     await app.createUser('head', 'local-recovery-test', 'admin');
-    await app.createUser('viewer', 'local-recovery-test', 'viewer');
+    const viewer = await app.createUser('viewer', 'local-recovery-test', 'viewer');
     await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
     const base = `http://127.0.0.1:${server.address().port}`;
     const env = { ...process.env, MATRO_USER_DATA: path.join(root, 'profile'), MATRO_WEB_URL: base };
@@ -460,9 +522,9 @@ test('viewers request a movie and the owner searches for a release without start
     await expect(page.getByRole('button', { name: /The Example/ }).first()).toBeVisible();
     await expect.poll(() => queries).toContain('The Example');
     expect((await app.downloads.jobs('server')).length).toBe(0);
-    // The host's downloads live in Settings; back out of the panel and the page.
-    await page.keyboard.press('Escape');
-    await page.keyboard.press('Escape');
+    // The host's downloads sit beside the requests: the search runs there and the request stays picked.
+    await expect(page.locator('.requests-split #download-browser')).toHaveCount(1);
+    await expect(page.locator('.movie-request-row[aria-current="true"]')).toContainText('The Example (2024)');
     await page.getByRole('button', { name: 'Search releases for Another Show' }).click();
     await page.locator('.download-series').press('Enter');
     const seasonDialog = page.getByRole('dialog', { name: 'Another Show' });
@@ -473,10 +535,9 @@ test('viewers request a movie and the owner searches for a release without start
     await seasonDialog.getByLabel('Episode', { exact: true }).press('Enter');
     await expect(seasonDialog.locator('.series-release')).toContainText('S02E01');
     expect(await app.downloads.jobs('server')).toHaveLength(0);
-    // Close the series dialog, then the host downloads panel and page behind it.
+    // Close the series dialog; the requests are still beside it.
     await page.keyboard.press('Escape');
-    await page.keyboard.press('Escape');
-    await page.keyboard.press('Escape');
+    await expect(seasonDialog).toHaveCount(0);
     await page.getByRole('button', { name: 'Decline Another Show' }).click();
     await expect(page.getByText('Another Show declined.', { exact: true })).toBeVisible();
     await page.getByRole('button', { name: 'Mark The Example (2024) handled' }).click();
@@ -493,8 +554,10 @@ test('viewers request a movie and the owner searches for a release without start
     await confirmation.getByRole('button', { name: 'Remove request', exact: true }).click();
     await expect(page.getByText('Nothing handled yet', { exact: true })).toBeVisible();
     await expect(page.getByText('Handled requests are kept here for a while.')).toBeVisible();
-    await page.getByRole('button', { name: 'Refresh requests' }).click();
     await expect(page.getByRole('heading', { name: 'The Example (2024)' })).toHaveCount(0);
+    // The list keeps itself current: a request sent from elsewhere shows up without a refresh.
+    await app.movieRequests.submit({ id: viewer }, { title: 'Arrives on its own' });
+    await expect(page.getByRole('heading', { name: 'Arrives on its own' })).toBeVisible({ timeout: 15000 });
   } finally {
     await browser?.close();
     server.closeAllConnections();
