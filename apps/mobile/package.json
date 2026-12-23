@@ -7,7 +7,7 @@
     "start": "expo start",
     "android": "expo run:android",
     "typecheck": "tsc --noEmit",
-    "test": "node --test src/lib",
+    "test": "node --test \"src/lib/**/*.test.{ts,mjs}\"",
     "ios": "expo run:ios"
   },
   "dependencies": {
