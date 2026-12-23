@@ -16,7 +16,8 @@ async function fixture(t, options) {
   t.after(async () => {
     if (server.listening) await stop();
     db.close();
-    await fs.promises.rm(root, { force: true, recursive: true });
+    // Closing the server does not wait for ffprobe, which on Windows keeps the new file busy until it exits.
+    await fs.promises.rm(root, { force: true, recursive: true, maxRetries: 20, retryDelay: 100 });
   });
   const media = path.join(root, 'media');
   await fs.promises.mkdir(media);
