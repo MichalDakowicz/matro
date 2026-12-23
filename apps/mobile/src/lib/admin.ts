@@ -3,6 +3,7 @@ import { fetch } from 'expo/fetch';
 import { mediaHeaders, request, ServerError, type Metadata } from './server';
 import type { DiscoveryRelease } from './release-groups';
 import { subtitleFileProblem } from './names';
+import type { AddedTrack, FoundSubtitle, Searched } from './find-subtitles';
 export { alternateTitles, subtitleName } from './names';
 
 export type SubtitleKind = 'full' | 'forced' | 'sdh';
@@ -21,14 +22,14 @@ export async function uploadSubtitle(base: string, itemId: string, file: { name:
   return json;
 }
 
-export type FoundSubtitle = { token: string; name: string; language: string; kind: SubtitleKind };
 export const subtitleSearchEnabled = async (base: string, accountId: number, signal: AbortSignal): Promise<boolean> =>
   (await request(base, '/api/subtitle-search', { accountId, signal })).enabled === true;
 const subtitleSearchPath = (id: string) => `/api/items/${encodeURIComponent(id)}/subtitle-search`;
-export const findSubtitles = async (base: string, id: string, accountId: number, language: string): Promise<FoundSubtitle[]> =>
-  (await request(base, `${subtitleSearchPath(id)}?${new URLSearchParams({ language })}`, { accountId }, 35000)).results;
-export const saveFoundSubtitle = async (base: string, id: string, accountId: number, token: string): Promise<number> =>
-  (await request(base, subtitleSearchPath(id), { method: 'POST', accountId, body: { token } }, 35000)).subtitle.id;
+/** A server without `findSubtitles` ignores `title` and answers without `searched`. */
+export const findSubtitles = (base: string, id: string, accountId: number, language: string, title = ''): Promise<{ results: FoundSubtitle[]; searched?: Searched }> =>
+  request(base, `${subtitleSearchPath(id)}?${new URLSearchParams({ language, ...(title ? { title } : {}) })}`, { accountId }, 35000);
+export const saveFoundSubtitle = async (base: string, id: string, accountId: number, token: string): Promise<AddedTrack> =>
+  (await request(base, subtitleSearchPath(id), { method: 'POST', accountId, body: { token } }, 35000)).subtitle;
 
 export type TmdbMatch = { id: number; title: string; year: string | null; overview: string; thumb: string | null };
 export const searchTmdb = async (base: string, kind: 'movie' | 'show', query: string): Promise<TmdbMatch[]> =>

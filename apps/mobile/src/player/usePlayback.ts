@@ -366,7 +366,10 @@ export function usePlayback({ base, data, item, initialPosition, saved, offline 
   const setVolume = (value: number) => { const next = clampVolume(value, maxVolume); player.volume = Math.min(1, next); player.muted = false; setMuted(false); setVolumeValue(next); return next; };
   const toggleMute = () => { player.muted = !player.muted; setMuted(player.muted); };
   const reloadSubtitles = async (index: number) => {
-    const details = await inspect(base, item.id);
+    // A saved copy offers only what is on the phone, so its own list is read again.
+    const kept = savedCopy && await savedTitle(base, data.user, item.id);
+    if (savedCopy && kept) Object.assign(savedCopy, { info: kept.info, text: kept.text });
+    const details = savedCopy ? { ...savedCopy.info, duration: savedDuration(item, savedCopy) } : await inspect(base, item.id);
     if (!mounted.current) return;
     infoRef.current = details;
     setInfo(details);

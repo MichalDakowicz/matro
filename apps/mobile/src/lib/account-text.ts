@@ -3,7 +3,7 @@ import { formatBytes } from '../../../../packages/core/client/media-text.js';
 import { languageName } from './languages.ts';
 type SubtitleKind = 'full' | 'forced' | 'sdh';
 
-export type AddedSubtitle = { id: number; name: string; language: string; kind: SubtitleKind; groupTitle: string; itemKind: string; season?: number; episode?: number; addedBy?: string };
+export type AddedSubtitle = { id: number; name: string; language: string; kind: SubtitleKind; found?: boolean; groupTitle: string; itemKind: string; season?: number; episode?: number; addedBy?: string };
 export type Activity = { playing: { username: string; mode: string; encoder?: string; buffering?: boolean; title: string; groupTitle?: string; season?: number; episode?: number }[]; preparation: { active: number; capacity: number; bytes: number } };
 
 const KIND: Record<string, string> = { full: 'Full', forced: 'Forced only', sdh: 'SDH / captions' };

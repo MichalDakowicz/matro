@@ -27,3 +27,7 @@ export async function reconcileSubtitle(info: Info, key: string, server: Server,
   const write: Record<number, string> = vtt ? { [uploadSubtitleIndex(server.id)]: vtt } : {};
   return { info: { ...rest, uploaded: [...rest.uploaded, server] }, write, remove: [uploadSubtitleIndex(track.id)] };
 }
+/** A subtitle the server already has, such as one found online, joins the saved copy once. */
+export function keepServerSubtitle(info: Info, server: Server, vtt: string) {
+  return { info: { ...info, uploaded: [...without(info, server.id).uploaded, server] }, write: { [uploadSubtitleIndex(server.id)]: vtt } };
+}

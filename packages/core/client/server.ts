@@ -15,7 +15,9 @@ export const legacyServer = (value: { api?: number } | null | undefined) => !((v
 export class ServerError extends Error {
   status?: number;
   code?: string;
-  constructor(message: string, status?: number, code?: string) { super(message); this.status = status; this.code = code; }
+  /** When a refused allowance frees up, in epoch milliseconds. */
+  resetAt?: number;
+  constructor(message: string, status?: number, code?: string, resetAt?: number) { super(message); this.status = status; this.code = code; this.resetAt = resetAt; }
 }
 /** A 401, or the server saying the signed-in account differs from the one this client opened. Other 409s are ordinary refusals. */
 export const accountChanged = (error: unknown) => error instanceof ServerError && (error.status === 401 || error.status === 409 && error.code === 'account-changed');
@@ -51,7 +53,7 @@ export async function request(base: string, path: string, init: { method?: strin
       if (!res.ok) throw new ServerError(`Server answered ${res.status}.`, res.status);
       throw error;
     });
-    if (!res.ok) throw new ServerError(json?.error ?? `Server answered ${res.status}.`, res.status, json?.code);
+    if (!res.ok) throw new ServerError(json?.error ?? `Server answered ${res.status}.`, res.status, json?.code, json?.resetAt);
     return json;
   }, { signal: init.signal, requestMs: ms, bodyMs: ms });
   if (json?.token) await tokenStorage?.set(base, json.token);

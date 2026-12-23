@@ -22,6 +22,8 @@ import { TitleLinks, TitleRating, type RateProps } from '../components/TitleLink
 import { Overview } from '../components/Overview';
 import { Backdrop, Glass, GlassScope } from '../components/Glass';
 import { MetadataSheet, SubtitleSheet } from '../components/TitleSheets';
+import { SubtitleSearch } from '../player/SubtitleSearch';
+import { supportsFindSubtitles } from '../lib/find-subtitles';
 import { colors, fonts, radius, themed } from '../theme';
 
 type Props = ArtProps & {
@@ -62,6 +64,9 @@ export default function TitleScreen({ data, items, onBack, onPlay, onEdition, on
   const saveLabel = (id: string, episode = false) => saveText(state(id), episode);
   const close = (run: () => void) => { setMenu(null); run(); };
   const canSubtitle = (target: Item) => !!subtitles && (!!online || savedIds?.has(target.id) === true);
+  // A server without the feature keeps the plain upload.
+  const findable = supportsFindSubtitles(data);
+  const [finding, setFinding] = useState<Item | null>(null);
   const pickSubtitles = async (target: Item) => {
     try {
       const result = await File.pickFileAsync({ mimeTypes: ['*/*'] });
@@ -91,7 +96,7 @@ export default function TitleScreen({ data, items, onBack, onPlay, onEdition, on
         {show && <Pill label="Mark watched" icon="check" style={s.action} onPress={() => setMenu('watched')} />}
         {onSave && (show ? onSaveMany && <Pill label="Save offline" icon="download" style={s.action} onPress={() => onSaveMany(items, inSeason)} />
           : <Pill label={saveLabel(target.id)} icon={state(target.id) === 'saved' ? 'check' : 'download'} style={s.action} disabled={state(target.id) !== 'idle'} onPress={() => onSave(target)} />)}
-        {canSubtitle(target) && !show && <Pill label="Add subtitles" icon="plus" style={s.action} onPress={() => void pickSubtitles(target)} />}
+        {canSubtitle(target) && !show && <Pill label={findable ? 'Find subtitles' : 'Add subtitles'} icon={findable ? 'search' : 'plus'} style={s.action} onPress={() => findable ? setFinding(target) : void pickSubtitles(target)} />}
         {onRemoveSaved && <Pill label="Remove from this device" icon="trash" style={s.action} onPress={() => onRemoveSaved(includeEpisodeEditions(items, data.items))} />}
         {/* A film's watched state is a quiet text action, not a pill. */}
         {!show && <Pressable accessibilityRole="button" onPress={() => onMark([target], !done([target]))} hitSlop={8} style={s.quiet}><Text style={s.quietLabel}>{markLabel(done([target]))}</Text></Pressable>}
@@ -113,7 +118,7 @@ export default function TitleScreen({ data, items, onBack, onPlay, onEdition, on
   return <GlassScope><View style={s.fill}>
     <Backdrop style={s.fill}><FlatList removeClippedSubviews={isAndroidTv ? false : undefined} data={show ? inSeason : []} keyExtractor={i => i.id} contentContainerStyle={{ paddingHorizontal: 18, paddingBottom: insets.bottom + 40 }} ListHeaderComponent={header} ListFooterComponent={footer} showsVerticalScrollIndicator={false}
       scrollEventThrottle={64} onScroll={e => { const far = e.nativeEvent.contentOffset.y > 160; if (far !== scrolled) setScrolled(far); }}
-      renderItem={({ item: ep }) => <EpisodeRow {...art} data={data} ep={ep} save={state(ep.id) !== 'idle' ? saveLabel(ep.id, true) : undefined} current={episodeKey(ep) === episodeKey(target)} onPlay={() => start(ep)} edition={editionsFor(ep).length > 1 ? { label: (() => { const all = editionsFor(ep), now = chosenEdition(all, data.preferences, data.progress); return now.ask ? `${all.length} editions` : editionNames(all).get(now.item.id)!; })(), onPress: () => { setPick({ editions: editionsFor(ep), play: false }); setMenu('edition'); } } : undefined} />} />
+      renderItem={({ item: ep }) => <EpisodeRow {...art} data={data} ep={ep} save={state(ep.id) !== 'idle' ? saveLabel(ep.id, true) : undefined} current={episodeKey(ep) === episodeKey(target)} onPlay={() => start(ep)} onFind={findable && canSubtitle(ep) ? () => setFinding(ep) : undefined} edition={editionsFor(ep).length > 1 ? { label: (() => { const all = editionsFor(ep), now = chosenEdition(all, data.preferences, data.progress); return now.ask ? `${all.length} editions` : editionNames(all).get(now.item.id)!; })(), onPress: () => { setPick({ editions: editionsFor(ep), play: false }); setMenu('edition'); } } : undefined} />} />
     {scrolled && <TopFade extra={56} hold={52} />}</Backdrop>
     <Glass style={[s.back, { top: insets.top + 12 }]}><IconButton name="back" label="Close details" onPress={onBack} /></Glass>
     <TitleLinks meta={m} show={show} rate={rate} notify={rate?.notify ?? online?.notify ?? (() => {})} style={{ top: insets.top + 12 + 4 }} />
@@ -123,6 +128,10 @@ export default function TitleScreen({ data, items, onBack, onPlay, onEdition, on
     </Sheet>
     <Sheet visible={menu === 'edition'} onClose={() => { setMenu(null); setPick(null); }} title="Which edition?">
       {pick && (() => { const names = editionNames(pick.editions), now = chosenEdition(pick.editions, data.preferences, data.progress); return pick.editions.map((edition, index) => <Row key={edition.id} icon={pick.play ? 'play' : undefined} label={names.get(edition.id)!} detail={editionDetail(edition)} selected={!now.ask && now.item.id === edition.id} last={index === pick.editions.length - 1} onPress={() => choose(edition)} />); })()}
+    </Sheet>
+    <Sheet visible={!!finding} onClose={() => setFinding(null)} title="Find subtitles" keyboard>
+      {finding && <SubtitleSearch key={finding.id} base={art.base} item={finding} name={name} user={data.user} preferences={data.preferences} offline={art.offline}
+        addedNote="Added. Ready for the next play." onAddFile={() => { setFinding(null); void pickSubtitles(finding); }} />}
     </Sheet>
     {subtitles && <SubtitleSheet send={subtitles.send} picked={picked} onClose={() => setPicked(null)} onDone={subtitles.notify} />}
     {online?.admin && online.tmdb && <MetadataSheet {...art} visible={menu === 'metadata'} items={items} name={name} onClose={() => setMenu(null)} onChanged={(metadata, message) => { online.onMetadata(metadata); online.notify(message); }} />}

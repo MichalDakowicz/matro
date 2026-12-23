@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { attachSubtitle, detachSubtitle, reconcileSubtitle } from './offline-subtitles.ts';
-import { uploadSubtitleIndex } from '../../../../packages/core/client/subtitle-index.js';
+import { attachSubtitle, detachSubtitle, keepServerSubtitle, reconcileSubtitle } from './offline-subtitles.ts';
+import { subtitleRouteKey, uploadSubtitleIndex } from '../../../../packages/core/client/subtitle-index.js';
 
 const info = { duration: 1, directPlay: true, audio: [], embedded: [], uploaded: [{ id: 7, language: 'en', name: 'Server' }] };
 const label = { language: 'pl', name: 'Mine', kind: 'full' };
@@ -27,4 +27,10 @@ test('discarding removes that upload only', () => {
   assert.deepEqual(change.info.uploaded.map(track => track.id), [7, -500001]);
   assert.deepEqual(change.remove, [uploadSubtitleIndex(-1)]);
   assert.equal(detachSubtitle(info, 'a'), null);
+});
+test('a found subtitle joins the saved copy once and its 13-digit id survives the caption index', () => {
+  const found = { id: 1766500000001, language: 'pl', name: 'Found' };
+  const twice = keepServerSubtitle(keepServerSubtitle(info, found, 'a').info, found, 'b');
+  assert.deepEqual(twice.info.uploaded.map(track => track.id), [7, found.id]);
+  assert.equal(subtitleRouteKey(Number(Object.keys(twice.write)[0])), `u${found.id}`);
 });

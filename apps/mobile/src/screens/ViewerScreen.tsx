@@ -32,6 +32,7 @@ import { createRequestTeller } from '../lib/request-notice';
 import { uploadSession } from '../lib/upload-session';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { addSubtitle, subtitleQueue } from '../lib/subtitle-uploads';
+import { supportsFindSubtitles } from '../lib/find-subtitles';
 import { SAVED_COPY, savingMany, savingOne } from '../../../../packages/core/client/offline-copy.js';
 import { confirmUnwatched } from '../lib/confirm';
 import NativePlayer, { type RemotePlayer } from './NativePlayer';
@@ -571,7 +572,7 @@ export default function ViewerScreen({ base, onSignedOut, onChangeServer, onSwit
     : tab === 'history' ? <HistoryScreen {...art} data={data} layout={layout} onOpen={item => open(allGroups.find(items => items.some(i => i.id === item.id)) || [item], item)} />
     : tab === 'password' && !offline ? <PasswordPage base={base} layout={layout} onPasswordChanged={async () => setHeaders(await mediaHeaders(base))} notify={notify} />
     : tab === 'subtitles' && !offline && !legacyServer(data) ? <SubtitlesPage base={base} layout={layout} admin={admin} notify={notify} />
-    : tab === 'people' && admin ? <PeoplePage base={base} layout={layout} accountId={data.user.id} host={!legacyServer(data)} notify={notify} />
+    : tab === 'people' && admin ? <PeoplePage base={base} layout={layout} accountId={data.user.id} host={!legacyServer(data)} findSubtitles={supportsFindSubtitles(data)} notify={notify} />
     : tab === 'downloads' && admin ? top(<DownloadsScreen {...art} initialRequest={requestSearch} />)
     : tab === 'folders' && !offline ? top(<FoldersScreen base={base} data={data} notify={notify} onRefresh={load} onBrowse={path => push('home', path)} />)
     : tab === 'search' ? <SearchView {...common} data={data} groups={allGroups} onPlay={play} />

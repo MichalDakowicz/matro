@@ -52,7 +52,7 @@ export function TracksSheet({ audio, audioIndex, onAudio, subtitles, subtitleInd
   children.push(<View key="foot" style={s.foot}>
     <MenuRow label="Timing & style" meta={timing} next onPress={onTiming} />
     {onLoadFile && <MenuRow label="Load subtitle file…" onPress={onLoadFile} />}
-    {onFind && <MenuRow label="Find subtitles…" onPress={onFind} />}
+    {onFind && <MenuRow label="Find subtitles online…" onPress={onFind} />}
   </View>);
   return <ScrollView ref={scroll} style={{ flexGrow: 0, flexShrink: 1 }} stickyHeaderIndices={sticky} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
     {children}

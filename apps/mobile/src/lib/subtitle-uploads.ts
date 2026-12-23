@@ -1,12 +1,14 @@
 // The phone's subtitle upload queue: one per account, files copied into app storage until the server takes them.
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Directory, File, Paths } from 'expo-file-system';
-import type { MatroUser } from '../../../../packages/core/client/server';
+import { fetch } from 'expo/fetch';
+import { mediaHeaders, type MatroUser } from '../../../../packages/core/client/server';
 import { toVtt } from '../../../../packages/core/client/subtitle-vtt.js';
 import { uploadSubtitle } from './admin';
 import { subtitleFileProblem } from './names';
-import { changeSavedSubtitles } from './offline';
-import { attachSubtitle, detachSubtitle, reconcileSubtitle } from './offline-subtitles';
+import { changeSavedSubtitles, savedTitle } from './offline';
+import { attachSubtitle, detachSubtitle, keepServerSubtitle, reconcileSubtitle } from './offline-subtitles';
+import type { AddedTrack } from './find-subtitles';
 import { recoveryScope } from './offline-storage';
 import { createSubtitleQueue, type SubtitleLabel } from './subtitle-queue';
 import { uploadSession } from './upload-session';
@@ -44,6 +46,18 @@ export async function queueSubtitle(base: string, user: MatroUser, itemId: strin
     await picked.copy(new File(uri));
     if (vtt) await changeSavedSubtitles(base, user, itemId, info => attachSubtitle(info, key, { language: label.language, name: label.name, kind: label.kind }, vtt));
   });
+}
+
+/** Gives a subtitle the server just added to the copy of the title saved on this phone. False only when there is a copy and it did not get it. */
+export async function keepOnPhone(base: string, user: MatroUser, itemId: string, track: AddedTrack) {
+  try {
+    if (!await savedTitle(base, user, itemId)) return true;
+    const response = await fetch(`${base}/api/items/${encodeURIComponent(itemId)}/subtitles/u${track.id}`, { headers: { 'x-matro': '1', 'x-matro-client': 'native', ...await mediaHeaders(base) } });
+    if (!response.ok) return false;
+    const vtt = await response.text();
+    await changeSavedSubtitles(base, user, itemId, info => keepServerSubtitle(info, track, vtt));
+    return true;
+  } catch { return false; }
 }
 
 /** Uploads now when the server answers, queues otherwise. Returns what the person should be told. */
