@@ -1,0 +1,41 @@
+# The author's own server, driven by scripts/deploy.sh. To run Matro yourself, use apps/server/docker-compose.yml.
+# deploy.sh sets DEPLOY_DIR and the values named in .env.example; DEPLOY_IMAGE comes from the .env next to this file.
+name: matro
+services:
+  matro:
+    image: ${DEPLOY_IMAGE:?}
+    pull_policy: never
+    init: true
+    restart: always
+    cap_drop: [ALL]
+    devices:
+      - /dev/nvidia0:/dev/nvidia0
+      - /dev/nvidiactl:/dev/nvidiactl
+      - /dev/nvidia-uvm:/dev/nvidia-uvm
+    ports: ["${MATRO_LISTEN:?}:8484"]
+    networks: [default, ollama]
+    env_file: [{path: secrets.env, format: raw}] # raw: a $ or a quote in a value stays what it is
+    environment:
+      TUNNEL_TOKEN: "" # in secrets.env for the tunnel only
+      MATRO_TRUST_PROXY: cloudflare
+      MATRO_OLLAMA_URL: ${MATRO_OLLAMA_URL:-http://ollama:11434}
+      MATRO_REQUEST_FCM_CREDENTIALS: /run/secrets/fcm.json
+    # A folder that is missing on the host stops the deploy. Docker would make an empty one, and the scan would then drop every title.
+    # The paths on the right are kept in the database: another one makes every title a new one.
+    volumes:
+      - {type: bind, source: "${DEPLOY_DIR:?}", target: /data, bind: {create_host_path: false}}
+      - {type: bind, source: "${MATRO_MEDIA_DIR:?}", target: /media, bind: {create_host_path: false}}
+      - {type: bind, source: "${MATRO_MOVIES_DIR:?}", target: "${MATRO_MOVIES_TARGET:-/library/Movies}", read_only: true, bind: {create_host_path: false}}
+      - {type: bind, source: "${MATRO_SHOWS_DIR:?}", target: "${MATRO_SHOWS_TARGET:-/library/Shows}", read_only: true, bind: {create_host_path: false}}
+      - {type: bind, source: "${MATRO_FCM_FILE:?}", target: /run/secrets/fcm.json, read_only: true, bind: {create_host_path: false}}
+  # Says nothing about the version, so `up` leaves it running. A new image here restarts it once. It must not depend on matro.
+  cloudflared:
+    image: cloudflare/cloudflared:2026.12.2
+    restart: always
+    command: tunnel --no-autoupdate run
+    environment:
+      TUNNEL_TOKEN: ${TUNNEL_TOKEN:?}
+networks:
+  # Both exist already: Docker on that server has no free address ranges to make one from.
+  default: {name: "${MATRO_NETWORK:?}", external: true}
+  ollama: {external: true}

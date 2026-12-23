@@ -11,10 +11,10 @@ function copy(from, to = from) {
   fs.mkdirSync(path.dirname(target), { recursive: true });
   fs.cpSync(source, target, { recursive: true, filter: file => !['node_modules', 'dist', 'data', '.dev-data', '.test-data', '.env'].includes(path.basename(file)) });
 }
-for (const file of ['package.json', 'package-lock.json', '.dockerignore', 'LICENSE', 'THIRD_PARTY_NOTICES.md']) copy(file);
+for (const file of ['package.json', 'package-lock.json', 'Dockerfile', '.dockerignore', 'LICENSE', 'THIRD_PARTY_NOTICES.md']) copy(file);
 for (const dir of ['packages/core', 'packages/browser-ui', 'apps/web']) copy(dir);
 for (const app of ['desktop', 'mobile', 'server']) copy(`apps/${app}/package.json`);
-for (const file of ['Dockerfile', 'Dockerfile.nvidia', 'compose.nvidia.yml']) copy(`apps/server/${file}`);
+for (const file of ['Dockerfile', 'compose.nvidia.yml']) copy(`apps/server/${file}`);
 const archive = path.join(root, '.test-media', 'server-source.tar.gz');
 execFileSync('tar', ['-czf', archive, '-C', stage, '.']);
 console.log(archive);

@@ -1,4 +1,5 @@
 const fs = require('node:fs');
+const path = require('node:path');
 const { randomUUID } = require('node:crypto');
 const { watchFolders } = require('../folder-watcher.cjs');
 const config = require('./config');
@@ -17,7 +18,7 @@ const { createMnemo } = require('./mnemo');
 const { createSigninCatalogue } = require('./signin-catalogue');
 
 function createApp({ dataDir = config.dataDir, watchLibrary = config.watchLibrary, tmdb: tmdbOptions, downloads: downloadOptions, movieRequests: requestOptions, subtitleSearch: subtitleOptions, mnemo: mnemoOptions, ollama: ollamaOptions } = {}) {
-  const db = open(require('node:path').join(dataDir, 'matro.db'));
+  const db = open(path.join(dataDir, 'matro.db'));
   const auth = createAuth(db), router = createRouter();
   const library = createLibrary(db, {
     excludedFiles: root => app.downloads.pendingLibraryFiles(root),
@@ -61,7 +62,7 @@ function createApp({ dataDir = config.dataDir, watchLibrary = config.watchLibrar
   for (const name of ['account', 'library', 'play', 'admin', 'downloads', 'movie-requests', 'remote', 'signin-catalogue']) require(`./routes/${name}`).register(app);
   require('./routes/mnemo').register(app, mnemoOptions);
   require('./routes/what-to-watch').register(app, ollamaOptions);
-  const server = createServer({ router, publicDir: config.publicDir, authenticate: token => auth.session(token), config });
+  const server = createServer({ router, publicDir: config.publicDir, authenticate: token => auth.session(token), config, uncheckedMarker: path.join(dataDir, 'deploy', 'before') });
   let scanTimer;
   server.on('listening', () => {
     syncFolderWatcher();

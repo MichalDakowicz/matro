@@ -32,7 +32,7 @@ function fingerprint() {
   const add = file => { hash.update(path.relative(root, file).replace(/\\/g, '/')); hash.update(fs.readFileSync(file)); };
   const walk = dir => { for (const entry of fs.readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) { if (['node_modules', 'dist'].includes(entry.name)) continue; const full = path.join(dir, entry.name); entry.isDirectory() ? walk(full) : add(full); } };
   for (const dir of ['packages/core', 'packages/browser-ui', 'apps/web']) walk(path.join(root, dir));
-  for (const file of ['package.json', 'package-lock.json', 'apps/server/Dockerfile', 'apps/server/Dockerfile.nvidia', 'apps/server/compose.nvidia.yml', 'scripts/package-server.cjs', '.dockerignore', 'apps/server/package.json']) add(path.join(root, file));
+  for (const file of ['package.json', 'package-lock.json', 'Dockerfile', 'apps/server/Dockerfile', 'apps/server/compose.nvidia.yml', 'scripts/package-server.cjs', '.dockerignore', 'apps/server/package.json']) add(path.join(root, file));
   return hash.digest('hex');
 }
 

@@ -1,14 +1,13 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { DatabaseSync } = require('node:sqlite');
-const { lockData } = require('./db');
+const { lockData, SCHEMA_VERSION } = require('./db');
 
 // Uploaded subtitle text and manual markers are stored in matro.db.
 const SIGNIN_SETTINGS = path.join('signin', 'settings.json');
 const SIDE_FILES = ['segments.json', 'downloads.json', 'downloads.key', 'download-jobs.json', '.env', 'opensubtitles.key', path.join('tmdb', 'metadata.json'), SIGNIN_SETTINGS];
-// Every backup records the app version and the database's PRAGMA user_version. Restoring refuses anything newer than this server,
-// whose schema is still created in place (user_version 0): raise SCHEMA when a migration starts setting user_version.
-const MANIFEST = 'backup.json', SCHEMA = 0, VERSION = require('../../../package.json').version;
+// Every backup records the app version and the database's PRAGMA user_version. Restoring refuses anything newer than this server.
+const MANIFEST = 'backup.json', VERSION = require('../../../package.json').version;
 const newer = (a, b) => { const x = String(a).split('.').map(Number), y = String(b).split('.').map(Number); for (let i = 0; i < 3; i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0); return false; };
 function userVersion(file) {
   const db = new DatabaseSync(file, { readOnly: true });
@@ -119,8 +118,8 @@ function restore(dataDir, from) {
   let manifest = {};
   try { manifest = JSON.parse(fs.readFileSync(path.join(from, MANIFEST), 'utf8')); } catch { /* Backups made before manifests existed restore as before. */ }
   const schema = Math.max(Number(manifest.schema) || 0, (() => { try { return userVersion(dbFile(from)); } catch { return 0; } })());
-  if ((manifest.version && newer(manifest.version, VERSION)) || schema > SCHEMA) {
-    throw new Error(`This backup was made by a newer Matro (${manifest.version || 'unknown version'}, database version ${schema}); this server is ${VERSION}, database version ${SCHEMA}. Update Matro, then restore.`);
+  if ((manifest.version && newer(manifest.version, VERSION)) || schema > SCHEMA_VERSION) {
+    throw new Error(`This backup was made by a newer Matro (${manifest.version || 'unknown version'}, database version ${schema}); this server is ${VERSION}, database version ${SCHEMA_VERSION}. Update Matro, then restore.`);
   }
   if (fs.existsSync(dataDir) && path.relative(fs.realpathSync(from), fs.realpathSync(dataDir)) === '') {
     throw new Error('The backup folder must differ from the active data folder.');
