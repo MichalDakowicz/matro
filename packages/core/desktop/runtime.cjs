@@ -17,6 +17,7 @@ const { createStreamServer } = require('./stream.cjs');
 const { createPreviews } = require('./previews.cjs');
 const { createSegments } = require('./segments.cjs');
 const { createSegmentScheduler, mergeMarkers } = require('./segment-scheduler.cjs');
+const { HttpError } = require('../server/http');
 const { readEnv, credentials, createMetadata, cleanQuery, yearOf, keyFor } = require('./metadata.cjs');
 const { findUpdate } = require('./update-check.cjs');
 const previews = createPreviews();
@@ -448,14 +449,22 @@ app.whenReady().then(async () => {
     return { text, track, warning };
   });
   handle('media:stop', keepUrl => { streams.stop(typeof keepUrl === 'string' ? keepUrl : null); scanner.setPlayback(false); scanner.setCurrent(null); });
-  const subtitleSearch = require('../server/subtitle-search').createSubtitleSearch({ dir: app.getPath('userData'), secure: safeStorage });
+  const subtitleSearch = require('../server/subtitle-search').createSubtitleSearch({ dir: app.getPath('userData'), secure: safeStorage, metadata: item => metadata.snapshot()[keyFor(item)] });
+  // Electron drops everything but the message of a thrown error, so a failure travels as a value with its reason.
+  const outcome = fn => async options => {
+    try { return await fn(options); }
+    catch (error) { return { failure: { message: error.message, reason: error instanceof HttpError && error.code || null, resetAt: error.resetAt ?? null } }; }
+  };
   handle('subtitle-search:status', () => subtitleSearch.status());
   handle('subtitle-search:configure', key => subtitleSearch.configure(key));
-  handle('subtitle-search:find', ({ id, language }) => subtitleSearch.search(find(id), language, 'local'));
-  handle('subtitle-search:download', async ({ id, token }) => {
+  handle('subtitle-search:settings', outcome(() => subtitleSearch.settings()));
+  handle('subtitle-search:sign-in', outcome(login => subtitleSearch.signIn(login)));
+  handle('subtitle-search:sign-out', outcome(() => subtitleSearch.signOut()));
+  handle('subtitle-search:find', outcome(({ id, language, title }) => subtitleSearch.search(find(id), language, 'local', title)));
+  handle('subtitle-search:download', outcome(async ({ id, token }) => {
     const item = find(id);
     if (remote.isRemote(item.path)) throw new Error('OpenSubtitles downloads need a locally mounted media folder.');
-    const { language, body } = await subtitleSearch.download(item, token, 'local');
+    const { language, body, quota } = await subtitleSearch.download(item, token, 'local');
     const text = await require('../server/subtitles').toVtt(body, { filename: 'download.srt', language, charset: 'utf-8' });
     const temporary = await fs.mkdtemp(path.join(app.getPath('temp'), 'matro-subtitle-'));
     try {
@@ -464,9 +473,9 @@ app.whenReady().then(async () => {
       const kept = await keepSidecar(item.path, file, language);
       const track = (await sidecars(item.path)).find(entry => entry.path === kept);
       if (track) delete track.path;
-      return { text, track, refreshTracks: true };
+      return { text, track, refreshTracks: true, quota };
     } finally { await fs.rm(temporary, { recursive: true, force: true }); }
-  });
+  }));
   handle('window:action', action => { if (action === 'minimize') win.minimize(); if (action === 'maximize') win.isMaximized() ? win.unmaximize() : win.maximize(); if (action === 'close') win.close(); if (action === 'fullscreen') win.setFullScreen(!win.isFullScreen()); });
   await win.loadURL('matro://app/');
   torrents.start();

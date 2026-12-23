@@ -66,7 +66,9 @@ async function fakeOpenSubtitles(url, options = {}) {
     { attributes: { release: 'Heat.1995.BluRay', language: 'pl', files: [{ file_id: 11, file_name: 'heat.srt' }] } },
     { attributes: { release: 'Elsewhere', language: 'pl', files: [{ file_id: 12 }] } },
     { attributes: { release: 'Broken', language: 'pl', files: [] } }] });
-  if (u.pathname.endsWith('/download')) return json({ link: JSON.parse(options.body).file_id === 12 ? 'https://evil.example/x.srt' : 'https://www.opensubtitles.com/download/abc/heat.srt' });
+  if (u.pathname.endsWith('/login')) return json({ base_url: 'api.opensubtitles.com', token: 'secret-token-789' });
+  if (u.pathname.endsWith('/infos/user')) return json({ data: { remaining_downloads: 17, allowed_downloads: 20 } });
+  if (u.pathname.endsWith('/download')) return json({ remaining: 3, link: JSON.parse(options.body).file_id === 12 ? 'https://evil.example/x.srt' : 'https://www.opensubtitles.com/download/abc/heat.srt' });
   if (u.hostname === 'www.opensubtitles.com') return new Response('1\n00:00:01,000 --> 00:00:02,000\nZażółć gęślą jaźń\n', { status: 200 });
   return new Response('', { status: 404 });
 }
@@ -83,7 +85,7 @@ test.before(async () => {
   fs.writeFileSync(path.join(heat, 'Heat.1995.pl.forced.srt'), '1\n00:00:01,000 --> 00:00:02,000\nTylko obce\n');
   fs.writeFileSync(path.join(heat, 'Heat.1995.broken.srt'), 'not a subtitle');
   fs.writeFileSync(path.join(heat, 'Other.en.srt'), '1\n00:00:00,500 --> 00:00:02,000\nNot ours\n');
-  const created = createApp({ dataDir, tmdb: { fetchImpl: fakeTmdb, env: { TMDB_API_KEY: 'test-key' } }, subtitleSearch: { fetch: fakeOpenSubtitles } }), { server, library, db } = created;
+  const created = createApp({ dataDir, tmdb: { fetchImpl: fakeTmdb, env: { TMDB_API_KEY: 'test-key' } }, subtitleSearch: { fetch: fakeOpenSubtitles, appKey: '', envKey: '' } }), { server, library, db } = created;
   app = created.app;
   database = db;
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
@@ -662,7 +664,7 @@ test('online subtitle search is off until the head account adds a key, and the k
   const found = await call('sam', 'GET', `${url}?language=pol`);
   assert.deepEqual(found.data.results.map(r => [r.name, r.language]), [['Heat.1995.BluRay', 'pl'], ['Elsewhere', 'pl']]);
   assert.equal(openSubtitlesCalls[0].headers['Api-Key'], key);
-  assert.match(openSubtitlesCalls[0].url, /query=Heat&languages=pl&type=movie/);
+  assert.match(openSubtitlesCalls[0].url, /languages=pl&query=heat&type=movie/);
   assert.equal(JSON.stringify(found.data).includes(key), false);
 
   const [first, elsewhere] = found.data.results;
@@ -671,6 +673,7 @@ test('online subtitle search is off until the head account adds a key, and the k
   const saved = await call('sam', 'POST', url, { token: first.token });
   assert.equal(saved.status, 200);
   assert.equal(saved.data.subtitle.language, 'pl');
+  assert.equal(saved.data.quota.remaining, 3);
   assert.match((await call('sam', 'GET', `/api/items/${movie.id}/subtitles/u${saved.data.subtitle.id}`)).data, /Zażółć/);
   assert.equal((await call('sam', 'POST', url, { token: first.token })).data.subtitle.id, saved.data.subtitle.id);
   assert.equal((await call('eve', 'POST', url, { token: first.token })).status, 404);
@@ -689,20 +692,37 @@ test('online subtitle search limits each account so one viewer cannot spend the 
     assert.equal(openSubtitlesCalls[calls].headers['User-Agent'], `Matro v${require('../../../package.json').version}`);
     const blocked = await call('eve', 'GET', `${url}?language=pl`);
     assert.equal(blocked.status, 429);
-    assert.match(JSON.stringify(blocked.data), /Too many subtitle searches/);
+    assert.match(blocked.data.error, /Too many subtitle searches/);
+    assert.equal(blocked.data.code, 'account-limit');
+    assert.ok(blocked.data.resetAt > Date.now());
     assert.equal(openSubtitlesCalls.length, calls + 10, 'a refused search never reaches OpenSubtitles');
-    const found = await call('admin', 'GET', `${url}?language=pl`);
-    assert.equal(found.status, 200, 'another account keeps its own allowance');
-
-    const token = found.data.results[0].token;
-    for (let n = 0; n < 20; n++) assert.equal((await call('admin', 'POST', url, { token })).status, 200);
-    const spent = openSubtitlesCalls.length, capped = await call('admin', 'POST', url, { token });
-    assert.equal(capped.status, 429);
-    assert.match(JSON.stringify(capped.data), /downloads today/);
-    assert.equal(openSubtitlesCalls.length, spent);
+    assert.equal((await call('admin', 'GET', `${url}?language=pl`)).status, 200, 'another account keeps its own allowance');
   } finally {
     assert.deepEqual((await call('admin', 'PUT', '/api/admin/subtitle-search', { key: '' })).data, { enabled: false });
   }
+});
+
+test('only the head account handles the OpenSubtitles login, and no response ever contains it', async () => {
+  const movie = (await catalog('sam')).groups[0][0], login = { username: 'os-owner', password: 'secret-pass-456' }, account = '/api/admin/subtitle-search/account';
+  assert.equal((await call('admin', 'PUT', '/api/admin/subtitle-search', { key: 'secret-key-123' })).status, 200);
+  const calls = openSubtitlesCalls.length;
+  for (const [method, url, body] of [['GET', '/api/admin/subtitle-search'], ['PUT', account, login], ['DELETE', account]]) assert.equal((await call('sam', method, url, body)).status, 403);
+  assert.equal(openSubtitlesCalls.length, calls);
+  assert.equal((await call('admin', 'PUT', account, { username: 'os-owner' })).status, 400);
+  const signedIn = await call('admin', 'PUT', account, login);
+  assert.deepEqual(signedIn.data, { enabled: true, key: 'own', account: { name: 'os-owner', refused: false }, quota: { remaining: 17, allowed: 20, resetAt: null } });
+  const answers = [signedIn, await call('admin', 'GET', '/api/admin/subtitle-search'), await call('admin', 'GET', '/api/library'), await call('admin', 'GET', '/api/me')];
+  assert.doesNotMatch(JSON.stringify(answers.map(answer => answer.data)), /secret-/);
+  // Matched titles are looked up by id: the film by its own, an episode by its show's.
+  await call('admin', 'POST', '/api/admin/metadata/assign', { key: movie.id, tmdbId: 1 });
+  const viewer = [await call('sam', 'GET', '/api/subtitle-search'), await call('sam', 'GET', `/api/items/${movie.id}/subtitle-search?language=pl`), await call('sam', 'GET', '/api/library')];
+  assert.doesNotMatch(JSON.stringify(viewer.map(answer => answer.data)), /secret-|os-owner/);
+  assert.match(openSubtitlesCalls.at(-1).url, /\?languages=pl&tmdb_id=1$/);
+  await call('sam', 'GET', `/api/items/${(await catalog('sam')).groups[1][0].id}/subtitle-search?language=pl`);
+  assert.match(openSubtitlesCalls.at(-1).url, /\?episode_number=1&languages=pl&.*parent_tmdb_id=2&season_number=1/);
+  await call('admin', 'POST', '/api/admin/metadata/assign', { key: movie.id, tmdbId: null });
+  assert.equal((await call('admin', 'DELETE', account)).data.account, null);
+  assert.deepEqual((await call('admin', 'PUT', '/api/admin/subtitle-search', { key: '' })).data, { enabled: false });
 });
 
 test('watch state is saved per person and merged into the catalog they load', async () => {

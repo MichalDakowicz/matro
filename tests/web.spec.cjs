@@ -1994,7 +1994,7 @@ test('the head account turns on OpenSubtitles search and a viewer saves a result
     if (u.pathname.endsWith('/download')) return Response.json({ link: 'https://www.opensubtitles.com/download/x/n.srt' });
     return new Response('1\n00:00:01,000 --> 00:00:02,000\nWitaj\n');
   };
-  const { app, server, db, library } = createApp({ dataDir: path.join(root, 'data'), tmdb: { env: {} }, subtitleSearch: { fetch: provider } });
+  const { app, server, db, library } = createApp({ dataDir: path.join(root, 'data'), tmdb: { env: {} }, subtitleSearch: { fetch: provider, appKey: '' } });
   let browser;
   try {
     await app.createUser('head', 'native-and-web-test', 'admin');

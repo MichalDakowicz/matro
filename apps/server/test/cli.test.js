@@ -68,6 +68,7 @@ test('back up live state and restore it offline while keeping the replaced state
     fs.writeFileSync(path.join(dir, 'downloads.json'), settings);
     fs.writeFileSync(path.join(dir, 'downloads.key'), Buffer.alloc(32, 42));
     fs.writeFileSync(path.join(dir, 'segments.json'), '{"markers":{}}');
+    fs.writeFileSync(path.join(dir, 'opensubtitles.login'), '{"username":"owner"}');
     const saved = cli(['backup', dest], undefined, dir);
     assert.equal(saved.status, 0, saved.stderr);
     assert.equal(cli(['backup', dest], undefined, dir).status, 1);
@@ -105,6 +106,7 @@ test('back up live state and restore it offline while keeping the replaced state
   assert.equal(fs.readFileSync(path.join(dir, 'downloads.json'), 'utf8'), settings);
   assert.deepEqual(fs.readFileSync(path.join(dir, 'downloads.key')), Buffer.alloc(32, 42));
   assert.equal(fs.readFileSync(path.join(dir, 'segments.json'), 'utf8'), '{"markers":{}}');
+  assert.equal(fs.readFileSync(path.join(dir, 'opensubtitles.login'), 'utf8'), '{"username":"owner"}');
   assert.equal(fs.existsSync(path.join(dir, '.env')), false);
 
   const kept = path.join(dir, 'backups', fs.readdirSync(path.join(dir, 'backups'))[0]);

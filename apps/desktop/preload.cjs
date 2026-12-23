@@ -1,4 +1,5 @@
 const { contextBridge, ipcRenderer, webUtils } = require('electron');
+const orThrow = reply => reply.then(value => { if (value.failure) throw new Error(value.failure.message); return value; });
 contextBridge.exposeInMainWorld('matro', {
   localEditions: true,
   chooseSource: () => ipcRenderer.invoke('desktop:source-open'),
@@ -46,8 +47,14 @@ contextBridge.exposeInMainWorld('matro', {
   loadSubtitle: id => ipcRenderer.invoke('media:subtitle-file', id),
   subtitleSearchStatus: () => ipcRenderer.invoke('subtitle-search:status'),
   configureSubtitleSearch: key => ipcRenderer.invoke('subtitle-search:configure', key),
-  searchSubtitles: options => ipcRenderer.invoke('subtitle-search:find', options),
-  downloadSubtitle: options => ipcRenderer.invoke('subtitle-search:download', options),
+  // These five resolve to { failure: { reason, message, resetAt } } when they do not work.
+  subtitleSearchSettings: () => ipcRenderer.invoke('subtitle-search:settings'),
+  signInSubtitleSearch: login => ipcRenderer.invoke('subtitle-search:sign-in', login),
+  signOutSubtitleSearch: () => ipcRenderer.invoke('subtitle-search:sign-out'),
+  findSubtitles: options => ipcRenderer.invoke('subtitle-search:find', options),
+  addFoundSubtitle: options => ipcRenderer.invoke('subtitle-search:download', options),
+  searchSubtitles: options => orThrow(ipcRenderer.invoke('subtitle-search:find', options)).then(found => found.results),
+  downloadSubtitle: options => orThrow(ipcRenderer.invoke('subtitle-search:download', options)),
   stop: keepUrl => ipcRenderer.invoke('media:stop', keepUrl),
   prepare: id => ipcRenderer.invoke('media:prepare', id),
   save: state => ipcRenderer.invoke('library:save', state),

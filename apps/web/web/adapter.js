@@ -500,6 +500,12 @@ export function createAdapter(session, remote = null) {
     // Opening asks for the picks the server prepared; `another` makes it think again, which can be cancelled with `signal`.
     whatToWatch: (exclude, another, signal) => stateRequest('POST', '/api/what-to-watch', another ? { exclude, another: true } : { exclude }, { signal })
   };
+  const outcome = task => task.catch(error => ({ failure: { reason: error.code ?? null, message: error.message, resetAt: error.resetAt ?? null } }));
+  async function addFound({ id, token }) {
+    const { subtitle, quota } = await stateRequest('POST', `/api/items/${id}/subtitle-search`, { token });
+    const saved = track(subtitle);
+    return { text: await subtitles({ id, index: saved.index }), track: saved, quota };
+  }
   let requestPrefill = null;
   const matro = {
     remote,
@@ -508,12 +514,11 @@ export function createAdapter(session, remote = null) {
     load, inspect, inspectOnline, prepare: inspect, savedPlayback, subtitles, loadSubtitle, stream,
     quality: () => quality, setQuality: id => { quality = qualityPreference(id); try { localStorage.setItem('matro-quality', quality); } catch { /* The choice only lasts for this visit. */ } },
     get subtitleSearchStatus() { return session.offline ? null : () => get('/api/subtitle-search'); },
+    // These two resolve to { failure: { reason, message, resetAt } } when they do not work, as on desktop.
+    findSubtitles: ({ id, language, title }) => outcome(get(`/api/items/${id}/subtitle-search?${new URLSearchParams({ language, ...(title ? { title } : {}) })}`)),
+    addFoundSubtitle: options => outcome(addFound(options)),
     searchSubtitles: async ({ id, language }) => (await get(`/api/items/${id}/subtitle-search?${new URLSearchParams({ language })}`)).results,
-    downloadSubtitle: async ({ id, token }) => {
-      const { subtitle } = await stateRequest('POST', `/api/items/${id}/subtitle-search`, { token });
-      const saved = track(subtitle);
-      return { text: await subtitles({ id, index: saved.index }), track: saved };
-    },
+    downloadSubtitle: addFound,
     offlineSaveOptions,
     offlineState: id => saveStates.get(id) ?? null,
     onOfflineChange: callback => { stateListeners.add(callback); return () => stateListeners.delete(callback); },

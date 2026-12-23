@@ -32,6 +32,7 @@ module.exports = {
   mnemoAnonKey: process.env.MATRO_MNEMO_ANON_KEY,
   mnemoWeb: webOrigin(process.env.MATRO_MNEMO_WEB || undefined),
   publicUrl: process.env.MATRO_PUBLIC_URL,
+  openSubtitlesKey: process.env.MATRO_OPENSUBTITLES_KEY?.trim(),
   ollamaUrl: process.env.MATRO_OLLAMA_URL,
   ollamaModel: process.env.MATRO_OLLAMA_MODEL || 'gemma4:e4b',
   maxTranscodes: Number(process.env.MATRO_MAX_TRANSCODES || 4),

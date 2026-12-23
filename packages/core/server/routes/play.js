@@ -87,15 +87,14 @@ function register(app) {
   }
 
   router.add('GET', '/api/subtitle-search', () => app.subtitleSearch.status());
-  router.add('GET', '/api/items/:id/subtitle-search', async ctx => ({
-    results: await app.subtitleSearch.search(find(ctx.params.id), ctx.query.get('language'), ctx.user.id)
-  }));
+  router.add('GET', '/api/items/:id/subtitle-search', ctx =>
+    app.subtitleSearch.search(find(ctx.params.id), ctx.query.get('language'), ctx.user.id, ctx.query.get('title')));
   router.add('POST', '/api/items/:id/subtitle-search', async ctx => {
     const item = find(ctx.params.id), { token } = await readJson(ctx.req);
     if (limited(item)) throw overLimit();
-    const { name, language, kind, body } = await app.subtitleSearch.download(item, token, ctx.user.id);
+    const { name, language, kind, body, quota } = await app.subtitleSearch.download(item, token, ctx.user.id);
     const vtt = await toVtt(body, { filename: 'download.srt', language, charset: 'utf-8' });
-    return saveSubtitle(item, { name: name.replace(/\s+/g, ' ').slice(0, 60), language, kind }, ctx.user, vtt, true);
+    return { ...saveSubtitle(item, { name: name.replace(/\s+/g, ' ').slice(0, 60), language, kind }, ctx.user, vtt, true), quota };
   });
 
   router.add('GET', '/api/items/:id/info', async ctx => {
