@@ -5,6 +5,8 @@ const { BrowserWindow, screen } = require('electron');
 module.exports = function configureTestWindows(app) {
   if (app.isPackaged || process.env.MATRO_TEST_WINDOW !== '1') return;
   app.commandLine.appendSwitch('mute-audio');
+  // Playwright asks Chromium for the unprotected password store, which the app refuses. Use the real keyring on Linux.
+  if (process.platform === 'linux') app.commandLine.appendSwitch('password-store', 'gnome-libsecret');
   // Linux runs are on a virtual screen.
   if (process.platform !== 'win32') return;
   // A window nobody sees must keep painting and playing.

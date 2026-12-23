@@ -55,6 +55,8 @@ test('library states: loading skeleton, load error, letter jump, search and remo
     const rail = page.getByRole('navigation', { name: 'Jump to a letter' });
     await expect(rail.getByRole('button')).toHaveText(['A', 'H', 'M', 'Z']);
     const last = page.getByRole('button', { name: 'Open Zephyr Line', exact: true });
+    // The rail ignores scrolling until a frame after it is drawn, which a slow machine has not reached yet.
+    await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
     await page.locator('.shell').evaluate(shell => shell.scrollBy(0, 300)); // the rail only takes clicks while it is showing
     await expect(rail).toHaveClass(/shown/);
     await rail.getByRole('button', { name: 'Jump to M' }).click();
