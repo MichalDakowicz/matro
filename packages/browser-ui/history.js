@@ -117,8 +117,8 @@ export function createHistory({ capture, apply, getScroll }) {
       return;
     }
     queue = queue.then(async () => {
-      try { await apply(state, withoutPush); }
-      finally { history.replaceState(entry(), ''); }
+      // An apply that fails or answers `false` must not write what is on screen over the entry.
+      if (await apply(state, withoutPush) !== false) history.replaceState(entry(), '');
     }).catch(() => {});
   });
 

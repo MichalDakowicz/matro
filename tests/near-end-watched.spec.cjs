@@ -124,6 +124,7 @@ test('count as watched near the end marks movies and episodes on leave/beforeunl
     expect(readState().progress?.[movieAId]?.completed).toBe(false);
     await page.mouse.move(200, 200);
     await page.getByRole('button', { name: 'Back (Esc)' }).click();
+    await page.waitForTimeout(450); // a Back right after leaving the player is ignored
     await page.getByRole('button', { name: 'Close details' }).click();
     await expect.poll(() => readState().progress?.[movieAId]?.completed).toBe(true);
     expect(readState().progress[movieAId].manual).toBe(false);
@@ -139,6 +140,7 @@ test('count as watched near the end marks movies and episodes on leave/beforeunl
     await expect.poll(() => readState().progress?.[ep1Id]?.completed).toBe(true);
     expect(readState().progress[ep1Id].manual).toBe(false);
     await page.keyboard.press('Escape');
+    await page.waitForTimeout(450); // a Back right after leaving the player is ignored
     await page.getByRole('button', { name: 'Close details' }).click();
     await expect(page.getByRole('button', { name: 'Profile: head' })).toBeVisible();
 
@@ -163,6 +165,7 @@ test('count as watched near the end marks movies and episodes on leave/beforeunl
     await expect.poll(() => readState().progress?.[movieDId]?.completed).toBe(true);
     expect(readState().progress[movieDId].manual).toBe(false);
     await page.keyboard.press('Escape');
+    await page.waitForTimeout(450); // a Back right after leaving the player is ignored
     await page.getByRole('button', { name: 'Close details' }).click();
     await expect(page.getByRole('button', { name: 'Profile: head' })).toBeVisible();
 
@@ -178,6 +181,7 @@ test('count as watched near the end marks movies and episodes on leave/beforeunl
     await page.locator('.detail-actions').getByRole('button', { name: /^Resume / }).click();
     await expect(page.locator('#video')).toBeVisible();
     await page.keyboard.press('Escape');
+    await page.waitForTimeout(450); // a Back right after leaving the player is ignored
     await page.getByRole('button', { name: 'Close details' }).click();
     await expect(page.getByRole('button', { name: 'Profile: head' })).toBeVisible();
     await page.unroute(`**/api/items/${movieEId}/direct*`);

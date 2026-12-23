@@ -1504,6 +1504,7 @@ test('a receiver plays saved media during an outage and syncs offline changes af
     expect(await page.locator('video').evaluate(v => v.src.startsWith('blob:'))).toBe(true);
     await expect(page.locator('#duration')).toHaveText('0:12');
     await page.getByRole('button', { name: 'Back (Esc)' }).click();
+    await page.waitForTimeout(450); // a Back right after leaving the player is ignored
     await page.getByRole('button', { name: 'Close details' }).click();
     await page.getByRole('button', { name: 'Open Northbound', exact: true }).click();
     // A film's quiet Mark watched marks it (manual); un-marking asks first on a phone.
@@ -1601,6 +1602,7 @@ test('direct-play resume survives leaving before metadata arrives and resumes at
     expect(await started).toMatch(/^[a-f0-9]{32}$/);
     await page.getByRole('button', { name: 'Back (Esc)' }).click();
     await expect(page.locator('.shell')).toBeVisible();
+    await page.waitForTimeout(450); // a Back right after leaving the player is ignored
     await page.getByRole('button', { name: 'Close details' }).click();
     release();
     const saved = await page.evaluate(async () => (await (await fetch('/api/library')).json()).progress);
@@ -1913,7 +1915,11 @@ test('every way out of the player lands on the title page, and one Back leaves i
     await page.getByLabel('Password', { exact: true }).fill('fixture-web-return');
     await page.getByRole('button', { name: 'Sign in', exact: true }).click();
     const player = page.locator('.player-layout'), details = page.locator('#detail-overlay'), resume = page.locator('.cw-row [data-play]');
-    const playing = () => expect.poll(() => page.locator('video').evaluate(v => v.currentTime)).toBeGreaterThan(.5);
+    // Each round rewinds, so the short clip stays in Continue watching however often it is played.
+    const playing = async () => {
+      await expect.poll(() => page.locator('video').evaluate(v => v.currentTime)).toBeGreaterThan(.5);
+      await page.locator('#seek').evaluate(input => { input.value = '1'; input.dispatchEvent(new Event('change', { bubbles: true })); });
+    };
     const onDetails = async () => { await expect(player).toHaveCount(0); await expect(page.locator('#detail-title')).toHaveText('Northbound'); };
     const backHome = async () => { await page.goBack(); await expect(details).toHaveCount(0); await expect(player).toHaveCount(0); await expect(resume).toBeVisible(); };
 
@@ -1946,6 +1952,67 @@ test('every way out of the player lands on the title page, and one Back leaves i
     await page.reload();
     await onDetails();
     await backHome();
+
+    // A Back that jumps past the title's entry, as Chrome's toolbar can, still shows the title, and the next one leaves it.
+    await resume.click();
+    await playing();
+    await page.evaluate(() => history.go(-2));
+    await onDetails();
+    await backHome();
+
+    // A double click on the back arrow, or Escape twice, stays on the title.
+    await resume.click();
+    await playing();
+    const arrow = await page.getByRole('button', { name: 'Back (Esc)' }).boundingBox();
+    const twice = () => page.mouse.click(arrow.x + arrow.width / 2, arrow.y + arrow.height / 2);
+    await twice();
+    await page.waitForTimeout(100);
+    // The second click really does land on the title page's own Back.
+    expect(await page.evaluate(([x, y]) => document.elementFromPoint(x, y)?.closest('button')?.dataset.action, [arrow.x + arrow.width / 2, arrow.y + arrow.height / 2])).toBe('close-detail');
+    await twice();
+    await onDetails();
+    await backHome();
+    await resume.click();
+    await playing();
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(100);
+    await page.keyboard.press('Escape');
+    await onDetails();
+    await page.waitForTimeout(450);
+    await page.keyboard.press('Escape');
+    await expect(details).toHaveCount(0);
+
+    // An address opened during playback has no state of ours.
+    await resume.click();
+    await playing();
+    await page.evaluate(() => { location.hash = '#/title/movie/603'; });
+    await page.getByRole('button', { name: 'Back (Esc)' }).click();
+    await onDetails();
+    await backHome();
+
+    // Forward into the player: Back answers while the stream is still starting.
+    await resume.click();
+    await playing();
+    await page.goBack();
+    await onDetails();
+    const held = [];
+    await page.route('**/api/items/*/info*', route => { held.push(route); });
+    await page.goForward();
+    await expect(player).toBeVisible();
+    await page.getByRole('button', { name: 'Back (Esc)' }).click();
+    await onDetails();
+    await Promise.all(held.splice(0).map(route => route.abort()));
+    await page.unroute('**/api/items/*/info*');
+    await backHome();
+
+    // A save the server refuses does not keep the player open or rewrite history.
+    await resume.click();
+    await playing();
+    await page.route('**/api/state', route => route.request().method() === 'PUT' ? route.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"test: write failed"}' }) : route.continue());
+    await page.getByRole('button', { name: 'Back (Esc)' }).click();
+    await onDetails();
+    await backHome();
+    await page.unroute('**/api/state');
   } finally {
     await browser?.close();
     server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); db.close();
@@ -2076,6 +2143,7 @@ test('the head account turns on OpenSubtitles search and a viewer saves a result
     await expect(page.getByRole('button', { name: 'Find subtitles online…' })).toHaveCount(0);
     expect(requests).toEqual([]);
     await page.getByRole('button', { name: 'Back (Esc)' }).click();
+    await page.waitForTimeout(450); // a Back right after leaving the player is ignored
     await page.getByRole('button', { name: 'Close details' }).click();
 
     await page.getByRole('button', { name: 'Profile: head' }).click();
@@ -2168,6 +2236,7 @@ test('the head account sets and removes a show prelude on web while viewers only
     await page.getByRole('button', { name: 'Play now', exact: true }).click();
     await expect(page.locator('.player-heading p')).toHaveText('Northbound · Prelude');
     await page.getByRole('button', { name: 'Back (Esc)' }).click();
+    await page.waitForTimeout(450); // a Back right after leaving the player is ignored
     await page.getByRole('button', { name: 'Close details' }).click();
 
     // Sign out and sign in as a viewer: sees the prelude, never sees prelude management buttons (with or without a prelude).

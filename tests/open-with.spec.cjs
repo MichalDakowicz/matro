@@ -26,6 +26,7 @@ test('a file named at launch plays, and a second launch hands its file to the ru
     expect(app.windows()).toHaveLength(1);
     await page.keyboard.press('Escape');
     await expect(page.locator('#detail-title')).toContainText('Evening');
+    await page.waitForTimeout(450); // a second Escape right after leaving the player is ignored
     await page.keyboard.press('Escape');
     await expect(page.locator('#detail-overlay')).toHaveCount(0);
     await expect(page.locator('.player-layout')).toHaveCount(0);

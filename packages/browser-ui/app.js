@@ -1271,7 +1271,7 @@ async function play(id, compareEdition = false, remotePosition, fromHistory = fa
     dismissedShow = isContinueDismissed(withEditions(orderedEpisodes(item)), library.progress);
   }
   info = { duration: 0, audio: [], subtitles: [], chapters: [] }; renderPlayer(ready?.element);
-  if (!fromHistory) { if (fromLibrary) pushPlayerEntry(id, prevScroll); else navHistory.replace(); }
+  if (!fromHistory) { if (fromLibrary) pushPlayerEntry(id, prevScroll); else navHistory.replace(); playerIdx = history.state?.idx ?? 0; }
   try {
     if (ready) {
       // Preloaded: tracks were chosen and the stream has been buffering; the inspect call only tells the scanner what plays.
@@ -1304,6 +1304,8 @@ async function play(id, compareEdition = false, remotePosition, fromHistory = fa
     if (token === generation && !saved) void detectMarkers(id);
   } catch (error) { if (token === generation) playbackFailed(error); }
 }
+// Where the player's history entry sits, and the title page still owed after a Back that jumped past it.
+let playerIdx = 0, returnPage = null;
 const titlePageId = id => groupTitles(library.items).find(group => group.some(item => item.id === id))?.[0].id;
 // The title's details entry always lies under the player's, so every way out is the same step back.
 function pushPlayerEntry(id, prevScroll) {
@@ -2235,15 +2237,24 @@ function resetPlayer() {
 }
 async function backToLibrary(fromHistory = false) {
   // Leaving is a step back in history, which comes through here again. A second press while it is under way does nothing.
-  if (!fromHistory) { navHistory.backIf(s => s.player); return; }
+  if (!fromHistory) {
+    // shortcut: an address opened during playback is one entry with no state of ours on top of the player's; after two of them it takes a second press.
+    if (!navHistory.backIf(s => s.player) && !navHistory.stateMatches(() => true)) history.go(-2);
+    return;
+  }
   setSleepTimer('off');
   const token = ++generation; ++subtitleGeneration;
-  hidePreview(); discardPrepared(); if (fullscreenActive) await api.window('fullscreen');
+  // A failure on the way out is shown, never a reason to stay; unsaved progress stays queued.
+  hidePreview(); discardPrepared(); if (fullscreenActive) await attempt(() => api.window('fullscreen'));
   if (token !== generation) return;
-  remember(true); await save(); if (token !== generation) return;
-  resetPlayer(); await stopPlayback(token); if (token !== generation) return;
+  remember(true); await attempt(save); if (token !== generation) return;
+  resetPlayer(); await attempt(() => stopPlayback(token)); if (token !== generation) return;
   if (subtitleUrl) URL.revokeObjectURL(subtitleUrl); current = null; video = null; renderLibrary();
+  leftPlayerAt = performance.now();
 }
+// The title page's Back appears where the player's was, so a double click or a second Escape must not carry on past it.
+let leftPlayerAt = -Infinity;
+const justLeftPlayer = () => performance.now() - leftPlayerAt < 400;
 // Page transitions run through the View Transitions API and are skipped when motion is reduced.
 const canAnimate = () => !!document.startViewTransition && !motionReduced();
 function pageTransition(x, y, update) {
@@ -2364,7 +2375,7 @@ const actions = {
   files: async () => { const before = new Set(library.items.map(i => i.id)); library = await api.openFiles(); const added = library.items.find(i => !before.has(i.id)); if (added) await play(added.id); else if (view === 'library') renderLibrary(); },
   rescan: async () => { toast('Refreshing your folders…'); library = await api.rescan(); renderLibrary(); toast(library.warnings?.join('\n') || 'Library is up to date.'); },
   refresh: refreshLibrary,
-  'all-folders': () => { if (folderFilter && navHistory.backIf(s => s.folder === folderFilter)) return; const prevScroll = $('.shell')?.scrollTop || 0; folderFilter = null; openCollection = null; renderLibrary(); navHistory.push(prevScroll); }, 'close-detail': () => closeDetail(),
+  'all-folders': () => { if (folderFilter && navHistory.backIf(s => s.folder === folderFilter)) return; const prevScroll = $('.shell')?.scrollTop || 0; folderFilter = null; openCollection = null; renderLibrary(); navHistory.push(prevScroll); }, 'close-detail': () => { if (!justLeftPlayer()) closeDetail(); },
   settings: () => { if (settingsPage?.layer.isConnected) settingsPage.close(); else openSettings(); },
   'fix-match': () => openMatch(selected), 'open-tmdb': () => openTitlePage('tmdb'), 'open-imdb': () => openTitlePage('imdb'), 'open-mnemo': () => mnemoUi.open(selected && meta(selected), selected?.kind), 'what-to-watch': () => watchPage.open(), 'pick-prelude': () => setPrelude(false), 'clear-prelude': () => setPrelude(true), 'close-match': () => { $('#match-dialog')?.close(); matchItem = null; },
   'spoiler-safe': async () => {
@@ -2627,7 +2638,7 @@ document.addEventListener('keydown', event => {
     if (tab !== 'search') { focusWanted = true; goTab('search'); } else { if (selected) closeDetail(); focusSearch(true); if (closed) navHistory.replace(); }
     return;
   }
-  if (event.key === 'Escape') { if ($('dialog[open]')) return; if (view === 'player' && sidePanel) { const back = $('#tracks .panel-back'); if (back) showView(back.dataset.panel); else closePanel(); return; } if (fullscreenActive) { void api.window('fullscreen'); return; } if (selected) { if (!document.querySelector('.web-layer') && mnemoUi.fold()) return; closeDetail(); } else if (openCollection && view === 'library') setCollection(null, true); else if (view === 'player') void attempt(backToLibrary); return; }
+  if (event.key === 'Escape') { if ($('dialog[open]')) return; if (view === 'player' && sidePanel) { const back = $('#tracks .panel-back'); if (back) showView(back.dataset.panel); else closePanel(); return; } if (fullscreenActive) { void api.window('fullscreen'); return; } if (selected) { if (justLeftPlayer() || !document.querySelector('.web-layer') && mnemoUi.fold()) return; closeDetail(); } else if (openCollection && view === 'library') setCollection(null, true); else if (view === 'player') void attempt(backToLibrary); return; }
   if (typing || $('dialog[open]') || view !== 'player') return;
   // A panel's buttons and steppers keep their keys: no seeking, volume, fullscreen or mute from inside one.
   if (event.target.closest?.('#tracks')) return;
@@ -2699,17 +2710,25 @@ if (!api) { root.innerHTML = '<main class="page"><h1 class="page-title">Open Mat
 else void start();
 async function applyHistory(state, withoutPush) {
   if (state.player && library.items.some(item => item.id === state.player)) {
-    if (view !== 'player' || current?.id !== state.player) await play(state.player, false, undefined, true);
+    playerIdx = state.idx ?? 0;
+    // Not awaited: Back must work while the stream is still starting. `false` leaves this entry as it is.
+    if (view !== 'player' || current?.id !== state.player) { void attempt(() => play(state.player, false, undefined, true)); return false; }
     return;
   }
   const fromPlayer = view === 'player', exitedId = current?.id;
+  let page = returnPage; returnPage = null;
   if (fromPlayer) {
     await backToLibrary(true);
     if (view === 'player') return;
-    // Next, previous and autoplay may have moved on from the title whose page was put under the player.
-    const page = state.detail && titlePageId(exitedId);
-    if (page && titlePageId(state.detail) !== page) state = { ...state, detail: page, season: null };
-  }
+    page = titlePageId(exitedId);
+    // The title is gone from the library: its page's entry would be a Back that does nothing.
+    if (!page && state.detail && !titlePageId(state.detail)) { history.back(); return false; }
+    // Chrome can skip entries. A Back that landed below the title's page steps forward onto it.
+    const past = playerIdx - 1 - (state.idx ?? 0);
+    if (page && past > 0) { returnPage = page; history.go(past); return false; }
+  } else generation++; // a play still starting must not open over the page being shown
+  // Next, previous and autoplay may have moved on from the title whose page was put under the player.
+  if (page && state.detail && titlePageId(state.detail) !== page) state = { ...state, detail: page, season: null };
   withoutPush(() => {
     const nextTab = api.hiddenTabs?.includes(state.tab) || (state.tab === 'movie-requests' && !api.movieRequests) ? 'home' : (state.tab || 'home');
     const nextFolder = state.folder && library.folders.includes(state.folder) ? state.folder : null;
