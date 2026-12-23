@@ -22,6 +22,8 @@ async function close(app) {
 }
 
 test('the local desktop opens server movie requests without changing playback source', async () => {
+  // A window opened by a window can take the focus for a moment on Windows, past test-window.cjs, and swallow typing.
+  test.skip(process.platform === 'win32' && !process.env.CI, 'Takes the focus on a working screen; runs in CI.');
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'matro-desktop-requests-'));
   const profile = path.join(root, 'profile');
   const { app: matro, server, db } = createApp({ dataDir: path.join(root, 'server'), movieRequests: { env: {} }, tmdb: { env: {} } });
@@ -88,6 +90,8 @@ test('the local desktop opens server movie requests without changing playback so
 });
 
 test('the visible switch connects, remembers receiver mode, preserves remote isolation and returns to the local library', async () => {
+  // A window opened by a window can take the focus for a moment on Windows, past test-window.cjs, and swallow typing.
+  test.skip(process.platform === 'win32' && !process.env.CI, 'Takes the focus on a working screen; runs in CI.');
   const root = path.resolve(__dirname, '../.test-media', `source-switch-${Date.now()}`); await fs.mkdir(root, { recursive: true });
   const progress = { demo: { position: 120, duration: 1000, updated: 1 } };
   await fs.writeFile(path.join(root, 'library.json'), JSON.stringify({ libraryVersion: 2, folders: [], items: [], progress, queue: [], preferences: { autoplay: true, volume: .5 } }));
