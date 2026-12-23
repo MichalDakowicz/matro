@@ -104,7 +104,7 @@ export function accountSettings({ session, getState, signOut }) {
   }
   const playback = ctx => session.offline ? null : panelRow({ label: 'Subtitles you added', hint: 'Rename or remove the subtitle files you added from the player.', push: ctx.push, build: subtitlesAdded, terms: ['Edit subtitle label', 'Delete'] });
 
-  // The head account's half: who is watching, the subtitle search key, the people and their invites.
+  // The head account's half: who is watching, the people and their invites.
   function people() {
     const list = h('div', { class: 'sources' }), invites = h('div', { class: 'sources' });
     const when = ms => new Date(ms).toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
@@ -149,19 +149,6 @@ export function accountSettings({ session, getState, signOut }) {
     void refresh();
     return row({ label: 'Now playing', hint: 'Who is streaming from this server right now.', block: true, control: h('div', { class: 'set-stack wide' }, activity, pill('Refresh activity', refresh)) });
   }
-  function openSubtitles() {
-    const status = h('p', { class: 'set-status', role: 'status' });
-    const key = h('input', { type: 'password', required: true, 'aria-label': 'OpenSubtitles API key', maxLength: 200, autocomplete: 'off' });
-    const off = h('button', { class: 'pill', type: 'button', hidden: true, onclick: () => configure('') }, 'Turn off');
-    const show = ({ enabled }) => { off.hidden = !enabled; status.textContent = `Search is ${enabled ? 'on' : 'off'}. A search sends the title and language to OpenSubtitles.`; };
-    async function configure(value) {
-      try { show(await put('/api/admin/subtitle-search', { key: value }, { accountId: user.id })); key.value = ''; }
-      catch (error) { status.textContent = failure(error); }
-    }
-    get('/api/subtitle-search').then(show).catch(fail);
-    return row({ label: 'OpenSubtitles', hint: 'Lets viewers search subtitles from the player.', block: true, control: h('form', { class: 'set-stack wide', onsubmit: event => { event.preventDefault(); void configure(key.value); } },
-      status, h('label', { class: 'search-field small' }, key), h('div', { class: 'show-actions' }, h('button', { class: 'pill primary', type: 'submit' }, 'Save API key'), off)) });
-  }
   // The sign-in page's poster wall is visible to anyone who can reach the server, so the head account can turn it off.
   function signinWall() {
     const control = h('button', { type: 'button', class: 'switch', role: 'switch', 'aria-label': 'Show library on the sign-in page', 'aria-checked': 'false', disabled: true,
@@ -174,7 +161,7 @@ export function accountSettings({ session, getState, signOut }) {
     get('/api/admin/signin-catalogue').then(value => { show(value); control.disabled = false; }).catch(() => { control.hidden = true; });
     return row({ label: 'Show library on the sign-in page', hint: 'Anyone who opens this server sees posters and details of up to 60 titles.', control });
   }
-  const host = ctx => !isAdmin() ? [] : wrap(nowPlaying(), signinWall(), openSubtitles(), ctx.downloadsRow(), panelRow({ label: 'People and invites', hint: 'Accounts, password resets and one-time invite codes.', push: ctx.push, build: people, terms: ['Invites', 'Create invite code', 'Reset password', 'Revoke', 'Remove'] }));
+  const host = ctx => !isAdmin() ? [] : wrap(nowPlaying(), signinWall(), ctx.downloadsRow(), panelRow({ label: 'People and invites', hint: 'Accounts, password resets and one-time invite codes.', push: ctx.push, build: people, terms: ['Invites', 'Create invite code', 'Reset password', 'Revoke', 'Remove'] }));
 
   return { get admin() { return isAdmin(); }, you, playback, host };
 }

@@ -1983,7 +1983,7 @@ test('TMDB collections pack into one tile that unstacks in place', async () => {
   }
 });
 
-test('the head account turns on OpenSubtitles search and a viewer saves a result as a track', async () => {
+test('an OpenSubtitles result is saved as a track from the player', async () => {
   const f = await fixtures(), root = await fs.mkdtemp(path.join(f.dir, 'web-subtitle-search-'));
   const media = path.join(root, 'media'); await fs.mkdir(media);
   await fs.copyFile(f.mkv, path.join(media, 'Northbound.mkv'));
@@ -1994,7 +1994,7 @@ test('the head account turns on OpenSubtitles search and a viewer saves a result
     if (u.pathname.endsWith('/download')) return Response.json({ link: 'https://www.opensubtitles.com/download/x/n.srt' });
     return new Response('1\n00:00:01,000 --> 00:00:02,000\nWitaj\n');
   };
-  const { app, server, db, library } = createApp({ dataDir: path.join(root, 'data'), tmdb: { env: {} }, subtitleSearch: { fetch: provider, appKey: '' } });
+  const { app, server, db, library } = createApp({ dataDir: path.join(root, 'data'), tmdb: { env: {} }, subtitleSearch: { fetch: provider, appKey: 'test-key' } });
   let browser;
   try {
     await app.createUser('head', 'native-and-web-test', 'admin');
@@ -2010,28 +2010,14 @@ test('the head account turns on OpenSubtitles search and a viewer saves a result
     await page.locator('.detail-actions').getByRole('button', { name: /^(Play now|Resume .+)$/ }).click();
     await page.getByRole('button', { name: 'Audio and subtitles' }).click();
     await expect(page.getByRole('button', { name: 'Load subtitle file…' })).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Find subtitles online…' })).toHaveCount(0);
     expect(requests).toEqual([]);
-    await page.getByRole('button', { name: 'Back to library (Esc)' }).click();
-
-    await page.getByRole('button', { name: 'Profile: head' }).click();
-    await expect(page.getByText('Search is off.')).toBeVisible();
-    await page.getByLabel('OpenSubtitles API key').fill('test-key');
-    await page.getByRole('button', { name: 'Save API key' }).click();
-    await expect(page.getByText('Search is on.')).toBeVisible();
-    await expect(page.getByLabel('OpenSubtitles API key')).toHaveValue('');
-    await page.locator('.web-back').click();
-
-    await page.getByRole('button', { name: 'Open Northbound', exact: true }).click();
-    await page.locator('.detail-actions').getByRole('button', { name: /^(Play now|Resume .+)$/ }).click();
-    await page.getByRole('button', { name: 'Audio and subtitles' }).click();
     await page.getByRole('button', { name: 'Find subtitles online…' }).click();
     await dropdown(page.getByRole('dialog', { name: 'Find subtitles' }).locator('select')).pickValue('pl');
     await page.getByRole('button', { name: 'Search OpenSubtitles' }).click();
     await page.getByRole('button', { name: 'Northbound.2020.WEB' }).click();
     await expect(page.getByRole('button', { name: /Northbound\.2020\.WEB/ })).toHaveCount(1);
     await expect(page.locator('.track-option.selected', { hasText: 'Northbound.2020.WEB' })).toBeVisible();
-    expect((await app.db.prepare('SELECT language, name FROM subtitles').all()).map(s => [s.language, s.name])).toEqual([['pl', 'Northbound.2020.WEB']]);
+    expect((await app.db.prepare('SELECT language, name FROM found_subtitles').all()).map(s => [s.language, s.name])).toEqual([['pl', 'Northbound.2020.WEB']]);
   } finally {
     await browser?.close(); app.downloads.close(); app.closePlayback();
     server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); db.close();

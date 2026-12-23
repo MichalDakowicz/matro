@@ -456,15 +456,16 @@ app.whenReady().then(async () => {
     catch (error) { return { failure: { message: error.message, reason: error instanceof HttpError && error.code || null, resetAt: error.resetAt ?? null } }; }
   };
   handle('subtitle-search:status', () => subtitleSearch.status());
-  handle('subtitle-search:configure', key => subtitleSearch.configure(key));
+  // The one person using this computer is the owner of the login.
+  const me = { id: 'local', owner: true };
   handle('subtitle-search:settings', outcome(() => subtitleSearch.settings()));
   handle('subtitle-search:sign-in', outcome(login => subtitleSearch.signIn(login)));
   handle('subtitle-search:sign-out', outcome(() => subtitleSearch.signOut()));
-  handle('subtitle-search:find', outcome(({ id, language, title }) => subtitleSearch.search(find(id), language, 'local', title)));
+  handle('subtitle-search:find', outcome(({ id, language, title }) => subtitleSearch.search(find(id), language, me, title)));
   handle('subtitle-search:download', outcome(async ({ id, token }) => {
     const item = find(id);
     if (remote.isRemote(item.path)) throw new Error('OpenSubtitles downloads need a locally mounted media folder.');
-    const { language, body, quota } = await subtitleSearch.download(item, token, 'local');
+    const { language, body, quota } = await subtitleSearch.download(item, token, me);
     const text = await require('../server/subtitles').toVtt(body, { filename: 'download.srt', language, charset: 'utf-8' });
     const temporary = await fs.mkdtemp(path.join(app.getPath('temp'), 'matro-subtitle-'));
     try {

@@ -46,7 +46,6 @@ contextBridge.exposeInMainWorld('matro', {
   subtitles: options => ipcRenderer.invoke('media:subtitles', options),
   loadSubtitle: id => ipcRenderer.invoke('media:subtitle-file', id),
   subtitleSearchStatus: () => ipcRenderer.invoke('subtitle-search:status'),
-  configureSubtitleSearch: key => ipcRenderer.invoke('subtitle-search:configure', key),
   // These five resolve to { failure: { reason, message, resetAt } } when they do not work.
   subtitleSearchSettings: () => ipcRenderer.invoke('subtitle-search:settings'),
   signInSubtitleSearch: login => ipcRenderer.invoke('subtitle-search:sign-in', login),

@@ -1,6 +1,6 @@
 // The OpenSubtitles.com REST client: requests, the optional login of this server's owner, and the reasons a request can fail.
 const fs = require('node:fs/promises');
-const { randomUUID } = require('node:crypto');
+const { createHash, randomUUID } = require('node:crypto');
 const { HttpError } = require('./http');
 
 const HOST = 'api.opensubtitles.com';
@@ -8,7 +8,9 @@ const HOST = 'api.opensubtitles.com';
 const API_HOSTS = new Set([HOST, 'vip-api.opensubtitles.com']);
 const USER_AGENT = `Matro v${require('../../../package.json').version}`;
 // Tokens last 24 hours.
-const TOKEN_LIFE = 23 * 60 * 60 * 1000, SIGN_IN_PAUSE = 60 * 1000;
+const TOKEN_LIFE = 23 * 60 * 60 * 1000;
+// Their limit is 30 sign-ins an hour. The pause doubles with every failure in a row, which leaves about ten in the first hour.
+const PAUSE = 5000, LONGEST_PAUSE = 60 * 60 * 1000, REFUSED_FOR = 10 * 60 * 1000;
 const CHUNK = 65536;
 
 const unreachable = (message = 'Could not reach OpenSubtitles.') => new HttpError(502, message, 'unreachable');
@@ -79,9 +81,11 @@ function refusal({ status, body }) {
 }
 
 function createOpenSubtitles({ fetch, now, apiKey, loginFile }) {
-  let session = null, signingIn = null, pausedUntil = 0, edits = Promise.resolve();
+  let session = null, signingIn = null, failures = 0, pausedUntil = 0, refused = null, edits = Promise.resolve();
   const edit = apply => { const task = edits.then(apply); edits = task.catch(() => {}); return task; };
-  function reset() { session = null; signingIn = null; pausedUntil = 0; }
+  function reset() { session = null; signingIn = null; }
+  function failed() { pausedUntil = now() + Math.min(PAUSE * 2 ** failures++, LONGEST_PAUSE); }
+  function worked() { failures = 0; pausedUntil = 0; }
 
   async function request(url, options, limit) {
     try {
@@ -100,7 +104,7 @@ function createOpenSubtitles({ fetch, now, apiKey, loginFile }) {
         let body = null;
         try { body = JSON.parse(reply.bytes.toString('utf8')); } catch { /* Error pages are HTML; the status says enough. */ }
         if (reply.ok && !body) throw unreachable('OpenSubtitles returned an invalid response.');
-        return { status: reply.status, ok: reply.ok, body };
+        return { status: reply.status, ok: reply.ok, body, message: body?.message ?? (reply.ok ? '' : reply.bytes.toString('utf8').slice(0, 2000)) };
       }
       url = reply.location && URL.parse(reply.location, url);
       if (!url || url.protocol !== 'https:' || !API_HOSTS.has(url.host)) break;
@@ -109,9 +113,22 @@ function createOpenSubtitles({ fetch, now, apiKey, loginFile }) {
   }
 
   async function openSession(username, password) {
-    const reply = await send(HOST, 'login', { data: { username, password } });
+    const pair = createHash('sha256').update(JSON.stringify([username, password])).digest('hex');
     // Not 401: to a Matro client that means its own session ended.
-    if (reply.status === 401) throw new HttpError(400, 'OpenSubtitles did not accept that user name and password.', 'sign-in-refused');
+    const notAccepted = () => new HttpError(400, 'OpenSubtitles did not accept that user name and password.', 'sign-in-refused');
+    if (refused?.pair === pair && refused.until > now()) throw notAccepted();
+    if (now() < pausedUntil) throw new HttpError(429, 'Too many failed sign-ins to OpenSubtitles. Try again in a moment.', 'sign-in-paused', pausedUntil);
+    try { return await requestSession(username, password); }
+    catch (error) {
+      failed();
+      if (error.code !== 'not-accepted') throw error;
+      refused = { pair, until: now() + REFUSED_FOR };
+      throw notAccepted();
+    }
+  }
+  async function requestSession(username, password) {
+    const reply = await send(HOST, 'login', { data: { username, password } });
+    if (reply.status === 401) throw new HttpError(400, 'Refused.', 'not-accepted');
     if (!reply.ok) throw refusal(reply);
     const { token, base_url: host = HOST } = reply.body;
     if (!API_HOSTS.has(host) || typeof token !== 'string' || !/^[!-~]+$/.test(token)) throw unreachable('OpenSubtitles returned an invalid response.');
@@ -133,13 +150,12 @@ function createOpenSubtitles({ fetch, now, apiKey, loginFile }) {
     const task = (async () => {
       const saved = await login();
       if (!saved?.password) return null;
-      if (now() < pausedUntil) throw unreachable();
       try {
         const opened = await openSession(saved.username, saved.password);
         if (signingIn === task) session = opened;
         return opened;
       } catch (error) {
-        if (signingIn === task) pausedUntil = now() + SIGN_IN_PAUSE;
+        if (error.code === 'sign-in-paused') throw unreachable('Signing in to OpenSubtitles does not work right now. Try again later.');
         if (error.code !== 'sign-in-refused') throw error;
         await edit(() => signingIn === task ? loginFile.write(JSON.stringify({ username: saved.username })) : undefined);
         return null;
@@ -151,24 +167,29 @@ function createOpenSubtitles({ fetch, now, apiKey, loginFile }) {
     return task;
   }
   // As the signed-in owner when there is one. A token that stopped working is replaced once, never in a loop.
-  async function asOwner(endpoint, options) {
+  // With `optional` a sign-in that does not work right now is no reason to fail.
+  async function asOwner(endpoint, { optional, ...options } = {}) {
     for (let retried = false; ; retried = true) {
-      const user = await authorise();
+      const user = await authorise().catch(error => { if (!optional) throw error; return null; });
       const reply = await send(user?.host ?? HOST, endpoint, { ...options, token: user?.token });
-      const stale = reply.status === 401 || (!reply.ok && /invalid token/i.test(reply.body?.message));
+      // An expired token is answered with 401, 406 "invalid token" or 500 "invalid".
+      const stale = reply.status === 401 || (!reply.ok && (reply.status === 500 ? /invalid/i : /invalid token/i).test(reply.message));
+      if (user && retried && stale) failed();
+      if (user && !stale) worked();
+      if (optional && user && retried && stale) return send(HOST, endpoint, options);
       if (!user || !stale || retried) return { ...reply, signedIn: !!user };
       if (session === user) session = null;
     }
   }
 
   return {
-    request, asOwner, reset,
+    request, asOwner,
     send: (endpoint, options) => send(HOST, endpoint, options),
     signIn: (username, password) => edit(async () => {
       if (![username, password].every(value => typeof value === 'string' && value.length <= 200) || !username.trim() || !password) throw new HttpError(400, 'Enter your OpenSubtitles user name and password.');
       const opened = await openSession(username.trim(), password);
       await loginFile.write(JSON.stringify({ username: username.trim(), password }));
-      reset();
+      reset(); worked();
       session = opened;
     }),
     signOut: () => edit(async () => { await loginFile.remove(); reset(); }),

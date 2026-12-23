@@ -43,7 +43,10 @@ function register(app) {
   };
 
   router.add('GET', '/api/admin/users', { auth: 'admin' }, () => ({ users: q.users.all() }));
-  router.add('PUT', '/api/admin/subtitle-search', { auth: 'admin' }, async ctx => app.subtitleSearch.configure((await readJson(ctx.req)).key));
+  router.add('PUT', '/api/admin/subtitle-search', { auth: 'admin' }, () => {
+    // Older clients still offer this field.
+    throw new HttpError(410, 'Matro no longer takes an OpenSubtitles API key. Search works without one.', 'key-not-supported');
+  });
   router.add('GET', '/api/admin/subtitle-search', { auth: 'admin' }, () => app.subtitleSearch.settings());
   router.add('PUT', '/api/admin/subtitle-search/account', { auth: 'admin' }, async ctx => app.subtitleSearch.signIn(await readJson(ctx.req)));
   router.add('DELETE', '/api/admin/subtitle-search/account', { auth: 'admin' }, () => app.subtitleSearch.signOut());

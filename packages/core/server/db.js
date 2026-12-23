@@ -74,6 +74,14 @@ CREATE TABLE IF NOT EXISTS subtitles (
   kind TEXT NOT NULL DEFAULT 'full' CHECK (kind IN ('full', 'forced', 'sdh')), vtt TEXT NOT NULL, created INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS subtitles_item ON subtitles(item_id);
+-- Subtitles an account fetched from OpenSubtitles, for that account only: their terms do not allow serving a copy to others.
+-- A table of its own, so a server from before it never shows them to everyone. Ids start above any uploaded subtitle's.
+CREATE TABLE IF NOT EXISTS found_subtitles (
+  id INTEGER PRIMARY KEY CHECK (id > 1000000000), item_id TEXT NOT NULL REFERENCES items(id) ON DELETE CASCADE,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, name TEXT NOT NULL, language TEXT NOT NULL,
+  kind TEXT NOT NULL DEFAULT 'full' CHECK (kind IN ('full', 'forced', 'sdh')), vtt TEXT NOT NULL, created INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS found_subtitles_owner ON found_subtitles(user_id, item_id);
 CREATE TABLE IF NOT EXISTS movie_requests (
   id INTEGER PRIMARY KEY, user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
   title TEXT NOT NULL, title_key TEXT NOT NULL, year INTEGER NOT NULL DEFAULT 0,
