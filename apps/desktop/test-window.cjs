@@ -7,7 +7,8 @@ module.exports = function configureTestWindows(app) {
   app.commandLine.appendSwitch('mute-audio');
   // Playwright asks Chromium for the unprotected password store, which the app refuses. Use the real keyring on Linux.
   if (process.platform === 'linux') app.commandLine.appendSwitch('password-store', 'gnome-libsecret');
-  // Linux runs are on a virtual screen.
+  // Linux runs are on a virtual screen. A window left hidden there draws a frame every two seconds, so show them all.
+  if (process.platform === 'linux') app.on('browser-window-created', (_event, win) => win.once('ready-to-show', () => win.show()));
   if (process.platform !== 'win32') return;
   // A window nobody sees must keep painting and playing.
   app.commandLine.appendSwitch('disable-renderer-backgrounding');
