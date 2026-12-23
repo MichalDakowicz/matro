@@ -1,0 +1,102 @@
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  # Which jobs a push may skip: those that ran every step and passed in the last run of the merged PR, on exactly these files.
+  # The proof is their step "Everything passed -- tree <hash>". Not found, or GitHub does not answer: `done` is empty and all jobs run.
+  tested:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: read
+    outputs:
+      done: ${{ steps.pr.outputs.done }}
+    steps:
+      - id: pr
+        continue-on-error: true # hides no failed check: without an answer all jobs run
+        timeout-minutes: 2
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          api="repos/$GITHUB_REPOSITORY"
+          workflow=${GITHUB_WORKFLOW_REF%@*}
+          tree=$(gh api "$api/git/commits/$GITHUB_SHA" --jq .tree.sha)
+          # Right after a merge GitHub may not know the PR yet: ask again, waiting 30 s in all.
+          for wait in 0 5 10 15; do
+            sleep "$wait"
+            head=$(gh api "$api/commits/$GITHUB_SHA/pulls" --jq '.[] | select(.merge_commit_sha == "'"$GITHUB_SHA"'") | .head.sha')
+            [ -z "$head" ] || break
+          done
+          [ -n "$head" ] || { echo "Not the merge of a PR: everything runs."; exit 0; }
+          run=$(gh api "$api/actions/workflows/${workflow##*/}/runs?event=pull_request&head_sha=$head&per_page=1" --jq '.workflow_runs[] | select(.conclusion == "success") | .id')
+          [ -n "$run" ] || { echo "The last run of the PR did not pass: everything runs."; exit 0; }
+          jobs=$(gh api "$api/actions/runs/$run/jobs?per_page=100" --jq '[.jobs[]
+            | select(any(.steps[]; .name == "Everything passed -- tree '"$tree"'"))
+            | select(all(.steps[]; .conclusion == "success" or (.name | contains("actions/upload-artifact"))))
+            | .name] | "|" + join("|") + "|"')
+          echo "Ran in full on tree $tree in run $run: $jobs"
+          echo "done=$jobs" >> "$GITHUB_OUTPUT"
+
+  checks:
+    needs: tested
+    if: ${{ !cancelled() && !contains(needs.tested.outputs.done, '|checks|') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - id: files
+        run: echo "tree=$(git rev-parse 'HEAD^{tree}')" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run build:web
+      - run: npm run typecheck:mobile
+      - run: npm run test:mobile
+      - run: npm run test:server
+      - run: npm test
+      # Read by `tested` after the merge. Stays after the last check.
+      - name: Everything passed -- tree ${{ steps.files.outputs.tree }}
+        run: echo "A push to main with this tree skips this job."
+
+  e2e:
+    needs: tested
+    if: ${{ !cancelled() && !contains(needs.tested.outputs.done, '|e2e|') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - id: files
+        run: echo "tree=$(git rev-parse 'HEAD^{tree}')" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      # Electron fetches its binary on first use; do it here so a download failure is not a test failure.
+      - run: npx --no install-electron
+      # Ubuntu 24.04 blocks the unprivileged user namespaces Electron's sandbox needs.
+      - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - run: xvfb-run -a npm run test:e2e
+      - name: Everything passed -- tree ${{ steps.files.outputs.tree }}
+        run: echo "A push to main with this tree skips this job."
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: playwright-report
+          path: |
+            playwright-report
+            test-results
+          retention-days: 5
+          if-no-files-found: ignore
