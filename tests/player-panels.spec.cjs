@@ -234,7 +234,7 @@ test('player panels: fullscreen icon, quality menu, long subtitle lists, actions
     // The controls really auto-hide while it plays through the intro; the pill is still there and clickable.
     await at(1.2); await page.evaluate(() => document.activeElement?.blur()); await page.keyboard.press('Space');
     await expect(page.locator('.stage.idle')).toHaveCount(1, { timeout: 8000 });
-    await expect(page.locator('.player-controls')).toHaveCSS('opacity', '0');
+    await expect(page.locator('.player-controls')).toHaveCSS('opacity', '0.001');
     await page.screenshot({ path: path.join(root, 'skip-idle-no-subtitles.png') });
     console.log('skip screenshot', path.join(root, 'skip-idle-no-subtitles.png'));
     await expect(skip).toBeVisible(); await skip.click();

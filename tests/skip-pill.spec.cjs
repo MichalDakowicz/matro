@@ -45,7 +45,9 @@ test('skip pill shows inside a segment with subtitles off and the controls auto-
     await expect(skip).toBeHidden();
     await expect.poll(position, { timeout: 6000 }).toBeGreaterThan(5.2);
     await expect(stage).toHaveClass(/idle/);
-    await expect(page.locator('.player-controls')).toHaveCSS('opacity', '0');
+    await expect(page.locator('.player-controls')).toHaveCSS('opacity', '0.001');
+    // At exactly 0 the hidden heading makes Electron on Windows drop captions in a wide film's black bar; screenshots don't show it.
+    await expect(page.locator('.player-top')).toHaveCSS('opacity', '0.001');
     await expect(skip).toBeVisible();
     await page.screenshot({ path: shot });
     await skip.click();
