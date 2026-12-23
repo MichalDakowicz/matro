@@ -2,6 +2,7 @@ import './select.js';
 import { createQueueView } from './queue-view.js';
 import { patchInner } from './morph.js';
 import { createTitleActions } from './title-actions.js';
+import { createFindSubtitles } from './find-subtitles.js';
 import { createHistoryView } from './history-view.js';
 import { nextEpisode, previousEpisode } from '../core/client/up-next.js';
 import { episodeState, markLabel, markSeasonLabel, markShowLabel, resumeLabel } from '../core/client/title-text.js';
@@ -439,7 +440,7 @@ function playbackRows(ctx) {
     row({ label: 'Remembered dub and subtitles', hint: remembered ? `Remembered for ${count(remembered, 'titles')}.` : 'Nothing remembered yet.', control: forget }),
     api.settings?.playback?.(ctx),
     api.remote && row({ label: 'Connected devices', hint: 'Play on another screen, or pick up where it left off.', control: pill('Connected devices', () => { ctx.close(); openDevices(); }) }),
-    !api.settings && api.configureSubtitleSearch && row({ label: 'OpenSubtitles', hint: 'Search subtitles from the player with your own API key.', control: el('button', { class: 'pill small', type: 'button', 'data-action': 'subtitle-search-settings' }, 'OpenSubtitles settings') })
+    !api.settings && api.subtitleSearchSettings && subtitleFinder.settingsRow()
   ];
 }
 const historyRow = () => el('button', { type: 'button', class: 'set-row set-link', onclick: () => document.dispatchEvent(new CustomEvent('matro:history')) }, el('div', { class: 'set-text' }, el('b', { class: 'set-label' }, 'Watch history'), el('span', { class: 'set-hint' }, 'What you played, and when')), el('span', { class: 'set-chevron', 'aria-hidden': 'true', html: icon('chevron') }));
@@ -461,7 +462,7 @@ function settingsSections() {
     { id: 'appearance', label: 'Appearance', build: () => row({ label: 'Theme', hint: 'Follows your system unless you pick one here.', control: chips([['system', 'System'], ['light', 'Light'], ['dark', 'Dark']], 'data-theme-mode', id => window.matroTheme?.get() === id) }) },
     // Offline there is no library to scan, but watch history still opens.
     { id: 'library', label: 'Library', build: offline ? historyRow : libraryRows },
-    server?.host && { id: 'host', label: 'People and host', build: ctx => server.host({ ...ctx, downloadsRow: () => panelRow({ label: 'Download to the server', hint: 'Find films and series, add magnet links and watch transfers.', push: ctx.push, wide: true, terms: ['Download settings', 'qBittorrent', 'Add a magnet', 'Movies', 'Series', 'Anime'], build: mountHostDownloads, onLeave: leaveHostDownloads }) }) },
+    server?.host && { id: 'host', label: 'People and host', build: ctx => server.host({ ...ctx, subtitlesRow: () => canFindSubtitles() && subtitleFinder.settingsRow(), downloadsRow: () => panelRow({ label: 'Download to the server', hint: 'Find films and series, add magnet links and watch transfers.', push: ctx.push, wide: true, terms: ['Download settings', 'qBittorrent', 'Add a magnet', 'Movies', 'Series', 'Anime'], build: mountHostDownloads, onLeave: leaveHostDownloads }) }) },
     { id: 'about', label: 'About', build: () => [
       api.setUpdateChecks && row({ label: 'Check for updates', hint: 'Look for a newer version of Matro.', control: switchControl(library.checkForUpdates === true, 'Check for updates', 'data-update-checks') }),
       row({ label: 'Keyboard shortcuts', hint: 'Every key Matro listens for.', control: el('button', { class: 'pill small', type: 'button', 'data-action': 'shortcuts', 'aria-label': 'Keyboard shortcuts' }, 'Shortcuts') }),
@@ -1017,7 +1018,8 @@ function detail(id, focus = true) {
   else if (focus) restoreFocus($('.dock-back'));
 }
 const menuToggle = (cls, label, content) => `<button class="${cls} menu-toggle" data-menu aria-haspopup="true" aria-expanded="false" aria-label="${esc(label)}">${content}</button>`;
-const titleActions = createTitleActions({ api, $, esc, icon, code, completed, menuToggle, toast });
+const titleActions = createTitleActions({ api, $, esc, icon, code, completed, menuToggle, toast, canFind: canFindSubtitles });
+const subtitleFinder = createFindSubtitles({ api, offline: () => !!api.isOffline || !navigator.onLine });
 api.onOfflineChange?.(() => titleActions.paint());
 // Cast and production come from TMDB; a missing portrait gets the generated cover, like missing posters do.
 const castPanel = m => m?.cast?.length ? `<section class="panel flat cast-panel" aria-labelledby="cast-h"><div class="panel-head"><h3 id="cast-h">Cast</h3></div><div class="cast-grid">${m.cast.map(c => `<div class="cast-member"><span class="cast-photo art" data-hue="${coverSeed(c.name).hue}">${c.photo ? `<img src="${esc(c.photo)}" alt="" loading="lazy" draggable="false">` : icon('person')}</span><strong>${esc(c.name)}</strong>${c.role ? `<small>${esc(c.role)}</small>` : ''}</div>`).join('')}</div></section>` : '';
@@ -1055,7 +1057,7 @@ const episodeInfo = item => hideEpisodeSpoilers(item) ? null : listedEpisode(ite
 function episodeCard(i, resume) {
   const e = episodeInfo(i), p = library.progress[i.id], done = completed(i.id), now = resume?.id === i.id, pct = playedLength(i, p) ? Math.min(100, p.position / playedLength(i, p) * 100) : 0;
   const facts = [runtimeText(e?.runtime), episodeState(p, fmt, done)].filter(Boolean);
-  return `<div class="episode-entry ${now ? 'current' : ''}"><button class="episode-row" data-play="${i.id}"><span class="episode-still ${artFor(i)}">${e?.still ? `<img src="${esc(e.still)}" alt="" loading="lazy" draggable="false">` : ''}<span class="episode-code">${code(i)}</span>${pct && !done ? `<span class="progress-track"><span class="progress-fill" data-progress="${pct}"></span></span>` : ''}<span class="episode-play">${icon('play')}</span></span><span class="episode-text min"><strong>${esc(episodeName(i))}</strong><small>${facts.map(esc).join(' · ')}</small>${e?.overview ? `<span class="episode-overview">${esc(e.overview)}</span>` : ''}</span></button>${episodeEditionsOn() && i.episodeEditionGroup ? episodeEditions(i) : ''}</div>`;
+  return `<div class="episode-entry ${now ? 'current' : ''}"><button class="episode-row" data-play="${i.id}"><span class="episode-still ${artFor(i)}">${e?.still ? `<img src="${esc(e.still)}" alt="" loading="lazy" draggable="false">` : ''}<span class="episode-code">${code(i)}</span>${pct && !done ? `<span class="progress-track"><span class="progress-fill" data-progress="${pct}"></span></span>` : ''}<span class="episode-play">${icon('play')}</span></span><span class="episode-text min"><strong>${esc(episodeName(i))}</strong><small>${facts.map(esc).join(' · ')}</small>${e?.overview ? `<span class="episode-overview">${esc(e.overview)}</span>` : ''}</span></button>${canFindSubtitles() ? `<button class="icon-button episode-find" data-find-subtitles="${i.id}" aria-label="Find subtitles for ${esc(code(i))}" title="Find subtitles">${icon('subtitles')}</button>` : ''}${episodeEditionsOn() && i.episodeEditionGroup ? episodeEditions(i) : ''}</div>`;
 }
 function episodeEditions(item) {
   const all = editionsOf(library.items.filter(other => other.kind === 'show' && sameTitle(other, item)), item);
@@ -1974,76 +1976,42 @@ function panelInput(event) {
 let onlineSubtitles = false;
 async function openTracks() {
   openPanel('tracks');
-  if (sidePanel !== 'tracks' || !api.subtitleSearchStatus) return;
-  const id = current.id;
-  const status = await api.subtitleSearchStatus().catch(() => ({ enabled: false }));
-  if (sidePanel === 'tracks' && current?.id === id && onlineSubtitles !== status.enabled) {
-    onlineSubtitles = status.enabled; renderTracks();
+  if (sidePanel !== 'tracks') return;
+  // An older server offers it only when its owner saved a key.
+  const id = current.id, enabled = canFindSubtitles() || !!(api.subtitleSearchStatus && (await api.subtitleSearchStatus().catch(() => null))?.enabled);
+  if (sidePanel === 'tracks' && current?.id === id && onlineSubtitles !== enabled) {
+    onlineSubtitles = enabled; renderTracks();
   }
 }
 
-function subtitleDialog(title, content) {
-  const dialog = document.createElement('dialog');
-  dialog.className = 'match-dialog'; dialog.setAttribute('aria-label', title);
-  dialog.innerHTML = `<div class="section-heading"><h2>${esc(title)}</h2><button class="icon-button" type="button" aria-label="Close">×</button></div>${content}`;
-  dialog.querySelector('.icon-button').onclick = () => dialog.close();
-  dialog.addEventListener('close', () => dialog.remove(), { once: true });
-  document.body.append(dialog); dialog.showModal();
-  return dialog;
-}
-async function configureSubtitleSearch() {
-  const { enabled } = await api.subtitleSearchStatus();
-  const dialog = subtitleDialog('OpenSubtitles', `<p class="muted">Search is ${enabled ? 'on' : 'off'}. A search sends the title and language to OpenSubtitles.</p>
-    <form><label class="search-field small"><input aria-label="OpenSubtitles API key" type="password" required autocomplete="off" maxlength="200" placeholder="OpenSubtitles API key"></label>
-    <p role="status"></p><div class="show-actions"><button class="pill primary">Save key</button>${enabled ? '<button class="pill" type="button" data-disable-search>Turn off</button>' : ''}</div></form>`);
-  const update = async key => {
-    try { const status = await api.configureSubtitleSearch(key); onlineSubtitles = status.enabled; dialog.close(); }
-    catch (error) { dialog.querySelector('[role=status]').textContent = failure(error); }
-  };
-  dialog.querySelector('form').onsubmit = event => { event.preventDefault(); void update(dialog.querySelector('input').value); };
-  dialog.querySelector('[data-disable-search]')?.addEventListener('click', () => void update(''));
-}
-async function findOnlineSubtitles() {
-  const id = current.id, token = ++subtitleGeneration;
-  const languages = new Intl.DisplayNames(navigator.languages, { type: 'language' });
-  const options = 'ar bg ca cs da de el en es et fa fi fr he hi hr hu id it ja ko lt lv nl no pl pt ro ru sk sl sr sv th tr uk vi zh'.split(' ')
-    .map(code => ({ code, name: languages.of(code) })).sort((a, b) => a.name.localeCompare(b.name));
-  const preferred = (info.subtitles.find(track => track.index === subtitle)?.language || navigator.language).split('-')[0];
-  const initial = options.some(option => option.code === preferred) ? preferred : 'en';
-  const dialog = subtitleDialog('Find subtitles', `<form><div class="show-actions"><select aria-label="Subtitle language">${options.map(({ code, name }) => `<option value="${code}" ${code === initial ? 'selected' : ''}>${esc(name)}</option>`).join('')}</select><button class="pill primary">Search OpenSubtitles</button></div></form>
-    <p class="muted" role="status"></p><div class="match-results"></div>`);
-  const form = dialog.querySelector('form'), status = dialog.querySelector('[role=status]'), results = dialog.querySelector('.match-results');
-  form.onsubmit = async event => {
-    event.preventDefault(); results.replaceChildren(); form.querySelector('button').disabled = true; status.textContent = 'Searching OpenSubtitles…';
-    try {
-      const matches = await api.searchSubtitles({ id, language: form.querySelector('select').value });
-      status.textContent = matches.length ? '' : 'No subtitles found.';
-      for (const match of matches) {
-        const button = document.createElement('button');
-        button.type = 'button'; button.className = 'track-option'; button.textContent = match.name;
-        button.onclick = async () => {
-          const buttons = results.querySelectorAll('button'); buttons.forEach(b => { b.disabled = true; });
-          form.querySelector('button').disabled = true; status.textContent = 'Saving subtitles…';
-          try {
-            const loaded = await api.downloadSubtitle({ id, token: match.token });
-            if (!dialog.open || current?.id !== id || token !== subtitleGeneration) return;
-            if (loaded.refreshTracks) {
-              const { subtitles } = await api.inspect(id);
-              if (!dialog.open || current?.id !== id || token !== subtitleGeneration) return;
-              info.subtitles = subtitles;
-            }
-            dialog.close(); await useLoadedSubtitle(loaded, 'Subtitles saved.');
-          } catch (error) {
-            status.textContent = failure(error);
-            buttons.forEach(b => { b.disabled = false; });
-            form.querySelector('button').disabled = false;
-          }
-        };
-        results.append(button);
+// Finding subtitles online. A server says what it can do; desktop always can.
+function canFindSubtitles() { return !!api.findSubtitles && (!api.settings || !!library.features?.includes('findSubtitles')); }
+function findSubtitles(item, player = false) {
+  if (!item) return;
+  const { id } = item, selectedLanguage = player && info.subtitles.find(track => track.index === subtitle)?.language;
+  const language = [trackDefaults(library.preferences).subtitleLanguage, selectedLanguage, navigator.language.split('-')[0]].find(code => LANGUAGES.includes(code)) || 'en';
+  const settingsSection = api.settings ? 'host' : 'playback';
+  subtitleFinder.open({
+    id, language, name: item.kind === 'show' ? `${displayName(item)} · ${code(item)}` : displayName(item),
+    head: !api.settings || api.settings.admin,
+    addedText: player ? 'Added and switched on.' : 'Added. It is ready for the next play.',
+    onFile: () => attempt(() => player ? actions['subtitle-file']() : titleActions.addSubtitle(id)),
+    // Settings is a library page: the player closes under it, and closing Settings comes back to the title.
+    openSettings: async () => { if (player) await backToLibrary(true); openSettings(settingsSection); },
+    onAdded: async (loaded, open) => {
+      if (!player) { if (!open) toast('Subtitles added. They are ready for the next play.'); return; }
+      if (current?.id !== id) return;
+      if (loaded.refreshTracks) {
+        const { subtitles } = await api.inspect(id);
+        if (current?.id !== id) return;
+        info.subtitles = subtitles;
       }
-    } catch (error) { status.textContent = failure(error); }
-    finally { form.querySelector('button').disabled = false; }
-  };
+      if (open) return useLoadedSubtitle(loaded, 'Subtitles saved.');
+      // Closed while it was downloading: it joins the list and nothing is switched.
+      if (loaded.track && !info.subtitles.some(t => t.index === loaded.track.index)) info.subtitles.push(loaded.track);
+      renderTracks(); toast('Subtitles added.');
+    }
+  });
 }
 
 async function useLoadedSubtitle(loaded, message) {
@@ -2399,8 +2367,7 @@ const actions = {
   'audio-delay-reset': () => changeAudioDelay(0, true),
   'delay-down': () => changeSubtitleDelay(-.1),
   'delay-up': () => changeSubtitleDelay(.1),
-  'find-subtitles': findOnlineSubtitles,
-  'subtitle-search-settings': configureSubtitleSearch,
+  'find-subtitles': () => findSubtitles(current, true),
   'subtitle-file': async () => {
     const id = current.id, token = ++subtitleGeneration; const loaded = await api.loadSubtitle(id);
     if (!loaded || current?.id !== id || token !== subtitleGeneration) return;
@@ -2479,6 +2446,7 @@ document.addEventListener('click', event => {
   }
   void attempt(async () => {
     if (btn.dataset.offlineRemove) return titleActions.remove(btn.dataset.offlineRemove, displayName(selected));
+    if (btn.dataset.findSubtitles) return findSubtitles(library.items.find(item => item.id === btn.dataset.findSubtitles));
     if (btn.dataset.titleSubtitle) return titleActions.addSubtitle(btn.dataset.titleSubtitle);
     if (btn.dataset.offlineSmart && api.offlineSmartOptions) {
       try { await api.offlineSmartOptions(btn.dataset.offlineSmart); }

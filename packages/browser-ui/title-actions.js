@@ -3,11 +3,12 @@ import { removeBody, SAVED_COPY } from '../core/client/offline-copy.js';
 import { compareEpisodes, seasonKey } from '../core/client/watch-progress.js';
 import { markLabel, saveAllLabel, saveFromLabel, saveLabel, savePace, saveSeasonLabel } from '../core/client/title-text.js';
 
-export function createTitleActions({ api, $, esc, icon, code, completed, menuToggle, toast }) {
+export function createTitleActions({ api, $, esc, icon, code, completed, menuToggle, toast, canFind }) {
   const menuItem = (attribute, label, glyph, detail = '') => `<button class="pill" role="menuitem" ${attribute}>${glyph ? icon(glyph) : ''}${detail ? `<span class="save-text">${esc(label)}<small class="save-detail">${esc(detail)}</small></span>` : esc(label)}</button>`;
   const saveButton = (item, cls) => `<button class="${cls}" data-offline-save="${esc(item.id)}" data-episode="${item.kind === 'show'}"${api.offlineSave ? '' : ' disabled hidden'}>${icon('download')}<span>${saveLabel('idle', item.kind === 'show')}</span></button>`;
-  const subtitleButton = item => !api.loadSubtitle || item.kind === 'audio' ? ''
-    : `<button class="pill" data-title-subtitle="${esc(item.id)}">Add subtitles</button>`;
+  const subtitleButton = item => item.kind === 'audio' ? ''
+    : canFind() ? `<button class="pill" data-find-subtitles="${esc(item.id)}">Find subtitles</button>`
+    : api.loadSubtitle ? `<button class="pill" data-title-subtitle="${esc(item.id)}">Add subtitles</button>` : '';
 
   function save(items, target) {
     const show = target.kind === 'show', key = seasonKey(target);

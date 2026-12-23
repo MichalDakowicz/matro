@@ -503,8 +503,11 @@ export function createAdapter(session, remote = null) {
   const outcome = task => task.catch(error => ({ failure: { reason: error.code ?? null, message: error.message, resetAt: error.resetAt ?? null } }));
   async function addFound({ id, token }) {
     const { subtitle, quota } = await stateRequest('POST', `/api/items/${id}/subtitle-search`, { token });
-    const saved = track(subtitle);
-    return { text: await subtitles({ id, index: saved.index }), track: saved, quota };
+    const saved = track(subtitle), text = await subtitles({ id, index: saved.index });
+    // A copy saved on this device gets it too, and the next look at the title lists it.
+    await offline.store.addSubtitle(id, saved.index, saved, text).catch(() => {});
+    details.delete(id);
+    return { text, track: saved, quota };
   }
   let requestPrefill = null;
   const matro = {
@@ -517,8 +520,10 @@ export function createAdapter(session, remote = null) {
     // These two resolve to { failure: { reason, message, resetAt } } when they do not work, as on desktop.
     findSubtitles: ({ id, language, title }) => outcome(get(`/api/items/${id}/subtitle-search?${new URLSearchParams({ language, ...(title ? { title } : {}) })}`)),
     addFoundSubtitle: options => outcome(addFound(options)),
-    searchSubtitles: async ({ id, language }) => (await get(`/api/items/${id}/subtitle-search?${new URLSearchParams({ language })}`)).results,
-    downloadSubtitle: addFound,
+    // The head account's own OpenSubtitles login.
+    subtitleSearchSettings: () => outcome(get('/api/admin/subtitle-search')),
+    signInSubtitleSearch: login => outcome(stateRequest('PUT', '/api/admin/subtitle-search/account', login)),
+    signOutSubtitleSearch: () => outcome(stateRequest('DELETE', '/api/admin/subtitle-search/account')),
     offlineSaveOptions,
     offlineState: id => saveStates.get(id) ?? null,
     onOfflineChange: callback => { stateListeners.add(callback); return () => stateListeners.delete(callback); },
