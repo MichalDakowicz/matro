@@ -75,9 +75,10 @@ CREATE TABLE IF NOT EXISTS subtitles (
 );
 CREATE INDEX IF NOT EXISTS subtitles_item ON subtitles(item_id);
 -- Subtitles an account fetched from OpenSubtitles, for that account only: their terms do not allow serving a copy to others.
--- A table of its own, so a server from before it never shows them to everyone. Ids start above any uploaded subtitle's.
+-- A table of its own, so a server from before it never shows them to everyone. Ids are far above any uploaded
+-- subtitle's and never used twice: devices keep saved text under them.
 CREATE TABLE IF NOT EXISTS found_subtitles (
-  id INTEGER PRIMARY KEY CHECK (id > 1000000000), item_id TEXT NOT NULL REFERENCES items(id) ON DELETE CASCADE,
+  id INTEGER PRIMARY KEY AUTOINCREMENT CHECK (id > 1000000000), item_id TEXT NOT NULL REFERENCES items(id) ON DELETE CASCADE,
   user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, name TEXT NOT NULL, language TEXT NOT NULL,
   kind TEXT NOT NULL DEFAULT 'full' CHECK (kind IN ('full', 'forced', 'sdh')), vtt TEXT NOT NULL, created INTEGER NOT NULL
 );

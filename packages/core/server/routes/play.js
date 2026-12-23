@@ -54,8 +54,9 @@ function register(app) {
     found: db.prepare('SELECT * FROM found_subtitles WHERE id = ? AND user_id = ?'),
     count: db.prepare('SELECT (SELECT COUNT(*) FROM subtitles WHERE item_id = :item) + (SELECT COUNT(*) FROM found_subtitles WHERE item_id = :item AND user_id = :user) AS n'),
     sameFound: db.prepare('SELECT id, created FROM found_subtitles WHERE item_id = ? AND user_id = ? AND name = ? AND language = ? AND kind = ? AND vtt = ? LIMIT 1'),
+    // The id is the time it was added, or one past the last id ever given: restoring an older backup rewinds only the latter.
     insertFound: db.prepare(`INSERT INTO found_subtitles (id, item_id, user_id, name, language, kind, vtt, created)
-      SELECT COALESCE(MAX(id), ${FOUND_IDS}) + 1, ?, ?, ?, ?, ?, ?, ? FROM found_subtitles`),
+      SELECT MAX(COALESCE((SELECT seq FROM sqlite_sequence WHERE name = 'found_subtitles'), 0) + 1, ?7), ?1, ?2, ?3, ?4, ?5, ?6, ?7`),
     updateFound: db.prepare('UPDATE found_subtitles SET name = ?, language = ?, kind = ? WHERE id = ?'),
     removeFound: db.prepare('DELETE FROM found_subtitles WHERE id = ?'),
     sameSubtitle: db.prepare('SELECT id, created FROM subtitles WHERE item_id = ? AND user_id = ? AND name = ? AND language = ? AND kind = ? AND vtt = ? LIMIT 1'),

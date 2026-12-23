@@ -675,6 +675,14 @@ test('a subtitle found online belongs to the account that asked and nobody else 
   assert.equal((await call('sam', 'GET', `/api/items/${movie.id}/info`)).data.uploaded.find(row => row.id === id).name, 'Renamed');
   assert.equal((await call('sam', 'DELETE', `/api/subtitles/${id}`)).status, 200);
   assert.deepEqual(await lists('sam'), [false, false]);
+  // A device that saved the title offline still holds the deleted text under its id. The clock may even stand still or step back.
+  const clock = Date.now;
+  try {
+    Date.now = () => id - 1000;
+    const again = (await call('sam', 'POST', url, { token: first.token })).data.subtitle.id;
+    assert.ok(again > id, 'the id of the deleted subtitle is not given out again');
+    assert.equal((await call('sam', 'DELETE', `/api/subtitles/${again}`)).status, 200);
+  } finally { Date.now = clock; }
 });
 
 test('online subtitle search limits each account so one viewer cannot spend the shared OpenSubtitles quota', async () => {
