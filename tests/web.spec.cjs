@@ -2002,7 +2002,10 @@ test('TMDB collections pack into one tile that unstacks in place', async () => {
     await expect(tile).toHaveAttribute('aria-expanded', 'false');
     await tile.focus();
     await page.keyboard.press('Enter');
-    await expect(names).toHaveText(['Harbor Lights', 'Saga Collection', 'Saga Two', 'Saga One']);
+    // Sorted by year, newest first, the films inside still run oldest first.
+    await expect(names).toHaveText(['Harbor Lights', 'Saga Collection', 'Saga One', 'Saga Two']);
+    for (const width of [1280, 390]) { await page.setViewportSize({ width, height: 800 }); await page.screenshot({ path: `test-results/collection-years-${width}.png` }); }
+    await page.setViewportSize({ width: 1280, height: 800 });
     await expect(fold).toHaveAttribute('aria-expanded', 'true');
     await expect(page.getByRole('heading', { name: 'Movies', level: 1 })).toBeVisible();
     await expect(page.locator('.grid [data-pack]').first()).toBeFocused();

@@ -556,7 +556,7 @@ function browsePage(kind) {
   const toolbar = browseToolbar({ kind, genres, options, short: kind === 'movie' });
   const sub = count(all.length, noun);
   // One name per grid cell, so the rail's letters land on the right card while a collection is open.
-  const rail = options.sort === 'title' ? letterRail(entries.flatMap(entry => Array.isArray(entry) ? [displayName(entry[0])] : entry.id === openCollection ? [entry.groups[0], ...entry.groups].map(group => displayName(group[0])) : [displayName(entry.groups[0][0])])) : '';
+  const rail = options.sort === 'title' ? letterRail(entries.flatMap(entry => Array.isArray(entry) ? [displayName(entry[0])] : Array(entry.id === openCollection ? entry.groups.length + 1 : 1).fill(displayName(entry.lead[0])))) : '';
   return `<div class="page-head"><div><h1 class="page-title">${title}</h1><p class="page-sub">${sub}${items.length !== all.length ? ` · ${items.length} shown` : ''}</p></div><div class="head-actions"><button class="icon-button" data-action="refresh" aria-label="Refresh library" title="Refresh library">${icon('refresh')}</button></div></div>
     ${toolbar}
     ${kind === 'show' ? '<section class="shows-scan" id="shows-scan" aria-labelledby="shows-scan-title"><div class="scan-heading"><h2 id="shows-scan-title">Intro &amp; outro scanning</h2><span class="scan-count"></span></div><progress aria-label="Episodes checked for intros and outros" hidden></progress><p class="scan-activity"></p></section>' : ''}

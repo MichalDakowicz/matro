@@ -1,5 +1,7 @@
+import { compareTitles } from './library-browse.js';
+
 /**
- * TMDB collections with at least two of the given movies, members in the order given.
+ * TMDB collections with at least two of the given movies, members oldest first (no year last, same year by title).
  * @param {import('./server.ts').Item[][]} groups
  * @param {(item: import('./server.ts').Item) => import('./server.ts').Metadata | null} metadata
  */
@@ -17,14 +19,16 @@ export function collectionShelves(groups, metadata) {
     // The lowest id is the original collection: it names the shelf and keeps its id stable.
     if (collection.id < shelf.rank) Object.assign(shelf, { id: 'tmdb-' + collection.id, name: collection.name, rank: collection.id });
   }
-  return [...collections.values()].filter(shelf => shelf.groups.length > 1).map(({ rank, ...shelf }) => shelf);
+  const year = items => Number(metadata(items[0])?.year) || Infinity, name = items => metadata(items[0])?.title || items[0].group;
+  const order = (a, b) => (year(a) < year(b) ? -1 : year(a) > year(b) ? 1 : 0) || compareTitles(name(a), name(b));
+  return [...collections.values()].filter(shelf => shelf.groups.length > 1).map(({ rank, ...shelf }) => ({ ...shelf, groups: shelf.groups.sort(order) }));
 }
 
 /**
- * The Movies grid with each collection packed into one entry where its first member stood.
+ * The Movies grid with each collection packed into one entry where its first member stood; `lead` is that member, for letter rails.
  * @param {import('./server.ts').Item[][]} groups
  * @param {(item: import('./server.ts').Item) => import('./server.ts').Metadata | null} metadata
- * @returns {(import('./server.ts').Item[] | { id: string, name: string, groups: import("./server.ts").Item[][] })[]}
+ * @returns {(import('./server.ts').Item[] | { id: string, name: string, groups: import("./server.ts").Item[][], lead: import("./server.ts").Item[] })[]}
  */
 export function packCollections(groups, metadata) {
   const shelves = new Map(collectionShelves(groups, metadata).flatMap(shelf => shelf.groups.map(items => [items, shelf])));
@@ -34,6 +38,6 @@ export function packCollections(groups, metadata) {
     if (!shelf) return [items];
     if (placed.has(shelf)) return [];
     placed.add(shelf);
-    return [shelf];
+    return [{ ...shelf, lead: items }];
   });
 }
