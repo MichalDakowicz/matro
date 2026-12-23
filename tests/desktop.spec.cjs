@@ -8,7 +8,7 @@ const { describe, ffmpeg, run } = require('../packages/core/desktop/media.cjs');
 
 function launchOptions(profile) {
   const env = { ...process.env, MATRO_USER_DATA: profile, MATRO_METADATA: 'off' }; delete env.ELECTRON_RUN_AS_NODE;
-  return process.env.MATRO_EXECUTABLE ? { executablePath: process.env.MATRO_EXECUTABLE, args: [`--user-data-dir=${profile}`], env } : { args: [path.resolve(__dirname, '..')], env };
+  return process.env.MATRO_EXECUTABLE ? { executablePath: process.env.MATRO_EXECUTABLE, args: [`--user-data-dir=${profile}`, '--mute-audio'], env } : { args: [path.resolve(__dirname, '..')], env };
 }
 
 function writeDirectVideo(source, file, loops = 0) {
