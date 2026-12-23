@@ -49,7 +49,7 @@ export function PlayerStatus({ busy, error, notice, onRetry, onCancel }: { busy:
       {shown.details ? <Pressable accessibilityRole="button" accessibilityLabel={details ? 'Hide details' : 'Show details'} accessibilityState={{ expanded: details }} onPress={() => setDetails(value => !value)} style={s.back}><Text style={s.backLabel}>{details ? 'Hide details' : 'Show details'}</Text></Pressable> : null}
       {details && shown.details ? <Text selectable style={s.details}>{shown.details}</Text> : null}
       <Pill label="Try again" primary onPress={onRetry} />
-      <Pressable accessibilityRole="button" accessibilityLabel="Back to library" onPress={onCancel} style={s.back}><Text style={s.backLabel}>Back</Text></Pressable>
+      <Pressable accessibilityRole="button" accessibilityLabel="Back" onPress={onCancel} style={s.back}><Text style={s.backLabel}>Back</Text></Pressable>
     </View> : <Preparing text={shown.text} onCancel={onCancel} />}
   </View>;
 }

@@ -46,8 +46,9 @@ test('a title with two editions asks which to play, remembers it, switches from 
     await expect.poll(preferences).toEqual({ [group]: cut });
 
     // The choice is the default: the same Play no longer asks, and the quiet Edition control shows it.
+    // A reload on the player lands on the title page.
     await page.reload();
-    await page.getByRole('button', { name: 'Open Heat', exact: true }).click();
+    await expect(page.locator('#detail-overlay')).toBeVisible();
     const edition = dropdown(page.locator('select[data-edition-pick]'));
     await expect(edition.trigger).toContainText("Director's Cut");
     await edition.pickValue(standard);
@@ -59,8 +60,10 @@ test('a title with two editions asks which to play, remembers it, switches from 
     await expect.poll(() => streamed.includes(standard)).toBe(true);
     await expect(ask).toHaveCount(0);
 
+    // A reload on the player lands on its title page, so start the next steps from Home.
+    const home = async () => { await page.evaluate(() => history.replaceState(null, '', '/')); await page.reload(); };
     // An extended episode sits beside the regular one instead of replacing or doubling it.
-    await page.reload();
+    await home();
     await page.getByRole('button', { name: 'Open Editweb', exact: true }).click();
     await expect(page.locator('.episode-entry')).toHaveCount(2);
     await expect(page.locator('#editions-title')).toHaveCount(0);
@@ -71,7 +74,7 @@ test('a title with two editions asks which to play, remembers it, switches from 
     await expect(ask.locator('.edition-row')).toHaveText([/Standard/, /Extended/]);
     await ask.getByRole('button', { name: /Extended/ }).click();
     await expect.poll(() => streamed.includes(extended)).toBe(true);
-    await page.reload();
+    await home();
     await page.getByRole('button', { name: 'Open Editweb', exact: true }).click();
     await expect(page.locator('.episode-entry')).toHaveCount(2);
     await expect(page.locator(`.episode-entry [data-play="${extended}"]`)).toBeVisible();
@@ -86,8 +89,6 @@ test('a title with two editions asks which to play, remembers it, switches from 
     await expect.poll(() => streamed.includes(cut)).toBe(true);
     expect((await preferences())[group]).toBe(standard);
 
-    // A reload alone restores the open title from history, so start the next steps from Home.
-    const home = async () => { await page.evaluate(() => history.replaceState(null, '', '/')); await page.reload(); };
     // A write the server rejects puts the last accepted choice back.
     await home();
     await page.getByRole('button', { name: 'Open Heat', exact: true }).click();

@@ -1503,7 +1503,9 @@ test('a receiver plays saved media during an outage and syncs offline changes af
     await expect.poll(() => page.locator('video').evaluate(v => v.currentTime)).toBeGreaterThan(resumedAt + .2);
     expect(await page.locator('video').evaluate(v => v.src.startsWith('blob:'))).toBe(true);
     await expect(page.locator('#duration')).toHaveText('0:12');
-    await page.getByRole('button', { name: 'Back to library (Esc)' }).click();
+    await page.getByRole('button', { name: 'Back (Esc)' }).click();
+    await page.waitForTimeout(450); // a Back right after leaving the player is ignored
+    await page.getByRole('button', { name: 'Close details' }).click();
     await page.getByRole('button', { name: 'Open Northbound', exact: true }).click();
     // A film's quiet Mark watched marks it (manual); un-marking asks first on a phone.
     await page.getByRole('button', { name: 'Mark watched', exact: true }).click();
@@ -1598,8 +1600,10 @@ test('direct-play resume survives leaving before metadata arrives and resumes at
     await page.route('**/api/items/*/direct?*', async route => { requested(new URL(route.request().url()).searchParams.get('session')); await blocked; await route.abort(); });
     await page.getByRole('button', { name: 'Resume watching', exact: true }).click();
     expect(await started).toMatch(/^[a-f0-9]{32}$/);
-    await page.getByRole('button', { name: 'Back to library (Esc)' }).click();
+    await page.getByRole('button', { name: 'Back (Esc)' }).click();
     await expect(page.locator('.shell')).toBeVisible();
+    await page.waitForTimeout(450); // a Back right after leaving the player is ignored
+    await page.getByRole('button', { name: 'Close details' }).click();
     release();
     const saved = await page.evaluate(async () => (await (await fetch('/api/library')).json()).progress);
     expect(Object.values(saved)[0].position).toBeGreaterThanOrEqual(5.9);
@@ -1893,6 +1897,129 @@ test('movie editions share a TMDB match and default to the unlabelled file', asy
   }
 });
 
+test('every way out of the player lands on the title page, and one Back leaves it', async () => {
+  const f = await fixtures(), root = await fs.mkdtemp(path.join(f.dir, 'web-return-'));
+  const media = path.join(root, 'media'); await fs.mkdir(media);
+  for (const episode of [1, 2]) await fs.copyFile(f.mkv, path.join(media, `Northbound.S01E0${episode}.mkv`));
+  const { app, server, db, library } = createApp({ dataDir: path.join(root, 'data'), tmdb: { env: {} } });
+  let browser;
+  try {
+    await app.createUser('head', 'fixture-web-return', 'admin');
+    await library.addFolder(media);
+    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+    const env = { ...process.env, MATRO_USER_DATA: path.join(root, 'profile'), MATRO_WEB_URL: `http://127.0.0.1:${server.address().port}`, MATRO_METADATA: 'off' };
+    delete env.ELECTRON_RUN_AS_NODE;
+    browser = await electron.launch({ args: [path.resolve(__dirname, 'web-host.cjs')], env });
+    const page = await browser.firstWindow();
+    await page.getByLabel('Username', { exact: true }).fill('head');
+    await page.getByLabel('Password', { exact: true }).fill('fixture-web-return');
+    await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+    const player = page.locator('.player-layout'), details = page.locator('#detail-overlay'), resume = page.locator('.cw-row [data-play]');
+    // Each round rewinds, so the short clip stays in Continue watching however often it is played.
+    const playing = async () => {
+      await expect.poll(() => page.locator('video').evaluate(v => v.currentTime)).toBeGreaterThan(.5);
+      await page.locator('#seek').evaluate(input => { input.value = '1'; input.dispatchEvent(new Event('change', { bubbles: true })); });
+    };
+    const onDetails = async () => { await expect(player).toHaveCount(0); await expect(page.locator('#detail-title')).toHaveText('Northbound'); };
+    const backHome = async () => { await page.goBack(); await expect(details).toHaveCount(0); await expect(player).toHaveCount(0); await expect(resume).toBeVisible(); };
+
+    await page.getByRole('button', { name: 'Open Northbound', exact: true }).click();
+    await page.getByRole('button', { name: 'Play now', exact: true }).click();
+    await playing();
+    await page.keyboard.press('Escape');
+    await onDetails();
+    await backHome();
+
+    const exits = [() => page.getByRole('button', { name: 'Back (Esc)' }).click(), () => page.keyboard.press('Escape'), () => page.goBack()];
+    for (const exit of exits) {
+      await resume.click();
+      await playing();
+      await exit();
+      await onDetails();
+      await backHome();
+    }
+    await resume.click();
+    await playing();
+    await page.getByRole('button', { name: 'Next episode', exact: true }).click();
+    await expect(page.locator('.player-heading p')).toContainText('E2');
+    await page.keyboard.press('Escape');
+    await onDetails();
+    await page.screenshot({ path: 'test-results/return-series.png' });
+    await backHome();
+
+    await resume.click();
+    await playing();
+    await page.reload();
+    await onDetails();
+    await backHome();
+
+    // A Back that jumps past the title's entry, as Chrome's toolbar can, still shows the title, and the next one leaves it.
+    await resume.click();
+    await playing();
+    await page.evaluate(() => history.go(-2));
+    await onDetails();
+    await backHome();
+
+    // A double click on the back arrow, or Escape twice, stays on the title.
+    await resume.click();
+    await playing();
+    const arrow = await page.getByRole('button', { name: 'Back (Esc)' }).boundingBox();
+    const twice = () => page.mouse.click(arrow.x + arrow.width / 2, arrow.y + arrow.height / 2);
+    await twice();
+    await page.waitForTimeout(100);
+    // The second click really does land on the title page's own Back.
+    expect(await page.evaluate(([x, y]) => document.elementFromPoint(x, y)?.closest('button')?.dataset.action, [arrow.x + arrow.width / 2, arrow.y + arrow.height / 2])).toBe('close-detail');
+    await twice();
+    await onDetails();
+    await backHome();
+    await resume.click();
+    await playing();
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(100);
+    await page.keyboard.press('Escape');
+    await onDetails();
+    await page.waitForTimeout(450);
+    await page.keyboard.press('Escape');
+    await expect(details).toHaveCount(0);
+
+    // An address opened during playback has no state of ours.
+    await resume.click();
+    await playing();
+    await page.evaluate(() => { location.hash = '#/title/movie/603'; });
+    await page.getByRole('button', { name: 'Back (Esc)' }).click();
+    await onDetails();
+    await backHome();
+
+    // Forward into the player: Back answers while the stream is still starting.
+    await resume.click();
+    await playing();
+    await page.goBack();
+    await onDetails();
+    const held = [];
+    await page.route('**/api/items/*/info*', route => { held.push(route); });
+    await page.goForward();
+    await expect(player).toBeVisible();
+    await page.getByRole('button', { name: 'Back (Esc)' }).click();
+    await onDetails();
+    await Promise.all(held.splice(0).map(route => route.abort()));
+    await page.unroute('**/api/items/*/info*');
+    await backHome();
+
+    // A save the server refuses does not keep the player open or rewrite history.
+    await resume.click();
+    await playing();
+    await page.route('**/api/state', route => route.request().method() === 'PUT' ? route.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"test: write failed"}' }) : route.continue());
+    await page.getByRole('button', { name: 'Back (Esc)' }).click();
+    await onDetails();
+    await backHome();
+    await page.unroute('**/api/state');
+  } finally {
+    await browser?.close();
+    server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); db.close();
+    await fs.rm(root, { recursive: true, force: true, maxRetries: 8, retryDelay: 100 });
+  }
+});
+
 test('TMDB collections pack into one tile that unstacks in place', async () => {
   const f = await fixtures(), root = await fs.mkdtemp(path.join(f.dir, 'collections-'));
   const media = path.join(root, 'media'); await fs.mkdir(media);
@@ -1942,7 +2069,10 @@ test('TMDB collections pack into one tile that unstacks in place', async () => {
     await expect(tile).toHaveAttribute('aria-expanded', 'false');
     await tile.focus();
     await page.keyboard.press('Enter');
-    await expect(names).toHaveText(['Harbor Lights', 'Saga Collection', 'Saga Two', 'Saga One']);
+    // Sorted by year, newest first, the films inside still run oldest first.
+    await expect(names).toHaveText(['Harbor Lights', 'Saga Collection', 'Saga One', 'Saga Two']);
+    for (const width of [1280, 390]) { await page.setViewportSize({ width, height: 800 }); await page.screenshot({ path: `test-results/collection-years-${width}.png` }); }
+    await page.setViewportSize({ width: 1280, height: 800 });
     await expect(fold).toHaveAttribute('aria-expanded', 'true');
     await expect(page.getByRole('heading', { name: 'Movies', level: 1 })).toBeVisible();
     await expect(page.locator('.grid [data-pack]').first()).toBeFocused();
@@ -2089,7 +2219,9 @@ test('the head account sets and removes a show prelude on web while viewers only
     await expect(page.locator('.episode-code').first()).toHaveText('Prelude');
     await page.getByRole('button', { name: 'Play now', exact: true }).click();
     await expect(page.locator('.player-heading p')).toHaveText('Northbound · Prelude');
-    await page.getByRole('button', { name: 'Back to library (Esc)' }).click();
+    await page.getByRole('button', { name: 'Back (Esc)' }).click();
+    await page.waitForTimeout(450); // a Back right after leaving the player is ignored
+    await page.getByRole('button', { name: 'Close details' }).click();
 
     // Sign out and sign in as a viewer: sees the prelude, never sees prelude management buttons (with or without a prelude).
     await page.getByRole('button', { name: 'Profile: head' }).click();
@@ -2156,7 +2288,7 @@ test('web at phone size: status taps leave Up next alone, the player Back is rea
     await cdp.send('Input.dispatchTouchEvent', { type: 'touchCancel', touchPoints: [] });
     await page.mouse.click(middle.x, middle.y);
     await expect.poll(() => video.evaluate(v => v.paused)).toBe(true);
-    await page.getByRole('button', { name: 'Back to library (Esc)' }).click();
+    await page.getByRole('button', { name: 'Back (Esc)' }).click();
     await gone();
 
     // With the queue open, a tap on the loading pill is the pill's own.
@@ -2179,7 +2311,7 @@ test('web at phone size: status taps leave Up next alone, the player Back is rea
     await expect(page.locator('.stage-card')).toBeVisible();
     await expect(page.locator('.player-layout')).not.toHaveClass(queued);
     await page.getByRole('button', { name: 'Try again', exact: true }).click();
-    await page.getByRole('button', { name: 'Back to library', exact: true }).click();
+    await page.getByRole('button', { name: 'Back', exact: true }).click();
     await gone();
     await page.unroute(info);
 
@@ -2190,7 +2322,7 @@ test('web at phone size: status taps leave Up next alone, the player Back is rea
     await page.setViewportSize({ width: 812, height: 375 });
     await page.getByRole('button', { name: 'Show details' }).click();
     const card = await page.locator('.stage-card').boundingBox();
-    for (const name of ['Try again', 'Back to library']) {
+    for (const name of ['Try again', 'Back']) {
       const button = await page.getByRole('button', { name, exact: true }).boundingBox();
       expect(button.y).toBeGreaterThanOrEqual(card.y);
       expect(button.y + button.height).toBeLessThanOrEqual(card.y + card.height);
@@ -2300,7 +2432,7 @@ test('browser back and forward step through tabs, title details, settings and pl
     await page.getByRole('button', { name: 'Open Northbound', exact: true }).click();
     await page.getByRole('button', { name: 'Play now', exact: true }).click();
     await expect(page.locator('.player-layout')).toBeVisible();
-    await page.getByRole('button', { name: 'Back to library (Esc)' }).click();
+    await page.getByRole('button', { name: 'Back (Esc)' }).click();
     await expect(page.locator('.player-layout')).toHaveCount(0);
     await page.goBack();
     await expect(page.locator('.player-layout')).toHaveCount(0);

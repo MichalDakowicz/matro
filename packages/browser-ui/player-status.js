@@ -19,7 +19,7 @@ export function createPlayerStatus({ esc, fmt }) {
   function fail(element, error) {
     if (element.querySelector('.stage-card')?.dataset.error === error) return;
     const { text, details } = playbackError(error);
-    element.innerHTML = `<div class="stage-card" role="alert"><h2>Couldn’t play this file.</h2><p>${esc(text)}</p>${details ? `<button class="text-button" type="button" aria-expanded="false">Show details</button><p class="stage-details mono" hidden>${esc(details)}</p>` : ''}<button class="pill primary" data-action="retry">Try again</button><button class="text-button" data-action="library" aria-label="Back to library">Back</button></div>`;
+    element.innerHTML = `<div class="stage-card" role="alert"><h2>Couldn’t play this file.</h2><p>${esc(text)}</p>${details ? `<button class="text-button" type="button" aria-expanded="false">Show details</button><p class="stage-details mono" hidden>${esc(details)}</p>` : ''}<button class="pill primary" data-action="retry">Try again</button><button class="text-button" data-action="library">Back</button></div>`;
     element.querySelector('.stage-card').dataset.error = error;
     const toggle = element.querySelector('[aria-expanded]');
     toggle?.addEventListener('click', () => {
