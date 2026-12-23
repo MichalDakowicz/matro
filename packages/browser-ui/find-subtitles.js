@@ -3,18 +3,22 @@ import { LANGUAGES } from '../core/client/track-preferences.js';
 import { languageLabel } from '../core/client/language-names.js';
 import { createSubtitleFinder, failureOffers, noResultsText } from '../core/client/subtitle-find.js';
 
-const HINT = 'Works without setup, 5 downloads a day for the whole server.';
 const regions = new Intl.DisplayNames(['en'], { type: 'language' });
 const resultLanguage = result => result.region ? regions.of(result.region) : languageLabel(result.language);
 const when = time => new Date(time).toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' });
 const button = (text, cls, onclick, props = {}) => el('button', { type: 'button', class: cls, onclick, ...props }, text);
 
-export function createFindSubtitles({ api, offline }) {
+export function createFindSubtitles({ api, offline, toast }) {
+  // The desktop app without a server has no server to speak of.
+  const hintText = () => `Works without setup, 5 downloads a day${api.settings ? ' for the whole server' : ''}. Sign in with a free OpenSubtitles account for 20 a day of your own.`;
+  const offText = () => `Subtitle search is not set up${api.settings ? ' on this server' : ''}.`;
   // The head account's own OpenSubtitles login: the same control in settings and in the dialog.
-  function accountControl({ onSignedIn, focus = false } = {}) {
+  function accountControl({ onSignedIn, focus = false, hint } = {}) {
     const host = el('div', { class: 'set-stack wide found-account' });
     const status = el('p', { class: 'set-status', role: 'status' });
     function show(settings) {
+      if (hint) hint.textContent = settings.enabled === false ? offText() : hintText();
+      if (settings.enabled === false) { host.replaceChildren(); return; }
       status.textContent = settings.failure?.message || '';
       if (settings.failure) { if (!host.childElementCount) host.replaceChildren(status, button('Try again', 'pill small', load)); return; }
       const { account, quota } = settings;
@@ -24,8 +28,9 @@ export function createFindSubtitles({ api, offline }) {
           button('Sign out', 'pill small', async () => show(await api.signOutSubtitleSearch())), status);
         return;
       }
-      const username = el('input', { name: 'username', autocomplete: 'username', required: true, maxLength: 100 });
-      const password = el('input', { name: 'password', type: 'password', autocomplete: 'current-password', required: true, maxLength: 200 });
+      // Not the Matro login: nothing here may invite a password manager to fill that one in.
+      const username = el('input', { name: 'opensubtitles-name', autocomplete: 'off', required: true, maxLength: 100 });
+      const password = el('input', { name: 'opensubtitles-secret', type: 'password', autocomplete: 'new-password', required: true, maxLength: 200 });
       const submit = el('button', { type: 'submit', class: 'pill small' }, 'Sign in');
       const form = el('form', { class: 'found-signin', onsubmit: async event => {
         event.preventDefault();
@@ -35,18 +40,22 @@ export function createFindSubtitles({ api, offline }) {
         submit.disabled = false;
         if (next.failure) { status.textContent = next.failure.message; return; }
         show(next); onSignedIn?.();
-      } }, el('div', { class: 'ssh-fields found-fields' }, el('label', {}, 'OpenSubtitles user name', username), el('label', {}, 'Password', password)), submit);
+      } }, el('div', { class: 'ssh-fields found-fields' }, el('label', {}, 'OpenSubtitles user name', username), el('label', {}, 'OpenSubtitles password', password)), submit);
       host.replaceChildren(...[account?.refused && el('p', { class: 'set-hint' }, `OpenSubtitles no longer accepts the login for ${account.name}. Sign in again.`), form, status].filter(Boolean));
     }
     async function load() { host.replaceChildren(status); status.textContent = 'Loading…'; const settings = await api.subtitleSearchSettings(); host.replaceChildren(); show(settings); if (focus) host.querySelector('input, button')?.focus(); }
     void load();
     return host;
   }
-  const settingsRow = () => row({ label: 'OpenSubtitles', hint: HINT, control: accountControl(), block: true, terms: ['Sign in', 'Sign out', 'Subtitles'] });
+  const settingsRow = () => {
+    const hint = el('span', {});
+    return row({ label: 'OpenSubtitles', hint, control: accountControl({ hint }), block: true, terms: ['Sign in', 'Sign out', 'Subtitles'] });
+  };
 
-  // `head` may sign in and open settings; `addedText` says what adding did; `onAdded(loaded, open)` uses the file.
-  function open({ id, name, language, head, onFile, onAdded, openSettings, addedText }) {
-    let custom = '', signedIn = false, checkedAccount = false, shown = null;
+  // `head` may sign in and open settings; `onAdded(loaded, open)` uses the file and resolves to what happened.
+  function open({ id, name, language, head, onFile, onAdded, openSettings }) {
+    let custom = '', signedIn = false, checkedAccount = false, shown = null, addedText = 'Added.';
+    const failedAfterClosing = text => toast(`Couldn’t add the subtitles. ${text}`);
     const finder = createSubtitleFinder({
       search: query => api.findSubtitles({ id, ...query }),
       add: token => api.addFoundSubtitle({ id, token }),
@@ -83,10 +92,11 @@ export function createFindSubtitles({ api, offline }) {
       const note = el('span', { class: 'found-state' });
       const pick = el('button', { type: 'button', class: 'found-row', onclick: async () => {
         if (pick.getAttribute('aria-disabled') === 'true') return;
+        addedText = 'Added.';
         const loaded = await finder.take(result.token);
-        if (!loaded) return;
-        try { await onAdded(loaded, dialog.open); }
-        catch (error) { status.textContent = error.message; }
+        if (!loaded) { if (!dialog.open && state.failure) failedAfterClosing(state.failure.message); return; }
+        try { addedText = await onAdded(loaded, dialog.open) || addedText; render(); }
+        catch (error) { if (dialog.open) status.textContent = error.message; else failedAfterClosing(error.message); }
       } }, el('span', { class: 'found-text' }, el('span', { class: 'found-release', title: result.name }, result.name), el('small', {}, tags.join(' · '))), note);
       pick.dataset.token = result.token;
       return el('li', {}, pick);
@@ -104,6 +114,7 @@ export function createFindSubtitles({ api, offline }) {
       if (state.adding) return 'Adding…';
       if (state.failure) {
         const { reason, message: text, resetAt } = state.failure;
+        if (reason === 'search-off') return head ? offText() : `${offText()} The server’s owner can turn it on.`;
         return reason === 'limit-reached' && resetAt ? `${text} It frees up ${when(resetAt)}.` : text;
       }
       if (state.results?.some(result => state.added.has(result.token))) return addedText;
@@ -132,7 +143,8 @@ export function createFindSubtitles({ api, offline }) {
         const { token } = pick.dataset, done = state.added.has(token);
         pick.setAttribute('aria-disabled', String(done || busy));
         pick.classList.toggle('adding', state.adding === token);
-        pick.querySelector('.found-state').textContent = state.adding === token ? 'Adding' : done ? 'Added' : '';
+        pick.classList.toggle('done', done);
+        pick.querySelector('.found-state').textContent = state.adding === token ? 'Adding' : done ? 'Added' : 'Add';
       }
 
       // Nothing found: the title field is the next thing to try.
@@ -141,8 +153,9 @@ export function createFindSubtitles({ api, offline }) {
         if (!input.value) input.value = state.searched.title;
       }
       // A server from before this dialog takes no typed title.
-      another.hidden = !titleForm.hidden || offline() || (!!state.results && !state.searched);
-      if (offline()) titleForm.hidden = true;
+      const off = state.failure?.reason === 'search-off';
+      another.hidden = !titleForm.hidden || offline() || off || (!!state.results && !state.searched);
+      if (offline() || off) titleForm.hidden = true;
 
       const offer = state.failure ? failureOffers(state.failure.reason, { head, signedIn }) : {};
       if (offer.signIn) void offerAccount();

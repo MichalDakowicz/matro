@@ -2119,6 +2119,7 @@ test('subtitles found on the details page are there when the title plays', async
   await fs.copyFile(f.mkv, path.join(media, 'Northbound.mkv'));
   const provider = async url => {
     const u = new URL(url);
+    if (u.searchParams.get('languages') === 'fr') return new Response('', { status: 500 });
     if (u.pathname.endsWith('/subtitles')) return Response.json({ data: [{ attributes: { release: 'Northbound.2020.WEB', language: 'en', files: [{ file_id: 7 }] } }] });
     if (u.pathname.endsWith('/download')) return Response.json({ link: 'https://www.opensubtitles.com/download/x/n.srt' });
     return new Response('1\n00:00:00,000 --> 00:00:30,000\nFound line\n');
@@ -2146,6 +2147,16 @@ test('subtitles found on the details page are there when the title plays', async
     await page.getByRole('button', { name: 'Audio and subtitles' }).click();
     await page.getByRole('button', { name: /Northbound\.2020\.WEB/ }).click();
     await expect(page.locator('#subtitle-caption')).toHaveText('Found line');
+    // Settings opened from the player leaves the film: closing Settings must not start it again.
+    await page.getByRole('button', { name: 'Find subtitles online…' }).click();
+    await dropdown(found.locator('select')).pickValue('fr');
+    await found.getByRole('button', { name: 'Open settings' }).click();
+    await expect(page.locator('.set-layer')).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(page.locator('.set-layer')).toHaveCount(0);
+    await expect(page.locator('#detail-overlay')).toBeVisible();
+    await page.waitForTimeout(1000);
+    await expect(page.locator('video')).toHaveCount(0);
   } finally {
     await browser?.close(); app.downloads.close(); app.closePlayback();
     server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); db.close();

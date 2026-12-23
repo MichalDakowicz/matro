@@ -572,11 +572,11 @@ body.reduce-motion .watch-body.is-landing .watch-more:not(.wtw-gone){animation:w
 .found-row{display:flex;align-items:center;gap:14px;width:100%;min-height:52px;padding:8px 10px;border-radius:10px;text-align:left}
 .found-row:hover:not([aria-disabled=true]),.found-row:focus-visible{background:rgb(var(--ink) / 0.06)}
 .found-row[aria-disabled=true]{cursor:default;opacity:.45}
-.found-row.adding,.found-row[aria-disabled=true]:has(.found-state:not(:empty)){opacity:1}
+.found-row.adding,.found-row.done{opacity:1}
 .found-text{flex:1;min-width:0}
 .found-release{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;overflow-wrap:anywhere;font-weight:500}
 .found-text small{display:block;margin-top:3px;color:var(--dim)}
-.found-state{font-size:12px;color:var(--good)}
+.found-state{flex:none;font-size:12px;color:var(--muted)}.found-row.done .found-state{color:var(--good)}
 .found-title{display:flex;gap:10px;margin-top:14px}
 .found-title[hidden]{display:none}
 .found-title .search-field{flex:1;min-width:0;height:44px;box-shadow:none}

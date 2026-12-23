@@ -1019,7 +1019,7 @@ function detail(id, focus = true) {
 }
 const menuToggle = (cls, label, content) => `<button class="${cls} menu-toggle" data-menu aria-haspopup="true" aria-expanded="false" aria-label="${esc(label)}">${content}</button>`;
 const titleActions = createTitleActions({ api, $, esc, icon, code, completed, menuToggle, toast, canFind: canFindSubtitles });
-const subtitleFinder = createFindSubtitles({ api, offline: () => !!api.isOffline || !navigator.onLine });
+const subtitleFinder = createFindSubtitles({ api, toast, offline: () => !!api.isOffline || !navigator.onLine });
 api.onOfflineChange?.(() => titleActions.paint());
 // Cast and production come from TMDB; a missing portrait gets the generated cover, like missing posters do.
 const castPanel = m => m?.cast?.length ? `<section class="panel flat cast-panel" aria-labelledby="cast-h"><div class="panel-head"><h3 id="cast-h">Cast</h3></div><div class="cast-grid">${m.cast.map(c => `<div class="cast-member"><span class="cast-photo art" data-hue="${coverSeed(c.name).hue}">${c.photo ? `<img src="${esc(c.photo)}" alt="" loading="lazy" draggable="false">` : icon('person')}</span><strong>${esc(c.name)}</strong>${c.role ? `<small>${esc(c.role)}</small>` : ''}</div>`).join('')}</div></section>` : '';
@@ -1984,6 +1984,7 @@ async function openTracks() {
   }
 }
 
+let afterPlayer = null;
 // Finding subtitles online. A server says what it can do; desktop always can.
 function canFindSubtitles() { return !!api.findSubtitles && (!api.settings || !!library.features?.includes('findSubtitles')); }
 function findSubtitles(item, player = false) {
@@ -1991,22 +1992,29 @@ function findSubtitles(item, player = false) {
   const { id } = item, selectedLanguage = player && info.subtitles.find(track => track.index === subtitle)?.language;
   const language = [trackDefaults(library.preferences).subtitleLanguage, selectedLanguage, navigator.language.split('-')[0]].find(code => LANGUAGES.includes(code)) || 'en';
   const settingsSection = api.settings ? 'host' : 'playback';
+  const name = item.kind === 'show' ? `${displayName(item)} · ${code(item)}` : displayName(item);
+  // Autoplay may move on under the dialog: everything here stays with the title it was opened for.
+  const playing = () => player && current?.id === id;
   subtitleFinder.open({
-    id, language, name: item.kind === 'show' ? `${displayName(item)} · ${code(item)}` : displayName(item),
+    id, language, name,
     head: !api.settings || api.settings.admin,
-    addedText: player ? 'Added and switched on.' : 'Added. It is ready for the next play.',
-    onFile: () => attempt(() => player ? actions['subtitle-file']() : titleActions.addSubtitle(id)),
-    // Settings is a library page: the player closes under it, and closing Settings comes back to the title.
-    openSettings: async () => { if (player) await backToLibrary(true); openSettings(settingsSection); },
+    onFile: () => attempt(() => playing() ? actions['subtitle-file']() : titleActions.addSubtitle(id)),
+    // The player is left by its own step back, and Settings opens once that has landed.
+    openSettings: () => {
+      if (!playing()) return openSettings(settingsSection);
+      afterPlayer = () => openSettings(settingsSection);
+      void backToLibrary();
+    },
     onAdded: async (loaded, open) => {
-      if (!player) { if (!open) toast('Subtitles added. They are ready for the next play.'); return; }
-      if (current?.id !== id) return;
-      if (loaded.refreshTracks) {
-        const { subtitles } = await api.inspect(id);
-        if (current?.id !== id) return;
-        info.subtitles = subtitles;
+      let tracks = null;
+      if (playing() && loaded.refreshTracks) tracks = (await api.inspect(id)).subtitles;
+      if (!playing()) {
+        const added = player ? `Added to ${name}. It is ready when you play it.` : 'Added. It is ready for the next play.';
+        if (!open) toast(added);
+        return added;
       }
-      if (open) return useLoadedSubtitle(loaded, 'Subtitles saved.');
+      if (tracks) info.subtitles = tracks;
+      if (open) { await useLoadedSubtitle(loaded, 'Subtitles saved.'); return 'Added and switched on.'; }
       // Closed while it was downloading: it joins the list and nothing is switched.
       if (loaded.track && !info.subtitles.some(t => t.index === loaded.track.index)) info.subtitles.push(loaded.track);
       renderTracks(); toast('Subtitles added.');
@@ -2738,6 +2746,8 @@ async function applyHistory(state, withoutPush) {
       else if (season !== null) showSeason(season);
     }
   });
+  // Something waiting for the player to be left runs after this step is recorded.
+  if (fromPlayer && afterPlayer) { setTimeout(afterPlayer); afterPlayer = null; }
 }
 const navHistory = createHistory({
   capture: () => ({
