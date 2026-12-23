@@ -70,7 +70,7 @@ test('higher resolution download preserves original, filters files, compares edi
     // The 1-second clip may already be over when the window looks, so the player opening is what is checked here, not its clock.
     await page.locator('.edition-card').first().getByRole('button', { name: 'Play this edition', exact: true }).click();
     await expect(page.locator('video')).toHaveCount(1);
-    await page.getByRole('button', { name: 'Back to library (Esc)' }).click();
+    await page.getByRole('button', { name: 'Back (Esc)' }).click();
     // A known incomplete checkpoint, not whatever a 1-second clip happened to save.
     await page.evaluate(id => window.matro.save({ progress: { [id]: { position: 1, duration: 6, completed: false, updated: Date.now() } } }), old.id);
     await expect.poll(() => page.evaluate(async id => (await window.matro.load()).progress[id]?.position, old.id)).toBe(1);
@@ -91,12 +91,12 @@ test('higher resolution download preserves original, filters files, compares edi
     await fresh.click();
     await expect(restored.getByRole('dialog', { name: 'Which edition?' })).toHaveCount(0);
     await expect.poll(() => restored.locator('video').evaluate(v => v.currentTime)).toBeGreaterThan(.1); // the favourite is the longer clip
-    await restored.getByRole('button', { name: 'Back to library (Esc)' }).click();
+    await restored.getByRole('button', { name: 'Back (Esc)' }).click();
     await expect.poll(async () => (await progressOf(favorite))?.position || 0).toBeGreaterThan(0);
     expect((await progressOf(old.id)).position).toBe(0);
 
     // Resume continues the file that has the checkpoint, whatever the favourite is.
-    await restored.getByRole('button', { name: 'Back to library (Esc)' }).click().catch(() => {});
+    await restored.getByRole('button', { name: 'Back (Esc)' }).click().catch(() => {});
     const favoriteBefore = (await progressOf(favorite)).position;
     await seed(old.id, { position: 1, duration: 6, completed: false, updated: Date.now() });
     await restored.reload();
@@ -104,7 +104,7 @@ test('higher resolution download preserves original, filters files, compares edi
     await expect(resume).toHaveText(/Resume/);
     await resume.click();
     await expect.poll(() => restored.locator('video').evaluate(v => v.currentTime)).toBeGreaterThan(1.3); // it started at the seeded 1 s
-    await restored.getByRole('button', { name: 'Back to library (Esc)' }).click();
+    await restored.getByRole('button', { name: 'Back (Esc)' }).click();
     // Playback advanced from the seeded second, and the progress write went to the original file, not the favourite.
     await expect.poll(async () => (await progressOf(old.id)).position).toBeGreaterThan(1.2);
     expect((await progressOf(favorite)).position).toBe(favoriteBefore);

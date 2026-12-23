@@ -123,7 +123,8 @@ test('count as watched near the end marks movies and episodes on leave/beforeunl
     await page.waitForTimeout(300);
     expect(readState().progress?.[movieAId]?.completed).toBe(false);
     await page.mouse.move(200, 200);
-    await page.getByRole('button', { name: 'Back to library (Esc)' }).click();
+    await page.getByRole('button', { name: 'Back (Esc)' }).click();
+    await page.getByRole('button', { name: 'Close details' }).click();
     await expect.poll(() => readState().progress?.[movieAId]?.completed).toBe(true);
     expect(readState().progress[movieAId].manual).toBe(false);
 
@@ -138,6 +139,7 @@ test('count as watched near the end marks movies and episodes on leave/beforeunl
     await expect.poll(() => readState().progress?.[ep1Id]?.completed).toBe(true);
     expect(readState().progress[ep1Id].manual).toBe(false);
     await page.keyboard.press('Escape');
+    await page.getByRole('button', { name: 'Close details' }).click();
     await expect(page.getByRole('button', { name: 'Profile: head' })).toBeVisible();
 
     // 3. beforeunload while playing near the end marks watched.
@@ -148,6 +150,7 @@ test('count as watched near the end marks movies and episodes on leave/beforeunl
     await expect.poll(() => readState().progress?.[movieCId]?.position || 0).toBeGreaterThanOrEqual(1019);
     expect(readState().progress?.[movieCId]?.completed).toBe(false);
     await page.reload();
+    await page.getByRole('button', { name: 'Close details' }).click();
     await expect(page.getByRole('button', { name: 'Profile: head' })).toBeVisible();
     await expect.poll(() => readState().progress?.[movieCId]?.completed).toBe(true);
     expect(readState().progress[movieCId].manual).toBe(false);
@@ -160,6 +163,7 @@ test('count as watched near the end marks movies and episodes on leave/beforeunl
     await expect.poll(() => readState().progress?.[movieDId]?.completed).toBe(true);
     expect(readState().progress[movieDId].manual).toBe(false);
     await page.keyboard.press('Escape');
+    await page.getByRole('button', { name: 'Close details' }).click();
     await expect(page.getByRole('button', { name: 'Profile: head' })).toBeVisible();
 
     // 5. Film already saved near the end, opened and left without playing, must NOT mark watched.
@@ -174,6 +178,7 @@ test('count as watched near the end marks movies and episodes on leave/beforeunl
     await page.locator('.detail-actions').getByRole('button', { name: /^Resume / }).click();
     await expect(page.locator('#video')).toBeVisible();
     await page.keyboard.press('Escape');
+    await page.getByRole('button', { name: 'Close details' }).click();
     await expect(page.getByRole('button', { name: 'Profile: head' })).toBeVisible();
     await page.unroute(`**/api/items/${movieEId}/direct*`);
     await page.waitForTimeout(300);
@@ -197,7 +202,7 @@ test('count as watched near the end marks movies and episodes on leave/beforeunl
     await seekTo(page, 1020);
     await expect.poll(() => readState().progress?.[movieBId]?.position || 0).toBeGreaterThanOrEqual(1019);
     await page.mouse.move(200, 200);
-    await page.getByRole('button', { name: 'Back to library (Esc)' }).click();
+    await page.getByRole('button', { name: 'Back (Esc)' }).click();
     await expect(page.locator('.cw', { hasText: 'Night Ferry' })).toBeVisible();
     await page.waitForTimeout(400);
     expect(readState().progress?.[movieBId]?.completed).toBe(false);
