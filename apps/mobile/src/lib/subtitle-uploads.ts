@@ -4,6 +4,7 @@ import { Directory, File, Paths } from 'expo-file-system';
 import { fetch } from 'expo/fetch';
 import { mediaHeaders, type MatroUser } from '../../../../packages/core/client/server';
 import { toVtt } from '../../../../packages/core/client/subtitle-vtt.js';
+import { fetchWithDeadline } from '../../../../packages/core/client/offline-rules.js';
 import { uploadSubtitle } from './admin';
 import { subtitleFileProblem } from './names';
 import { changeSavedSubtitles, savedTitle } from './offline';
@@ -52,9 +53,10 @@ export async function queueSubtitle(base: string, user: MatroUser, itemId: strin
 export async function keepOnPhone(base: string, user: MatroUser, itemId: string, track: AddedTrack) {
   try {
     if (!await savedTitle(base, user, itemId)) return true;
-    const response = await fetch(`${base}/api/items/${encodeURIComponent(itemId)}/subtitles/u${track.id}`, { headers: { 'x-matro': '1', 'x-matro-client': 'native', ...await mediaHeaders(base) } });
-    if (!response.ok) return false;
-    const vtt = await response.text();
+    const headers = { 'x-matro': '1', 'x-matro-client': 'native', ...await mediaHeaders(base) };
+    const vtt = await fetchWithDeadline(signal => fetch(`${base}/api/items/${encodeURIComponent(itemId)}/subtitles/u${track.id}`, { headers, signal }),
+      async response => response.ok ? response.text() : undefined, { requestMs: 35000, bodyMs: 35000 });
+    if (vtt === undefined) return false;
     await changeSavedSubtitles(base, user, itemId, info => keepServerSubtitle(info, track, vtt));
     return true;
   } catch { return false; }

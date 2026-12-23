@@ -1,7 +1,7 @@
 ﻿import { useEffect, useRef, useState } from 'react';
 import { ScrollView } from 'react-native';
 import { File } from 'expo-file-system';
-import { nameFor, subtitleTracks } from '../../../../packages/core/client/library';
+import { episodeCode, nameFor, subtitleTracks } from '../../../../packages/core/client/library';
 import { uploadSubtitleIndex } from '../../../../packages/core/client/subtitle-index.js';
 import { SubtitleSheet } from '../components/TitleSheets';
 import type { ArtProps } from '../components/LibraryParts';
@@ -77,6 +77,18 @@ export function PlayerSheets({ base, headers, panel, show, close, landscape, wid
     try { await p.reloadSubtitles(uploadSubtitleIndex(id)); }
     catch (error) { if (alive.current) p.showNotice(error instanceof Error ? error.message : 'Could not load the saved subtitles.'); }
   };
+  // Autoplay may move on, or the sheet close, while a subtitle is being added: say what really happened.
+  const addedFound = async (track: AddedTrack, open: boolean) => {
+    if (!alive.current || current.current !== item.id) {
+      const text = `Added to ${nameFor(data, item)}${item.kind === 'show' ? ` · ${episodeCode(item)}` : ''}. It is ready when you play it.`;
+      if (!open) p.showNotice(text);
+      return text;
+    }
+    try {
+      await p.reloadSubtitles(uploadSubtitleIndex(track.id), open);
+      return open ? 'Added and switched on.' : 'Added.';
+    } catch { if (!open) p.showNotice('Subtitles added.'); return 'Added.'; }
+  };
   const subtitles = p.info ? subtitleTracks(p.info) : [];
   const quality = shownQuality(p.qualities, p.quality);
   const back = panel && parent(panel);
@@ -90,8 +102,7 @@ export function PlayerSheets({ base, headers, panel, show, close, landscape, wid
       position={subtitlePosition} onPosition={setSubtitlePosition} style={subStyle} onStyle={changeSubtitleStyle} />
     : panel === 'tracks/find' ? <ScrollView style={{ flexGrow: 0, flexShrink: 1 }} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled"><Pad>
       <SubtitleSearch key={item.id} base={base} item={item} name={nameFor(data, item)} user={data.user} preferences={data.preferences} offline={offline}
-        currentLanguage={subtitles.find(track => track.index === p.subtitle)?.language} onAddFile={() => void loadFile()}
-        onAdded={async (track: AddedTrack) => { if (current.current === item.id) await selectUploaded(track.id); }} />
+        onAddFile={() => void loadFile()} onAdded={addedFound} toast={p.showNotice} />
     </Pad></ScrollView>
     : panel === 'volume' ? <VolumeControl volume={p.volume} max={p.maxVolume} muted={p.muted} onMute={p.toggleMute}
       onChange={(value, save) => { const volume = p.setVolume(value); if (save) setPreference({ volume }); }} />

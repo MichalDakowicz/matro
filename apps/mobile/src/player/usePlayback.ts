@@ -365,7 +365,8 @@ export function usePlayback({ base, data, item, initialPosition, saved, offline 
   };
   const setVolume = (value: number) => { const next = clampVolume(value, maxVolume); player.volume = Math.min(1, next); player.muted = false; setMuted(false); setVolumeValue(next); return next; };
   const toggleMute = () => { player.muted = !player.muted; setMuted(player.muted); };
-  const reloadSubtitles = async (index: number) => {
+  /** `choose: false` only lists what was added, for a sheet closed before it arrived. */
+  const reloadSubtitles = async (index: number, choose = true) => {
     // A saved copy offers only what is on the phone, so its own list is read again.
     const kept = savedCopy && await savedTitle(base, data.user, item.id);
     if (savedCopy && kept) Object.assign(savedCopy, { info: kept.info, text: kept.text });
@@ -373,8 +374,8 @@ export function usePlayback({ base, data, item, initialPosition, saved, offline 
     if (!mounted.current) return;
     infoRef.current = details;
     setInfo(details);
-    await chooseSubtitle(index);
-    if (mounted.current) showNotice('Subtitles saved.');
+    if (choose) await chooseSubtitle(index);
+    if (mounted.current) showNotice(choose ? 'Subtitles saved.' : 'Subtitles added.');
   };
   const setSpeed = (next: number) => { rateRef.current = next; player.playbackRate = next; setRate(next); };
   const writePreference = usePlaybackPreferenceWrites(base, dataRef, offlineRef);

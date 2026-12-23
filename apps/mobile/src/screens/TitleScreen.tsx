@@ -131,7 +131,8 @@ export default function TitleScreen({ data, items, onBack, onPlay, onEdition, on
     </Sheet>
     <Sheet visible={!!finding} onClose={() => setFinding(null)} title="Find subtitles" keyboard>
       {finding && <SubtitleSearch key={finding.id} base={art.base} item={finding} name={name} user={data.user} preferences={data.preferences} offline={art.offline}
-        addedNote="Added. Ready for the next play." onAddFile={() => { setFinding(null); void pickSubtitles(finding); }} />}
+        toast={subtitles!.notify}
+        onAdded={(_, open) => { const text = 'Added. It is ready for the next play.'; if (!open) subtitles!.notify(text); return text; }} onAddFile={() => { setFinding(null); void pickSubtitles(finding); }} />}
     </Sheet>
     {subtitles && <SubtitleSheet send={subtitles.send} picked={picked} onClose={() => setPicked(null)} onDone={subtitles.notify} />}
     {online?.admin && online.tmdb && <MetadataSheet {...art} visible={menu === 'metadata'} items={items} name={name} onClose={() => setMenu(null)} onChanged={(metadata, message) => { online.onMetadata(metadata); online.notify(message); }} />}
