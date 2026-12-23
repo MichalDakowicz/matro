@@ -268,6 +268,8 @@ test('desktop update checks require opt-in and remember the setting across launc
 });
 
 test('desktop picture-in-picture keeps playback and watch progress on the same video', async ({}, testInfo) => {
+  // Chromium's picture-in-picture window is its own: always on top of the person's screen and out of test-window.cjs's reach.
+  test.skip(process.platform === 'win32' && !process.env.CI, 'Opens an always-on-top window over the screen; runs in CI.');
   const { mkv } = await fixtures(), profile = testInfo.outputPath('profile');
   const file = path.join(profile, `${path.parse(mkv).name}.mp4`), item = describe(file);
   await fs.mkdir(profile, { recursive: true });

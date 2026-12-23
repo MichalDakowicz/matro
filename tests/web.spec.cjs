@@ -13,6 +13,8 @@ async function signOut(page) {
 }
 
 test('web picture-in-picture can return to inline playback and hides without API support', async () => {
+  // Chromium's picture-in-picture window is its own: always on top of the person's screen and out of test-window.cjs's reach.
+  test.skip(process.platform === 'win32' && !process.env.CI, 'Opens an always-on-top window over the screen; runs in CI.');
   const f = await fixtures(), root = await fs.mkdtemp(path.join(f.dir, 'web-pip-'));
   const media = path.join(root, 'media'); await fs.mkdir(media);
   await fs.copyFile(f.mkv, path.join(media, 'Northbound.mkv'));

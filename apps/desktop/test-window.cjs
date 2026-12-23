@@ -1,15 +1,39 @@
-const { screen } = require('electron');
+const { BrowserWindow, screen } = require('electron');
 
-// Playwright runs open real windows: keep them silent and off the user's primary monitor.
+// Playwright runs open real windows. They stay silent, and on Windows, where someone is working at the screen: invisible,
+// click-through, past every monitor, never on top and never focused. Page focus needs no help, Playwright emulates it.
 module.exports = function configureTestWindows(app) {
   if (app.isPackaged || process.env.MATRO_TEST_WINDOW !== '1') return;
   app.commandLine.appendSwitch('mute-audio');
+  // Linux runs are on a virtual screen.
+  if (process.platform !== 'win32') return;
+  // A window nobody sees must keep painting and playing.
+  app.commandLine.appendSwitch('disable-renderer-backgrounding');
+  app.commandLine.appendSwitch('disable-background-timer-throttling');
+  app.commandLine.appendSwitch('disable-backgrounding-occluded-windows');
+  app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion');
+  // A window created shown is on screen before it can be patched here, so such a place reads this and shows it later.
+  app.matroQuietWindows = true;
+  app.focus = () => {};
+  // Windows can still hand a window the focus natively, on maximize, fullscreen or a second launch of the app.
+  // No focus event says so for a window that cannot be focused, so give it back after each of those.
+  const letGo = win => { if (!win.isDestroyed()) { win.setFocusable(true); win.blur(); win.setFocusable(false); } };
+  const letAllGo = () => setImmediate(() => BrowserWindow.getAllWindows().forEach(letGo));
+  app.on('second-instance', letAllGo);
   app.on('browser-window-created', (_event, win) => {
-    const primary = screen.getPrimaryDisplay();
-    const display = screen.getAllDisplays().find(({ id }) => id !== primary.id);
-    if (!display) return;
-    const area = display.workArea, bounds = win.getBounds();
-    const width = Math.min(bounds.width, area.width), height = Math.min(bounds.height, area.height);
-    win.setBounds({ x: area.x + Math.floor((area.width - width) / 2), y: area.y + Math.floor((area.height - height) / 2), width, height });
+    // Transparent as well as off screen: maximize and fullscreen bring a window back onto the nearest monitor.
+    win.setOpacity(0);
+    win.setIgnoreMouseEvents(true);
+    win.setPosition(Math.max(...screen.getAllDisplays().map(({ bounds }) => bounds.x + bounds.width)) + 100, screen.getPrimaryDisplay().bounds.y);
+    // Not focusable also keeps maximize and fullscreen from activating; restoring a minimized window would anyway.
+    win.setFocusable(false);
+    for (const name of ['showInactive', 'maximize', 'unmaximize', 'setFullScreen']) {
+      const call = win[name].bind(win);
+      // Again a moment later: the focus can arrive after the call returns.
+      win[name] = (...args) => { call(...args); letGo(win); setTimeout(letGo, 100, win); };
+    }
+    win.show = () => win.showInactive();
+    win.on('closed', letAllGo);
+    win.focus = win.moveTop = win.minimize = win.setAlwaysOnTop = () => {};
   });
 };
