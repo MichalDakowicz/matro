@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { audioMeta, audioRows, filterPlaceholder, shownQuality, subtitleFilterShown, subtitleItems, timingMeta } from '../player/trackList.ts';
 import { boostBadge, volumePresets } from '../player/volume.ts';
+import { subtitleTracks } from '../../../../packages/core/client/library.ts';
 
 const sub = (index: number, language: string, title = '', extra = {}) => ({ index, language, title, codec: 'subrip', text: true, ...extra });
 // An MKV with many subtitles: English three times (one a repeat), Polish, and 30 other languages.
@@ -65,4 +66,10 @@ test('volume presets only where boost works, and the boost badge', () => {
   assert.equal(boostBadge(1.3, false), '130%');
   assert.equal(boostBadge(1, false), '');
   assert.equal(boostBadge(1.3, true), '');
+});
+test('a found subtitle keeps its whole release name and says where it came from, an upload says it is one', () => {
+  const info = { duration: 1, directPlay: true, audio: [], embedded: [], uploaded: [
+    { id: 1766500000001, language: 'pl', name: 'Northbound.2020.PL.1080p', found: true }, { id: 2, language: 'en', name: 'Mine' }] };
+  const rows = subtitleItems(subtitleTracks(info), { selected: null }).filter(row => row.kind === 'track');
+  assert.deepEqual(rows.map(row => [row.title, row.meta]).sort(), [['Mine', 'Uploaded'], ['Northbound.2020.PL.1080p', 'Found on OpenSubtitles']]);
 });

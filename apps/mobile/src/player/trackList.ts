@@ -10,7 +10,7 @@ type Entry = { track: Track; title: string; labels: string[]; usable: boolean; p
 type Group = { language: string; name: string; preferred: boolean; tracks: Entry[]; folded: Entry[] };
 export type SubtitleItem =
   | { kind: 'section'; key: string; label: string }
-  | { kind: 'track'; key: string; index: number; name: string; title: string; meta: string; usable: boolean }
+  | { kind: 'track'; key: string; index: number; name: string; title: string; meta: string; usable: boolean; /** A release name, shown whole. */ wrap?: boolean }
   | { kind: 'more'; key: string; language: string; label: string; open: boolean }
   | { kind: 'empty'; key: string; text: string };
 
@@ -34,9 +34,10 @@ export function subtitleItems(tracks: Track[], { preferences, audioLanguage, sel
     const label = group.preferred ? 'Your languages' : 'Other languages';
     if (sections && label !== section) { items.push({ kind: 'section', key: `section-${label}`, label }); section = label; }
     for (const { track, title, labels, usable, position, detail } of entries) {
-      const note = track.sidecar ? 'File next to video' : track.bitmap ? 'Image' : usable ? '' : 'Can’t play';
+      const { found, uploaded } = track as Track;
+      const note = found ? 'Found on OpenSubtitles' : uploaded ? 'Uploaded' : track.sidecar ? 'File next to video' : track.bitmap ? 'Image' : usable ? '' : 'Can’t play';
       items.push({ kind: 'track', key: `track-${track.index}`, index: track.index, name: group.language === 'und' ? `Track ${position}` : group.name,
-        title, meta: [...labels, detail, note].filter(Boolean).join(' · '), usable });
+        title, meta: [...labels, detail, note].filter(Boolean).join(' · '), usable, ...(found ? { wrap: true } : {}) });
     }
     shown += entries.length;
     if (group.folded.length && !words) items.push({ kind: 'more', key: `more-${group.language}`, language: group.language, open,

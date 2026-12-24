@@ -5,10 +5,10 @@ import { FocusPressable as Pressable, isAndroidTv } from '../components/TvFocus'
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
 import { File } from 'expo-file-system';
-import type { Item, Library, Metadata } from '../lib/server';
+import type { Item, Library, Metadata, TrackPreference } from '../lib/server';
 import type { SubtitleKind } from '../lib/admin';
 import { episodeKey, episodeWatcher, includeEpisodeEditions, seasonKey, seasonKeys, seasonLabel, seasonOf } from '../../../../packages/core/client/watch-progress.js';
-import { chosenEdition, editionDetail, editionKey, editionNames, editionsOf, episodeCode, episodeEditionServer, episodeWatched, formatTime, metadataFor, nameFor, resumeItem, titleKey } from '../../../../packages/core/client/library';
+import { chosenEdition, editionDetail, trackKey, editionKey, editionNames, editionsOf, episodeCode, episodeEditionServer, episodeWatched, formatTime, metadataFor, nameFor, resumeItem, titleKey } from '../../../../packages/core/client/library';
 import { markLabel, markSeasonLabel, markShowLabel, resumeLabel, saveLabel as saveText, seasonChip } from '../../../../packages/core/client/title-text.js';
 import { plural, titleFacts } from '../lib/text';
 import { confirmStartOver } from '../lib/confirm';
@@ -23,7 +23,7 @@ import { Overview } from '../components/Overview';
 import { Backdrop, Glass, GlassScope } from '../components/Glass';
 import { MetadataSheet, SubtitleSheet } from '../components/TitleSheets';
 import { SubtitleSearch } from '../player/SubtitleSearch';
-import { supportsFindSubtitles } from '../lib/find-subtitles';
+import { addedChoice, ON_NEXT_PLAY, supportsFindSubtitles } from '../lib/find-subtitles';
 import { colors, fonts, radius, themed } from '../theme';
 
 type Props = ArtProps & {
@@ -32,7 +32,8 @@ type Props = ArtProps & {
   onMark: (items: Item[], done: boolean) => void;
   /** Present when the server can be reached: subtitle upload for everyone, TMDB fixes for the head account when the server has TMDB. */
   /** Adds a picked subtitle file: uploaded now, or queued when the server cannot be reached. Offline it only applies to saved titles. */
-  subtitles?: { send: (item: Item, file: File, label: { name: string; language: string; kind: SubtitleKind }) => Promise<{ result: 'sent' | 'queued'; id?: number }>; notify: (text: string) => void };
+  subtitles?: { send: (item: Item, file: File, label: { name: string; language: string; kind: SubtitleKind }) => Promise<{ result: 'sent' | 'queued'; id?: number; track?: { name: string; language: string } }>; notify: (text: string) => void;
+    /** Makes an added subtitle the title's choice. */ remember: (key: string, patch: TrackPreference) => void };
   online?: { admin: boolean; tmdb: boolean; notify: (text: string) => void; onMetadata: (metadata: Record<string, Metadata>) => void };
   /** Ratings and the Mnemo button; present when the server can be reached. */
   rate?: RateProps; initialSeason?: number; /** The file the person opened, e.g. from history: what Play falls back to when nothing is in progress. */ opened?: string;
@@ -67,6 +68,8 @@ export default function TitleScreen({ data, items, onBack, onPlay, onEdition, on
   // A server without the feature keeps the plain upload.
   const findable = supportsFindSubtitles(data);
   const [finding, setFinding] = useState<Item | null>(null);
+  // Whatever was just added from this page is on when the title is next played.
+  const remember = (of: Item, track: { name: string; language: string }) => subtitles!.remember(trackKey(of), addedChoice(track));
   const pickSubtitles = async (target: Item) => {
     try {
       const result = await File.pickFileAsync({ mimeTypes: ['*/*'] });
@@ -132,9 +135,14 @@ export default function TitleScreen({ data, items, onBack, onPlay, onEdition, on
     <Sheet visible={!!finding} onClose={() => setFinding(null)} title="Find subtitles" keyboard>
       {finding && <SubtitleSearch key={finding.id} base={art.base} item={finding} name={name} user={data.user} preferences={data.preferences} offline={art.offline}
         toast={subtitles!.notify}
-        onAdded={(_, open) => { const text = 'Added. It is ready for the next play.'; if (!open) subtitles!.notify(text); return text; }} onAddFile={() => { setFinding(null); void pickSubtitles(finding); }} />}
+        onAdded={(track, open) => { remember(finding, track); if (!open) subtitles!.notify(ON_NEXT_PLAY); return ON_NEXT_PLAY; }} onAddFile={() => { setFinding(null); void pickSubtitles(finding); }} />}
     </Sheet>
-    {subtitles && <SubtitleSheet send={subtitles.send} picked={picked} onClose={() => setPicked(null)} onDone={subtitles.notify} />}
+    {subtitles && <SubtitleSheet send={async (target, file, label) => {
+      const sent = await subtitles.send(target, file, label);
+      // A queued file has no server track yet, but keeps the name it was given.
+      if (sent.track || sent.result === 'queued') remember(target, sent.track ?? label);
+      return { ...sent, message: sent.track ? ON_NEXT_PLAY : undefined };
+    }} picked={picked} onClose={() => setPicked(null)} onDone={subtitles.notify} />}
     {online?.admin && online.tmdb && <MetadataSheet {...art} visible={menu === 'metadata'} items={items} name={name} onClose={() => setMenu(null)} onChanged={(metadata, message) => { online.onMetadata(metadata); online.notify(message); }} />}
   </View></GlassScope>;
 }

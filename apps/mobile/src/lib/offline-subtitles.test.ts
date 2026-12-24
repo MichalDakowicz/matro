@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { attachSubtitle, detachSubtitle, keepServerSubtitle, reconcileSubtitle } from './offline-subtitles.ts';
+import { attachSubtitle, detachSubtitle, dropSubtitles, keepServerSubtitle, reconcileSubtitle, unlisted } from './offline-subtitles.ts';
 import { subtitleRouteKey, uploadSubtitleIndex } from '../../../../packages/core/client/subtitle-index.js';
 
 const info = { duration: 1, directPlay: true, audio: [], embedded: [], uploaded: [{ id: 7, language: 'en', name: 'Server' }] };
@@ -33,4 +33,8 @@ test('a found subtitle joins the saved copy once and its 13-digit id survives th
   const twice = keepServerSubtitle(keepServerSubtitle(info, found, 'a').info, found, 'b');
   assert.deepEqual(twice.info.uploaded.map(track => track.id), [7, found.id]);
   assert.equal(subtitleRouteKey(Number(Object.keys(twice.write)[0])), `u${found.id}`);
+});
+test('matching the server keeps a file still waiting to be uploaded', () => {
+  const waiting = attachSubtitle(info, 'k', label, 'WEBVTT', () => 0).info;
+  assert.deepEqual(dropSubtitles(waiting, unlisted({ ...info, uploaded: [] }))!.info.uploaded.map(track => track.id), [-1]);
 });

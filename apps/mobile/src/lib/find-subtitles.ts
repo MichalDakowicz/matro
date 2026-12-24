@@ -5,7 +5,7 @@ import type { SubtitleKind } from './admin';
 
 export type FoundSubtitle = { token: string; name: string; language: string; kind: SubtitleKind; exact?: boolean; region?: string | null };
 export type Searched = { title: string; year: number | null; season: number | null; episode: number | null; language: string };
-export type AddedTrack = { id: number; name: string; language: string; kind?: string };
+export type AddedTrack = { id: number; name: string; language: string; kind?: string; found?: boolean };
 export type SubtitleAccount = { enabled: boolean; account: { name: string; refused: boolean } | null; quota: { remaining: number; allowed: number | null; resetAt: number | null } | null };
 
 export const supportsFindSubtitles = (data: { features?: string[] }) => !!data.features?.includes('findSubtitles');
@@ -43,3 +43,7 @@ export function searchProblem(error: unknown, owner: boolean): SearchProblem {
   if (code === 'account-limit') return { text: message };
   return { text: message, retry: true, settings: owner && (code === 'unreachable' || code === 'key-refused') };
 }
+
+/** The choice that makes an added subtitle the one on at the next play; a later choice in the player replaces it. */
+export const addedChoice = (track: { name: string; language: string }) => ({ subtitle: { language: track.language, title: track.name, codec: 'vtt' }, off: false });
+export const ON_NEXT_PLAY = 'Added. It will be on when you play it.';

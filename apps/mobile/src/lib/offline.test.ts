@@ -9,7 +9,7 @@ import { offlineRows } from '../../../../packages/core/client/offline-rows.js';
 import * as client from '../../../../packages/core/client/server.ts';
 import * as library from '../../../../packages/core/client/library.ts';
 import { subtitleTracks } from '../../../../packages/core/client/library.ts';
-import { attachSubtitle, detachSubtitle, reconcileSubtitle } from './offline-subtitles.ts';
+import { attachSubtitle, detachSubtitle, dropSubtitles, reconcileSubtitle } from './offline-subtitles.ts';
 import * as subtitleIndex from '../../../../packages/core/client/subtitle-index.js';
 import * as playbackStatus from '../../../../packages/core/client/playback-status.js';
 const { sidecarSubtitleIndex, uploadSubtitleIndex } = subtitleIndex;
@@ -2351,4 +2351,17 @@ test('a subtitle added on the phone plays from the saved copy, then is swapped f
   assert.deepEqual(await tracks(), [9]);
   assert.equal(await offline.changeSavedSubtitles(base, user, 'one', info => detachSubtitle(info, 'b')), false);
   assert.equal(await offline.changeSavedSubtitles(base, user, 'missing', info => ({ info })), false);
+});
+
+test('a subtitle deleted on the server leaves the saved copy, so it is neither listed nor picked again', async () => {
+  const { offline, fixture, records } = setup();
+  const request = fixture.fetch;
+  fixture.info = { ...fixture.info, uploaded: [{ id: 9, language: 'pl', name: 'Deleted later' }] };
+  fixture.fetch = async (url, ...rest) => String(url).includes('/subtitles/u9') ? new Response('WEBVTT old') : request(url, ...rest);
+  await offline.saveOffline(base, user, items('one')[0], 'One');
+  await until(async () => (await records()).some(record => record.complete));
+  assert.equal(await offline.changeSavedSubtitles(base, user, 'one', info => dropSubtitles(info, track => track.id === 9)), true);
+  const saved = (await offline.savedTitle(base, user, 'one'))!;
+  assert.deepEqual(plain(saved.info.uploaded), []);
+  assert.equal(await offline.savedCaption(saved, uploadSubtitleIndex(9)), '');
 });

@@ -37,7 +37,7 @@ export const continueItems = (data: Library, groups: Item[][]) => continueWatchi
 export function subtitleTracks(info: Info): Track[] {
   return [
     ...info.embedded,
-    ...info.uploaded.map(track => ({ index: uploadSubtitleIndex(track.id), language: track.language, title: track.name, codec: 'vtt', text: true, forced: track.kind === 'forced', sdh: track.kind === 'sdh' })),
+    ...info.uploaded.map(track => ({ index: uploadSubtitleIndex(track.id), language: track.language, title: track.name, codec: 'vtt', text: true, forced: track.kind === 'forced', sdh: track.kind === 'sdh', uploaded: true, found: track.found })),
     ...(info.files || []).map(track => ({ ...track, index: sidecarSubtitleIndex(track.id), text: true, sidecar: true })),
   ];
 }

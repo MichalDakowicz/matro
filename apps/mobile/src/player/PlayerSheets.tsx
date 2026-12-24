@@ -1,13 +1,13 @@
 ﻿import { useEffect, useRef, useState } from 'react';
 import { ScrollView } from 'react-native';
 import { File } from 'expo-file-system';
-import { episodeCode, nameFor, subtitleTracks } from '../../../../packages/core/client/library';
+import { episodeCode, nameFor, subtitleTracks, trackKey } from '../../../../packages/core/client/library';
 import { uploadSubtitleIndex } from '../../../../packages/core/client/subtitle-index.js';
 import { SubtitleSheet } from '../components/TitleSheets';
 import type { ArtProps } from '../components/LibraryParts';
 import { subtitleSearchEnabled, uploadSubtitle } from '../lib/admin';
-import type { Item, Library, Preferences } from '../lib/server';
-import { supportsFindSubtitles, type AddedTrack } from '../lib/find-subtitles';
+import type { Item, Library, Preferences, TrackPreference } from '../lib/server';
+import { addedChoice, supportsFindSubtitles, type AddedTrack } from '../lib/find-subtitles';
 import { keepOnPhone } from '../lib/subtitle-uploads';
 import { PlaybackSheet, settingsTitles, type SettingsView } from './PlaybackSheet';
 import { pickSubtitleFile } from './pickSubtitleFile';
@@ -36,11 +36,11 @@ type Props = ArtProps & {
   p: ReturnType<typeof usePlayback>; offline?: boolean; bitmap: boolean; subtitlePosition: SubtitlePosition;
   setSubtitlePosition: (position: SubtitlePosition) => void; subStyle: SubtitleStyle; changeSubtitleStyle: (change: Partial<SubtitleStyle>) => void;
   editing: ReturnType<typeof useSkipEditing>; sleep: ReturnType<typeof useSleepTimer>; background: boolean; setBackground: (value: boolean) => void;
-  setPreference: (patch: Partial<Preferences>) => void; onSelect: (item: Item) => void; onComplete: (item: Item) => void | Promise<void | boolean>;
+  setPreference: (patch: Partial<Preferences>) => void; onSelect: (item: Item) => void; onRememberTracks: (key: string, patch: TrackPreference) => void; onComplete: (item: Item) => void | Promise<void | boolean>;
 };
 
 export function PlayerSheets({ base, headers, panel, show, close, landscape, width, height, data, item, episodes, p, offline, bitmap,
-  subtitlePosition, setSubtitlePosition, subStyle, changeSubtitleStyle, editing, sleep, background, setBackground, setPreference, onSelect, onComplete }: Props) {
+  subtitlePosition, setSubtitlePosition, subStyle, changeSubtitleStyle, editing, sleep, background, setBackground, setPreference, onSelect, onComplete, onRememberTracks }: Props) {
   const [canSearch, setCanSearch] = useState(false), [picked, setPicked] = useState<{ item: Item; file: File } | null>(null);
   const picker = useRef(false), alive = useRef(true);
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
@@ -80,7 +80,8 @@ export function PlayerSheets({ base, headers, panel, show, close, landscape, wid
   // Autoplay may move on, or the sheet close, while a subtitle is being added: say what really happened.
   const addedFound = async (track: AddedTrack, open: boolean) => {
     if (!alive.current || current.current !== item.id) {
-      const text = `Added to ${nameFor(data, item)}${item.kind === 'show' ? ` · ${episodeCode(item)}` : ''}. It is ready when you play it.`;
+      onRememberTracks(trackKey(item), addedChoice(track));
+      const text = `Added to ${nameFor(data, item)}${item.kind === 'show' ? ` · ${episodeCode(item)}` : ''}. It will be on when you play it.`;
       if (!open) p.showNotice(text);
       return text;
     }

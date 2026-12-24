@@ -15,15 +15,15 @@ import { failure } from '../lib/network-errors';
 
 
 /** Name, language and type for a subtitle file the person just picked. Everyone who watches the title can then choose it in the player. */
-export function SubtitleSheet({ send: add, picked, onClose, onDone }: { send: (item: Item, file: File, label: { name: string; language: string; kind: SubtitleKind }) => Promise<{ result: 'sent' | 'queued'; id?: number }>; picked: { item: Item; file: File } | null; onClose: () => void; onDone: (message: string, id?: number) => void }) {
+export function SubtitleSheet({ send: add, picked, onClose, onDone }: { send: (item: Item, file: File, label: { name: string; language: string; kind: SubtitleKind }) => Promise<{ result: 'sent' | 'queued'; id?: number; message?: string }>; picked: { item: Item; file: File } | null; onClose: () => void; onDone: (message: string, id?: number) => void }) {
   const [name, setName] = useState(''), [language, setLanguage] = useState('en'), [kind, setKind] = useState<SubtitleKind>('full'), [busy, setBusy] = useState(false), [error, setError] = useState('');
   useEffect(() => { if (picked) { setName(subtitleName(picked.file.name)); setError(''); } }, [picked]);
   const send = async () => {
     if (!picked || busy) return;
     setBusy(true); setError('');
     try {
-      const { result, id } = await add(picked.item, picked.file, { name: name.trim(), language, kind });
-      onDone(result === 'queued' ? SUBTITLE_UPLOAD_COPY.queued : `Added “${name.trim()}”. Pick it in the player’s subtitle list.`, id); onClose();
+      const { result, id, message } = await add(picked.item, picked.file, { name: name.trim(), language, kind });
+      onDone(result === 'queued' ? SUBTITLE_UPLOAD_COPY.queued : message ?? 'Added. Pick it in the player’s subtitle list.', id); onClose();
     } catch (e) { setError(failure(e, 'Couldn’t upload the subtitles.')); }
     finally { setBusy(false); }
   };

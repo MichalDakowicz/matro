@@ -31,3 +31,13 @@ export async function reconcileSubtitle(info: Info, key: string, server: Server,
 export function keepServerSubtitle(info: Info, server: Server, vtt: string) {
   return { info: { ...info, uploaded: [...without(info, server.id).uploaded, server] }, write: { [uploadSubtitleIndex(server.id)]: vtt } };
 }
+/** Takes subtitles, with their text, out of the saved copy. */
+export function dropSubtitles(info: Info, gone: (track: Server) => boolean) {
+  const dropped = info.uploaded.filter(gone);
+  return dropped.length ? { info: { ...info, uploaded: info.uploaded.filter(track => !gone(track)) }, remove: dropped.map(track => uploadSubtitleIndex(track.id)) } : null;
+}
+/** Added subtitles the server no longer lists. Negative ids are files on this phone still waiting to be uploaded. */
+export const unlisted = (server: Info) => {
+  const listed = new Set(server.uploaded.map(track => track.id));
+  return (track: Server) => track.id > 0 && !listed.has(track.id);
+};

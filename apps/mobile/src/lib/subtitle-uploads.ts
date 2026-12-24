@@ -2,13 +2,13 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Directory, File, Paths } from 'expo-file-system';
 import { fetch } from 'expo/fetch';
-import { mediaHeaders, type MatroUser } from '../../../../packages/core/client/server';
+import { mediaHeaders, type Info, type MatroUser } from '../../../../packages/core/client/server';
 import { toVtt } from '../../../../packages/core/client/subtitle-vtt.js';
 import { fetchWithDeadline } from '../../../../packages/core/client/offline-rules.js';
 import { uploadSubtitle } from './admin';
 import { subtitleFileProblem } from './names';
-import { changeSavedSubtitles, savedTitle } from './offline';
-import { attachSubtitle, detachSubtitle, keepServerSubtitle, reconcileSubtitle } from './offline-subtitles';
+import { changeSavedSubtitles, savedTitle, savedTitles } from './offline';
+import { attachSubtitle, detachSubtitle, dropSubtitles, keepServerSubtitle, reconcileSubtitle, unlisted } from './offline-subtitles';
 import type { AddedTrack } from './find-subtitles';
 import { recoveryScope } from './offline-storage';
 import { createSubtitleQueue, type SubtitleLabel } from './subtitle-queue';
@@ -62,11 +62,24 @@ export async function keepOnPhone(base: string, user: MatroUser, itemId: string,
   } catch { return false; }
 }
 
+/** A subtitle deleted on the server leaves every copy saved on this phone. */
+export async function forgetOnPhone(base: string, user: MatroUser, subtitleId: number) {
+  for (const { id } of await savedTitles(base, user)) await changeSavedSubtitles(base, user, id, info => dropSubtitles(info, track => track.id === subtitleId));
+}
+/** A saved copy keeps only the added subtitles its server still lists. Negative ids are files still waiting to be uploaded. */
+export async function dropUnlisted(base: string, user: MatroUser, itemId: string, server: Info) {
+  await changeSavedSubtitles(base, user, itemId, info => dropSubtitles(info, unlisted(server)));
+}
+
 /** Uploads now when the server answers, queues otherwise. Returns what the person should be told. */
-export async function addSubtitle(base: string, user: MatroUser, offline: boolean, itemId: string, picked: File, label: SubtitleLabel): Promise<{ result: 'sent' | 'queued'; id?: number }> {
+export async function addSubtitle(base: string, user: MatroUser, offline: boolean, itemId: string, picked: File, label: SubtitleLabel): Promise<{ result: 'sent' | 'queued'; id?: number; track?: AddedTrack }> {
   if (!offline) {
     const signal = uploadSession.signal();
-    try { const uploaded = await uploadSubtitle(base, itemId, picked, label, { accountId: user.id, signal }); return { result: 'sent', id: uploaded?.subtitle?.id }; }
+    try {
+      const track: AddedTrack | undefined = (await uploadSubtitle(base, itemId, picked, label, { accountId: user.id, signal }))?.subtitle;
+      if (track) await keepOnPhone(base, user, itemId, track);
+      return { result: 'sent', id: track?.id, track };
+    }
     catch (error) { if ((error as { status?: number }).status || signal.aborted) throw error; }
   }
   await queueSubtitle(base, user, itemId, picked, label);
