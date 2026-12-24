@@ -2243,7 +2243,8 @@ async function backToLibrary(fromHistory = false) {
   // A failure on the way out is shown, never a reason to stay; unsaved progress stays queued.
   hidePreview(); discardPrepared(); if (fullscreenActive) await attempt(() => api.window('fullscreen'));
   if (token !== generation) return;
-  remember(true); await attempt(save); if (token !== generation) return;
+  // Playing on while the save is under way would remember a later position that nothing sends any more.
+  video?.pause(); remember(true); await attempt(save); if (token !== generation) return;
   resetPlayer(); await attempt(() => stopPlayback(token)); if (token !== generation) return;
   if (subtitleUrl) URL.revokeObjectURL(subtitleUrl); current = null; video = null; renderLibrary();
   leftPlayerAt = performance.now();

@@ -71,3 +71,28 @@ test('receiver has no native bars, exposes its source switch before sign-in, and
     await fs.rm(root, { recursive: true, force: true });
   }
 });
+
+test('the receiver window closes even when its page no longer answers', async () => {
+  const f = await fixtures(), root = await fs.mkdtemp(path.join(f.dir, 'receiver-stuck-'));
+  const { app, server, db } = createApp({ dataDir: path.join(root, 'data'), tmdb: { env: {} } });
+  let browser;
+  try {
+    await app.createUser('head', 'receiver-stuck-test', 'admin');
+    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+    const env = { ...process.env, MATRO_USER_DATA: path.join(root, 'profile'), MATRO_WEB_URL: `http://127.0.0.1:${server.address().port}` }; delete env.ELECTRON_RUN_AS_NODE;
+    browser = await electron.launch({ args: [path.resolve(__dirname, 'web-host.cjs')], env });
+    const page = await browser.firstWindow();
+    await page.getByRole('textbox', { name: 'Username', exact: true }).fill('head');
+    await page.getByLabel('Password', { exact: true }).fill('receiver-stuck-test');
+    await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+    await expect(page.getByRole('button', { name: 'Profile: head' })).toBeVisible();
+    const exited = browser.waitForEvent('close', { timeout: 10000 });
+    await page.evaluate(() => { setTimeout(() => { const until = Date.now() + 20000; while (Date.now() < until); }); });
+    await browser.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].close());
+    await exited;
+  } finally {
+    await browser?.close(); app.downloads.close(); app.closePlayback();
+    server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); db.close();
+    await fs.rm(root, { recursive: true, force: true, maxRetries: 8, retryDelay: 100 });
+  }
+});
