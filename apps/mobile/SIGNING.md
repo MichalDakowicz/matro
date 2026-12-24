@@ -36,25 +36,22 @@ uninstall and lose offline downloads.
 
 ## Signing a release
 
-Build as before (see README). Gradle still signs `app-release.apk` with the debug key from
-the generated `android/`. Then re-sign it with both keys:
+`npm run release:android` does it, see [docs/releasing.md](../../docs/releasing.md). `node scripts/release-android.cjs sign
+<folder>` is the signing step alone. Gradle still signs its APK with the debug key from the generated `android/`; the step
+aligns it, signs it again with both keys and checks the result:
 
 ```sh
-export JAVA_HOME="C:/Program Files/Java/jdk-20"
-BT=/c/Android/sdk/build-tools/37.0.0
-C=credentials
-PW=$(sed -n 's/^password=//p' $C/matro-release.properties)
-"$BT/apksigner.bat" sign \
-  --ks $C/old-debug.keystore --ks-pass pass:android --ks-key-alias androiddebugkey \
-  --next-signer --ks $C/matro-release.jks --ks-pass "pass:$PW" --ks-key-alias matro \
-  --lineage $C/matro.lineage --rotation-min-sdk-version 28 \
-  --out Matro-<version>-android.apk app-release.apk
-"$BT/apksigner.bat" verify -v --print-certs Matro-<version>-android.apk
+java -jar <build tools 37.0.0>/lib/apksigner.jar sign \
+  --ks credentials/old-debug.keystore --ks-pass pass:android --ks-key-alias androiddebugkey \
+  --next-signer --ks credentials/matro-release.jks --ks-pass stdin --ks-key-alias matro \
+  --lineage credentials/matro.lineage --rotation-min-sdk-version 28 \
+  --out Matro-<version>-android.apk aligned.apk
 ```
 
+The password goes in through standard input, never as an argument: other programs can read arguments.
+
 The verify output must show `v2 ... true`, `v3 ... true` and
-`V3.0 Signer: certificate DN: CN=Matro`. If `zipalign` ever runs, run it before `apksigner`,
-never after.
+`V3.0 Signer: certificate DN: CN=Matro`. `zipalign` runs before `apksigner`, never after.
 
 Always sign with this exact command. An APK signed with the debug key alone will not
 install over a rotated one on Android 9+. An APK signed with the release key alone, with
@@ -65,10 +62,10 @@ no lineage, will not install over 0.9.1 or older.
 Only if `matro.lineage` is lost but both keys still exist:
 
 ```sh
-"$BT/apksigner.bat" rotate --out $C/matro.lineage \
-  --old-signer --ks $C/old-debug.keystore --ks-pass pass:android --ks-key-alias androiddebugkey \
-  --new-signer --ks $C/matro-release.jks --ks-pass "pass:$PW" --ks-key-alias matro
+java -jar <build tools 37.0.0>/lib/apksigner.jar rotate --out credentials/matro.lineage \
+  --old-signer --ks credentials/old-debug.keystore --ks-pass pass:android --ks-key-alias androiddebugkey \
+  --new-signer --ks credentials/matro-release.jks --ks-pass stdin --ks-key-alias matro
 ```
 
-`apksigner lineage --in $C/matro.lineage --print-certs` should list the debug key first
+`apksigner.jar lineage --in credentials/matro.lineage --print-certs` should list the debug key first
 with `Has rollback capability: false`.

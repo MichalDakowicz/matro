@@ -36,6 +36,7 @@ npm run typecheck:mobile
 npm run test:e2e                  # Electron UI regression tests
 npm run pack                     # Unpacked desktop app in dist/win-unpacked
 npm run dist                     # Windows installer
+npm run release:android           # Finishes and publishes the draft release, see docs/releasing.md
 ```
 
 Tests generate isolated media and profiles under `.test-media/` and temporary directories. Download tests use mock clients and never download real releases. Set `MATRO_METADATA=off` to prevent metadata requests during local testing.
