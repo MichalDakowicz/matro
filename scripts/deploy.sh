@@ -53,6 +53,8 @@ restore() {
   if [ -s deploy/before/current ]; then cp deploy/before/current deploy/current.new && mv deploy/current.new deploy/current; else rm -f deploy/current; fi || return
   sync && rm -rf deploy/finished && mv -T deploy/before deploy/finished && rm -rf deploy/finished
 }
+# The CD program waits a minute on the words `Another deploy is running` and lets a newer commit go first. After 125 it would only repeat this one.
+unreachable() { echo "error: Matro is live here, but its public address does not answer. Waiting as for: Another deploy is running" >&2; }
 cut_off() { [ -e deploy/started ] || [ -d deploy/before ]; }
 back() {
   # 125: nobody knows what is live, so the CD program runs this again.
@@ -72,10 +74,9 @@ undo() {
   if [ "$code" != 0 ]; then
     if ! cut_off; then
       echo 'nothing was changed' >&2
-    # Not reachable from outside with the version before either: then it was the internet and not this commit, so it runs again.
+    # Not reachable from outside with the version before either: then it was the internet and not this commit.
     elif back && ! answers "$outside" "$old" 60; then
-      echo 'the version before cannot be reached from outside either' >&2
-      code=125
+      unreachable
     fi
   fi
   exit "$code"
@@ -113,10 +114,10 @@ app "$new" run --rm --no-deps -T cloudflared tunnel ingress validate || { echo "
 # The new image with the real mounts and devices. Without this Matro would encode in software and nobody would notice.
 app "$new" run --rm --no-deps -T matro sh -c '[ "$MATRO_VIDEO_ENCODER" != h264_nvenc ] ||
   "$MATRO_FFMPEG" -v error -f lavfi -i color=size=640x360:rate=24 -frames:v 1 -c:v h264_nvenc -f null -' || { echo 'error: the new image cannot start or cannot encode with NVENC' >&2; exit 1; }
-# Matro runs, but outside nobody gets to it: that is not up to this version, so it runs again later. When Matro itself is down, this is its repair.
+# Matro runs, but outside nobody gets to it: that is not up to this version. When Matro itself is down, this is its repair.
 if [ -n "$old" ] && ! answers "$outside" "$old" 15 && answers "$DEPLOY_URL" "$old" 5; then
-  echo "error: Matro is live here, but does not answer at its public address" >&2
-  exit 125
+  unreachable
+  exit 1
 fi
 
 touch deploy/started

@@ -76,6 +76,8 @@ users=0
 write() { users=$((users + 1)); sql "INSERT INTO users (username,hash,role,created) VALUES ('user$users','h','viewer',0) RETURNING id" > /dev/null; }
 running() { docker ps -q --no-trunc --filter label=com.docker.compose.project=$NAME | sort; }
 outside() { curl -s -m 3 http://127.0.0.1:$OUTSIDE/version.json; }
+# What cd-deployer needs to wait: no exit code of an interruption, and the words in the last 50 lines.
+waits() { [ $code = 1 ] && tail -50 $DIR/log | grep -q 'public address does not answer.*Another deploy is running'; }
 fail() { echo "FAIL $*"; cat $DIR/log; exit 1; }
 # The version is live and open, its schema fits, every row is there, and the tunnel is the same container as at the beginning.
 expect() { # what, commit, schema
@@ -154,22 +156,22 @@ release lost good-a $GOOD ', networks: !override {elsewhere: }'
 printf 'networks: {elsewhere: {name: ollama, external: true}}\n' >> $DIR/releases/lost/compose.override.yml
 sed -i 's/  matro: {devices: !reset \[\]}/  matro: {devices: !reset [], networks: !override {default: }}/' $DIR/releases/lost/compose.override.yml
 code=0; deploy lost || code=$?
-[ $code = 1 ] && grep -q 'public address does not answer' $DIR/log || fail "outside broken by the new version: exit $code"
+[ $code = 1 ] && grep -q 'public address does not answer with' $DIR/log && ! waits || fail "outside broken by the new version: exit $code"
 tunnel=$(of cloudflared) # it was another one for a moment
 expect 'outside address broken by the new version: undone' $NEXT 1
 
 app=$(running)
 mv $DIR/tunnel/config.yml $DIR/tunnel/away; echo 'service: http://nowhere:1' > $DIR/tunnel/config.yml
 code=0; deploy good || code=$?
-[ $code = 125 ] && [ "$(running)" = "$app" ] && [ "$(served)" = $NEXT ] && [ ! -e $DIR/data/deploy/started ] || fail "outside broken before: exit $code"
+waits && [ "$(running)" = "$app" ] && [ "$(served)" = $NEXT ] && [ ! -e $DIR/data/deploy/started ] || fail "outside broken before: exit $code"
 mv $DIR/tunnel/away $DIR/tunnel/config.yml
-expect 'outside address broken before: nothing touched, runs again (125)' $NEXT 1
+expect 'outside address broken before: nothing touched, the CD program waits' $NEXT 1
 
 (until [ -d $DIR/data/deploy/before ]; do sleep 0.1; done; sed -i 's/matro/nowhere/' $DIR/tunnel/config.yml) &
 code=0; deploy good || code=$?
-[ $code = 125 ] || fail "an outage during the deploy: exit $code"
+waits || fail "an outage during the deploy: exit $code"
 sed -i 's/nowhere/matro/' $DIR/tunnel/config.yml
-expect 'an outage during the deploy: undone, runs again (125)' $NEXT 1
+expect 'an outage during the deploy: undone, the CD program waits' $NEXT 1
 
 app=$(of matro)
 sed -i 's/^services:/services: [/' $DIR/releases/bad/compose.yml
@@ -222,6 +224,7 @@ for n in $(seq "$1"); do
   marker=$([ -d $DIR/data/deploy/before ] && echo unchecked || echo 'not started')
   pkill -9 -s $pid || : # the session: docker puts its compose into a group of its own, and in the real thing all die with the container
   wait $pid 2> /dev/null || :
+  while pkill -9 -s $pid; do sleep 0.1; done # one that was started at that moment would still hold the lock
   if [ $((n % 2)) = 1 ]; then
     deploy next undo || fail "undo after a kill after $after s"
     expect "killed after $after s ($marker), undo" $NEXT 1
