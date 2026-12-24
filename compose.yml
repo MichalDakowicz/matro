@@ -7,7 +7,8 @@ services:
     image: ${DEPLOY_IMAGE:?}
     pull_policy: never
     init: true
-    restart: always
+    # Not `always`: after a power cut Docker would start a version that deploy.sh has stopped, and that one would migrate the restored database.
+    restart: unless-stopped
     logging: *logging
     cap_drop: [ALL]
     devices:
