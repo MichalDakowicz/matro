@@ -9,7 +9,7 @@ import { profileStats } from '../lib/profile-stats';
 import { filterSettings } from '../lib/settings-search';
 import { plural } from '../lib/text';
 import { useUpdatePreference } from '../lib/useUpdateCheck';
-import app from '../../app.json';
+import app from '../../../../package.json';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { colors, dock as dockSize, dockBottom, fonts, radius, themed } from '../theme';
 import { Pill, styles as t } from '../components/Matro';
@@ -81,7 +81,7 @@ export default function SettingsScreen({ base, data, offline, admin, layout, req
     ] : [];
     const about: Row[] = [
       { id: 'updates', label: 'Check for updates', hint: 'Look for a newer version of Matro.', control: <Toggle label="Check for updates" value={updates.enabled} disabled={updates.busy} onChange={updates.setEnabled} /> },
-      { id: 'version', label: 'Version', hint: `${plural(data.items.length, 'file')} in your library`, control: <Text style={t.mono}>Matro {app.expo.version}</Text> },
+      { id: 'version', label: 'Version', hint: `${plural(data.items.length, 'file')} in your library`, control: <Text style={t.mono}>Matro {app.version}</Text> },
       ...(data.metadataEnabled ? [{ id: 'tmdb', label: 'Metadata and artwork', hint: 'From TMDB. This product uses the TMDB API but is not endorsed or certified by TMDB.' }] : []),
     ];
     const all: Section[] = [{ id: 'you', label: 'You', rows: you }, { id: 'playback', label: 'Playback', rows: playback }, { id: 'appearance', label: 'Appearance', rows: appearance }, { id: 'library', label: 'Library', rows: libraryRows },

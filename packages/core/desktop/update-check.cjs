@@ -31,4 +31,4 @@ async function findUpdate(currentVersion, fetchRelease, signal) {
   };
 }
 
-module.exports = { isNewerRelease, findUpdate };
+module.exports = { repository, isNewerRelease, findUpdate };

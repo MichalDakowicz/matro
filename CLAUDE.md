@@ -5,6 +5,8 @@
 - Do not credit Claude or any AI tool in commits, pull requests or release notes.
 - No `Co-Authored-By:` trailers in commit messages.
 - No "Generated with Claude Code" (or similar) lines in PR descriptions or release notes.
+- A merge that raises the version in the root `package.json` makes a release, other merges do not. Raise it only there, with notes in `docs/releases/<version>.md`. After the merge CI makes the draft with the Windows installer; the home server builds and signs the APK, adds it and publishes. Nobody releases by hand. See `docs/releasing.md`.
+- The Android signing key and its password never go to GitHub, into a log or into an argument. A published release is never changed.
 
 ## Testing
 
