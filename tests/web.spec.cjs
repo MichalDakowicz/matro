@@ -316,7 +316,7 @@ for (const scenario of ['new movie', 'resumed movie', 'rewatching', 'missing med
     const base = `http://127.0.0.1:${server.address().port}`;
     const env = { ...process.env, MATRO_USER_DATA: path.join(root, 'profile'), MATRO_WEB_URL: base, MATRO_METADATA: 'off' }; delete env.ELECTRON_RUN_AS_NODE;
     browser = await electron.launch({ args: [path.resolve(__dirname, 'web-host.cjs')], env });
-    let page = await browser.firstWindow();
+    const page = await browser.firstWindow();
     if (scenario === 'missing media events') await page.evaluate(() => {
       const listen = EventTarget.prototype.addEventListener;
       EventTarget.prototype.addEventListener = function(type, ...args) { if (this instanceof HTMLVideoElement && type === 'timeupdate') return; return listen.call(this, type, ...args); };
@@ -377,7 +377,7 @@ test('a renderer crash restores the local movie position even when server saves 
     const base = `http://127.0.0.1:${server.address().port}`;
     const env = { ...process.env, MATRO_USER_DATA: path.join(root, 'profile'), MATRO_WEB_URL: base, MATRO_METADATA: 'off' }; delete env.ELECTRON_RUN_AS_NODE;
     browser = await electron.launch({ args: [path.resolve(__dirname, 'web-host.cjs')], env });
-    let page = await browser.firstWindow();
+    const page = await browser.firstWindow();
     await page.getByRole('textbox', { name: 'Username', exact: true }).fill('head');
     await page.getByLabel('Password', { exact: true }).fill('local-recovery-test');
     await page.getByRole('button', { name: 'Sign in', exact: true }).click();
@@ -702,9 +702,8 @@ test('a receiver plays saved media during an outage and syncs offline changes af
     await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
     const env = { ...process.env, MATRO_USER_DATA: path.join(root, 'profile'), MATRO_METADATA: 'off',
       MATRO_SERVER_URL: `http://127.0.0.1:${server.address().port}` }; delete env.ELECTRON_RUN_AS_NODE;
-    const options = { args: [path.resolve(__dirname, '..')], env };
-    browser = await electron.launch(options);
-    let page = await browser.firstWindow();
+    browser = await electron.launch({ args: [path.resolve(__dirname, '..')], env });
+    const page = await browser.firstWindow();
     await page.getByRole('textbox', { name: 'Username', exact: true }).fill('head');
     await page.getByLabel('Password', { exact: true }).fill('offline-receiver-test');
     await page.getByRole('button', { name: 'Sign in', exact: true }).click();
@@ -751,11 +750,11 @@ test('a receiver plays saved media during an outage and syncs offline changes af
         db.close();
       }
     });
-    await browser.close(); browser = null;
 
+    // A reload, not an app restart: an app started under Playwright with its service worker already installed
+    // sometimes never shows a window (0 of 30 starts without Playwright attached did that).
     hangPlayback = false; disconnected = true;
-    browser = await electron.launch(options);
-    page = await browser.firstWindow();
+    await page.reload();
     await expect(page.getByRole('button', { name: 'Offline · showing saved titles · Reconnect' })).toBeVisible();
     await page.getByRole('button', { name: 'Open Northbound', exact: true }).click();
     await expect(page.locator('[data-enqueue], [data-action="title-lists"]')).toHaveCount(0);
