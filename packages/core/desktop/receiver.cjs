@@ -42,6 +42,8 @@ function launchReceiver(address, { show = true, onUnavailable, onChooseSource } 
       if (command === 'browser-backward' && nav.canGoBack()) nav.goBack();
       else if (command === 'browser-forward' && nav.canGoForward()) nav.goForward();
     });
+    // A stuck page, or one that is just starting up, can leave a close request unanswered for good.
+    win.on('close', () => setTimeout(() => { if (!win.isDestroyed()) win.destroy(); }, 2000));
     win.on('closed', () => { for (const name of ['receiver:window', 'receiver:source', 'receiver:fullscreen']) ipcMain.removeHandler(name); });
     win.webContents.on('before-input-event', (event, input) => {
       if (input.type === 'keyDown' && input.key === 'Escape' && win.isFullScreen()) { event.preventDefault(); win.setFullScreen(false); }

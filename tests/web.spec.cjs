@@ -602,21 +602,14 @@ test('the latest playback selection wins and a stale receiver cannot write into 
     await expect.poll(() => player.evaluate(video => video.currentTime)).toBeGreaterThan(.2);
     await pauseFromControls(page);
 
-    const switched = browser.waitForEvent('window');
-    await browser.evaluate(async ({ BrowserWindow }, url) => {
-      const next = new BrowserWindow({ show: false, webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false } });
-      await next.loadURL(url);
-    }, base + '/api/status');
-    const other = await switched;
-    const changed = await other.evaluate(async () => {
-      const headers = { 'x-matro': '1', 'content-type': 'application/json' };
-      await fetch('/api/logout', { method: 'POST', headers });
-      return (await fetch('/api/login', { method: 'POST', headers, body: JSON.stringify({ username: 'viewer', password: 'watch-sync-test' }) })).ok;
-    });
-    expect(changed).toBe(true);
     const rejected = page.waitForResponse(res => res.url().endsWith('/api/state') && res.status() === 409 && res.request().headers()['x-matro-account'] === String(head)
       && res.request().postDataJSON()?.preferences?.volume === .1);
-    await page.evaluate(() => { void window.matro.savePreferences({ volume: .1 }).catch(() => {}); });
+    // Another tab signs in as someone else, and this page saves before any of its own requests notices and reloads it.
+    expect(await page.evaluate(async () => {
+      const { ok } = await fetch('/api/login', { method: 'POST', headers: { 'x-matro': '1', 'content-type': 'application/json' }, body: JSON.stringify({ username: 'viewer', password: 'watch-sync-test' }) });
+      void window.matro.savePreferences({ volume: .1 }).catch(() => {});
+      return ok;
+    })).toBe(true);
     await rejected;
     await expect(page.getByRole('button', { name: 'Profile: viewer' })).toBeVisible();
     expect(db.prepare('SELECT data FROM user_state WHERE user_id = ?').get(viewer)).toBeUndefined();
