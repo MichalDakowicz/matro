@@ -2,6 +2,9 @@ const { DatabaseSync } = require('node:sqlite');
 const fs = require('node:fs');
 const path = require('node:path');
 
+// Kept in the file as PRAGMA user_version, so an older Matro does not run on a database that a newer one changed.
+// Raise it with every change to the schema or migrations below. Databases from before it was kept say 0.
+const SCHEMA_VERSION = 2;
 const schema = `
 CREATE TABLE IF NOT EXISTS users (
   id INTEGER PRIMARY KEY, username TEXT NOT NULL UNIQUE COLLATE NOCASE, hash TEXT NOT NULL,
@@ -127,8 +130,22 @@ function migrate(db) {
 function open(file) {
   if (file !== ':memory:') fs.mkdirSync(path.dirname(file), { recursive: true });
   const db = new DatabaseSync(file);
-  db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;');
+  try {
+    prepare(db);
+  } catch (error) {
+    db.close();
+    throw error;
+  }
+  return db;
+}
+
+function prepare(db) {
+  db.exec('PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;');
   tx(db, () => {
+    const { user_version: version } = db.prepare('PRAGMA user_version').get();
+    if (version > SCHEMA_VERSION) {
+      throw new Error(`This database was changed by a newer Matro (database version ${version}); this server knows version ${SCHEMA_VERSION}. Nothing was changed. Update Matro, or restore a backup from before the update.`);
+    }
     db.exec(schema);
     const userColumns = new Set(db.prepare('PRAGMA table_info(users)').all().map(column => column.name));
     if (!userColumns.has('account_key')) db.exec('ALTER TABLE users ADD COLUMN account_key TEXT');
@@ -169,9 +186,11 @@ function open(file) {
     }
     // Removed catalog rows keep their IDs so uploaded subtitles stay linked.
     db.exec(`CREATE VIEW IF NOT EXISTS active_folders AS SELECT * FROM folders WHERE removed = 0;
-      CREATE VIEW IF NOT EXISTS active_items AS SELECT * FROM items WHERE removed = 0;`);
+      CREATE VIEW IF NOT EXISTS active_items AS SELECT * FROM items WHERE removed = 0;
+      PRAGMA user_version = ${SCHEMA_VERSION};`);
   }, 'BEGIN IMMEDIATE');
-  return db;
+  // After the version check: this writes to the file too.
+  db.exec('PRAGMA journal_mode = WAL');
 }
 
 // Keep server startup and restores mutually exclusive for this data directory.
@@ -196,4 +215,4 @@ function tx(db, fn, begin = 'BEGIN') {
   db.exec(begin);
   try { const result = fn(); db.exec('COMMIT'); return result; } catch (error) { db.exec('ROLLBACK'); throw error; }
 }
-module.exports = { open, bind, tx, lockData };
+module.exports = { open, bind, tx, lockData, SCHEMA_VERSION };

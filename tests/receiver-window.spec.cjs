@@ -17,7 +17,7 @@ test('receiver has no native bars, exposes its source switch before sign-in, and
     const base = `http://127.0.0.1:${server.address().port}`;
     await fs.writeFile(path.join(profile, 'server.json'), JSON.stringify({ url: base, enabled: true }));
     const env = { ...process.env, MATRO_USER_DATA: profile, MATRO_METADATA: 'off' }; delete env.ELECTRON_RUN_AS_NODE; delete env.MATRO_SERVER_URL;
-    const launch = process.env.MATRO_EXECUTABLE ? { executablePath: process.env.MATRO_EXECUTABLE, args: [`--user-data-dir=${profile}`] } : { args: [path.resolve(__dirname, '..')] };
+    const launch = process.env.MATRO_EXECUTABLE ? { executablePath: process.env.MATRO_EXECUTABLE, args: [`--user-data-dir=${profile}`, '--mute-audio'] } : { args: [path.resolve(__dirname, '..')] };
     browser = await electron.launch({ ...launch, env });
     const page = await browser.firstWindow(), errors = []; page.on('pageerror', error => errors.push(error.message));
     const fullscreen = () => browser.evaluate(({ BrowserWindow }, base) => BrowserWindow.getAllWindows().find(win => win.webContents.getURL().startsWith(base)).isFullScreen(), base);

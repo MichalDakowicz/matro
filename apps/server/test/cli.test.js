@@ -5,7 +5,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 const { DatabaseSync } = require('node:sqlite');
-const { lockData, open } = require('../../../packages/core/server/db');
+const { lockData, open, SCHEMA_VERSION } = require('../../../packages/core/server/db');
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'matro-cli-'));
 const data = path.join(root, 'data'), library = path.join(root, 'films', 'Heat (1995)');
@@ -156,7 +156,7 @@ test('a backup records its versions and a newer one is refused before anything c
   assert.equal(saved.status, 0, saved.stderr);
   const manifest = JSON.parse(fs.readFileSync(path.join(dest, 'backup.json'), 'utf8'));
   assert.equal(manifest.version, require('../../../package.json').version);
-  assert.equal(manifest.schema, 0);
+  assert.equal(manifest.schema, SCHEMA_VERSION);
   assert.equal(cli(['restore', dest], undefined, target).status, 0);
 
   fs.writeFileSync(path.join(dest, 'backup.json'), JSON.stringify({ ...manifest, version: '99.0.0' }));

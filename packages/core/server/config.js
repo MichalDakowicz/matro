@@ -20,6 +20,8 @@ module.exports = {
   port: Number(process.env.PORT || 8484),
   host: process.env.HOST || '0.0.0.0',
   dataDir,
+  // The commit an image was built from, baked in by the Dockerfile.
+  commit: process.env.DEPLOY_COMMIT || null,
   // Uploads from the head account land here; the folder is registered as a library folder automatically.
   mediaDir: path.resolve(process.env.MATRO_MEDIA || path.join(dataDir, 'media')),
   publicDir: path.join(__dirname, '../../../apps/web/dist'),

@@ -5,6 +5,10 @@ test-results/
 *.log
 
 .env
+secrets.env
 
 # Android release signing keys (see apps/mobile/SIGNING.md)
 credentials/
+playwright-report/
+
+.claude/worktrees/

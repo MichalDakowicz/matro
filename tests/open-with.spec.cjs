@@ -6,7 +6,7 @@ const { fixtures } = require('./fixtures.cjs');
 
 // A packaged build (MATRO_EXECUTABLE) receives the file as argv[1]; a development run has the app folder first.
 const root = path.resolve(__dirname, '..');
-const command = (profile, file) => process.env.MATRO_EXECUTABLE ? { executablePath: process.env.MATRO_EXECUTABLE, args: [`--user-data-dir=${profile}`, file] } : { executablePath: require('electron'), args: [root, file] };
+const command = (profile, file) => process.env.MATRO_EXECUTABLE ? { executablePath: process.env.MATRO_EXECUTABLE, args: [`--user-data-dir=${profile}`, '--mute-audio', file] } : { executablePath: require('electron'), args: [root, file] };
 function environment(profile) { const env = { ...process.env, MATRO_USER_DATA: profile, MATRO_METADATA: 'off' }; delete env.ELECTRON_RUN_AS_NODE; return env; }
 
 test('a file named at launch plays, and a second launch hands its file to the running window', async ({}, testInfo) => {
