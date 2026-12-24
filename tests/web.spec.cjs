@@ -994,7 +994,7 @@ test('subtitles found on the details page are there when the title plays', async
   } finally {
     await browser?.close(); app.downloads.close(); app.closePlayback();
     server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); db.close();
-    await fs.rm(root, { recursive: true, force: true });
+    await fs.rm(root, { recursive: true, force: true, maxRetries: 8, retryDelay: 100 });
   }
 });
 
@@ -1148,7 +1148,8 @@ test('an added subtitle stays with its episode, the one added last plays, and it
     const caption = page.locator('#subtitle-caption');
     const openShow = () => page.getByRole('button', { name: 'Open Harbor', exact: true }).click();
     const play = n => page.locator('#detail-overlay .episode-row').nth(n - 1).click();
-    const leave = async () => { await page.goBack(); await expect(page.locator('video')).toHaveCount(0); };
+    // Chrome may skip an entry on the way back, and Matro then steps forward onto the title's page: a reload waits for that.
+    const leave = async () => { await page.goBack(); await expect(page.locator('video')).toHaveCount(0); await expect.poll(() => page.evaluate(() => !!history.state.detail)).toBe(true); };
     const offline = async value => {
       if (value) await page.route('**/api/**', route => route.abort()); else await page.unroute('**/api/**');
       await page.context().setOffline(value);
@@ -1178,6 +1179,7 @@ test('an added subtitle stays with its episode, the one added last plays, and it
     }
     await page.keyboard.press('Escape');
     await expect(found).toHaveCount(0);
+    await expect.poll(() => page.evaluate(() => !!history.state.dialog)).toBe(false);
     // A2: offline before the library loads again.
     await offline(true); await reload(); await openShow();
     await play(1);
@@ -1230,6 +1232,6 @@ test('an added subtitle stays with its episode, the one added last plays, and it
   } finally {
     await browser?.close(); app.downloads.close(); app.closePlayback();
     server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); db.close();
-    await fs.rm(root, { recursive: true, force: true });
+    await fs.rm(root, { recursive: true, force: true, maxRetries: 8, retryDelay: 100 });
   }
 });
