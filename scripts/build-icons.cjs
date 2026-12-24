@@ -7,7 +7,7 @@ const path = require('node:path');
   const root = path.resolve(__dirname, '..');
   const profile = path.join(root, '.test-media', 'icon-render-profile');
   await fs.mkdir(profile, { recursive: true });
-  const env = { ...process.env, MATRO_USER_DATA: profile }; delete env.ELECTRON_RUN_AS_NODE;
+  const env = { ...process.env, MATRO_USER_DATA: profile, MATRO_TEST_WINDOW: '1' }; delete env.ELECTRON_RUN_AS_NODE;
   const app = await electron.launch({ args: [root], env });
   try {
     const page = await app.firstWindow();

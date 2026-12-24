@@ -284,7 +284,7 @@ test('non-season folders of a show become their own season groups with stable it
 });
 
 test('filename parsing identifies seasons and cleans release tags', () => {
-  const item = describe('D:\\Media\\Northbound.S02E04.Signal.Fire.1080p.HEVC.mkv');
+  const item = describe(path.join('Media', 'Northbound.S02E04.Signal.Fire.1080p.HEVC.mkv'));
   assert.equal(item.group, 'Northbound'); assert.equal(item.season, 2); assert.equal(item.episode, 4); assert.equal(item.format, 'MKV');
   assert.equal(describe('Fieldline.1x03.mkv').episode, 3);
   assert.equal(describe('Evening.flac').kind, 'audio');

@@ -43,7 +43,8 @@ export function qrTile(code) {
   path.setAttribute('d', code.path); svg.append(path);
   return svg;
 }
-export const languageNames = new Intl.DisplayNames(navigator.languages, { type: 'language' });
+// Linux with a C locale lists a language "c", which Intl rejects and the whole page with it.
+export const languageNames = new Intl.DisplayNames([...navigator.languages.filter(tag => tag.length > 1), 'en'], { type: 'language' });
 export const LANGUAGES = 'en ja pl de fr es it pt ru uk cs sk hu ro nl sv no da fi el tr he ar zh ko hi th vi id bg hr sr sl lt lv et ca fa'.split(' ');
 export function languageName(code) { try { return languageNames.of(code) || code; } catch { return code; } }
 export function languageSelect(value) {

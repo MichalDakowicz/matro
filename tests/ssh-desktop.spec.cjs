@@ -9,7 +9,7 @@ const execute = promisify(execFile);
 function options(profile) {
   const env = { ...process.env, MATRO_USER_DATA: profile, MATRO_METADATA: 'off' };
   delete env.ELECTRON_RUN_AS_NODE;
-  if (process.env.MATRO_EXECUTABLE) return { executablePath: process.env.MATRO_EXECUTABLE, args: [`--user-data-dir=${profile}`], env };
+  if (process.env.MATRO_EXECUTABLE) return { executablePath: process.env.MATRO_EXECUTABLE, args: [`--user-data-dir=${profile}`, '--mute-audio'], env };
   return { args: [path.resolve(__dirname, '..')], env, ...(process.env.MATRO_ELECTRON_BINARY ? { executablePath: process.env.MATRO_ELECTRON_BINARY } : {}) };
 }
 

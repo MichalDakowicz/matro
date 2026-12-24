@@ -10,10 +10,12 @@ function installSourceSwitch(server) {
   function show(error = '', requests = false) {
     if (settings && !settings.isDestroyed()) { settings.focus(); return; }
     message = error; requestMode = requests;
-    const parent = BrowserWindow.getFocusedWindow() || BrowserWindow.getAllWindows()[0];
-    settings = new BrowserWindow({ width: 540, height: 680, resizable: false, title: requests ? 'Movie requests' : 'Change server', backgroundColor: '#161618', parent,
+    // Closing an owned window activates its owner, so under test these windows have none.
+    const parent = app.matroQuietWindows ? undefined : BrowserWindow.getFocusedWindow() || BrowserWindow.getAllWindows()[0];
+    settings = new BrowserWindow({ width: 540, height: 680, resizable: false, show: !app.matroQuietWindows, title: requests ? 'Movie requests' : 'Change server', backgroundColor: '#161618', parent,
       webPreferences: { preload: path.resolve(__dirname, '../../../apps/desktop/source-preload.cjs'), sandbox: true, contextIsolation: true, nodeIntegration: false } });
     settings.setMenu(null);
+    if (app.matroQuietWindows) settings.once('ready-to-show', () => settings.show());
     settings.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
     settings.webContents.on('will-navigate', (event, url) => { if (url !== pathToFileURL(page).href) event.preventDefault(); });
     settings.on('closed', () => { settings = null; });
@@ -30,7 +32,7 @@ function installSourceSwitch(server) {
     if (requestsWindow) { requestsWindow.focus(); return; }
     const destination = new URL('/?view=movie-requests', url);
     const win = new BrowserWindow({ width: 1360, height: 860, minWidth: 420, minHeight: 480, show: false, title: 'Matro · Movie requests',
-      backgroundColor: '#0a0a0b', autoHideMenuBar: true, parent,
+      backgroundColor: '#0a0a0b', autoHideMenuBar: true, parent: app.matroQuietWindows ? undefined : parent,
       webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false } });
     requestsWindow = win;
     win.setMenu(null);
