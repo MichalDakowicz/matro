@@ -1,13 +1,13 @@
 ﻿import { useEffect, useRef, useState } from 'react';
 import { ScrollView } from 'react-native';
 import { File } from 'expo-file-system';
-import { episodeCode, nameFor, subtitleTracks, trackKey } from '../../../../packages/core/client/library';
+import { addedPatch, episodeCode, nameFor, subtitleTracks, trackKey } from '../../../../packages/core/client/library';
 import { uploadSubtitleIndex } from '../../../../packages/core/client/subtitle-index.js';
 import { SubtitleSheet } from '../components/TitleSheets';
 import type { ArtProps } from '../components/LibraryParts';
 import { subtitleSearchEnabled, uploadSubtitle } from '../lib/admin';
 import type { Item, Library, Preferences, TrackPreference } from '../lib/server';
-import { addedChoice, supportsFindSubtitles, type AddedTrack } from '../lib/find-subtitles';
+import { supportsFindSubtitles, type AddedTrack } from '../lib/find-subtitles';
 import { keepOnPhone } from '../lib/subtitle-uploads';
 import { PlaybackSheet, settingsTitles, type SettingsView } from './PlaybackSheet';
 import { pickSubtitleFile } from './pickSubtitleFile';
@@ -79,8 +79,8 @@ export function PlayerSheets({ base, headers, panel, show, close, landscape, wid
   };
   // Autoplay may move on, or the sheet close, while a subtitle is being added: say what really happened.
   const addedFound = async (track: AddedTrack, open: boolean) => {
+    onRememberTracks(trackKey(item), addedPatch(item.id, { uploadId: track.id }));
     if (!alive.current || current.current !== item.id) {
-      onRememberTracks(trackKey(item), addedChoice(track));
       const text = `Added to ${nameFor(data, item)}${item.kind === 'show' ? ` · ${episodeCode(item)}` : ''}. It will be on when you play it.`;
       if (!open) p.showNotice(text);
       return text;
@@ -119,7 +119,10 @@ export function PlayerSheets({ base, headers, panel, show, close, landscape, wid
       closeLabel={closeLabels[back || panel || ''] || `Close ${title.toLowerCase()}`} onBack={back ? () => show(back) : undefined} onClose={close}>{body}</PlayerSheet>
     {connected && picked && <SubtitleSheet send={async (target, file, label) => {
       const track: AddedTrack | undefined = (await uploadSubtitle(base, target.id, file, label))?.subtitle;
-      if (track) await keepOnPhone(base, data.user, target.id, track);
+      if (track) {
+        await keepOnPhone(base, data.user, target.id, track);
+        onRememberTracks(trackKey(target), addedPatch(target.id, { uploadId: track.id }));
+      }
       return { result: 'sent', id: track?.id };
     }} picked={picked} onClose={() => setPicked(null)}
       onDone={(_, id) => { if (typeof id === 'number') void selectUploaded(id); }} />}

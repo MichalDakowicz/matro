@@ -44,6 +44,4 @@ export function searchProblem(error: unknown, owner: boolean): SearchProblem {
   return { text: message, retry: true, settings: owner && (code === 'unreachable' || code === 'key-refused') };
 }
 
-/** The choice that makes an added subtitle the one on at the next play; a later choice in the player replaces it. */
-export const addedChoice = (track: { name: string; language: string }) => ({ subtitle: { language: track.language, title: track.name, codec: 'vtt' }, off: false });
 export const ON_NEXT_PLAY = 'Added. It will be on when you play it.';

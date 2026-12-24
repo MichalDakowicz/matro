@@ -12,9 +12,9 @@ import type { TitleLink } from '../lib/mnemo';
 import { WatchPage } from '../components/WatchPage';
 import { whatToWatchAvailable } from '../lib/watch-session';
 import type { RateProps } from '../components/TitleLinks';
-import { progressRecovery, recoveryScope, rememberProgress } from '../lib/storage';
+import { cachedLibrary, progressRecovery, recoveryScope, rememberPreferences, rememberProgress } from '../lib/storage';
 import { savesNeedingAttention } from '../lib/offline-storage';
-import { chosenEdition, continueItems, editionKey, editionServer, episodeEditionServer, editionsOf, episodeWatched, groupLibrary, rememberEdition, metadataFor, nameFor, savedServes, titleKey, trackKey } from '../../../../packages/core/client/library';
+import { chosenEdition, continueItems, editionKey, editionServer, episodeEditionServer, editionsOf, episodeWatched, groupLibrary, rememberEdition, metadataFor, nameFor, savedServes, titleKey, trackKey, choiceFor } from '../../../../packages/core/client/library';
 import { failure, plainNotice } from '../lib/network-errors';
 import { episodeKey, episodeWatcher, includeEpisodeEditions, markedProgress, normalizeProgress, playedLength, seasonOf } from '../../../../packages/core/client/watch-progress.js';
 import { nextEpisode } from '../../../../packages/core/client/up-next.js';
@@ -263,11 +263,12 @@ export default function ViewerScreen({ base, onSignedOut, onChangeServer, onSwit
       setProfileWriting(false);
     }
   };
-  // Tracks picked for a save, or a subtitle just added, become the title's choice. Offline it holds until the library reloads.
+  // Tracks picked for a save, or a subtitle just added, become the title's choice.
   const rememberTracks = (key: string, patch: TrackPreference) => {
     if (!data) return;
-    setData(latest => latest?.user.id === data.user.id ? { ...latest, preferences: { ...latest.preferences, tracks: { ...latest.preferences.tracks, [key]: { ...latest.preferences.tracks?.[key], ...patch } } } } : latest);
-    if (!offline) void updateWatchOptions(base, data, { preferences: { tracks: { [key]: patch } } }).catch(error => { if (accountChanged(error)) onSignedOut(); });
+    setData(latest => latest?.user.id === data.user.id ? { ...latest, preferences: mergePreferences(latest.preferences, { tracks: { [key]: patch } }) } : latest);
+    if (offline) void rememberPreferences(base, data.user, { tracks: { [key]: patch } }).catch(() => {});
+    else void updateWatchOptions(base, data, { preferences: { tracks: { [key]: patch } } }).catch(error => { if (accountChanged(error)) onSignedOut(); });
   };
   const updateProgress = async (item: Item, dismiss: boolean) => {
     if (!data) return;
@@ -323,7 +324,7 @@ export default function ViewerScreen({ base, onSignedOut, onChangeServer, onSwit
         await dropUnlisted(base, data.user, item.id, full).catch(() => {});
         saved = await savedTitle(base, data.user, item.id).catch(() => saved);
       }
-      if (saved && full && !savedServes(saved.info, full, data.preferences.tracks?.[trackKey(item)], data.preferences)) saved = undefined;
+      if (saved && full && !savedServes(saved.info, full, choiceFor(data.preferences, trackKey(item), item.id), data.preferences)) saved = undefined;
     }
     if (run !== playRun.current) return;
     if (offline && !saved) { setError('This title is not saved on this device.'); return; }
@@ -396,6 +397,13 @@ export default function ViewerScreen({ base, onSignedOut, onChangeServer, onSwit
     uploadSession.retry.reset();
     flushUploads(offlineUser);
   }, [base, offline, offlineUser?.id, offlineUser?.accountKey]);
+  // An upload moves its choice from the temporary id to the server's in the saved library; the open one follows.
+  useEffect(() => {
+    if (!offlineUser) return;
+    return subtitleQueue(base, offlineUser).onChange(() => void cachedLibrary(base).then(cached => {
+      if (cached) setData(latest => latest?.user.id === cached.user.id ? { ...latest, preferences: { ...latest.preferences, tracks: cached.preferences.tracks } } : latest);
+    }).catch(() => {}));
+  }, [base, offlineUser?.id, offlineUser?.accountKey]);
   const saveName = (item: Item) => data && item.kind !== 'show' ? nameFor(data, item) : item.title;
   useEffect(() => {
     if (!offlineUser) return;
@@ -596,7 +604,7 @@ export default function ViewerScreen({ base, onSignedOut, onChangeServer, onSwit
       <Dock active={dockTab} onChange={jump} saving={saving} hidden={keyboard} />
     </View>
     {/* The title page is an overlay, so the list underneath stays mounted and keeps its scroll position. */}
-    {detail && data && <View style={s.overlay}><TitleScreen key={`${selected}:${openSeason ?? ''}`} {...art} subtitles={{ send: (item, file, label) => addSubtitle(base, data.user, offline, item.id, file, label), notify, remember: rememberTracks }} rate={rate} initialSeason={openSeason} opened={openedId} data={savedData ?? data} items={detail} onBack={() => setSelected(null)} onPlay={play} onEdition={offline || savedOnly || !editionServer(data) ? undefined : chooseEdition} onMark={(list, done) => void markMany(list, done)} online={offline || savedOnly ? undefined : { admin, tmdb: data.metadataEnabled === true, notify, onMetadata: metadata => setData(latest => latest && { ...latest, metadata }) }} onSave={offline || savedOnly ? undefined : item => openOfflineChoices([item])} onSaveMany={offline || savedOnly ? undefined : openOfflineChoices} onRemoveSaved={savedOnly ? removeSaved : undefined} savedIds={savedIds} savingIds={savingIds} unavailableIds={unavailableIds} /></View>}
+    {detail && data && <View style={s.overlay}><TitleScreen key={`${selected}:${openSeason ?? ''}`} {...art} subtitles={{ send: (item, file, label) => addSubtitle(base, data.user, offline, item.id, file, label, trackKey(item)), notify, remember: rememberTracks }} rate={rate} initialSeason={openSeason} opened={openedId} data={savedData ?? data} items={detail} onBack={() => setSelected(null)} onPlay={play} onEdition={offline || savedOnly || !editionServer(data) ? undefined : chooseEdition} onMark={(list, done) => void markMany(list, done)} online={offline || savedOnly ? undefined : { admin, tmdb: data.metadataEnabled === true, notify, onMetadata: metadata => setData(latest => latest && { ...latest, metadata }) }} onSave={offline || savedOnly ? undefined : item => openOfflineChoices([item])} onSaveMany={offline || savedOnly ? undefined : openOfflineChoices} onRemoveSaved={savedOnly ? removeSaved : undefined} savedIds={savedIds} savingIds={savingIds} unavailableIds={unavailableIds} /></View>}
     <Grain />
     <Toast notice={notice} bottom={toastBottom} onDismiss={dismiss} />
   </View>;

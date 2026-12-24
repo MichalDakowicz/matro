@@ -7,6 +7,8 @@ export type SubtitleUpload = {
   key: string; accountId: number; itemId: string; uri: string; fileName: string; size: number; label: SubtitleLabel; queuedAt: number; error?: string;
   /** The file is still being copied; only an interrupted add leaves this behind. */
   preparing?: boolean;
+  /** The temporary negative id this file is chosen by until the server gives it one. */
+  local?: number;
   /** The server has the file; the saved title still has to swap in its track. */
   done?: { subtitle?: ServerSubtitle };
 };
@@ -80,13 +82,13 @@ export function createSubtitleQueue({ storage, storageKey, send, uriFor, intact,
     list: read,
     onChange(listener: () => void) { listeners.add(listener); return () => { listeners.delete(listener); }; },
     /** Same file checks as the online upload. The row is stored first, so an interrupted `prepare` is cleaned up later. */
-    add: (upload: NewUpload, prepare: (row: SubtitleUpload) => Promise<void>) => serial(async () => {
+    add: (upload: NewUpload, prepare: (row: SubtitleUpload) => Promise<Pick<SubtitleUpload, 'local'> | void>) => serial(async () => {
       const problem = subtitleFileProblem(upload.fileName, upload.size);
       if (problem) throw new Error(problem);
       const queuedAt = now(), key = `${queuedAt}-${Math.floor(random() * 1e9).toString(36)}`;
       const row: SubtitleUpload = { ...upload, key, uri: uriFor(key, upload.fileName), queuedAt, preparing: true };
       await write([...await read(), row]);
-      try { await prepare(row); await update(key, { preparing: false }); }
+      try { const prepared = await prepare(row); await update(key, { ...prepared, preparing: false }); }
       catch (error) { await abandon(row).catch(() => {}); throw error; }
     }),
     /** Tries every upload without a standing error, oldest first. */

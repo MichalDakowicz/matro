@@ -66,7 +66,7 @@ function mobileServer() {
   const remembered: Record<string, client.Progress> = {}, confirmed: Record<string, client.Progress>[] = [];
   const storage = {
     recoveryScope: (base: string, user: client.MatroUser) => `${base}:${user.id}`,
-    migrateLegacyScope: async () => {}, rememberLibrary: async () => {},
+    migrateLegacyScope: async () => {}, rememberLibrary: async () => {}, rememberPreferences: async () => {},
     rememberProgress: async (_: string, __: unknown, progress: Record<string, client.Progress>) => { Object.assign(remembered, progress); },
     progressRecovery: { snapshot: async () => null, confirm: async (_: string, __: unknown, progress: Record<string, client.Progress>) => { confirmed.push(progress); } },
   };

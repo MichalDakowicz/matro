@@ -2,7 +2,7 @@ export * from '../../../../packages/core/client/server';
 import { accountChanged, changeProgress as sendProgress, changeProgressMany as sendProgressMany, legacyServer, library as loadLibrary, ServerError, writeWatchState, type Library, type MatroUser, type Preferences, type Progress } from '../../../../packages/core/client/server';
 import { mergePreferences } from '../../../../packages/core/client/track-preferences.js';
 import type { Dismissal } from '../../../../packages/core/client/recovery';
-import { migrateLegacyScope, progressRecovery, recoveryScope, rememberLibrary, rememberProgress } from './storage';
+import { migrateLegacyScope, progressRecovery, recoveryScope, rememberLibrary, rememberPreferences, rememberProgress } from './storage';
 import { createPendingWrites } from './pending-writes';
 
 const writes = createPendingWrites();
@@ -10,15 +10,23 @@ export const changeProgress: typeof sendProgress = (...args) => writes.track(sen
 export const changeProgressMany: typeof sendProgressMany = (...args) => writes.track(sendProgressMany(...args));
 
 const updates = new Map<string, Promise<unknown>>(), legacyPreferences = new Map<string, Preferences>();
+// A queued upload's temporary negative index means nothing to the server; for it the title has no added subtitle yet.
+const forServer = <T extends Pick<Parameters<typeof writeWatchState>[2], 'preferences'>>(patch: T): T => {
+  const tracks = patch.preferences?.tracks;
+  if (!tracks) return patch;
+  return { ...patch, preferences: { ...patch.preferences, tracks: Object.fromEntries(Object.entries(tracks).map(([key, choice]) => [key, !choice.added ? choice
+    : { ...choice, added: Object.fromEntries(Object.entries(choice.added).map(([id, ref]) => [id, typeof ref === 'number' && ref < 0 ? null : ref])) }])) } };
+};
 export function updateWatchOptions(base: string, data: Pick<Library, 'user' | 'preferences' | 'api'>, patch: Pick<Parameters<typeof writeWatchState>[2], 'preferences'>) {
   const { user } = data, scope = recoveryScope(base, user);
+  const kept = patch.preferences?.tracks !== undefined ? rememberPreferences(base, user, patch.preferences).catch(() => {}) : undefined;
   if (patch.preferences && legacyServer(data)) {
     // An older server replaces preferences whole: send them merged, building on what was sent last until the library reloads.
     const preferences = mergePreferences(legacyPreferences.get(scope) ?? data.preferences, patch.preferences);
     legacyPreferences.set(scope, preferences);
     patch = { ...patch, preferences };
   }
-  const update = (updates.get(scope) || Promise.resolve()).catch(() => {}).then(() => writeWatchState(base, user.id, patch));
+  const update = (updates.get(scope) || Promise.resolve()).catch(() => {}).then(() => kept).then(() => writeWatchState(base, user.id, forServer(patch)));
   updates.set(scope, update);
   return writes.track(update.finally(() => { if (updates.get(scope) === update) updates.delete(scope); }));
 }

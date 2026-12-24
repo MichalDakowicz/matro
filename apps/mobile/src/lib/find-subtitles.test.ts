@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { initialTracks } from '../../../../packages/core/client/track-preferences.js';
-import { addedChoice, nothingFound, OFFLINE_SEARCH, resultMeta, searchProblem, startLanguage } from './find-subtitles.ts';
+import { addedPatch, choiceFor, initialTracks, mergePreferences } from '../../../../packages/core/client/track-preferences.js';
+import { nothingFound, OFFLINE_SEARCH, resultMeta, searchProblem, startLanguage } from './find-subtitles.ts';
 
 const failed = (code?: string, status = 502) => ({ message: 'Server words.', status, code });
 
@@ -39,9 +39,9 @@ test('without a saved preference the search starts in the device language, then 
   assert.equal(startLanguage('', 'pl-PL'), 'pl');
   assert.equal(startLanguage('', 'qq'), 'en');
 });
-test('an added subtitle is on at the next play although subtitles are off by default', () => {
-  const subtitles = [{ index: 1, language: 'pl', title: 'In the file', text: true }, { index: 2, language: 'pl', title: 'Found.One', text: true }];
-  const choice = addedChoice({ name: 'Found.One', language: 'pl' });
-  assert.equal(initialTracks({ audio: [], subtitles }, undefined, {}).subtitle, null);
-  assert.equal(initialTracks({ audio: [], subtitles }, choice, {}).subtitle, 2);
+test('of two added subtitles with one name the last one plays, on that episode alone', () => {
+  const subtitles = [1, 2].map(id => ({ index: 100_000_000 + id, language: 'pl', title: 'Same.Name', codec: 'vtt', text: true }));
+  const preferences = [1, 2].reduce((now, id) => mergePreferences(now, { tracks: { show: addedPatch('e1', { uploadId: id }) } }), { tracks: { show: { off: true } } });
+  assert.equal(initialTracks({ audio: [], subtitles }, choiceFor(preferences, 'show', 'e1'), preferences).subtitle, 100_000_002);
+  assert.equal(initialTracks({ audio: [], subtitles }, choiceFor(preferences, 'show', 'e2'), preferences).subtitle, null);
 });

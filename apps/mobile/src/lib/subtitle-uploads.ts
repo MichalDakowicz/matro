@@ -5,7 +5,10 @@ import { fetch } from 'expo/fetch';
 import { mediaHeaders, type Info, type MatroUser } from '../../../../packages/core/client/server';
 import { toVtt } from '../../../../packages/core/client/subtitle-vtt.js';
 import { fetchWithDeadline } from '../../../../packages/core/client/offline-rules.js';
+import { addedPatch } from '../../../../packages/core/client/track-preferences.js';
 import { uploadSubtitle } from './admin';
+import { updateWatchOptions } from './server';
+import { cachedLibrary, rememberPreferences, waitForUpload, waitingTitle } from './storage';
 import { subtitleFileProblem } from './names';
 import { changeSavedSubtitles, savedTitle, savedTitles } from './offline';
 import { attachSubtitle, detachSubtitle, dropSubtitles, keepServerSubtitle, reconcileSubtitle, unlisted } from './offline-subtitles';
@@ -27,8 +30,25 @@ export function subtitleQueue(base: string, user: MatroUser) {
       send: ({ accountId, itemId, uri, fileName, label }, signal) => uploadSubtitle(base, itemId, { ...asFile(uri), name: fileName }, label, { queued: true, accountId, signal }),
       uriFor: (key, fileName) => new File(folder(), `${key}-${fileName}`).uri,
       intact: ({ uri, size }) => { const file = new File(uri); return file.exists && file.size === size; },
-      sent: async ({ itemId, key }, server) => { if (server) await changeSavedSubtitles(base, user, itemId, (info, caption) => reconcileSubtitle(info, key, server, caption)); },
-      dropped: async ({ itemId, key }) => { await changeSavedSubtitles(base, user, itemId, info => detachSubtitle(info, key)); },
+      sent: async ({ itemId, key, local }, server) => {
+        if (!server) return;
+        // The choice moves to the server's id first: if that fails, this runs again and the copy still has what it points at.
+        const title = local === undefined ? undefined : await waitingTitle(base, user, itemId, local);
+        if (title) {
+          const cached = await cachedLibrary(base);
+          // Its preferences are what an older server is sent whole, so without them this waits for the next try.
+          if (cached?.user.id !== user.id) throw new Error('The library of this account is not saved yet.');
+          const patch = { tracks: { [title]: addedPatch(itemId, { uploadId: server.id }) } };
+          try { await updateWatchOptions(base, cached, { preferences: patch }); }
+          catch (error) { await waitForUpload(base, user, itemId, title, local!); throw error; }
+        }
+        await changeSavedSubtitles(base, user, itemId, (info, caption) => reconcileSubtitle(info, key, server, caption));
+      },
+      dropped: async ({ itemId, key, local }) => {
+        await changeSavedSubtitles(base, user, itemId, info => detachSubtitle(info, key));
+        const title = local === undefined ? undefined : await waitingTitle(base, user, itemId, local);
+        if (title) await rememberPreferences(base, user, { tracks: { [title]: { added: { [itemId]: null } } } });
+      },
       forget: uri => { try { new File(uri).delete(); } catch { /* Already gone. */ } },
     });
     queues.set(scope, queue);
@@ -37,16 +57,26 @@ export function subtitleQueue(base: string, user: MatroUser) {
 }
 
 /** Copies the picked file into app storage, since the picker's copy may not outlive the app, and queues it.
- * An SRT or VTT on a saved title also goes into the saved copy, so the offline player lists and plays it at once. */
-export async function queueSubtitle(base: string, user: MatroUser, itemId: string, picked: File, label: SubtitleLabel) {
+ * An SRT or VTT on a saved title also goes into the saved copy, so the offline player lists and plays it at once.
+ * It is chosen for that film or episode at once, under `title` (the show's entry), by the temporary id returned. */
+export async function queueSubtitle(base: string, user: MatroUser, itemId: string, picked: File, label: SubtitleLabel, title: string) {
   const problem = subtitleFileProblem(picked.name, picked.size);
   if (problem) throw new Error(problem);
   const vtt = toVtt(await picked.text(), picked.name);
+  // Without a saved copy there is no local track; the id still marks the choice until the upload has the server's.
+  let local = -(1 + Math.floor(Math.random() * 1_000_000));
   await subtitleQueue(base, user).add({ accountId: user.id, itemId, fileName: picked.name, size: picked.size, label }, async ({ key, uri }) => {
     folder().create({ idempotent: true, intermediates: true });
     await picked.copy(new File(uri));
-    if (vtt) await changeSavedSubtitles(base, user, itemId, info => attachSubtitle(info, key, { language: label.language, name: label.name, kind: label.kind }, vtt));
+    if (vtt) await changeSavedSubtitles(base, user, itemId, info => {
+      const change = attachSubtitle(info, key, { language: label.language, name: label.name, kind: label.kind }, vtt);
+      local = change.info.uploaded.at(-1)!.id;
+      return change;
+    });
+    await waitForUpload(base, user, itemId, title, local);
+    return { local };
   });
+  return local;
 }
 
 /** Gives a subtitle the server just added to the copy of the title saved on this phone. False only when there is a copy and it did not get it. */
@@ -72,7 +102,7 @@ export async function dropUnlisted(base: string, user: MatroUser, itemId: string
 }
 
 /** Uploads now when the server answers, queues otherwise. Returns what the person should be told. */
-export async function addSubtitle(base: string, user: MatroUser, offline: boolean, itemId: string, picked: File, label: SubtitleLabel): Promise<{ result: 'sent' | 'queued'; id?: number; track?: AddedTrack }> {
+export async function addSubtitle(base: string, user: MatroUser, offline: boolean, itemId: string, picked: File, label: SubtitleLabel, title: string): Promise<{ result: 'sent' | 'queued'; id?: number; track?: AddedTrack; local?: number }> {
   if (!offline) {
     const signal = uploadSession.signal();
     try {
@@ -82,7 +112,7 @@ export async function addSubtitle(base: string, user: MatroUser, offline: boolea
     }
     catch (error) { if ((error as { status?: number }).status || signal.aborted) throw error; }
   }
-  await queueSubtitle(base, user, itemId, picked, label);
+  const local = await queueSubtitle(base, user, itemId, picked, label, title);
   uploadSession.retry.reset();
-  return { result: 'queued' };
+  return { result: 'queued', local };
 }

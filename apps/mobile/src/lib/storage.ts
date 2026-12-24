@@ -1,8 +1,9 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { requireOptionalNativeModule } from 'expo';
 import { qualityPreference } from '../../../../packages/core/client/quality.js';
+import { mergePreferences } from '../../../../packages/core/client/track-preferences.js';
 import { createProgressRecovery } from '../../../../packages/core/client/recovery';
-import type { Library, MatroUser, Progress } from '../../../../packages/core/client/server';
+import type { Library, MatroUser, Preferences, Progress } from '../../../../packages/core/client/server';
 import { activeOfflineAccountKey as active, migrateOfflineAccount, offlineAccount, offlineLibraryKey as libraryKey } from './offline-storage';
 export { recoveryScope } from './offline-storage';
 import { forgetFromHistory, rememberServer } from './server-history';
@@ -40,11 +41,46 @@ function writeCache(task: () => Promise<void>) {
 const rowReader = requireOptionalNativeModule<{ readStorageRow(key: string): Promise<string | null> }>('MatroKeepAlive');
 export const migrateLegacyScope = (base: string, user: MatroUser) =>
   writeCache(() => migrateOfflineAccount(AsyncStorage, base, user, key => rowReader?.readStorageRow(key) ?? Promise.resolve(null)));
+// Subtitles added here whose upload is still waiting, by item ID: the server cannot know these choices, so every
+// library it sends gets them again until the upload has its id or another track is picked there.
+type Waiting = Record<string, { title: string; ref: number }>;
+const waitingKey = (scope: string) => `matro:waiting-subtitle-choices:${scope}`;
+const waiting = async (scope: string) => await readStored<Waiting>(waitingKey(scope)) ?? {};
+const storeWaiting = (scope: string, rows: Waiting) => AsyncStorage.setItem(waitingKey(scope), JSON.stringify(rows));
+const withAdded = (preferences: Preferences, title: string, itemId: string, ref: number): Preferences =>
+  mergePreferences(preferences, { tracks: { [title]: { added: { [itemId]: ref } } } });
+async function editCached(scope: string, edit: (preferences: Preferences) => Preferences) {
+  const cached = await readStored<Library>(libraryKey(scope));
+  if (cached) await AsyncStorage.setItem(libraryKey(scope), JSON.stringify({ ...cached, preferences: edit(cached.preferences) }));
+}
+
 export const rememberLibrary = (base: string, data: Library) => writeCache(async () => {
   const scope = offlineAccount(base, data.user);
+  for (const [itemId, { title, ref }] of Object.entries(await waiting(scope))) data.preferences = withAdded(data.preferences, title, itemId, ref);
   await AsyncStorage.setItem(libraryKey(scope), JSON.stringify(data));
   await AsyncStorage.setItem(active(base), scope);
 });
+/** A track choice reaches the saved library at once, so it holds when the server is gone before the library loads again. */
+export const rememberPreferences = (base: string, user: MatroUser, patch: Preferences | { tracks: null }) => writeCache(async () => {
+  const scope = offlineAccount(base, user), rows = await waiting(scope), tracks = patch.tracks;
+  // Another pick on a title ends the wait for what was added to it.
+  for (const [itemId, row] of Object.entries(rows)) {
+    if (tracks === null || Object.values(tracks ?? {}).some(choice => choice.added && itemId in choice.added && choice.added[itemId] !== row.ref)) delete rows[itemId];
+  }
+  await storeWaiting(scope, rows);
+  await editCached(scope, preferences => mergePreferences(preferences, patch));
+});
+export const waitForUpload = (base: string, user: MatroUser, itemId: string, title: string, ref: number) => writeCache(async () => {
+  const scope = offlineAccount(base, user);
+  await storeWaiting(scope, { ...await waiting(scope), [itemId]: { title, ref } });
+  await editCached(scope, preferences => withAdded(preferences, title, itemId, ref));
+});
+/** The show entry still waiting for this upload, if nothing else was picked meanwhile. */
+export async function waitingTitle(base: string, user: MatroUser, itemId: string, ref: number) {
+  await cacheWrites.catch(() => {});
+  const row = (await waiting(offlineAccount(base, user)))[itemId];
+  return row?.ref === ref ? row.title : undefined;
+}
 export const rememberProgress = (base: string, user: MatroUser, progress: Record<string, Progress>) => writeCache(async () => {
   if (!Object.keys(progress).length) return;
   const key = libraryKey(offlineAccount(base, user)), cached = await readStored<Library>(key);

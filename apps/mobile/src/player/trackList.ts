@@ -37,7 +37,7 @@ export function subtitleItems(tracks: Track[], { preferences, audioLanguage, sel
       const { found, uploaded } = track as Track;
       const note = found ? 'Found on OpenSubtitles' : uploaded ? 'Uploaded' : track.sidecar ? 'File next to video' : track.bitmap ? 'Image' : usable ? '' : 'Can’t play';
       items.push({ kind: 'track', key: `track-${track.index}`, index: track.index, name: group.language === 'und' ? `Track ${position}` : group.name,
-        title, meta: [...labels, detail, note].filter(Boolean).join(' · '), usable, ...(found ? { wrap: true } : {}) });
+        title, meta: [...labels, detail, note].filter(Boolean).join(' · '), usable, ...(found || uploaded ? { wrap: true } : {}) });
     }
     shown += entries.length;
     if (group.folded.length && !words) items.push({ kind: 'more', key: `more-${group.language}`, language: group.language, open,

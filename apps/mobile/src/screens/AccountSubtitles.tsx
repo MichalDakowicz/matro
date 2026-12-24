@@ -22,7 +22,11 @@ export function AccountSubtitles({ base, user, admin, notify, offline, bare }: {
   useEffect(() => { void load(); }, [load]);
   const open = (row: AddedSubtitle) => { setName(row.name); setLanguage(row.language); setKind(row.kind); setEdit(row); };
   const act = async (run: () => Promise<unknown>, fallback: string) => { try { await run(); await load(); } catch (e) { notify(failure(e, fallback)); } };
-  const remove = (row: AddedSubtitle) => Alert.alert(`Delete the subtitles “${row.name}”${row.found ? '' : ' for everyone'}?`, undefined, [{ text: 'Cancel', style: 'cancel' }, { text: 'Delete', style: 'destructive', onPress: () => void act(async () => { await deleteSubtitle(base, row.id); await forgetOnPhone(base, user, row.id); }, 'Couldn’t delete these subtitles.') }], { cancelable: true });
+  const remove = (row: AddedSubtitle) => Alert.alert(`Delete the subtitles “${row.name}”${row.found ? '' : ' for everyone'}?`, undefined, [{ text: 'Cancel', style: 'cancel' }, { text: 'Delete', style: 'destructive', onPress: () => void act(async () => {
+    await deleteSubtitle(base, row.id);
+    // The server has deleted it by now, so a failure here is only about this phone's copy, and the list still reloads.
+    await forgetOnPhone(base, user, row.id).catch(() => notify('Deleted, but the copy saved on this phone still has it.'));
+  }, 'Couldn’t delete these subtitles.') }], { cancelable: true });
   return <>
     {!bare && <SectionLabel>Subtitles you added</SectionLabel>}
     {error ? <><Text accessibilityRole="alert" style={[t.muted, { color: colors.warn }]}>{error}</Text><Pill label="Try again" compact onPress={() => void load()} style={{ alignSelf: 'flex-start', marginTop: 8 }} /></>

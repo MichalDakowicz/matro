@@ -2,8 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AppState, Platform } from 'react-native';
 import { useVideoPlayer } from 'expo-video';
 import { inspect, legacyServer, mediaHeaders, playbackState, stopPlayback, updateWatchOptions, type Info, type Item, type Library, type Preferences, type Track, type TrackPreference } from '../lib/server';
-import { initialTracks, savedServes, subtitleTracks, trackKey } from '../../../../packages/core/client/library';
-import { sidecarSubtitleIndex, subtitleRouteKey, uploadSubtitleIndex } from '../../../../packages/core/client/subtitle-index.js';
+import { addedPatch, choiceFor, initialTracks, pickedPatch, savedServes, subtitleTracks, trackKey } from '../../../../packages/core/client/library';
+import { subtitleRouteKey } from '../../../../packages/core/client/subtitle-index.js';
 import { reachedPlaybackEnd, savedDuration } from '../../../../packages/core/client/watch-progress.js';
 import { createAutoSkip } from '../../../../packages/core/client/auto-skip.js';
 import { parseVtt, type Cue } from '../../../../packages/core/client/subtitles';
@@ -13,6 +13,8 @@ import { saveQuality } from '../lib/storage';
 import { loadStreamSettings, onMeteredNetwork } from '../lib/stream-settings';
 import { titleQualities } from '../../../../packages/core/client/quality.js';
 import { savedCaption, savedTitle, type SavedMedia } from '../lib/offline';
+import { rememberPreferences } from '../lib/storage';
+import { mergePreferences } from '../../../../packages/core/client/track-preferences.js';
 import { describePlayback, savedPlayback } from '../../../../packages/core/client/playback-info.js';
 import { usePlaybackPreferenceWrites } from './usePlaybackPreferenceWrites';
 import { usePlaybackProgress } from './usePlaybackProgress';
@@ -84,7 +86,7 @@ export function usePlayback({ base, data, item, initialPosition, saved, offline 
     if (!mounted.current || run !== generation.current) return true;
     if (!copy) return false;
     const full = infoRef.current, { preferences } = dataRef.current;
-    const serves = !full || savedServes(copy.info, full, preferences.tracks?.[trackKey(item)], preferences);
+    const serves = !full || savedServes(copy.info, full, choiceFor(preferences, trackKey(item), item.id), preferences);
     if (!serves && !unreachable) return false;
     setSavedCopy(copy);
     if (!serves) {
@@ -114,13 +116,16 @@ export function usePlayback({ base, data, item, initialPosition, saved, offline 
   const autoPiPRef = useRef(autoPiP); autoPiPRef.current = autoPiP;
   const remember = (patch: TrackPreference) => {
     const preferences = dataRef.current.preferences, key = trackKey(item);
-    preferences.tracks = { ...preferences.tracks, [key]: { ...preferences.tracks?.[key], ...patch } };
+    preferences.tracks = mergePreferences(preferences, { tracks: { [key]: patch } }).tracks;
+    // The saved library has it at once; the server gets it after the pause.
+    void rememberPreferences(base, dataRef.current.user, { tracks: { [key]: patch } }).catch(() => {});
     if (offline) return;
-    Object.assign(prefChanges.current, patch);
+    const added = { ...prefChanges.current.added, ...patch.added };
+    Object.assign(prefChanges.current, patch, Object.keys(added).length ? { added } : {});
     if (prefTimer.current) clearTimeout(prefTimer.current);
     prefTimer.current = setTimeout(flushPreferences, 400);
   };
-  const choice = (track?: Track) => track ? { language: track.language, title: track.title, codec: track.codec, channels: track.channels } : null;
+  const choice = (track?: Track) => track ? { language: track.language, title: track.title, codec: track.codec, ...(track.channels ? { channels: track.channels } : {}) } : null;
   const loadText = useCallback(async (index: number | null) => {
     const run = ++subtitleRun.current; cues.current = []; setCaption('');
     if (index === null || infoRef.current?.embedded.find(t => t.index === index)?.bitmap) return;
@@ -210,7 +215,7 @@ export function usePlayback({ base, data, item, initialPosition, saved, offline 
         choices.current.quality = startQuality; setQualityValue(startQuality);
         infoRef.current = details; setInfo(details);
         const preferences = dataRef.current.preferences;
-        const { audio: a, subtitle: sub } = initialTracks({ audio: details.audio, subtitles: subtitleTracks(details) }, preferences.tracks?.[trackKey(item)], preferences);
+        const { audio: a, subtitle: sub } = initialTracks({ audio: details.audio, subtitles: subtitleTracks(details) }, choiceFor(preferences, trackKey(item), item.id), preferences);
         choices.current = { ...choices.current, audio: a, subtitle: sub }; setAudio(a); setSubtitle(sub);
         await loadText(sub).catch(e => { if (mounted.current) setError(e.message); });
         if (mounted.current && run === generation.current) await load(details.duration > 0 ? Math.min(at.current, Math.max(0, details.duration - .1)) : at.current, intent.current);
@@ -336,12 +341,13 @@ export function usePlayback({ base, data, item, initialPosition, saved, offline 
     if (localSource.current && !replacing.current && kept && tracks.length > 1 && tracks.length === kept.length) { player.audioTrack = tracks[Math.max(0, kept.findIndex(t => t.index === index))]; return; }
     void load(at.current);
   };
-  const chooseSubtitle = (index: number | null) => {
+  // `added`: the track was just added to this film or episode, which leaves the show's own choice as it is.
+  const chooseSubtitle = (index: number | null, added = false) => {
     const previousBurn = infoRef.current?.embedded.find(t => t.index === choices.current.subtitle && t.bitmap)?.index ?? null;
     choices.current.subtitle = index; setSubtitle(index);
-    const uploaded = infoRef.current?.uploaded.find(t => uploadSubtitleIndex(t.id) === index);
-    const file = infoRef.current?.files?.find(t => sidecarSubtitleIndex(t.id) === index);
-    remember({ subtitle: file ? { title: file.title, language: file.language, codec: file.codec } : uploaded ? { title: uploaded.name, language: uploaded.language, codec: 'vtt' } : choice(infoRef.current?.embedded.find(t => t.index === index)), off: index === null });
+    const track = infoRef.current && subtitleTracks(infoRef.current).find(t => t.index === index);
+    if (!added) remember({ subtitle: choice(track ?? undefined), off: index === null, ...pickedPatch(item.id, track) });
+    else if (track) remember(addedPatch(item.id, track));
     const nextBurn = infoRef.current?.embedded.find(t => t.index === index && t.bitmap)?.index ?? null;
     const text = loadText(index);
     if (previousBurn !== nextBurn) void load(at.current);
@@ -374,7 +380,7 @@ export function usePlayback({ base, data, item, initialPosition, saved, offline 
     if (!mounted.current) return;
     infoRef.current = details;
     setInfo(details);
-    if (choose) await chooseSubtitle(index);
+    if (choose) await chooseSubtitle(index, true);
     if (mounted.current) showNotice(choose ? 'Subtitles saved.' : 'Subtitles added.');
   };
   const setSpeed = (next: number) => { rateRef.current = next; player.playbackRate = next; setRate(next); };
