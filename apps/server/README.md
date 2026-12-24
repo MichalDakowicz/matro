@@ -269,6 +269,8 @@ The database keeps the version of its schema (`PRAGMA user_version`). A newer Ma
 
 `compose.yml` and `.env.example` in the repository root and `scripts/deploy.sh` describe the author's own server. A deploy program builds the image with the build argument `DEPLOY_COMMIT` and runs `scripts/deploy.sh activate` there. It stops Matro, copies only the database, starts the new version and asks `/version.json` for its commit, first on the server and then at `MATRO_PUBLIC_URL` through the tunnel. If that fails, the database and the version before come back. Until then Matro answers every other request with 503. The marker is the folder `deploy/before` in the data folder, which no other setup makes.
 
+Unless it is paused, the program takes the newest green commit on `main` by itself, also when it changes only docs. A swap takes a few seconds, and nothing in it waits for people who are watching. This is the only way that server is updated. Do not build or start Matro there by hand: the program would not know that version. Its commands (`status`, `pause`, `resume`, `rollback`) are described where the program lives.
+
 When the version before cannot be reached from outside either, that is not up to the new version. The script then says so with the words `Another deploy is running`, on which the program waits a minute and tries again, or takes a newer commit.
 
 An image holds the libraries of the NVIDIA driver that was loaded when it was built. After a driver update of the host an older image is refused, also by a rollback: deploy a new build instead.

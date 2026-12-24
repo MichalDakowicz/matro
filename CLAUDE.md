@@ -8,6 +8,12 @@
 - A merge that raises the version in the root `package.json` makes a release, other merges do not. Raise it only there, with notes in `docs/releases/<version>.md`. After the merge CI makes the draft with the Windows installer; the home server builds and signs the APK, adds it and publishes. Nobody releases by hand. See `docs/releasing.md`.
 - The Android signing key and its password never go to GitHub, into a log or into an argument. A published release is never changed.
 
+## Server deploys
+
+- The author's server is deployed only by its deploy program, from a green `main`, never by building or copying there by hand. Unless the program is paused, every merge goes live, also one that changes only docs. See "Automatic deploys" in `apps/server/README.md`.
+- Neither the program nor `scripts/deploy.sh` looks whether somebody is watching. The swap takes Matro away for a few seconds.
+- A change of `packages/core/server/db.js` waits until the user agrees to it on the server.
+
 ## Testing
 
 - Run `npm run build:web` before `npm run test:server` on a fresh checkout. Locally, run lint-level checks and only the tests near the change (`npm test`, `npm run test:server`, `npm run test:mobile`, `npm run typecheck:mobile`, or one spec with `npx playwright test <name>`). CI runs the full suites, end to end included.
