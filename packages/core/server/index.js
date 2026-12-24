@@ -4,6 +4,7 @@ const { randomUUID } = require('node:crypto');
 const { watchFolders } = require('../folder-watcher.cjs');
 const config = require('./config');
 const { open, lockData } = require('./db');
+const { answerDeploys } = require('./deploy-socket');
 const { createAuth } = require('./auth');
 const { createLibrary } = require('./library');
 const { createRouter, createServer } = require('./http');
@@ -98,7 +99,8 @@ async function main() {
   app.tmdb.sync();
   app.downloads.start();
   app.scanner.refresh();
-  const shutdown = () => { server.close(); server.closeAllConnections(); };
+  const deploys = answerDeploys(config.dataDir, app.inUse);
+  const shutdown = () => { deploys?.close(); server.close(); server.closeAllConnections(); };
   process.once('SIGINT', shutdown);
   process.once('SIGTERM', shutdown);
   server.once('close', async () => {

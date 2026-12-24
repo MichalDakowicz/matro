@@ -12,6 +12,7 @@ process.env.DEPLOY_COMMIT = COMMIT;
 process.env.MATRO_MEDIA = path.join(root, 'media');
 const { open, SCHEMA_VERSION } = require('../../../packages/core/server/db');
 const { createApp } = require('../../../packages/core/server');
+const { answerDeploys } = require('../../../packages/core/server/deploy-socket');
 test.after(() => fs.rmSync(root, { recursive: true, force: true }));
 
 // Without SQLite's own table of used ids, which cannot be dropped again.
@@ -115,4 +116,14 @@ test('an unchecked version tells only its commit until the deploy is done', asyn
     await new Promise(resolve => server.close(resolve));
     db.close();
   }
+});
+
+// Bug: a deploy folder of another user, or an old socket that cannot be removed, keeps Matro from starting at all.
+test('Matro starts without the socket for deploys when it cannot be made', t => {
+  const logged = t.mock.method(console, 'error', () => {});
+  const stuck = path.join(root, 'stuck');
+  fs.mkdirSync(path.join(stuck, 'deploy', 'in-use.sock'), { recursive: true }); // a folder there cannot be removed either
+  const server = answerDeploys(stuck, () => false);
+  assert.match(logged.mock.calls[0].arguments[0], /^Deploys cannot ask who is watching/);
+  server.close(); // as at the shutdown
 });

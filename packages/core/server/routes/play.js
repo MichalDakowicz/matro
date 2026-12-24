@@ -44,6 +44,9 @@ function register(app) {
   const embedded = createEmbedded(dataDir, assets), frames = createFrames(dataDir, assets), transcode = createStreams({ dataDir });
   const activity = createPlaybackActivity(app.scanner.setPlayback);
   app.playbackActivity = () => ({ playing: activity.list(transcode.encoder), preparation: transcode.stats() });
+  // Whether a restart would interrupt somebody: a running player, a file on its way, or a preparation that would start over.
+  app.inUse = () => activity.busy() || transcode.active() > 0;
+  app.transferring = () => activity.transfer();
   app.closePlayback = () => { activity.close(); transcode.close(); };
   const q = {
     uploaded: db.prepare(`SELECT s.id, s.name, s.language, s.kind, s.created, s.user_id AS userId, u.username AS addedBy FROM subtitles s
@@ -69,6 +72,7 @@ function register(app) {
   const source = (ctx, item, session, preload, mode) => activity.source(session, {
     username: ctx.user.username, title: item.title, groupTitle: item.group_title, season: item.season, episode: item.episode, mode
   }, preload);
+  const watchSending = (ctx, session, preload) => { if (!preload) ctx.res.on('drain', () => activity.sent(session)); };
   const label = ctx => {
     const name = String(ctx.query.get('name') || '').trim().replace(/\s+/g, ' ');
     if (!name || name.length > 60) throw new HttpError(400, 'Give the subtitles a name (up to 60 characters).');
@@ -138,11 +142,14 @@ function register(app) {
     const preload = ctx.query.get('preload') === '1';
     if (!preload) transcode.releaseMain(session);
     source(ctx, item, session, preload, 'Direct play');
+    watchSending(ctx, session, preload);
     await sendFile(ctx.req, ctx.res, item.path, MIME[path.extname(item.path).toLowerCase()] || 'video/mp4', { 'Cache-Control': 'private, no-store' });
   });
 
   async function offline(ctx, download = false) {
     const item = find(ctx.params.id), info = await library.info(item);
+    activity.transfer();
+    ctx.res.on('drain', () => activity.transfer());
     // One audio track, or several as a comma list (the first is the default); the rest are kept beside it in the copy.
     const chosen = ctx.query.has('audio') ? ctx.query.get('audio').split(',').map(Number) : [];
     if (new Set(chosen).size !== chosen.length || chosen.some(track => !Number.isInteger(track))) throw new HttpError(400, 'Unknown audio track.');
@@ -219,6 +226,7 @@ function register(app) {
     const channels = ctx.query.get('channels') === '6' ? 6 : 2;
     const quality = qualityOf(ctx.query);
     source(ctx, item, session, preload, describePlayback(info, { offset, audio, burn, quality, channels, audioDelay }).mode);
+    watchSending(ctx, session, preload);
     await transcode(ctx.req, ctx.res, { session, file: item.path, info, offset, audio, burn, delay: Number.isFinite(delay) ? delay : 0, audioDelay, preload, channels, quality });
   });
 

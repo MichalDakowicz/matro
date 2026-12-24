@@ -50,11 +50,12 @@ USER node
 ENTRYPOINT ["cloudflared"]
 X
 
+SCHEMA=$(docker run --rm $NAME:good node -p "require('./packages/core/server/db').SCHEMA_VERSION")
 # An image that says $2, and with $3 one with a newer schema that changes every row at its start.
 image() {
   local more=
   [ -z "${3:-}" ] || more="USER root
-RUN sed -i 's/^const SCHEMA_VERSION = 1;/const SCHEMA_VERSION = 2;/; s/PRAGMA user_version = .{SCHEMA_VERSION};/PRAGMA user_version = 2; UPDATE users SET created = 99;/' packages/core/server/db.js && grep -q created.=.99 packages/core/server/db.js
+RUN sed -i 's/^const SCHEMA_VERSION = $SCHEMA;/const SCHEMA_VERSION = $((SCHEMA + 1));/; s/PRAGMA user_version = .{SCHEMA_VERSION};/& UPDATE users SET created = 99;/' packages/core/server/db.js && grep -q 'SCHEMA_VERSION = $((SCHEMA + 1));' packages/core/server/db.js && grep -q created.=.99 packages/core/server/db.js
 USER node"
   printf 'FROM %s:good\n%s\nENV DEPLOY_COMMIT=%s\n' $NAME "$more" "$2" | docker build -q -t $NAME:"$1" - > /dev/null
 }
@@ -97,12 +98,17 @@ running() { docker ps -q --no-trunc --filter label=com.docker.compose.project=$N
 outside() { curl -s -m 3 http://127.0.0.1:$OUTSIDE/version.json; }
 # What cd-deployer needs to wait: no exit code of an interruption, and the words in the last 50 lines.
 waits() { [ $code = 1 ] && tail -50 $DIR/log | grep -q 'public address does not answer.*Another deploy is running'; }
+# A player reports, as the web and the phone do. The session of user1 is made below.
+token=$(printf 't%.0s' {1..43})
+player() { # path, more JSON
+  [ "$(curl -s -m 5 -o /dev/null -w '%{http_code}' -H 'x-matro: 1' -H "authorization: Bearer $token" -d "{\"session\":\"tv\"${2:-}}" "$DEPLOY_URL/api/playback/$1")" = 200 ] || fail "the player cannot report $1"
+}
 fail() { echo "FAIL $*"; cat $DIR/log; exit 1; }
 # The version is live and open, its schema fits, every row is there, and the tunnel is the same container as at the beginning.
-expect() { # what, commit, schema
+expect() { # what, commit, schema: 1 for the one of today, 2 for the newer one
   [ "$(served)" = "$2" ] || fail "$1: serves $(served)"
   [ "$(status)" = 200 ] || fail "$1: status $(status)"
-  [ "$(sql "SELECT (SELECT user_version FROM pragma_user_version), (SELECT COUNT(*) FROM users), (SELECT COUNT(*) > 0 FROM users WHERE created = 99), (SELECT integrity_check FROM pragma_integrity_check)")" = "[[$3,$users,$(($3 - 1)),\"ok\"]]" ] || fail "$1: database $(sql 'SELECT COUNT(*) FROM users')"
+  [ "$(sql "SELECT (SELECT user_version FROM pragma_user_version), (SELECT COUNT(*) FROM users), (SELECT COUNT(*) > 0 FROM users WHERE created = 99), (SELECT integrity_check FROM pragma_integrity_check)")" = "[[$((SCHEMA + $3 - 1)),$users,$(($3 - 1)),\"ok\"]]" ] || fail "$1: database $(sql 'SELECT COUNT(*) FROM users')"
   [ ! -e $DIR/data/deploy/before ] && [ ! -e $DIR/data/deploy/started ] || fail "$1: still marked as unfinished"
   [ "$(outside)" = "{\"commit\":\"$2\"}" ] || fail "$1: outside $(outside)"
   [ "$(sed -n 's/^DEPLOY_COMMIT=//p' "$(cat $DIR/data/deploy/current)/.env")" = "$2" ] || fail "$1: current is $(cat $DIR/data/deploy/current)"
@@ -111,6 +117,8 @@ expect() { # what, commit, schema
 }
 
 image good-a $GOOD; image next $NEXT; image bad $GOOD broken; image v2 $V2 newer
+# From before deploys could ask who is watching.
+printf 'FROM %s:good\nUSER root\nRUN sed -i "s/answerDeploys(config.dataDir, app.inUse)/null/" packages/core/server/index.js && ! grep -q "answerDeploys(" packages/core/server/index.js\nUSER node\n' $NAME | docker build -q -t $NAME:old - > /dev/null
 release good good-a $GOOD; release next next $NEXT; release bad bad $BAD; release v2 v2 $V2
 
 deploy good && fail 'an empty folder became a new Matro'
@@ -122,7 +130,7 @@ mkdir -p $DIR/data/deploy/by-hand
 cat > $DIR/data/deploy/by-hand/compose.yml <<X
 name: $NAME
 services:
-  matro: {image: "$NAME:next", restart: always, ports: ["127.0.0.1:$PORT:8484"], environment: {MATRO_VIDEO_ENCODER: software, DEPLOY_COMMIT: ""}, volumes: ["$DIR/data:/data", "$DIR/media:/media"]}
+  matro: {image: "$NAME:old", restart: always, ports: ["127.0.0.1:$PORT:8484"], environment: {MATRO_VIDEO_ENCODER: software, DEPLOY_COMMIT: ""}, volumes: ["$DIR/data:/data", "$DIR/media:/media"]}
   tunnel: {image: "$NAME:tunnel", init: true, ports: ["127.0.0.1:$OUTSIDE:80"], volumes: ["$DIR/tunnel:/etc/cloudflared:ro"]}
 networks: {default: {name: $NAME, external: true}}
 X
@@ -153,7 +161,9 @@ deploy bad && fail 'a bad first version went live'
 grep -q 'is live again' $DIR/log || fail 'the hand-made version is back, but the script does not know'
 echo 'ok   a bad first version: the hand-made one is back, also outside'
 
-deploy good || fail 'first deploy'
+sql "INSERT INTO sessions (token_hash,user_id,created,expires) VALUES ('$(printf %s "$token" | sha256sum | cut -d' ' -f1)',1,0,9e15) RETURNING 1" > /dev/null
+player state ',"playing":true'
+deploy good || fail 'first deploy, while somebody watches a version that cannot tell'
 expect 'the first deploy is live' $GOOD 1
 [ -z "$(of tunnel)" ] || fail 'the old tunnel still runs'
 tunnel=$(of cloudflared)
@@ -162,6 +172,57 @@ echo 'ok   values arrive as they are'
 write
 deploy next || fail 'second deploy'
 expect 'the next version is live' $NEXT 1
+
+# Somebody watches: refused before anything stops, and the words make the CD program try again.
+app=$(running)
+player state ',"playing":true'
+code=0; deploy good || code=$?
+[ $code = 1 ] && tail -50 $DIR/log | grep -q 'somebody is watching.*Another deploy is running' && grep -q 'nothing was changed' $DIR/log || fail "somebody watches: exit $code"
+[ "$(running)" = "$app" ] || fail 'somebody watches: containers were replaced'
+for address in $DEPLOY_URL http://127.0.0.1:$OUTSIDE; do
+  ! curl -s -m 5 "$address/version.json" "$address/api/status" "$address/deploy/in-use.sock" | grep -qi 'in use' || fail "$address tells that somebody watches"
+done
+expect 'somebody watches: nothing touched, the CD program waits' $NEXT 1
+# They start during the tests of the new version, here a slow one of the tunnel's.
+release lost good-a $GOOD ', entrypoint: [sh, -c, "sleep 6"]'
+player stop
+start lost
+sleep 3; player state ',"playing":true'
+code=0; ended || code=$?
+[ $code = 1 ] && grep -q 'somebody is watching.*Another deploy is running' $DIR/log && [ "$(running)" = "$app" ] || fail "somebody starts during the tests: exit $code"
+expect 'somebody starts watching during the tests: nothing touched either' $NEXT 1
+mark() { touch -d "$1" $DIR/data/deploy/now; chown 1000:1000 $DIR/data/deploy/now; }
+mark '11 minutes ago'
+code=0; deploy good || code=$?
+[ $code = 1 ] && grep -q 'somebody is watching.*Another deploy is running' $DIR/log && [ ! -e $DIR/data/deploy/now ] || fail "a forgotten deploy/now: exit $code"
+expect 'a forgotten deploy/now: removed, and it still waits' $NEXT 1
+mark now
+deploy good || fail 'deploy/now does not skip the wait'
+[ ! -e $DIR/data/deploy/now ] || fail 'deploy/now was not used up'
+expect 'deploy/now: goes through while somebody watches' $GOOD 1
+player state ',"playing":true'
+code=0; deploy next || code=$?
+[ $code = 1 ] && grep -q 'somebody is watching' $DIR/log || fail "deploy/now counted twice: exit $code"
+expect 'deploy/now counts once: the next one waits again' $GOOD 1
+mark now; deploy next || fail 'deploy/now for the way back'
+player stop
+deploy good || fail 'nobody watches any more'
+expect 'nobody watches any more: it goes through' $GOOD 1
+player state ',"playing":true'
+docker pause "$(of matro)" > /dev/null
+deploy next || fail 'a Matro that hangs blocks its repair'
+expect 'a Matro that hangs while somebody watches does not block its repair' $NEXT 1
+player state ',"playing":true'
+docker kill "$(of matro)" > /dev/null
+[ -S $DIR/data/deploy/in-use.sock ] || fail 'the killed Matro left no socket, so this proves nothing'
+deploy good || fail 'a Matro that is down blocks its repair'
+expect 'a Matro that is down does not block its repair' $GOOD 1
+player state ',"playing":true'
+touch $DIR/data/deploy/started; chown 1000:1000 $DIR/data/deploy/started
+deploy next undo || fail 'undo waits for viewers'
+grep -q 'is live again' $DIR/log || fail 'undo waits for viewers'
+expect 'undo does not wait for viewers' $GOOD 1
+deploy next || fail 'back to the next version'
 
 write
 (while sleep 0.05; do echo "$(served) $(status)"; done) > $DIR/seen 2> /dev/null & watcher=$!
@@ -178,6 +239,10 @@ code=0; deploy lost || code=$?
 grep -q "tunnel's config does not work" $DIR/log && grep -q 'nothing was changed' $DIR/log || fail 'a tunnel without routes'
 [ "$(of cloudflared)" = "$tunnel" ] || fail 'a tunnel without routes was started'
 expect 'a tunnel without routes changes nothing' $NEXT 1
+touch $DIR/data/deploy/started; chown 1000:1000 $DIR/data/deploy/started
+deploy lost && fail 'a tunnel without routes went live'
+grep -q 'cut off was taken back, nothing else was changed' $DIR/log && ! grep -q '^nothing was changed' $DIR/log || fail 'a cut-off run was taken back, but it says that nothing was changed'
+expect 'a failed check after a cut-off run: says that it was taken back' $NEXT 1
 release lost good-a $GOOD ', networks: !override {elsewhere: }'
 printf 'networks: {elsewhere: {name: ollama, external: true}}\n' >> $DIR/releases/lost/compose.override.yml
 sed -i 's/  matro: {devices: !reset \[\]}/  matro: {devices: !reset [], networks: !override {default: }}/' $DIR/releases/lost/compose.override.yml

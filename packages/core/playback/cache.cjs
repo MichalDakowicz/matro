@@ -102,7 +102,7 @@ function createPlaybackCache({ ffmpeg, dir = fs.mkdtempSync(path.join(os.tmpdir(
       entries.set(key, entry); return use(entry);
     }
     assign(owner, null);
-    if ([...entries.values()].filter(e => !e.done && !e.error).length >= maxJobs) {
+    if (active() >= maxJobs) {
       const error = Error('Playback preparation is busy. Retry shortly.'); error.status = 503; throw error;
     }
     prune();
@@ -234,15 +234,16 @@ function createPlaybackCache({ ffmpeg, dir = fs.mkdtempSync(path.join(os.tmpdir(
       if (entry.owners) cancelUnused(entry);
     }
   }
+  const active = () => [...entries.values()].filter(e => !e.done && !e.error).length;
   return {
-    get, serve,
+    get, serve, active,
     encoder(owner) { return owners.get(owner)?.entry.encoder ?? null; },
     stats() {
       let bytes = 0;
       for (const name of fs.readdirSync(dir)) {
         if (/^[a-f0-9]{64}\.(mp4|part|remux)$/.test(name)) bytes += fs.statSync(path.join(dir, name), { throwIfNoEntry: false })?.size ?? 0;
       }
-      return { active: [...entries.values()].filter(e => !e.done && !e.error).length, capacity: maxJobs, bytes };
+      return { active: active(), capacity: maxJobs, bytes };
     },
     release(owner) { assign(owner, null); },
     renew(owner) {

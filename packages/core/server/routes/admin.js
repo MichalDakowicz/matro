@@ -114,7 +114,7 @@ function register(app) {
     catch (error) { if (error.code !== 'ENOENT') throw error; }
     const temporary = `${final}.${randomBytes(6).toString('hex')}.part`;
     let size = 0;
-    const limit = new Transform({ transform(chunk, _enc, done) { size += chunk.length; done(size > config.maxUploadBytes ? new HttpError(413, 'That file is larger than the upload limit.') : null, chunk); } });
+    const limit = new Transform({ transform(chunk, _enc, done) { app.transferring(); size += chunk.length; done(size > config.maxUploadBytes ? new HttpError(413, 'That file is larger than the upload limit.') : null, chunk); } });
     const file = await fsp.open(temporary, 'wx');
     try {
       await pipeline(ctx.req, limit, file.createWriteStream());
