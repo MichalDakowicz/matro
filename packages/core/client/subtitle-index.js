@@ -16,6 +16,9 @@ export const UPLOAD_SUBTITLE_OFFSET = 100_000_000;
 /** @param {number} id */
 export const uploadSubtitleIndex = id => UPLOAD_SUBTITLE_OFFSET + id;
 
+/** Added by search or upload to the server, or queued offline (a temporary negative index). */
+export const isAddedSubtitle = track => track.index < 0 || track.index >= UPLOAD_SUBTITLE_OFFSET;
+
 /** @param {number} id */
 export const sidecarSubtitleIndex = id => SIDECAR_SUBTITLE_OFFSET + id;
 

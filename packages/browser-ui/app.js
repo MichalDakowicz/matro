@@ -20,7 +20,7 @@ import { bufferPlayback, releaseBuffer } from './playback-buffer.js';
 import { createRecovery } from './recovery.js';
 import { randomReelStart } from '../core/client/reel-start.js';
 import { compareEditions, compareEpisodes, continueWatching, dismissedProgress, episodeCompleted, episodeKey, episodeWatcher, groupTitles, includeEpisodeEditions, isCompleted, isContinueDismissed, markedProgress, NEAR_END_CHOICES, nearEndMinutes, nearEndSeconds, normalizeProgress, playedLength, reconcileProgress, savedDuration, reachedCompletion, reachedOutro, reachedPlaybackEnd, resumeTarget, seasonKey, seasonKeys, seasonLabel } from '../core/client/watch-progress.js';
-import { initialTracks, LANGUAGES, savedServes, SUBTITLE_MODES, trackDefaults } from '../core/client/track-preferences.js';
+import { addedPatch, choiceFor, initialTracks, LANGUAGES, mergePreferences, pickedPatch, savedServes, SUBTITLE_MODES, trackDefaults } from '../core/client/track-preferences.js';
 import { chosenEdition, collapseEpisodes, editionDetail, editionKey, editionNames, editionServer, episodeEditionServer, editionsOf, rememberEdition, titleWithoutEdition } from '../core/client/editions.js';
 import { askEdition } from './edition-dialog.js';
 import { createEditionPicks } from '../core/client/edition-picks.js';
@@ -218,21 +218,21 @@ function trackChoice(t) { return t ? { language: t.language, title: t.title, cod
 function rememberTracks(changed) {
   library.preferences.tracks ||= {};
   const key = titleKey(current), fields = { audio: trackChoice(info.audio.find(t => t.index === audio)), subtitle: trackChoice(info.subtitles.find(t => t.index === subtitle)), off: subtitle === null, delay, audioDelay };
-  rememberChoice(key, Object.fromEntries(changed.map(field => [field, fields[field]])));
+  const picked = changed.includes('subtitle') ? pickedPatch(current.id, info.subtitles.find(t => t.index === subtitle)) : null;
+  rememberChoice(key, { ...Object.fromEntries(changed.map(field => [field, fields[field]])), ...picked });
 }
-// A subtitle added from outside the player is on at the next play of that title; a later choice there wins.
+// An added subtitle is on whenever that film or episode plays, until another is picked there.
 function rememberAdded(id, track) {
   const item = library.items.find(other => other.id === id);
-  if (item && track) rememberChoice(titleKey(item), { subtitle: trackChoice(track), off: false });
+  if (item && track) rememberChoice(titleKey(item), addedPatch(id, track));
   return item && track ? 'Added. It will be on when you play it.' : null;
 }
 function rememberChoice(key, patch) {
   library.preferences.tracks ||= {};
-  library.preferences.tracks[key] = { ...library.preferences.tracks[key], ...patch };
+  library.preferences.tracks[key] = mergePreferences(library.preferences, { tracks: { [key]: patch } }).tracks[key];
   // A preloaded next episode used the old choice; prepare it again with this one.
   discardPrepared();
-  // With no network the choice holds for this visit; trying to save it would only replace what the add said.
-  if (navigator.onLine) void attempt(() => savePreferences({ tracks: { [key]: patch } }));
+  void attempt(() => savePreferences({ tracks: { [key]: patch } }));
 }
 // Title metadata comes from TMDB when configured; everything falls back to file names.
 const metaKey = item => item.kind === 'show' ? titleKey(item) : item.editionGroup || item.id;
@@ -1270,7 +1270,7 @@ async function play(id, compareEdition = false, remotePosition, fromHistory = fa
     // Asking the server also drops what it no longer has from the saved copy, so that is read again.
     if (full) saved = await api.savedPlayback(id);
     if (token !== generation) return;
-    if (saved && full && !savedServes(saved.info, full, library.preferences.tracks?.[titleKey(item)], library.preferences, canSwitchSavedAudio())) saved = null;
+    if (saved && full && !savedServes(saved.info, full, choiceFor(library.preferences, titleKey(item), item.id), library.preferences, canSwitchSavedAudio())) saved = null;
   }
   loading = true; frameRun++; selected = null;
   // A preloaded stream is used only if its track choice still matches what this title would pick now.
@@ -1332,7 +1332,7 @@ function pushPlayerEntry(id, prevScroll) {
   navHistory.push(prevScroll);
 }
 function chooseTracks(item, details) {
-  const choice = library.preferences.tracks?.[titleKey(item)];
+  const choice = choiceFor(library.preferences, titleKey(item), item.id);
   return { ...initialTracks(details, choice, library.preferences), delay: choice?.delay || 0, audioDelay: choice?.audioDelay || 0 };
 }
 function startAt(item, duration) {
@@ -2046,7 +2046,7 @@ async function useLoadedSubtitle(loaded, message) {
   const wasBitmap = !!bitmapTrack(); subtitleText = loaded.text;
   if (loaded.track) {
     if (!info.subtitles.some(t => t.index === loaded.track.index)) info.subtitles.push(loaded.track);
-    subtitle = loaded.track.index; rememberTracks(['subtitle', 'off']); toast(loaded.warning || message);
+    subtitle = loaded.track.index; rememberAdded(current.id, loaded.track); toast(loaded.warning || message);
   } else { subtitle = 'external'; if (loaded.warning) toast(loaded.warning); }
   applySubtitle(); renderTracks(); if (wasBitmap) await restartStream();
 }

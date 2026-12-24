@@ -75,3 +75,28 @@ test('a found subtitle keeps its whole release name, and a language code in it i
   assert.equal(trackTitle(found), found.title);
   assert.equal(trackFlags(found).sdh, false);
 });
+
+test('a title opens with the subtitle added to it, among equal names, until it is replaced or deleted', async () => {
+  const { addedPatch, choiceFor, initialTracks, mergePreferences, pickedPatch } = await import('../packages/core/client/track-preferences.js');
+  const { groupTracks } = await load();
+  const found = (id, more) => ({ index: 100000000 + id, uploadId: id, uploaded: true, found: true, sidecar: true, text: true, language: 'en', title: 'Same.Release', codec: 'vtt', ...more });
+  const subtitles = [found(1, { sdh: true }), found(2), found(3)], details = { audio: [], subtitles };
+  let preferences = mergePreferences({}, { tracks: { show: { off: true } } });
+  const patch = change => { preferences = mergePreferences(preferences, { tracks: { show: change } }); };
+  const opens = item => initialTracks(details, choiceFor(preferences, 'show', item), preferences).subtitle;
+  patch(addedPatch('e1', subtitles[2]));
+  patch(addedPatch('e2', subtitles[0]));
+  assert.deepEqual([opens('e1'), opens('e2'), opens('e3')], [subtitles[2].index, subtitles[0].index, null], 'each episode its own, and the show stays off elsewhere');
+  patch({ off: true, ...pickedPatch('e1') });
+  assert.deepEqual([opens('e1'), opens('e2')], [null, subtitles[0].index]);
+  assert.equal(initialTracks({ audio: [], subtitles: subtitles.slice(1) }, choiceFor(preferences, 'show', 'e2'), preferences).subtitle, null, 'deleted: the show choice again');
+  // All three are listed: none is folded away as a repeat.
+  assert.equal(groupTracks(subtitles.map(t => ({ ...t, sdh: false })))[0].tracks.length, 3);
+});
+
+test('a file next to the video is remembered by what it is, not by its place in the folder', async () => {
+  const { addedPatch, choiceFor, initialTracks } = await import('../packages/core/client/track-preferences.js');
+  const file = (index, title) => ({ index, title, language: 'en', codec: 'vtt', sidecar: true, text: true });
+  const preferences = { tracks: { film: addedPatch('a', file(10001, '2')) } };
+  assert.equal(initialTracks({ audio: [], subtitles: [file(10000, 'Subtitle file'), file(10001, '1'), file(10002, '2')] }, choiceFor(preferences, 'film', 'a'), preferences).subtitle, 10002);
+});

@@ -6,6 +6,7 @@ import { CAPPED_ERROR, SAVED_COPY, failedTitle, readyTitle } from '../../../pack
 import { ApiError, api } from './http.js';
 import { copyRecoveryScope, copyStoredScope, scopeRange } from '../../../packages/browser-ui/recovery.js';
 import { failure } from '../../../packages/core/client/playback-status.js';
+import { mergePreferences } from '../../../packages/core/client/track-preferences.js';
 
 const database = () => new Promise((resolve, reject) => {
   const request = indexedDB.open('matro-saved-media', 1);
@@ -98,9 +99,9 @@ export function mergeProgress(previous, incoming) {
   return merged;
 }
 
-export function createOffline(user, { inspect, subtitlePath, sendSubtitle, onSmartSaved } = {}) {
+export function createOffline(user, { inspect, subtitlePath, sendSubtitle, savePreferences, onSmartSaved, backend: given } = {}) {
   const scope = `${accountScope(user)}:`;
-  const backend = {
+  const backend = given || {
     get: key => db.get(scope + key), set: (key, value) => db.set(scope + key, value), delete: key => db.delete(scope + key),
     keys: async prefix => (await db.keys(scope + prefix)).map(key => key.slice(scope.length)),
     transaction: (mode, operation) => transaction(mode, operation, scope),
@@ -240,9 +241,33 @@ export function createOffline(user, { inspect, subtitlePath, sendSubtitle, onSma
     if (!saved) throw new Error('Connect to your Matro server to load the library.');
     const records = await store.list(), ids = new Set(records.filter(record => record.complete).map(record => record.id));
     const queued = await backend.get('pending');
-    return { ...saved, progress: mergeProgress(saved.progress, queued?.progress), items: saved.items.filter(item => ids.has(item.id)), folders: [], metadataEnabled: false };
+    return { ...saved, preferences: await withQueued(saved.preferences), progress: mergeProgress(saved.progress, queued?.progress), items: saved.items.filter(item => ids.has(item.id)), folders: [], metadataEnabled: false };
   }
+  // A queued upload's temporary index, from its key.
+  const temporaryIndex = key => Number(key.slice('upload:'.length));
+  // Preferences plus the subtitles added here that the server has not taken yet; its copy cannot know them.
+  async function withQueued(preferences) {
+    let next = preferences;
+    for (const { key, id, chosen } of await subtitleUploads()) {
+      if (chosen) next = mergePreferences(next || {}, { tracks: { [chosen]: { added: { [id]: temporaryIndex(key) } } } });
+    }
+    return next;
+  }
+  // A choice reaches the saved library at once. A queued upload remembers the title entry that points at it.
+  const rememberPreferences = patch => backend.transaction('readwrite', async tx => {
+    const saved = await tx.get('library');
+    if (saved) await tx.set('library', { ...saved, preferences: mergePreferences(saved.preferences || {}, patch) });
+    for (const key of await tx.keys('upload:')) {
+      const upload = await tx.get(key);
+      let chosen = patch.tracks === null ? undefined : upload.chosen;
+      for (const [title, choice] of Object.entries(patch.tracks || {})) {
+        if (choice.added && upload.id in choice.added) chosen = choice.added[upload.id] === temporaryIndex(key) ? title : undefined;
+      }
+      if (chosen !== upload.chosen) await tx.set(key, { ...upload, chosen });
+    }
+  });
   return {
+    withQueued, rememberPreferences,
     store, enqueue, resume, library, cancel, jobs, changeBatch, reconcileSmart,
     get capped() { return capped; },
     async updateSmart(change) { await store.updateSmart(change); emit(); },
@@ -307,8 +332,10 @@ export function createOffline(user, { inspect, subtitlePath, sendSubtitle, onSma
       for (const record of await store.list()) await store.dropSubtitles(record.id, track => track.uploadId === uploadId);
     },
     async keepUploads(id, uploadIds) {
-      const waiting = new Set((await subtitleUploads()).map(upload => Number(upload.key.slice('upload:'.length))));
-      await store.dropSubtitles(id, track => track.uploaded ? !uploadIds.includes(track.uploadId) : track.index < 0 && !waiting.has(track.index));
+      const waiting = new Set((await subtitleUploads()).map(upload => temporaryIndex(upload.key)));
+      // A file added offline and saved by 0.9.x keeps its temporary index: it goes only once the copy has the server's.
+      await store.dropSubtitles(id, (track, list) => track.uploaded ? !uploadIds.includes(track.uploadId)
+        : track.index < 0 && !waiting.has(track.index) && list.some(other => other.uploaded && other.language === track.language && other.title.startsWith(track.title)));
     },
     flushSubtitles: () => serialize(() => withLock('uploads', {}, flushSubtitles)),
     retrySubtitle: key => serialize(() => withLock('uploads', {}, async () => {
@@ -319,7 +346,11 @@ export function createOffline(user, { inspect, subtitlePath, sendSubtitle, onSma
       await uploadSubtitle(key, queued);
       emit();
     })),
-    discardSubtitle: key => serialize(() => withLock('uploads', {}, async () => { await backend.delete(key); emit(); })),
+    discardSubtitle: key => serialize(() => withLock('uploads', {}, async () => {
+      const upload = await backend.get(key);
+      if (upload) await store.dropSubtitles(upload.id, track => track.index === temporaryIndex(key));
+      await backend.delete(key); emit();
+    })),
   };
 
   async function subtitleUploads() {
@@ -345,7 +376,15 @@ export function createOffline(user, { inspect, subtitlePath, sendSubtitle, onSma
       return;
     }
     // The saved copy knows it by the server's id from now on, so deleting it there reaches this copy too.
-    if (sent?.subtitle) await store.uploadedSubtitle(upload.id, Number(key.slice('upload:'.length)), sent.subtitle.id);
+    if (sent?.subtitle) {
+      const chosen = (await backend.get(key))?.chosen;
+      // Not saved: the upload stays queued and is sent again, which the server answers with the same subtitle.
+      if (chosen) {
+        try { await savePreferences({ tracks: { [chosen]: { added: { [upload.id]: sent.subtitle.id } } } }); }
+        catch { return; }
+      }
+      await store.uploadedSubtitle(upload.id, temporaryIndex(key), sent.subtitle.id);
+    }
     await backend.delete(key);
   }
 }

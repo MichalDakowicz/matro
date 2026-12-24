@@ -98,14 +98,66 @@ test('removing an unfinished save leaves a completed one alone', async () => {
   assert.deepEqual(ids(await store.list()), ['done']);
 });
 
-test('a deleted subtitle leaves the saved copy, also one first added offline, and the rest stay', async () => {
-  const { store, backend } = await setup();
-  const added = (index, uploadId) => ({ index, language: 'en', uploaded: true, uploadId });
-  await backend.set('meta:film', { id: 'film', complete: true, info: { subtitles: [{ index: 2, language: 'en' }, added(100000007, 7), { index: -5, language: 'en', sidecar: true }] },
-    subtitles: { 2: 'embedded', 100000007: 'deleted', '-5': 'added offline' } });
-  await store.uploadedSubtitle('film', -5, 8);
-  await store.dropSubtitles('film', track => track.uploadId === 7);
-  const record = await store.meta('film');
-  assert.deepEqual(record.info.subtitles.map(track => track.index), [2, 100000008]);
-  assert.deepEqual(record.subtitles, { 2: 'embedded', 100000008: 'added offline' });
+// The real createOffline over a memory backend; `sent` and `saved` record what would have reached the server.
+async function offlineCopy(subtitles, texts) {
+  const { createOffline } = await import('../apps/web/web/offline.js');
+  const { backend, store } = await setup();
+  await backend.set('library', { items: [], progress: {}, preferences: { tracks: { show: { off: true } } } });
+  await backend.set('meta:film', { id: 'film', complete: true, info: { subtitles }, subtitles: texts });
+  const saved = [], server = { fails: false };
+  const offline = createOffline({ id: 1, username: 'u', accountKey: 'k' }, { backend,
+    sendSubtitle: async () => ({ subtitle: { id: 8 } }),
+    savePreferences: async preferences => { if (server.fails) throw new Error('down'); saved.push(preferences); await offline.rememberPreferences(preferences); } });
+  return { backend, store, offline, saved, server, copy: async () => { const record = await store.meta('film'); return [record.info.subtitles.map(track => track.index), record.subtitles]; } };
+}
+const upload = (index, uploadId, more) => ({ index, language: 'en', title: 'Mine', uploaded: true, uploadId, ...more });
+const queued = { index: -5, language: 'en', title: 'Mine', sidecar: true };
+
+test('a subtitle deleted on the server leaves saved copies, and one still waiting to upload stays', async t => {
+  const { backend, offline, copy } = await offlineCopy([{ index: 2, language: 'en' }, upload(100000007, 7), upload(100000009, 9), queued], { 2: 'embedded', 100000007: 'seven', 100000009: 'nine', '-5': 'waiting' });
+  t.after(() => offline.shutdown());
+  await backend.set('upload:-5', { id: 'film', queuedAt: 1 });
+  await offline.keepUploads('film', [9]);
+  assert.deepEqual(await copy(), [[2, 100000009, -5], { 2: 'embedded', 100000009: 'nine', '-5': 'waiting' }]);
+  await offline.forgetUpload(9);
+  assert.deepEqual(await copy(), [[2, -5], { 2: 'embedded', '-5': 'waiting' }]);
+  await offline.discardSubtitle('upload:-5');
+  assert.deepEqual(await copy(), [[2], { 2: 'embedded' }]);
+});
+
+test('a file added offline by 0.9.x stays in the copy until the server version is stored in it', async t => {
+  const { store, offline, copy } = await offlineCopy([queued], { '-5': 'added offline' });
+  t.after(() => offline.shutdown());
+  await offline.keepUploads('film', [8]);
+  assert.deepEqual(await copy(), [[-5], { '-5': 'added offline' }]);
+  await store.addSubtitle('film', 100000008, upload(100000008, 8), 'from the server');
+  await offline.keepUploads('film', [8]);
+  assert.deepEqual(await copy(), [[100000008], { 100000008: 'from the server' }]);
+});
+
+test('the choice of a queued file works offline and moves to the server id once uploaded', async t => {
+  const { backend, offline, saved, server, copy } = await offlineCopy([queued], { '-5': 'mine' });
+  t.after(() => offline.shutdown());
+  await backend.set('upload:-5', { id: 'film', queuedAt: 1 });
+  await offline.rememberPreferences({ tracks: { show: { added: { film: -5 } } } });
+  // A library fetched before the upload says nothing about it.
+  await backend.set('library', { items: [], progress: {}, preferences: {} });
+  assert.deepEqual((await offline.library()).preferences.tracks.show.added, { film: -5 });
+  server.fails = true;
+  await offline.flushSubtitles();
+  assert.equal((await offline.subtitleUploads()).length, 1, 'kept, so the choice is not lost');
+  server.fails = false;
+  await offline.flushSubtitles();
+  assert.deepEqual(saved, [{ tracks: { show: { added: { film: 8 } } } }]);
+  assert.deepEqual(await copy(), [[100000008], { 100000008: 'mine' }]);
+});
+
+test('another pick made while a file waits to upload is not overwritten by it', async t => {
+  const { backend, offline, saved } = await offlineCopy([queued], { '-5': 'mine' });
+  t.after(() => offline.shutdown());
+  await backend.set('upload:-5', { id: 'film', queuedAt: 1 });
+  await offline.rememberPreferences({ tracks: { show: { added: { film: -5 } } } });
+  await offline.rememberPreferences({ tracks: { show: { off: true, added: { film: null } } } });
+  await offline.flushSubtitles();
+  assert.deepEqual(saved, []);
 });

@@ -16,7 +16,7 @@ import { describePlayback, savedPlayback as savedDiagnostics } from '../../../pa
 import { qualityPreference, streamQuality, titleQualities } from '../../../packages/core/client/quality.js';
 import { saveDialog } from './save-dialog.js';
 import { matchOfflineTrack, multiAudioServer } from '../../../packages/core/client/offline-rules.js';
-import { initialTracks, offlineStart, offlineTrackPatch } from '../../../packages/core/client/track-preferences.js';
+import { choiceFor, initialTracks, mergePreferences, offlineStart, offlineTrackPatch } from '../../../packages/core/client/track-preferences.js';
 import { normalizeSavedWebSubtitles, sidecarSubtitleIndex, subtitleRouteKey, uploadSubtitleIndex } from '../../../packages/core/client/subtitle-index.js';
 import { failure } from '../../../packages/core/client/playback-status.js';
 
@@ -39,8 +39,22 @@ export function createAdapter(session, remote = null) {
     updates = update;
     return update;
   };
+  // The saved library keeps the choice at once, so a reload without a connection still has it. A queued upload's
+  // temporary index means nothing to the server: it is sent once the upload has its id.
+  async function savePreferences(preferences) {
+    await offline.rememberPreferences(preferences).catch(() => {});
+    if (preferences.tracks && !navigator.onLine) return;
+    const tracks = preferences.tracks && Object.fromEntries(Object.entries(preferences.tracks).map(([key, choice]) => [key, !choice.added ? choice
+      : { ...choice, added: Object.fromEntries(Object.entries(choice.added).map(([id, ref]) => [id, ref < 0 ? null : ref])) }]));
+    return updateState({ preferences: tracks ? { ...preferences, tracks } : preferences });
+  }
+  // A queued upload reached the server: what pointed at it now points at the server's id, here and there.
+  async function uploadChosen(preferences) {
+    await savePreferences(preferences);
+    if (latest?.preferences) Object.assign(latest.preferences, mergePreferences(latest.preferences, preferences));
+  }
   const scope = accountScope(session.user), offline = createOffline(session.user, {
-    inspect: inspectRemote, subtitlePath, sendSubtitle, onSmartSaved: () => { void refreshOfflineSmart().catch(error => say(error.message)); },
+    inspect: inspectRemote, subtitlePath, sendSubtitle, savePreferences: uploadChosen, onSmartSaved: () => { void refreshOfflineSmart().catch(error => say(error.message)); },
   });
   function checkAccount(data) {
     if (accountScope(data.user) === scope) return;
@@ -92,10 +106,11 @@ export function createAdapter(session, remote = null) {
       checkAccount(data);
     }
     if (offlineSync) await offlineSync.catch(() => {});
-    offlineSync = offline.flushSubtitles().catch(() => {});
     data.metadata = artwork(data.metadata);
+    data.preferences = await offline.withQueued(data.preferences).catch(() => data.preferences);
     await offline.remember(data).catch(() => {});
     acceptLibrary(data);
+    offlineSync = offline.flushSubtitles().catch(() => {});
     void offline.resume().catch(error => say(error.message));
     return data;
   }
@@ -134,6 +149,7 @@ export function createAdapter(session, remote = null) {
         if (closed || latest !== before) return;
         checkAccount(data);
         data.metadata = artwork(data.metadata);
+        data.preferences = await offline.withQueued(data.preferences).catch(() => data.preferences);
         acceptLibrary(data);
         void offline.remember(data).catch(() => {});
         callback({ items: data.items, folders: data.folders, metadata: data.metadata, scanStatus: data.scanStatus });
@@ -472,7 +488,7 @@ export function createAdapter(session, remote = null) {
   async function offlineSaveOptions(ids, episodes = null) {
     const id = ids[0], first = await inspect(id);
     const selected = latest.items.find(item => item.id === id);
-    const key = selected?.groupId || selected?.group, tracks = latest.preferences?.tracks?.[key];
+    const key = selected?.groupId || selected?.group, tracks = choiceFor(latest.preferences, key, id);
     const start = offlineStart(first, tracks, latest.preferences), wanted = initialTracks(first, tracks, latest.preferences).subtitle;
     const bitmaps = first.subtitles.filter(track => track.bitmap), text = first.subtitles.filter(track => track.text && !track.bitmap);
     const library = new Map(latest.items.map(item => [item.id, item])); // the size estimate looks episodes up on every tick
@@ -480,11 +496,10 @@ export function createAdapter(session, remote = null) {
     if (!picked) return null;
     const { ids: chosen, ...choice } = picked;
     // Tracks picked for the save become the title's choice, so streaming it later plays the same audio and subtitles.
-    const patch = key && offlineTrackPatch(first, start, choice);
+    const patch = key && offlineTrackPatch(first, start, choice, id);
     if (patch) {
-      latest.preferences = latest.preferences || {};
-      latest.preferences.tracks = { ...latest.preferences.tracks, [key]: { ...latest.preferences.tracks?.[key], ...patch } };
-      void updateState({ preferences: { tracks: { [key]: patch } } }).catch(() => {});
+      latest.preferences = mergePreferences(latest.preferences || {}, { tracks: { [key]: patch } });
+      void savePreferences({ tracks: { [key]: patch } }).catch(() => {});
     }
     const firstAudio = [choice.audio, ...choice.extraAudio].map(index => first.audio.find(track => track.index === index)).filter(Boolean), firstBurn = bitmaps.find(track => track.index === choice.burn);
     const firstText = (choice.subtitles || []).map(index => text.find(track => track.index === index)).filter(Boolean);
@@ -563,7 +578,7 @@ export function createAdapter(session, remote = null) {
       }
       catch (error) { if (!networkLost(error)) throw error; return null; }
     },
-    savePreferences: preferences => updateState({ preferences }),
+    savePreferences,
     save: async ({ progress }, { keepalive = false } = {}) => {
       const body = { progress };
       // Keepalive has a small shared in-flight byte quota. Reserve it for exit;

@@ -1,6 +1,7 @@
 // Audio and subtitle lists that stay usable with dozens of tracks (MKV files often carry 30 or more): tracks are grouped by
 // language with the account's languages first, flags come from dispositions and titles, and repeats of one track fold away.
 import { languageLabel } from './language-names.js';
+import { isAddedSubtitle } from './subtitle-index.js';
 import { normalizeLanguage, trackDefaults } from './track-preferences.js';
 
 const SDH = /\b(sdh|cc|hi|hearing[ -]impaired|closed[ -]captions?|captions?)\b/i;
@@ -61,7 +62,8 @@ export function groupTracks(tracks, { preferences, audioLanguage, selected = nul
     group.tracks = [];
     for (const entry of entries) {
       const key = [entry.title.toLowerCase(), entry.flags.forced, entry.flags.sdh, entry.flags.commentary].join('|');
-      const keep = entry.track.index === selected || (entry.usable && !seen.has(key));
+      // Added subtitles are never hidden as repeats: two can share a name, and either may be the one that is on.
+      const keep = entry.track.index === selected || (entry.usable && (isAddedSubtitle(entry.track) || !seen.has(key)));
       if (keep) { group.tracks.push(entry); seen.add(key); } else group.folded.push(entry);
     }
     if (group.language !== 'und') nameRepeats([...group.tracks, ...group.folded]);

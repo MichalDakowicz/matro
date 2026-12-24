@@ -261,10 +261,11 @@ export function createStore(backend) {
   async function dropSubtitles(id, gone) {
     await update(id, record => {
       const list = normalizeSavedWebSubtitles(record)?.info?.subtitles;
-      if (!list?.some(gone)) return null;
+      const dropped = list?.filter(track => gone(track, list));
+      if (!dropped?.length) return null;
       const next = normalizeSavedWebSubtitles(record), subtitles = { ...next.subtitles };
-      for (const track of list.filter(gone)) delete subtitles[track.index];
-      return { ...next, info: { ...next.info, subtitles: list.filter(track => !gone(track)) }, subtitles };
+      for (const track of dropped) delete subtitles[track.index];
+      return { ...next, info: { ...next.info, subtitles: list.filter(track => !dropped.includes(track)) }, subtitles };
     });
   }
   // A file added offline has a temporary index until the server has taken it.
