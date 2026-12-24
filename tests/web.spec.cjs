@@ -444,7 +444,7 @@ for (const kind of ['movie', 'episode']) test(`leaving playback keeps the latest
   const media = path.join(root, 'media'); await fs.mkdir(media);
   await fs.copyFile(f.mkv, path.join(media, kind === 'movie' ? 'Northbound.mkv' : 'Northbound.S01E01.mkv'));
   const { app, server, db, library } = createApp({ dataDir: path.join(root, 'data'), tmdb: { env: {} } });
-  let browser, releaseStop;
+  let browser, releaseStop, releaseSave;
   try {
     const userId = await app.createUser('head', 'passive-exit-test', 'admin');
     await library.addFolder(media);
@@ -487,7 +487,12 @@ for (const kind of ['movie', 'episode']) test(`leaving playback keeps the latest
     const stop = new Promise(resolve => { releaseStop = resolve; });
     await page.route('**/api/playback/stop', async route => { await stop; await route.continue(); });
     await page.locator('video').evaluate(v => v.addEventListener('emptied', () => { v.dataset.reset = 'true'; }, { once: true }));
+    // The save on the way out is slow too. Playing on behind it would reach a position that is never sent.
+    const save = new Promise(resolve => { releaseSave = resolve; });
+    await page.route('**/api/state', async route => { await save; await route.continue(); });
     await page.keyboard.press('Escape');
+    await expect.poll(() => page.locator('video').evaluate(video => video.paused)).toBe(true);
+    releaseSave();
     // Keep the player mounted after load() reset the decoder and delivered its
     // pause/timeupdate events, as happens on a slow connection to the server.
     await expect(page.locator('video')).toHaveAttribute('data-reset', 'true');
@@ -497,7 +502,7 @@ for (const kind of ['movie', 'episode']) test(`leaving playback keeps the latest
     expect(saved()).toBeGreaterThanOrEqual(before);
     await expect(page.locator('.detail-actions').getByRole('button', { name: /^Resume / })).toBeVisible();
   } finally {
-    releaseStop?.(); await browser?.close(); app.downloads.close(); app.closePlayback();
+    releaseStop?.(); releaseSave?.(); await browser?.close(); app.downloads.close(); app.closePlayback();
     server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); db.close();
     await fs.rm(root, { recursive: true, force: true, maxRetries: 8, retryDelay: 100 });
   }
