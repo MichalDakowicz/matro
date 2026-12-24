@@ -10,6 +10,7 @@ import { BackRow } from '../components/BackRow';
 import { AccountHost } from './AccountHost';
 import { AccountPeople } from './AccountPeople';
 import { AccountSubtitles } from './AccountSubtitles';
+import type { MatroUser } from '../lib/server';
 import { failure } from '../lib/network-errors';
 
 type Layout = { top: number; bottom: number };
@@ -42,8 +43,8 @@ export function PasswordPage({ base, layout, onPasswordChanged, notify }: { base
   </SettingsPage>;
 }
 
-export const SubtitlesPage = ({ base, layout, admin, notify }: { base: string; layout: Layout; admin: boolean; notify: (text: string) => void }) =>
-  <SettingsPage layout={layout} title="Subtitles you added" sub="Rename or remove the subtitle files you added from the player."><AccountSubtitles bare base={base} admin={admin} notify={notify} /></SettingsPage>;
+export const SubtitlesPage = ({ base, user, layout, admin, notify }: { base: string; user: MatroUser; layout: Layout; admin: boolean; notify: (text: string) => void }) =>
+  <SettingsPage layout={layout} title="Subtitles you added" sub="Rename or remove the subtitle files you added from the player."><AccountSubtitles bare base={base} user={user} admin={admin} notify={notify} /></SettingsPage>;
 
-export const PeoplePage = ({ base, layout, accountId, host, notify }: { base: string; layout: Layout; accountId: number; host: boolean; notify: (text: string) => void }) =>
-  <SettingsPage layout={layout} title="People and host">{host && <AccountHost base={base} accountId={accountId} />}<AccountPeople base={base} notify={notify} /></SettingsPage>;
+export const PeoplePage = ({ base, layout, accountId, host, findSubtitles, notify }: { base: string; layout: Layout; accountId: number; host: boolean; findSubtitles: boolean; notify: (text: string) => void }) =>
+  <SettingsPage layout={layout} title="People and host">{host && <AccountHost base={base} accountId={accountId} findSubtitles={findSubtitles} />}<AccountPeople base={base} notify={notify} /></SettingsPage>;

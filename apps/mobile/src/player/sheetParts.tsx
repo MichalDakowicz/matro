@@ -19,14 +19,14 @@ export function SwitchRow({ label, hint, value, onChange, disabled }: { label: s
 
 /** One menu row, inset from the panel's edges with a rounded press. `selected` makes it a choice (a check on the left and
  * heavier weight); `next` opens another view of the panel. Matches the web player's menu rows. */
-export function MenuRow({ label, title, meta, selected, next, disabled, quiet, onPress, accessibilityLabel, preferredFocus }: {
-  label: string; title?: string; meta?: string; selected?: boolean; next?: boolean; disabled?: boolean; quiet?: boolean; onPress: () => void; accessibilityLabel?: string; preferredFocus?: boolean }) {
+export function MenuRow({ label, title, meta, selected, next, disabled, quiet, wrap, onPress, accessibilityLabel, preferredFocus }: {
+  label: string; title?: string; meta?: string; /** Let a long title run onto more lines. */ wrap?: boolean; selected?: boolean; next?: boolean; disabled?: boolean; quiet?: boolean; onPress: () => void; accessibilityLabel?: string; preferredFocus?: boolean }) {
   const choice = selected !== undefined;
   return <Pressable accessibilityRole={choice ? 'radio' : 'button'} accessibilityLabel={accessibilityLabel || [label, title, meta].filter(Boolean).join(', ')}
     accessibilityState={{ checked: choice ? selected : undefined, disabled: !!disabled }} hasTVPreferredFocus={preferredFocus} disabled={disabled} onPress={onPress}
     style={({ pressed }) => [s.row, quiet && s.rowQuiet, pressed && s.rowDown, disabled && { opacity: .42 }]}>
     {choice && <View style={s.check}>{selected && <Icon name="check" size={16} stroke={2.2} />}</View>}
-    <Text numberOfLines={1} style={[s.rowLabel, quiet && s.rowLabelQuiet, selected && s.rowOn]}>{label}{title ? <Text style={s.rowTitle}>{`  ${title}`}</Text> : null}</Text>
+    <Text numberOfLines={wrap ? undefined : 1} style={[s.rowLabel, wrap && s.rowWrapped, quiet && s.rowLabelQuiet, selected && s.rowOn]}>{label}{title ? <Text style={s.rowTitle}>{`  ${title}`}</Text> : null}</Text>
     {meta ? <Text numberOfLines={1} style={s.rowMeta}>{meta}</Text> : null}
     {next && <Icon name="chevron" size={14} color={colors.dim} />}
   </Pressable>;
@@ -44,7 +44,7 @@ const s = themed(() => StyleSheet.create({
   chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   switchRow: { minHeight: 56, flexDirection: 'row', alignItems: 'center', gap: 12 },
   row: { minHeight: 48, flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 12, borderRadius: 12 },
-  rowQuiet: { minHeight: 40 }, rowDown: { backgroundColor: chrome.fillOn },
+  rowQuiet: { minHeight: 40 }, rowWrapped: { paddingVertical: 8 }, rowDown: { backgroundColor: chrome.fillOn },
   check: { width: 16, height: 16, alignItems: 'center', justifyContent: 'center' },
   rowLabel: { flex: 1, minWidth: 0, color: colors.muted, fontFamily: fonts.medium, fontSize: 14.5 }, rowOn: { color: colors.text, fontFamily: fonts.semibold },
   rowLabelQuiet: { color: colors.dim, fontFamily: fonts.regular, fontSize: 13, paddingLeft: 26 },

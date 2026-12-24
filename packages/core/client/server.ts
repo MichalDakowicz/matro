@@ -15,7 +15,9 @@ export const legacyServer = (value: { api?: number } | null | undefined) => !((v
 export class ServerError extends Error {
   status?: number;
   code?: string;
-  constructor(message: string, status?: number, code?: string) { super(message); this.status = status; this.code = code; }
+  /** When a refused allowance frees up, in epoch milliseconds. */
+  resetAt?: number;
+  constructor(message: string, status?: number, code?: string, resetAt?: number) { super(message); this.status = status; this.code = code; this.resetAt = resetAt; }
 }
 /** A 401, or the server saying the signed-in account differs from the one this client opened. Other 409s are ordinary refusals. */
 export const accountChanged = (error: unknown) => error instanceof ServerError && (error.status === 401 || error.status === 409 && error.code === 'account-changed');
@@ -51,7 +53,7 @@ export async function request(base: string, path: string, init: { method?: strin
       if (!res.ok) throw new ServerError(`Server answered ${res.status}.`, res.status);
       throw error;
     });
-    if (!res.ok) throw new ServerError(json?.error ?? `Server answered ${res.status}.`, res.status, json?.code);
+    if (!res.ok) throw new ServerError(json?.error ?? `Server answered ${res.status}.`, res.status, json?.code, json?.resetAt);
     return json;
   }, { signal: init.signal, requestMs: ms, bodyMs: ms });
   if (json?.token) await tokenStorage?.set(base, json.token);
@@ -127,15 +129,15 @@ export type Item = { id: string; groupId: string; title: string; group: string; 
 export type Progress = { position: number; duration: number; completed?: boolean; hidden?: boolean; manual?: boolean; updated: number };
 export type Metadata = { tmdbId?: number; imdbId?: string | null; type?: 'movie' | 'tv'; collection?: { id: number; name: string }; title?: string; poster?: string; backdrop?: string; overview?: string; tagline?: string; year?: string | number; genres?: string[]; runtime?: number; rating?: number; votes?: number; people?: string[]; peopleLabel?: string; cast?: { name: string; role?: string; photo?: string }[]; episodes?: Record<string, Record<string, { name?: string; overview?: string; still?: string; runtime?: number }>>; companies?: string[]; producers?: string[]; writers?: string[]; directors?: string[]; music?: string[]; cinematography?: string[]; countries?: string[]; budget?: number; revenue?: number };
 export type TrackChoice = { language: string; title: string; codec?: string; channels?: number };
-export type TrackPreference = { audio?: TrackChoice | null; subtitle?: TrackChoice | null; off?: boolean; delay?: number; audioDelay?: number; size?: number };
+export type TrackPreference = { audio?: TrackChoice | null; subtitle?: TrackChoice | null; off?: boolean; delay?: number; audioDelay?: number; size?: number; /** Added subtitles by item ID: see track-preferences. */ added?: Record<string, number | TrackChoice | null>; /** This title's entry of `added`, from choiceFor. */ pinned?: number | TrackChoice };
 export type TrackDefaults = { audio?: string; subtitles?: 'off' | 'forced' | 'always'; subtitleLanguage?: string };
 export type Preferences = { autoplay?: boolean; autoSkip?: boolean; volume?: number; nearEndMinutes?: number; tracks?: Record<string, TrackPreference>; /** The edition each title plays: an item ID per edition group. */ editions?: Record<string, string>; trackDefaults?: TrackDefaults; [key: string]: unknown };
 export type Segment = { type: 'intro' | 'outro' | 'recap'; start: number; end: number; source: 'manual' | 'automatic' };
 export type ScannerStatus = { ready: number; total: number; message: string; complete?: boolean };
 export type LibraryScanStatus = { scanning: boolean; lastScanAt: number | null; errors: { folder: string; error: string }[] };
 export type Library = { api?: number; features?: string[]; scanStatus?: LibraryScanStatus; markers?: Record<string, Segment[]>; scanner?: ScannerStatus; user: MatroUser; items: Item[]; folders?: string[]; progress: Record<string, Progress>; preferences: Preferences; metadata: Record<string, Metadata>; catalogRevision?: string; movieRequestsEnabled?: boolean; movieRequestPushEnabled?: boolean; metadataEnabled?: boolean; requestUpdates?: { id: number; title: string; outcome: 'ready' | 'declined' }[]; mnemo?: MnemoStatus; ratings?: Record<string, Rating>; whatToWatchEnabled?: boolean };
-export type Track = { index: number; language: string; title: string; bitmap?: boolean; text?: boolean; codec?: string; channels?: number; default?: boolean; sidecar?: boolean };
-export type Info = { duration: number; bitrate?: number; directPlay: boolean; mkvDirect?: boolean; hdrToneMap?: boolean; video?: { codec: string; height: number; width: number } | null; chapters?: { start: number; title: string }[]; audio: Track[]; embedded: Track[]; uploaded: { id: number; language: string; name: string; kind?: string }[]; files?: { id: number; language: string; title: string; codec: string; forced: boolean; sdh: boolean }[] };
+export type Track = { index: number; language: string; title: string; bitmap?: boolean; text?: boolean; codec?: string; channels?: number; default?: boolean; sidecar?: boolean; uploaded?: boolean; found?: boolean };
+export type Info = { duration: number; bitrate?: number; directPlay: boolean; mkvDirect?: boolean; hdrToneMap?: boolean; video?: { codec: string; height: number; width: number } | null; chapters?: { start: number; title: string }[]; audio: Track[]; embedded: Track[]; uploaded: { id: number; language: string; name: string; kind?: string; /** Found online by this account. */ found?: boolean }[]; files?: { id: number; language: string; title: string; codec: string; forced: boolean; sdh: boolean }[] };
 export const library = async (base: string, accountId?: number): Promise<Library> => { await ensureNativeSession(base); return request(base, '/api/library', { accountId }); };
 
 export type TitleKey = `movie:${number}` | `tv:${number}` | `tv:${number}:s${number}`;

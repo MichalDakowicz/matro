@@ -45,14 +45,14 @@ export function TracksSheet({ audio, audioIndex, onAudio, subtitles, subtitleInd
     else if (item.kind === 'empty') children.push(<Text key={item.key} style={s.note}>{item.text}</Text>);
     else if (item.kind === 'more') children.push(<MenuRow key={item.key} quiet label={item.label} accessibilityLabel={item.label} onPress={() => toggle(item.language)} />);
     else children.push(<View key={item.key} onLayout={subtitleIndex === item.index ? ({ nativeEvent }) => reveal(nativeEvent.layout.y) : undefined}>
-      <MenuRow label={item.name} title={item.title} meta={item.meta} disabled={!item.usable} selected={subtitleIndex === item.index} onPress={() => onSubtitle(item.index)} />
+      <MenuRow label={item.name} title={item.title} wrap={item.wrap} meta={item.meta} disabled={!item.usable} selected={subtitleIndex === item.index} onPress={() => onSubtitle(item.index)} />
     </View>);
   }
   if (!subtitles.length) children.push(<Text key="no-subtitles" style={s.note}>No subtitles in this file.</Text>);
   children.push(<View key="foot" style={s.foot}>
     <MenuRow label="Timing & style" meta={timing} next onPress={onTiming} />
     {onLoadFile && <MenuRow label="Load subtitle file…" onPress={onLoadFile} />}
-    {onFind && <MenuRow label="Find subtitles…" onPress={onFind} />}
+    {onFind && <MenuRow label="Find subtitles online…" onPress={onFind} />}
   </View>);
   return <ScrollView ref={scroll} style={{ flexGrow: 0, flexShrink: 1 }} stickyHeaderIndices={sticky} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
     {children}

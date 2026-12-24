@@ -37,7 +37,8 @@ export const continueItems = (data: Library, groups: Item[][]) => continueWatchi
 export function subtitleTracks(info: Info): Track[] {
   return [
     ...info.embedded,
-    ...info.uploaded.map(track => ({ index: uploadSubtitleIndex(track.id), language: track.language, title: track.name, codec: 'vtt', text: true, forced: track.kind === 'forced', sdh: track.kind === 'sdh' })),
+    // A negative id is a file added on this device and still waiting to be uploaded; that is its index too.
+    ...info.uploaded.map(track => ({ index: track.id < 0 ? track.id : uploadSubtitleIndex(track.id), language: track.language, title: track.name, codec: 'vtt', text: true, forced: track.kind === 'forced', sdh: track.kind === 'sdh', uploaded: true, found: track.found })),
     ...(info.files || []).map(track => ({ ...track, index: sidecarSubtitleIndex(track.id), text: true, sidecar: true })),
   ];
 }
@@ -47,9 +48,9 @@ export function savedServes(saved: Info, full: Info, choice?: TrackPreference, p
 }
 const tracksOf = (info: Info) => ({ audio: info.audio, subtitles: subtitleTracks(info) });
 export const offlineStart = (info: Info, choice?: TrackPreference, preferences?: Preferences): { audio: number | null; burn: number | null } => startTracks(tracksOf(info), choice, preferences);
-export const offlineTrackPatch = (info: Info, start: { audio: number | null; burn: number | null }, picked: { audio?: number | null; burn?: number | null }): TrackPreference | null => trackPatch(tracksOf(info), start, picked);
+export const offlineTrackPatch = (info: Info, start: { audio: number | null; burn: number | null }, picked: { audio?: number | null; burn?: number | null }, itemId?: string): TrackPreference | null => trackPatch(tracksOf(info), start, picked, itemId);
 import { languageLabel } from './language-names.js';
-export { initialTracks, matchTrack } from './track-preferences.js';
+export { addedPatch, choiceFor, initialTracks, matchTrack, pickedPatch } from './track-preferences.js';
 export function languageName(value: string) {
   if (!value || value === 'und') return 'Unknown language';
   // A regional form (pt-BR) is named by Intl where the runtime has it; plain codes come from the table, which Hermes needs.

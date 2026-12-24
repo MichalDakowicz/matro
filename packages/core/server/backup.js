@@ -3,9 +3,10 @@ const path = require('node:path');
 const { DatabaseSync } = require('node:sqlite');
 const { lockData, SCHEMA_VERSION } = require('./db');
 
-// Uploaded subtitle text and manual markers are stored in matro.db.
+// Uploaded subtitle text and manual markers are stored in matro.db. opensubtitles.key is unused since accounts cannot enter a key;
+// it is kept for going back to an older version.
 const SIGNIN_SETTINGS = path.join('signin', 'settings.json');
-const SIDE_FILES = ['segments.json', 'downloads.json', 'downloads.key', 'download-jobs.json', '.env', 'opensubtitles.key', path.join('tmdb', 'metadata.json'), SIGNIN_SETTINGS];
+const SIDE_FILES = ['segments.json', 'downloads.json', 'downloads.key', 'download-jobs.json', '.env', 'opensubtitles.key', 'opensubtitles.login', path.join('tmdb', 'metadata.json'), SIGNIN_SETTINGS];
 // Every backup records the app version and the database's PRAGMA user_version. Restoring refuses anything newer than this server.
 const MANIFEST = 'backup.json', VERSION = require('../../../package.json').version;
 const newer = (a, b) => { const x = String(a).split('.').map(Number), y = String(b).split('.').map(Number); for (let i = 0; i < 3; i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0); return false; };

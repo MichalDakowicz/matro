@@ -10,8 +10,9 @@ const { pipeline } = require('node:stream');
 // 3: an offline copy can keep several audio tracks (`?audio=3,1`) and be saved at 1440p; older servers take one track and no 1440p.
 const API_LEVEL = 3;
 // episodeEditions: shows carry episodeEditionGroup. editionPrefs: a preferences write merges edition choices one key at a time.
-const FEATURES = ['episodeEditions', 'editionPrefs'];
-class HttpError extends Error { constructor(status, message, code) { super(message); this.status = status; this.code = code; } }
+// findSubtitles: subtitle search takes a title, flags exact matches, names its failures and has an optional owner login.
+const FEATURES = ['episodeEditions', 'editionPrefs', 'findSubtitles'];
+class HttpError extends Error { constructor(status, message, code, resetAt) { super(message); this.status = status; this.code = code; this.resetAt = resetAt; } }
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml',
   '.woff2': 'font/woff2', '.txt': 'text/plain; charset=utf-8', '.png': 'image/png', '.ico': 'image/x-icon', '.json': 'application/json', '.webmanifest': 'application/manifest+json',
   '.mp4': 'video/mp4', '.m4v': 'video/mp4', '.mov': 'video/mp4', '.webm': 'video/webm', '.mkv': 'video/x-matroska' };
@@ -193,7 +194,7 @@ function createServer({ router, publicDir, authenticate, config, uncheckedMarker
       const status = error instanceof HttpError || (Number.isInteger(error.status) && error.status >= 400 && error.status < 600) ? error.status : 500;
       if (status === 500) console.error(error);
       if (res.headersSent) { res.destroy(); return; }
-      sendJson(res, status, { error: status === 500 ? 'Something went wrong on the server.' : error.message, ...(error instanceof HttpError && error.code ? { code: error.code } : {}) });
+      sendJson(res, status, { error: status === 500 ? 'Something went wrong on the server.' : error.message, ...(error instanceof HttpError && error.code ? { code: error.code, resetAt: error.resetAt } : {}) });
     }
   });
 }

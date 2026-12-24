@@ -1,6 +1,7 @@
 // Audio and subtitle lists that stay usable with dozens of tracks (MKV files often carry 30 or more): tracks are grouped by
 // language with the account's languages first, flags come from dispositions and titles, and repeats of one track fold away.
 import { languageLabel } from './language-names.js';
+import { isAddedSubtitle } from './subtitle-index.js';
 import { normalizeLanguage, trackDefaults } from './track-preferences.js';
 
 const SDH = /\b(sdh|cc|hi|hearing[ -]impaired|closed[ -]captions?|captions?)\b/i;
@@ -9,13 +10,15 @@ const escapeRe = text => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 /** Forced, SDH, commentary and default, from the stream's dispositions or, failing that, its title. */
 export function trackFlags(track) {
-  const title = track.title || '';
+  // A found subtitle's title is a release name, which says nothing about its kind: `.HI.` there is a language.
+  const title = track.found ? '' : track.title || '';
   return { forced: !!track.forced || /\bforced\b/i.test(title), sdh: !!track.sdh || SDH.test(title), commentary: !!track.commentary || /\bcommentary\b/i.test(title), default: !!track.default };
 }
 export const flagLabels = flags => [flags.forced && 'Forced', flags.sdh && 'SDH', flags.commentary && 'Commentary', flags.default && 'Default'].filter(Boolean);
 
 /** What a track's title adds beyond its language and flags ("English (SDH)" adds nothing; "Signs & Songs" stays). */
 export function trackTitle(track) {
+  if (track.found) return String(track.title || '');
   const language = normalizeLanguage(track.language);
   let rest = String(track.title || '');
   const words = language === 'und' ? [] : [languageLabel(language), String(track.language || ''), language];
@@ -59,7 +62,8 @@ export function groupTracks(tracks, { preferences, audioLanguage, selected = nul
     group.tracks = [];
     for (const entry of entries) {
       const key = [entry.title.toLowerCase(), entry.flags.forced, entry.flags.sdh, entry.flags.commentary].join('|');
-      const keep = entry.track.index === selected || (entry.usable && !seen.has(key));
+      // Added subtitles are never hidden as repeats: two can share a name, and either may be the one that is on.
+      const keep = entry.track.index === selected || (entry.usable && (isAddedSubtitle(entry.track) || !seen.has(key)));
       if (keep) { group.tracks.push(entry); seen.add(key); } else group.folded.push(entry);
     }
     if (group.language !== 'und') nameRepeats([...group.tracks, ...group.folded]);

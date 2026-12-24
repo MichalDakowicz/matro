@@ -183,6 +183,8 @@ body.no-fullscreen [data-action="fullscreen"]{display:none!important}
   /* One column; the whole sheet scrolls rather than each list. */
   .tracks-panel,.tracks-panel.from-top,.tracks-panel.wide,.tracks-panel.tracks-main{left:10px;right:10px;top:auto;bottom:calc(var(--seek-clear) + env(safe-area-inset-bottom));width:auto;min-width:0;max-width:none;max-height:max(180px,calc(100% - 56.25vw - var(--seek-clear) - env(safe-area-inset-bottom) - env(safe-area-inset-top) - 24px));overflow-y:auto;transform-origin:50% 100%}
   .track-columns{grid-template-columns:1fr}.track-column+.track-column{border-left:0;border-top:1px solid var(--pline)}.tracks-main .panel-list{overflow:visible}.tracks-main .track-columns,.tracks-main .track-column{flex:none;min-height:auto}
+  /* Here the whole panel scrolls under its head, so the head needs a ground of its own. */
+  .tracks-panel .panel-head{background:#141416}
   .action-chip{width:48px}.panel-head .icon-button{width:44px;height:44px}.menu-row{min-height:48px}.stepper .icon-button{width:44px;height:44px}.panel-filter{height:44px}
   .size-options button{height:44px}.sub-style .size-options button{min-width:44px}
   .sub-style-row .volume{display:block;width:100%}.sub-style-row>span{width:100%}

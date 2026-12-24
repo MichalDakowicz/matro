@@ -1,6 +1,6 @@
 import { fetchWithDeadline } from '../../../packages/core/client/offline-rules.js';
 
-export class ApiError extends Error { constructor(status, message, code) { super(message); this.status = status; this.code = code; } }
+export class ApiError extends Error { constructor(status, message, code, resetAt) { super(message); this.status = status; this.code = code; this.resetAt = resetAt; } }
 export async function api(method, url, body, { keepalive = false, signal, accountId, deadline = false } = {}) {
   const raw = body instanceof Blob;
   const send = signal => fetch(url, { method, keepalive, signal, credentials: 'same-origin', headers: { 'x-matro': '1', ...(accountId === undefined ? {} : { 'x-matro-account': String(accountId) }), ...(body !== undefined && !raw ? { 'content-type': 'application/json' } : {}) },
@@ -13,7 +13,7 @@ export async function api(method, url, body, { keepalive = false, signal, accoun
     if (!res.ok) {
       // The session ended (password reset elsewhere, or expired): start over at the sign-in page.
       if ((res.status === 401 && !['/api/login', '/api/status', '/api/logout'].includes(url.split('?')[0])) || (res.status === 409 && data?.code === 'account-changed')) location.reload();
-      throw new ApiError(res.status, typeof data?.error === 'string' && data.error ? data.error : 'Request failed.', data?.code);
+      throw new ApiError(res.status, typeof data?.error === 'string' && data.error ? data.error : 'Request failed.', data?.code, data?.resetAt);
     }
     return data;
   };

@@ -66,7 +66,9 @@ async function fakeOpenSubtitles(url, options = {}) {
     { attributes: { release: 'Heat.1995.BluRay', language: 'pl', files: [{ file_id: 11, file_name: 'heat.srt' }] } },
     { attributes: { release: 'Elsewhere', language: 'pl', files: [{ file_id: 12 }] } },
     { attributes: { release: 'Broken', language: 'pl', files: [] } }] });
-  if (u.pathname.endsWith('/download')) return json({ link: JSON.parse(options.body).file_id === 12 ? 'https://evil.example/x.srt' : 'https://www.opensubtitles.com/download/abc/heat.srt' });
+  if (u.pathname.endsWith('/login')) return json({ base_url: 'api.opensubtitles.com', token: 'secret-token-789' });
+  if (u.pathname.endsWith('/infos/user')) return json({ data: { remaining_downloads: 17, allowed_downloads: 20 } });
+  if (u.pathname.endsWith('/download')) return json({ remaining: 3, link: JSON.parse(options.body).file_id === 12 ? 'https://evil.example/x.srt' : 'https://www.opensubtitles.com/download/abc/heat.srt' });
   if (u.hostname === 'www.opensubtitles.com') return new Response('1\n00:00:01,000 --> 00:00:02,000\nZażółć gęślą jaźń\n', { status: 200 });
   return new Response('', { status: 404 });
 }
@@ -83,7 +85,7 @@ test.before(async () => {
   fs.writeFileSync(path.join(heat, 'Heat.1995.pl.forced.srt'), '1\n00:00:01,000 --> 00:00:02,000\nTylko obce\n');
   fs.writeFileSync(path.join(heat, 'Heat.1995.broken.srt'), 'not a subtitle');
   fs.writeFileSync(path.join(heat, 'Other.en.srt'), '1\n00:00:00,500 --> 00:00:02,000\nNot ours\n');
-  const created = createApp({ dataDir, tmdb: { fetchImpl: fakeTmdb, env: { TMDB_API_KEY: 'test-key' } }, subtitleSearch: { fetch: fakeOpenSubtitles } }), { server, library, db } = created;
+  const created = createApp({ dataDir, tmdb: { fetchImpl: fakeTmdb, env: { TMDB_API_KEY: 'test-key' } }, subtitleSearch: { fetch: fakeOpenSubtitles, appKey: 'secret-key-123', envKey: '' } }), { server, library, db } = created;
   app = created.app;
   database = db;
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
@@ -661,67 +663,104 @@ test('any viewer can add labelled subtitles; only owner or head account can edit
   assert.equal((await call('eve', 'GET', '/api/me/subtitles')).data.subtitles.length, 0);
   assert.equal((await call('admin', 'GET', '/api/me/subtitles')).data.subtitles.length, 2);
   assert.equal((await call('admin', 'DELETE', `/api/subtitles/${id}`)).status, 200);
+  // A device may still hold the newest one's text under its id: the next upload must not be taken for it.
+  assert.equal((await call('sam', 'DELETE', `/api/subtitles/${old.data.subtitle.id}`)).status, 200);
+  const next = await call('sam', 'POST', `/api/items/${movie.id}/subtitles?name=Next&lang=en&filename=next.srt`, srt);
+  assert.ok(next.data.subtitle.id > old.data.subtitle.id);
+  assert.equal((await call('sam', 'DELETE', `/api/subtitles/${next.data.subtitle.id}`)).status, 200);
 });
 
-test('online subtitle search is off until the head account adds a key, and the key never leaves the server', async () => {
-  const movie = (await catalog('sam')).groups[0][0], key = 'secret-key-123', url = `/api/items/${movie.id}/subtitle-search`;
-  assert.deepEqual((await call('sam', 'GET', '/api/subtitle-search')).data, { enabled: false });
-  assert.equal((await call('sam', 'GET', `${url}?language=pl`)).status, 403);
-  assert.equal((await call('sam', 'POST', url, { token: 'x' })).status, 403);
-  assert.equal(openSubtitlesCalls.length, 0);
-  assert.equal((await call('sam', 'PUT', '/api/admin/subtitle-search', { key })).status, 403);
-  assert.equal((await call('admin', 'PUT', '/api/admin/subtitle-search', { key: 'bad key' })).status, 400);
-  const on = await call('admin', 'PUT', '/api/admin/subtitle-search', { key });
-  assert.deepEqual(on.data, { enabled: true });
-  const status = await call('sam', 'GET', '/api/subtitle-search');
-  assert.deepEqual(status.data, { enabled: true });
-  assert.equal(JSON.stringify([on.data, status.data, (await call('admin', 'GET', '/api/library')).data, (await call('admin', 'GET', '/api/me')).data]).includes(key), false);
+// Bug: an app from before added subtitles turns subtitles off, and the subtitle remembered for the film stays on.
+test('a pick from an app that does not know added subtitles replaces them for that show', async () => {
+  const state = tracks => call('sam', 'PUT', '/api/state', { preferences: { tracks } });
+  const saved = async () => (await call('sam', 'GET', '/api/library')).data.preferences.tracks.old;
+  await state({ old: { added: { a: 7, b: 8 } } });
+  await state({ old: { audio: { language: 'en' } } });
+  assert.deepEqual((await saved()).added, { a: 7, b: 8 }, 'another sound track is no subtitle pick');
+  await state({ old: { off: true, subtitle: null, added: { a: null } } });
+  assert.deepEqual((await saved()).added, { b: 8 }, 'a new app says which film it means');
+  await state({ old: { off: true, subtitle: null } });
+  assert.equal((await saved()).added, undefined);
+  await state({ old: { added: { a: 7 } } });
+  await state({ old: { subtitle: { language: 'pl', title: 'Polish' } } });
+  assert.equal((await saved()).added, undefined);
+});
 
+test('a subtitle found online belongs to the account that asked and nobody else can list, read or change it', async () => {
+  const movie = (await catalog('sam')).groups[0][0], url = `/api/items/${movie.id}/subtitle-search`;
+  assert.deepEqual((await call('sam', 'GET', '/api/subtitle-search')).data, { enabled: true });
   assert.equal((await call('sam', 'GET', `${url}?language=und`)).status, 400);
+  // The request older clients send, and the fields they read.
   const found = await call('sam', 'GET', `${url}?language=pol`);
   assert.deepEqual(found.data.results.map(r => [r.name, r.language]), [['Heat.1995.BluRay', 'pl'], ['Elsewhere', 'pl']]);
-  assert.equal(openSubtitlesCalls[0].headers['Api-Key'], key);
-  assert.match(openSubtitlesCalls[0].url, /query=Heat&languages=pl&type=movie/);
-  assert.equal(JSON.stringify(found.data).includes(key), false);
-
+  assert.match(openSubtitlesCalls[0].url, /languages=pl&query=heat&type=movie/);
   const [first, elsewhere] = found.data.results;
   assert.equal((await call('sam', 'POST', url, { token: 'unknown' })).status, 404);
   assert.equal((await call('sam', 'POST', url, { token: elsewhere.token })).status, 502);
+  assert.equal((await call('eve', 'POST', url, { token: first.token })).status, 404);
   const saved = await call('sam', 'POST', url, { token: first.token });
   assert.equal(saved.status, 200);
   assert.equal(saved.data.subtitle.language, 'pl');
-  assert.match((await call('sam', 'GET', `/api/items/${movie.id}/subtitles/u${saved.data.subtitle.id}`)).data, /Zażółć/);
-  assert.equal((await call('sam', 'POST', url, { token: first.token })).data.subtitle.id, saved.data.subtitle.id);
-  assert.equal((await call('eve', 'POST', url, { token: first.token })).status, 404);
-
-  assert.deepEqual((await call('admin', 'PUT', '/api/admin/subtitle-search', { key: '' })).data, { enabled: false });
-  assert.equal((await call('sam', 'GET', `${url}?language=pl`)).status, 403);
-  assert.equal((await call('sam', 'DELETE', `/api/subtitles/${saved.data.subtitle.id}`)).status, 200);
+  assert.equal(saved.data.quota.remaining, 3);
+  const { id } = saved.data.subtitle, text = `/api/items/${movie.id}/subtitles/u${id}`;
+  const lists = async who => [(await call(who, 'GET', `/api/items/${movie.id}/info`)).data.uploaded, (await call(who, 'GET', '/api/me/subtitles')).data.subtitles].map(rows => rows.some(row => row.id === id));
+  assert.match((await call('sam', 'GET', text)).data, /Zażółć/);
+  assert.deepEqual(await lists('sam'), [true, true]);
+  assert.equal((await call('sam', 'POST', url, { token: first.token })).data.subtitle.id, id, 'adding it again keeps one');
+  for (const other of ['eve', 'admin']) {
+    assert.deepEqual(await lists(other), [false, false], other);
+    for (const [method, path, body] of [['GET', text], ['PATCH', `/api/subtitles/${id}`, { name: 'Mine' }], ['DELETE', `/api/subtitles/${id}`]]) assert.equal((await call(other, method, path, body)).status, 404, `${other} ${method}`);
+  }
+  assert.equal((await call('sam', 'PATCH', `/api/subtitles/${id}`, { name: 'Renamed' })).status, 200);
+  assert.equal((await call('sam', 'GET', `/api/items/${movie.id}/info`)).data.uploaded.find(row => row.id === id).name, 'Renamed');
+  assert.equal((await call('sam', 'DELETE', `/api/subtitles/${id}`)).status, 200);
+  assert.deepEqual(await lists('sam'), [false, false]);
+  // A device that saved the title offline still holds the deleted text under its id. The clock may even stand still or step back.
+  const clock = Date.now;
+  try {
+    Date.now = () => id - 1000;
+    const again = (await call('sam', 'POST', url, { token: first.token })).data.subtitle.id;
+    assert.ok(again > id, 'the id of the deleted subtitle is not given out again');
+    assert.equal((await call('sam', 'DELETE', `/api/subtitles/${again}`)).status, 200);
+  } finally { Date.now = clock; }
 });
 
 test('online subtitle search limits each account so one viewer cannot spend the shared OpenSubtitles quota', async () => {
   const movie = (await catalog('sam')).groups[0][0], url = `/api/items/${movie.id}/subtitle-search`;
-  assert.equal((await call('admin', 'PUT', '/api/admin/subtitle-search', { key: 'secret-key-123' })).status, 200);
-  try {
-    const calls = openSubtitlesCalls.length;
-    for (let n = 0; n < 10; n++) assert.equal((await call('eve', 'GET', `${url}?language=pl`)).status, 200);
-    assert.equal(openSubtitlesCalls[calls].headers['User-Agent'], `Matro v${require('../../../package.json').version}`);
-    const blocked = await call('eve', 'GET', `${url}?language=pl`);
-    assert.equal(blocked.status, 429);
-    assert.match(JSON.stringify(blocked.data), /Too many subtitle searches/);
-    assert.equal(openSubtitlesCalls.length, calls + 10, 'a refused search never reaches OpenSubtitles');
-    const found = await call('admin', 'GET', `${url}?language=pl`);
-    assert.equal(found.status, 200, 'another account keeps its own allowance');
+  const calls = openSubtitlesCalls.length;
+  for (let n = 0; n < 10; n++) assert.equal((await call('eve', 'GET', `${url}?language=pl`)).status, 200);
+  assert.equal(openSubtitlesCalls[calls].headers['User-Agent'], `Matro v${require('../../../package.json').version}`);
+  const blocked = await call('eve', 'GET', `${url}?language=pl`);
+  assert.equal(blocked.status, 429);
+  assert.match(blocked.data.error, /Too many subtitle searches/);
+  assert.equal(blocked.data.code, 'account-limit');
+  assert.ok(blocked.data.resetAt > Date.now());
+  assert.equal(openSubtitlesCalls.length, calls + 10, 'a refused search never reaches OpenSubtitles');
+  assert.equal((await call('admin', 'GET', `${url}?language=pl`)).status, 200, 'another account keeps its own allowance');
+});
 
-    const token = found.data.results[0].token;
-    for (let n = 0; n < 20; n++) assert.equal((await call('admin', 'POST', url, { token })).status, 200);
-    const spent = openSubtitlesCalls.length, capped = await call('admin', 'POST', url, { token });
-    assert.equal(capped.status, 429);
-    assert.match(JSON.stringify(capped.data), /downloads today/);
-    assert.equal(openSubtitlesCalls.length, spent);
-  } finally {
-    assert.deepEqual((await call('admin', 'PUT', '/api/admin/subtitle-search', { key: '' })).data, { enabled: false });
-  }
+test('only the head account handles the OpenSubtitles login, and no response ever contains it', async () => {
+  const movie = (await catalog('sam')).groups[0][0], login = { username: 'os-owner', password: 'secret-pass-456' }, account = '/api/admin/subtitle-search/account';
+  // Older clients still offer a key field.
+  const refused = await call('admin', 'PUT', '/api/admin/subtitle-search', { key: 'own-key' });
+  assert.deepEqual([refused.status, refused.data.code], [410, 'key-not-supported']);
+  const calls = openSubtitlesCalls.length;
+  for (const [method, url, body] of [['GET', '/api/admin/subtitle-search'], ['PUT', account, login], ['DELETE', account]]) assert.equal((await call('sam', method, url, body)).status, 403);
+  assert.equal(openSubtitlesCalls.length, calls);
+  assert.equal((await call('admin', 'PUT', account, { username: 'os-owner' })).status, 400);
+  const signedIn = await call('admin', 'PUT', account, login);
+  assert.deepEqual(signedIn.data, { enabled: true, account: { name: 'os-owner', refused: false }, quota: { remaining: 17, allowed: 20, resetAt: null } });
+  const answers = [signedIn, await call('admin', 'GET', '/api/admin/subtitle-search'), await call('admin', 'GET', '/api/library'), await call('admin', 'GET', '/api/me')];
+  assert.doesNotMatch(JSON.stringify(answers.map(answer => answer.data)), /secret-/);
+  // Matched titles are looked up by id: the film by its own, an episode by its show's.
+  await call('admin', 'POST', '/api/admin/metadata/assign', { key: movie.id, tmdbId: 1 });
+  const viewer = [await call('sam', 'GET', '/api/subtitle-search'), await call('sam', 'GET', `/api/items/${movie.id}/subtitle-search?language=pl`), await call('sam', 'GET', '/api/library')];
+  assert.doesNotMatch(JSON.stringify(viewer.map(answer => answer.data)), /secret-|os-owner/);
+  assert.match(openSubtitlesCalls.at(-1).url, /\?languages=pl&tmdb_id=1$/);
+  await call('sam', 'GET', `/api/items/${(await catalog('sam')).groups[1][0].id}/subtitle-search?language=pl`);
+  assert.match(openSubtitlesCalls.at(-1).url, /\?episode_number=1&languages=pl&.*parent_tmdb_id=2&season_number=1/);
+  await call('admin', 'POST', '/api/admin/metadata/assign', { key: movie.id, tmdbId: null });
+  assert.equal((await call('admin', 'DELETE', account)).data.account, null);
 });
 
 test('watch state is saved per person and merged into the catalog they load', async () => {

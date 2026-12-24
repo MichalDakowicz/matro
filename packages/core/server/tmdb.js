@@ -64,6 +64,7 @@ function createTmdb(db, { dataDir = config.dataDir, fetchImpl = fetch, onLocalCh
     loaded: meta.loaded,
     refreshLocal,
     snapshot,
+    metadataOf: row => snapshot()[keyOf(asItem(row))],
     async preview(request) {
       const { enabled, results } = await preview(request);
       return { enabled, results: results.map(({ key, metadata }) => {
