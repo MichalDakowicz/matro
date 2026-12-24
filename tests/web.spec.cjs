@@ -940,7 +940,7 @@ test('subtitles found on the details page are there when the title plays', async
     await library.addFolder(media);
     await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
     browser = await chromium.launch();
-    const page = await browser.newPage();
+    const page = await browser.newPage({ serviceWorkers: 'block' }); // See web-host.cjs.
     await page.goto(`http://127.0.0.1:${server.address().port}`);
     await page.getByRole('textbox', { name: 'Username', exact: true }).fill('head');
     await page.getByLabel('Password', { exact: true }).fill('native-and-web-test');
@@ -1142,7 +1142,7 @@ test('an added subtitle stays with its episode, the one added last plays, and it
     await library.addFolder(media);
     await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
     browser = await chromium.launch();
-    const page = await browser.newPage();
+    const page = await browser.newPage({ serviceWorkers: 'block' }); // See web-host.cjs.
     const caption = page.locator('#subtitle-caption');
     const openShow = () => page.getByRole('button', { name: 'Open Harbor', exact: true }).click();
     const play = n => page.locator('#detail-overlay .episode-row').nth(n - 1).click();
