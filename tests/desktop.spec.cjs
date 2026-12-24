@@ -157,7 +157,9 @@ test('desktop library, MKV playback, tracks, seeking, Up next and persistence', 
     await expect.poll(() => page.locator('video').evaluate(v => v.currentTime)).toBeGreaterThan(.2);
     await expect(page.locator('video')).toHaveAttribute('data-buffer-complete', 'true');
     expect(await page.locator('video').evaluate(v => v.src.startsWith('blob:'))).toBe(true);
-    await page.getByRole('button', { name: 'Back to library (Esc)' }).click();
+    await page.getByRole('button', { name: 'Back (Esc)' }).click();
+    await page.waitForTimeout(450); // a Back right after leaving the player is ignored
+    await page.getByRole('button', { name: 'Close details' }).click();
     await expect(page.getByRole('button', { name: 'Open Northbound', exact: true })).toBeVisible();
     await page.screenshot({ path: 'test-results/library-filled.png' });
     await page.getByRole('button', { name: 'Open Northbound', exact: true }).click();
@@ -222,11 +224,13 @@ test('desktop library, MKV playback, tracks, seeking, Up next and persistence', 
     // Up next left open does not reopen the next time playback starts from the library.
     await page.getByRole('button', { name: 'Up next', exact: true }).click();
     await expect(page.locator('#queue')).toBeVisible();
-    await page.getByRole('button', { name: 'Back to library (Esc)' }).click();
+    await page.getByRole('button', { name: 'Back (Esc)' }).click();
+    await page.waitForTimeout(450); // a Back right after leaving the player is ignored
+    await page.getByRole('button', { name: 'Close details' }).click();
     await expect(page.getByRole('heading', { name: 'Continue watching' })).toBeVisible();
     await page.locator('.continue-card .cw').first().click();
     await expect(page.locator('.stage')).toBeVisible(); await expect(page.locator('#queue')).toBeHidden();
-    await page.getByRole('button', { name: 'Back to library (Esc)' }).click();
+    await page.getByRole('button', { name: 'Back (Esc)' }).click();
     await expect(page.getByRole('heading', { name: 'Continue watching' })).toBeVisible();
     await app.close();
     app = await electron.launch(launch); page = await app.firstWindow();
@@ -261,7 +265,9 @@ test('show tracking, early progress, completion, season groups, skip markers and
     await expect.poll(() => page.locator('video').evaluate(v => v.currentTime)).toBeGreaterThan(.1);
     await page.getByRole('button', { name: 'Pause', exact: true }).click();
     await seekTo(3);
-    await page.getByRole('button', { name: 'Back to library (Esc)' }).click();
+    await page.getByRole('button', { name: 'Back (Esc)' }).click();
+    await page.waitForTimeout(450); // a Back right after leaving the player is ignored
+    await page.getByRole('button', { name: 'Close details' }).click();
     await expect(page.locator('.continue-card')).toHaveCount(1);
     let state = await page.evaluate(() => window.matro.load());
     const [one, two, three] = state.items;
@@ -303,7 +309,9 @@ test('show tracking, early progress, completion, season groups, skip markers and
     await expect(page.locator('#queue .season-heading')).toHaveCount(1);
     await page.screenshot({ path: 'test-results/show-tracking.png' });
     await seekTo(3);
-    await page.getByRole('button', { name: 'Back to library (Esc)' }).click();
+    await page.getByRole('button', { name: 'Back (Esc)' }).click();
+    await page.waitForTimeout(450); // a Back right after leaving the player is ignored
+    await page.getByRole('button', { name: 'Close details' }).click();
     await expect(page.locator('.continue-card')).toHaveCount(1);
     await expect(page.locator('.continue-card [data-play]')).toHaveAttribute('data-play', two.id);
     expect((await page.evaluate(() => window.matro.load())).progress[one.id].completed).toBe(true);
@@ -315,7 +323,9 @@ test('show tracking, early progress, completion, season groups, skip markers and
     await expect.poll(() => page.locator('video').evaluate(v => v.currentTime)).toBeGreaterThan(.1);
     await page.getByRole('button', { name: 'Pause', exact: true }).click();
     await seekTo(2);
-    await page.getByRole('button', { name: 'Back to library (Esc)' }).click();
+    await page.getByRole('button', { name: 'Back (Esc)' }).click();
+    await page.waitForTimeout(450); // a Back right after leaving the player is ignored
+    await page.getByRole('button', { name: 'Close details' }).click();
     // Rewatching a completed title starts a new resumable session.
     await expect(page.locator('.continue-card [data-play]')).toHaveAttribute('data-play', one.id);
     await page.getByRole('button', { name: 'Remove Northbound from Continue watching' }).click();
@@ -407,7 +417,9 @@ test('show Up next lists remaining episodes by season, autoplays next episode, a
     await expect(page.locator('.player-heading p')).toHaveText('Northbound · S2 E1');
     await expect(page.locator('#queue .queue-row')).toHaveCount(0);
     await expect(page.getByRole('button', { name: 'Next episode', exact: true })).toBeDisabled();
-    await page.getByRole('button', { name: 'Back to library (Esc)' }).click();
+    await page.getByRole('button', { name: 'Back (Esc)' }).click();
+    await page.waitForTimeout(450); // a Back right after leaving the player is ignored
+    await page.getByRole('button', { name: 'Close details' }).click();
     await page.getByRole('button', { name: 'Open QueueMovie', exact: true }).click();
     await page.getByRole('button', { name: 'Play now', exact: true }).click();
     await expect(page.locator('.player-heading h1')).toHaveText('QueueMovie');
@@ -459,7 +471,9 @@ test('show continuation crosses seasons, finds a skipped episode and preserves d
     await page.getByRole('button', { name: 'Mark unwatched', exact: true }).click();
     await expect.poll(async () => (await state()).progress[skipped.id]).toMatchObject({ completed: false, hidden: true });
     await expect.poll(() => page.locator('video').evaluate(video => video.currentTime)).toBeGreaterThan(.5);
-    await page.getByRole('button', { name: 'Back to library (Esc)' }).click();
+    await page.getByRole('button', { name: 'Back (Esc)' }).click();
+    await page.waitForTimeout(450); // a Back right after leaving the player is ignored
+    await page.getByRole('button', { name: 'Close details' }).click();
     await expect(continuePlay).toHaveAttribute('data-play', skipped.id);
     const saved = await state();
     expect(saved.progress[skipped.id]).toMatchObject({ completed: false, hidden: false });
@@ -474,7 +488,9 @@ test('show continuation crosses seasons, finds a skipped episode and preserves d
     await title.click();
     await detailPlay.click();
     await expect(page.getByRole('heading', { name: 'Couldn’t play this file.' })).toBeVisible();
-    await page.getByRole('button', { name: 'Back to library (Esc)' }).click();
+    await page.getByRole('button', { name: 'Back (Esc)' }).click();
+    await page.waitForTimeout(450); // a Back right after leaving the player is ignored
+    await page.getByRole('button', { name: 'Close details' }).click();
     await expect(title).toBeVisible();
     await expect(continuePlay).toHaveCount(0);
     expect((await state()).progress[skipped.id]).toMatchObject({ position: saved.progress[skipped.id].position, hidden: true });
@@ -482,7 +498,9 @@ test('show continuation crosses seasons, finds a skipped episode and preserves d
     await title.click();
     await page.locator(`.episode-row[data-play="${seasonEnd.id}"]`).click();
     await expect(page.getByRole('heading', { name: 'Couldn’t play this file.' })).toBeVisible();
-    await page.getByRole('button', { name: 'Back to library (Esc)' }).click();
+    await page.getByRole('button', { name: 'Back (Esc)' }).click();
+    await page.waitForTimeout(450); // a Back right after leaving the player is ignored
+    await page.getByRole('button', { name: 'Close details' }).click();
     expect((await state()).progress[seasonEnd.id]).toMatchObject({ position: 11.8, completed: true, hidden: true });
     await page.unroute(streamURL);
 
@@ -499,7 +517,7 @@ test('show continuation crosses seasons, finds a skipped episode and preserves d
     expect(await page.locator('video').evaluate(video => video.paused)).toBe(true);
     await page.locator('#seek').evaluate(input => { input.value = '3'; input.dispatchEvent(new Event('change', { bubbles: true })); });
     await expect(page.locator('#position')).toHaveText('0:03');
-    await page.getByRole('button', { name: 'Back to library (Esc)' }).click();
+    await page.getByRole('button', { name: 'Back (Esc)' }).click();
     await expect(continuePlay).toHaveCount(0);
     expect((await state()).progress[skipped.id]).toMatchObject({ position: 3, completed: false, hidden: true });
   } finally { await app.close(); }
@@ -560,7 +578,9 @@ test('position is saved when leaving right after a seek and when the window is c
     await expect.poll(() => page.locator('video').evaluate(v => v.currentTime)).toBeGreaterThan(.1);
     // Leave while the stream for the seek target is still starting.
     await page.locator('#seek').evaluate(el => { el.value = '9'; el.dispatchEvent(new Event('change', { bubbles: true })); });
-    await page.getByRole('button', { name: 'Back to library (Esc)' }).click();
+    await page.getByRole('button', { name: 'Back (Esc)' }).click();
+    await page.waitForTimeout(450); // a Back right after leaving the player is ignored
+    await page.getByRole('button', { name: 'Close details' }).click();
     expect(await saved()).toBeGreaterThanOrEqual(9);
     // Closing the window (title bar, Alt+F4) flushes the latest position before quitting.
     await page.getByRole('button', { name: /^(Resume watching|Play)$/ }).first().click();
@@ -740,7 +760,7 @@ test('a file that cannot open offers details, Try again and Back, and a slow one
     }
     await card.getByRole('button', { name: 'Try again' }).press('Enter');
     await expect(card.getByRole('button', { name: 'Try again' })).toBeVisible();
-    await card.getByRole('button', { name: 'Back to library', exact: true }).press('Enter');
+    await card.getByRole('button', { name: 'Back', exact: true }).press('Enter');
     await expect(page.locator('.player-layout')).toHaveCount(0);
 
     await app.evaluate(({ ipcMain }) => { ipcMain.removeHandler('media:inspect'); ipcMain.handle('media:inspect', () => new Promise(() => {})); });

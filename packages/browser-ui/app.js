@@ -556,7 +556,7 @@ function browsePage(kind) {
   const toolbar = browseToolbar({ kind, genres, options, short: kind === 'movie' });
   const sub = count(all.length, noun);
   // One name per grid cell, so the rail's letters land on the right card while a collection is open.
-  const rail = options.sort === 'title' ? letterRail(entries.flatMap(entry => Array.isArray(entry) ? [displayName(entry[0])] : entry.id === openCollection ? [entry.groups[0], ...entry.groups].map(group => displayName(group[0])) : [displayName(entry.groups[0][0])])) : '';
+  const rail = options.sort === 'title' ? letterRail(entries.flatMap(entry => Array.isArray(entry) ? [displayName(entry[0])] : Array(entry.id === openCollection ? entry.groups.length + 1 : 1).fill(displayName(entry.lead[0])))) : '';
   return `<div class="page-head"><div><h1 class="page-title">${title}</h1><p class="page-sub">${sub}${items.length !== all.length ? ` · ${items.length} shown` : ''}</p></div><div class="head-actions"><button class="icon-button" data-action="refresh" aria-label="Refresh library" title="Refresh library">${icon('refresh')}</button></div></div>
     ${toolbar}
     ${kind === 'show' ? '<section class="shows-scan" id="shows-scan" aria-labelledby="shows-scan-title"><div class="scan-heading"><h2 id="shows-scan-title">Intro &amp; outro scanning</h2><span class="scan-count"></span></div><progress aria-label="Episodes checked for intros and outros" hidden></progress><p class="scan-activity"></p></section>' : ''}
@@ -1271,7 +1271,7 @@ async function play(id, compareEdition = false, remotePosition, fromHistory = fa
     dismissedShow = isContinueDismissed(withEditions(orderedEpisodes(item)), library.progress);
   }
   info = { duration: 0, audio: [], subtitles: [], chapters: [] }; renderPlayer(ready?.element);
-  if (!fromHistory) { if (fromLibrary) navHistory.push(prevScroll); else navHistory.replace(); }
+  if (!fromHistory) { if (fromLibrary) pushPlayerEntry(id, prevScroll); else navHistory.replace(); playerIdx = history.state?.idx ?? 0; }
   try {
     if (ready) {
       // Preloaded: tracks were chosen and the stream has been buffering; the inspect call only tells the scanner what plays.
@@ -1303,6 +1303,17 @@ async function play(id, compareEdition = false, remotePosition, fromHistory = fa
     else await save();
     if (token === generation && !saved) void detectMarkers(id);
   } catch (error) { if (token === generation) playbackFailed(error); }
+}
+// Where the player's history entry sits, and the title page still owed after a Back that jumped past it.
+let playerIdx = 0, returnPage = null;
+const titlePageId = id => groupTitles(library.items).find(group => group.some(item => item.id === id))?.[0].id;
+// The title's details entry always lies under the player's, so every way out is the same step back.
+function pushPlayerEntry(id, prevScroll) {
+  const page = titlePageId(id);
+  if (!navHistory.stateMatches(s => !s.settings && !s.history && !s.watch && s.detail && titlePageId(s.detail) === page)) {
+    navHistory.push(prevScroll, { detail: page, season: null, player: null, settings: false, history: false, watch: false });
+  }
+  navHistory.push(prevScroll);
 }
 function chooseTracks(item, details) {
   const choice = library.preferences.tracks?.[titleKey(item)];
@@ -1385,7 +1396,7 @@ function renderPlayer(adopt = null) {
   document.body.classList.add('in-player');
   const heading = current.kind === 'show' ? `${displayName(current)} · ${code(current)}` : current.kind === 'movie' ? [meta(current)?.year, runtimeText(meta(current)?.runtime)].filter(Boolean).join(' · ') : itemMeta(current);
   const isShow = current.kind === 'show';
-  root.innerHTML = `<div class="player-layout"><main class="stage" tabindex="-1"><video id="video" playsinline crossorigin="anonymous"></video><div id="subtitle-overlay" class="subtitle-overlay"><div id="subtitle-caption" class="subtitle-caption"></div></div><div class="player-top">${ib('back', 'Back to library (Esc)', 'library')}<div class="player-heading"><h1><span>${esc(isShow ? episodeName(current) : displayName(current))}</span></h1><p>${esc(heading)}</p></div><div class="player-actions" id="player-actions"></div></div><div class="stage-message" id="stage-message"></div><div class="player-controls"><div class="timeline"><span class="time time-pair"><span id="position">0:00</span><span class="time-sep" aria-hidden="true">/</span><span id="duration">0:00</span></span><div class="seek-area"><div class="seek-marks" id="seek-marks" aria-hidden="true"></div><input class="seek" id="seek" type="range" min="0" max="1" step=".1" value="0" aria-label="Seek"><div id="seek-preview" class="seek-preview" role="tooltip" aria-label="Seek preview" hidden><img id="seek-preview-image" alt="Frame preview" hidden><span id="seek-preview-status">Loading preview…</span><strong id="seek-preview-section" hidden></strong><output id="seek-preview-time"></output></div></div><span class="time" id="remaining" title="Time left">-0:00</span></div><div class="control-row"><div class="control-group">${ib('prev', 'Previous episode', 'previous')}<button class="icon-button skip-button" data-action="backward" aria-label="Back ${SKIP} seconds" title="Back ${SKIP} seconds (←)">${skipIcon(true, SKIP)}</button><button class="icon-button play-toggle" id="play-toggle" data-action="toggle" aria-label="Play">${icon('play')}</button><button class="icon-button skip-button" data-action="forward" aria-label="Forward ${SKIP} seconds" title="Forward ${SKIP} seconds (→)">${skipIcon(false, SKIP)}</button>${ib('next', 'Next episode', 'next')}${ib('volume', 'Mute (M)', 'mute')}<input id="volume" class="volume" type="range" min="0" max="${MAX_VOLUME}" step=".01" value="${library.preferences.volume}" aria-label="Volume"><output class="volume-value" id="volume-value"></output></div><div class="control-group"><button class="icon-button" id="tracks-button" data-action="tracks" aria-label="Audio and subtitles" title="Audio and subtitles" aria-expanded="false">${icon('tracks')}</button><button class="icon-button settings-button" id="settings-button" data-action="player-settings" aria-label="Playback settings" title="Playback settings" aria-expanded="false">${icon('settings')}<span class="quality-badge" id="quality-badge"></span></button>${isShow ? ib('queue', 'Up next', 'queue', queueOpen ? 'active' : '') : ''}<button class="icon-button" data-action="picture-in-picture" aria-label="Picture-in-picture" aria-pressed="false" title="Picture-in-picture" hidden>${icon('pictureInPicture')}</button><button class="icon-button" id="fullscreen-button" data-action="fullscreen"></button></div></div></div><div id="segment-tools" class="segment-tools"></div><div id="tracks"></div></main><aside id="queue" class="queue-panel" aria-label="Up next" tabindex="-1" ${isShow && queueOpen ? '' : 'hidden'}></aside></div>`;
+  root.innerHTML = `<div class="player-layout"><main class="stage" tabindex="-1"><video id="video" playsinline crossorigin="anonymous"></video><div id="subtitle-overlay" class="subtitle-overlay"><div id="subtitle-caption" class="subtitle-caption"></div></div><div class="player-top">${ib('back', 'Back (Esc)', 'library')}<div class="player-heading"><h1><span>${esc(isShow ? episodeName(current) : displayName(current))}</span></h1><p>${esc(heading)}</p></div><div class="player-actions" id="player-actions"></div></div><div class="stage-message" id="stage-message"></div><div class="player-controls"><div class="timeline"><span class="time time-pair"><span id="position">0:00</span><span class="time-sep" aria-hidden="true">/</span><span id="duration">0:00</span></span><div class="seek-area"><div class="seek-marks" id="seek-marks" aria-hidden="true"></div><input class="seek" id="seek" type="range" min="0" max="1" step=".1" value="0" aria-label="Seek"><div id="seek-preview" class="seek-preview" role="tooltip" aria-label="Seek preview" hidden><img id="seek-preview-image" alt="Frame preview" hidden><span id="seek-preview-status">Loading preview…</span><strong id="seek-preview-section" hidden></strong><output id="seek-preview-time"></output></div></div><span class="time" id="remaining" title="Time left">-0:00</span></div><div class="control-row"><div class="control-group">${ib('prev', 'Previous episode', 'previous')}<button class="icon-button skip-button" data-action="backward" aria-label="Back ${SKIP} seconds" title="Back ${SKIP} seconds (←)">${skipIcon(true, SKIP)}</button><button class="icon-button play-toggle" id="play-toggle" data-action="toggle" aria-label="Play">${icon('play')}</button><button class="icon-button skip-button" data-action="forward" aria-label="Forward ${SKIP} seconds" title="Forward ${SKIP} seconds (→)">${skipIcon(false, SKIP)}</button>${ib('next', 'Next episode', 'next')}${ib('volume', 'Mute (M)', 'mute')}<input id="volume" class="volume" type="range" min="0" max="${MAX_VOLUME}" step=".01" value="${library.preferences.volume}" aria-label="Volume"><output class="volume-value" id="volume-value"></output></div><div class="control-group"><button class="icon-button" id="tracks-button" data-action="tracks" aria-label="Audio and subtitles" title="Audio and subtitles" aria-expanded="false">${icon('tracks')}</button><button class="icon-button settings-button" id="settings-button" data-action="player-settings" aria-label="Playback settings" title="Playback settings" aria-expanded="false">${icon('settings')}<span class="quality-badge" id="quality-badge"></span></button>${isShow ? ib('queue', 'Up next', 'queue', queueOpen ? 'active' : '') : ''}<button class="icon-button" data-action="picture-in-picture" aria-label="Picture-in-picture" aria-pressed="false" title="Picture-in-picture" hidden>${icon('pictureInPicture')}</button><button class="icon-button" id="fullscreen-button" data-action="fullscreen"></button></div></div></div><div id="segment-tools" class="segment-tools"></div><div id="tracks"></div></main><aside id="queue" class="queue-panel" aria-label="Up next" tabindex="-1" ${isShow && queueOpen ? '' : 'hidden'}></aside></div>`;
   if (adopt) { $('#video').replaceWith(adopt); adopt.id = 'video'; adopt.dataset.preloaded = String(adopt.readyState); }
   video = $('#video'); applyVolume(library.preferences.volume); updateVolume(); applySubStyle(); updateFullscreenButton();
   trackFilter = ''; unfolded = new Set(); panelView = null;
@@ -2225,16 +2236,25 @@ function resetPlayer() {
   if (video) { video.pause(); releaseBuffer(video); video.removeAttribute('src'); video.load(); }
 }
 async function backToLibrary(fromHistory = false) {
-  const exitedId = current?.id;
+  // Leaving is a step back in history, which comes through here again. A second press while it is under way does nothing.
+  if (!fromHistory) {
+    // shortcut: an address opened during playback is one entry with no state of ours on top of the player's; after two of them it takes a second press.
+    if (!navHistory.backIf(s => s.player) && !navHistory.stateMatches(() => true)) history.go(-2);
+    return;
+  }
   setSleepTimer('off');
   const token = ++generation; ++subtitleGeneration;
-  hidePreview(); discardPrepared(); if (fullscreenActive) await api.window('fullscreen');
+  // A failure on the way out is shown, never a reason to stay; unsaved progress stays queued.
+  hidePreview(); discardPrepared(); if (fullscreenActive) await attempt(() => api.window('fullscreen'));
   if (token !== generation) return;
-  remember(true); await save(); if (token !== generation) return;
-  resetPlayer(); await stopPlayback(token); if (token !== generation) return;
+  remember(true); await attempt(save); if (token !== generation) return;
+  resetPlayer(); await attempt(() => stopPlayback(token)); if (token !== generation) return;
   if (subtitleUrl) URL.revokeObjectURL(subtitleUrl); current = null; video = null; renderLibrary();
-  if (!fromHistory) { if (exitedId && navHistory.stateMatches(s => s.player === exitedId)) navHistory.replace(); else navHistory.push(); }
+  leftPlayerAt = performance.now();
 }
+// The title page's Back appears where the player's was, so a double click or a second Escape must not carry on past it.
+let leftPlayerAt = -Infinity;
+const justLeftPlayer = () => performance.now() - leftPlayerAt < 400;
 // Page transitions run through the View Transitions API and are skipped when motion is reduced.
 const canAnimate = () => !!document.startViewTransition && !motionReduced();
 function pageTransition(x, y, update) {
@@ -2355,7 +2375,7 @@ const actions = {
   files: async () => { const before = new Set(library.items.map(i => i.id)); library = await api.openFiles(); const added = library.items.find(i => !before.has(i.id)); if (added) await play(added.id); else if (view === 'library') renderLibrary(); },
   rescan: async () => { toast('Refreshing your folders…'); library = await api.rescan(); renderLibrary(); toast(library.warnings?.join('\n') || 'Library is up to date.'); },
   refresh: refreshLibrary,
-  'all-folders': () => { if (folderFilter && navHistory.backIf(s => s.folder === folderFilter)) return; const prevScroll = $('.shell')?.scrollTop || 0; folderFilter = null; openCollection = null; renderLibrary(); navHistory.push(prevScroll); }, 'close-detail': () => closeDetail(),
+  'all-folders': () => { if (folderFilter && navHistory.backIf(s => s.folder === folderFilter)) return; const prevScroll = $('.shell')?.scrollTop || 0; folderFilter = null; openCollection = null; renderLibrary(); navHistory.push(prevScroll); }, 'close-detail': () => { if (!justLeftPlayer()) closeDetail(); },
   settings: () => { if (settingsPage?.layer.isConnected) settingsPage.close(); else openSettings(); },
   'fix-match': () => openMatch(selected), 'open-tmdb': () => openTitlePage('tmdb'), 'open-imdb': () => openTitlePage('imdb'), 'open-mnemo': () => mnemoUi.open(selected && meta(selected), selected?.kind), 'what-to-watch': () => watchPage.open(), 'pick-prelude': () => setPrelude(false), 'clear-prelude': () => setPrelude(true), 'close-match': () => { $('#match-dialog')?.close(); matchItem = null; },
   'spoiler-safe': async () => {
@@ -2618,7 +2638,7 @@ document.addEventListener('keydown', event => {
     if (tab !== 'search') { focusWanted = true; goTab('search'); } else { if (selected) closeDetail(); focusSearch(true); if (closed) navHistory.replace(); }
     return;
   }
-  if (event.key === 'Escape') { if ($('dialog[open]')) return; if (view === 'player' && sidePanel) { const back = $('#tracks .panel-back'); if (back) showView(back.dataset.panel); else closePanel(); return; } if (fullscreenActive) { void api.window('fullscreen'); return; } if (selected) { if (!document.querySelector('.web-layer') && mnemoUi.fold()) return; closeDetail(); } else if (openCollection && view === 'library') setCollection(null, true); else if (view === 'player') void attempt(backToLibrary); return; }
+  if (event.key === 'Escape') { if ($('dialog[open]')) return; if (view === 'player' && sidePanel) { const back = $('#tracks .panel-back'); if (back) showView(back.dataset.panel); else closePanel(); return; } if (fullscreenActive) { void api.window('fullscreen'); return; } if (selected) { if (justLeftPlayer() || !document.querySelector('.web-layer') && mnemoUi.fold()) return; closeDetail(); } else if (openCollection && view === 'library') setCollection(null, true); else if (view === 'player') void attempt(backToLibrary); return; }
   if (typing || $('dialog[open]') || view !== 'player') return;
   // A panel's buttons and steppers keep their keys: no seeking, volume, fullscreen or mute from inside one.
   if (event.target.closest?.('#tracks')) return;
@@ -2690,14 +2710,25 @@ if (!api) { root.innerHTML = '<main class="page"><h1 class="page-title">Open Mat
 else void start();
 async function applyHistory(state, withoutPush) {
   if (state.player && library.items.some(item => item.id === state.player)) {
-    if (view !== 'player' || current?.id !== state.player) await play(state.player, false, undefined, true);
+    playerIdx = state.idx ?? 0;
+    // Not awaited: Back must work while the stream is still starting. `false` leaves this entry as it is.
+    if (view !== 'player' || current?.id !== state.player) { void attempt(() => play(state.player, false, undefined, true)); return false; }
     return;
   }
-  const fromPlayer = view === 'player';
+  const fromPlayer = view === 'player', exitedId = current?.id;
+  let page = returnPage; returnPage = null;
   if (fromPlayer) {
     await backToLibrary(true);
     if (view === 'player') return;
-  }
+    page = titlePageId(exitedId);
+    // The title is gone from the library: its page's entry would be a Back that does nothing.
+    if (!page && state.detail && !titlePageId(state.detail)) { history.back(); return false; }
+    // Chrome can skip entries. A Back that landed below the title's page steps forward onto it.
+    const past = playerIdx - 1 - (state.idx ?? 0);
+    if (page && past > 0) { returnPage = page; history.go(past); return false; }
+  } else generation++; // a play still starting must not open over the page being shown
+  // Next, previous and autoplay may have moved on from the title whose page was put under the player.
+  if (page && state.detail && titlePageId(state.detail) !== page) state = { ...state, detail: page, season: null };
   withoutPush(() => {
     const nextTab = api.hiddenTabs?.includes(state.tab) || (state.tab === 'movie-requests' && !api.movieRequests) ? 'home' : (state.tab || 'home');
     const nextFolder = state.folder && library.folders.includes(state.folder) ? state.folder : null;

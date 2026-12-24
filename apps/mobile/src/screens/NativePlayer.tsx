@@ -179,7 +179,7 @@ export default function NativePlayer({ base, headers, item, data, initialPositio
     {(!isAndroidTv || controls) && <Animated.View pointerEvents={controls ? 'box-none' : 'none'} style={[StyleSheet.absoluteFill, { opacity: isAndroidTv ? 1 : fade }]}>
       <LinearGradient pointerEvents="none" colors={[chrome.fadeStart, 'transparent']} style={[s.topFade, { height: topInset + 120 }]} />
       <View onLayout={({ nativeEvent: { layout } }) => setHeaderEnd(layout.y + layout.height)} style={[s.top, { top: landscape ? 8 : topInset + 12, left: Math.max(14, insets.left), right: Math.max(14, insets.right) }]}>
-        <IconButton name="back" label="Back to library" onPress={() => void leave()} />
+        <IconButton name="back" label="Back" onPress={() => void leave()} />
         <View style={s.heading}><Text numberOfLines={1} style={s.playerTitle}>{title}</Text><Text numberOfLines={1} style={s.playerSubtitle}>{subtitle}</Text></View>
         {onDevices && <IconButton name="devices" label="Connected devices" onPress={() => { setControls(true); onDevices(); }} />}
         {!offline && <IconButton label={watched.completed ? 'Marked complete. Mark unwatched' : 'Mark complete'} disabled={watched.busy} onPress={() => { setControls(true); watched.toggle(); }}>

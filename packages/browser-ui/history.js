@@ -63,7 +63,9 @@ export function createHistory({ capture, apply, getScroll }) {
   async function init(restoreSaved = true) {
     ready = true;
     const saved = history.state;
-    if (restoreSaved && saved?.[KEY]) {
+    // A reload on the player leaves it: the title's details entry lies under it.
+    if (restoreSaved && saved?.[KEY] && saved.player && saved.idx > 0) history.back();
+    else if (restoreSaved && saved?.[KEY]) {
       // Restore library view (tab, collection, folder, query, scroll) on reload; never auto-restart playback or reopen transient overlays.
       const target = { ...saved, player: null, detail: null, settings: false, history: false, watch: false };
       try { await apply(target, withoutPush); }
@@ -73,11 +75,11 @@ export function createHistory({ capture, apply, getScroll }) {
     }
   }
 
-  function push(prevScroll) {
+  function push(prevScroll, override) {
     cancelScrollSave();
     if (!ready || restoring) return;
     const prev = history.state;
-    const next = entry(prev?.[KEY] ? (prev.idx ?? 0) + 1 : 0);
+    const next = { ...entry(prev?.[KEY] ? (prev.idx ?? 0) + 1 : 0), ...override };
     if (prev?.[KEY]) {
       if (same(prev, next)) return;
       const scroll = prevScroll !== undefined ? prevScroll : getScroll();
@@ -115,8 +117,8 @@ export function createHistory({ capture, apply, getScroll }) {
       return;
     }
     queue = queue.then(async () => {
-      try { await apply(state, withoutPush); }
-      finally { history.replaceState(entry(), ''); }
+      // An apply that fails or answers `false` must not write what is on screen over the entry.
+      if (await apply(state, withoutPush) !== false) history.replaceState(entry(), '');
     }).catch(() => {});
   });
 
