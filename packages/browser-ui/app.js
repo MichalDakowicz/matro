@@ -1994,7 +1994,7 @@ async function configureSubtitleSearch() {
 }
 async function findOnlineSubtitles() {
   const id = current.id, token = ++subtitleGeneration;
-  const languages = new Intl.DisplayNames(navigator.languages, { type: 'language' });
+  const languages = new Intl.DisplayNames([...navigator.languages.filter(tag => tag.length > 1), 'en'], { type: 'language' });
   const options = 'ar bg ca cs da de el en es et fa fi fr he hi hr hu id it ja ko lt lv nl no pl pt ro ru sk sl sr sv th tr uk vi zh'.split(' ')
     .map(code => ({ code, name: languages.of(code) })).sort((a, b) => a.name.localeCompare(b.name));
   const preferred = (info.subtitles.find(track => track.index === subtitle)?.language || navigator.language).split('-')[0];
