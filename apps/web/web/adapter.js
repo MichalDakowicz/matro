@@ -29,16 +29,16 @@ export function createAdapter(session, remote = null) {
   const accountId = session.user.id;
   const stateRequest = (method, url, body, options) => api(method, url, body, { ...options, accountId });
   let updates = Promise.resolve();
-  const updateState = body => {
+  const updateState = (body, options) => {
     const write = () => {
-      if (!session.offline) return stateRequest('PUT', '/api/state', body);
+      if (!session.offline) return stateRequest('PUT', '/api/state', body, options);
     };
     const update = updates.catch(() => {}).then(write);
     updates = update;
     return update;
   };
-  // False when there is no connection to send them over.
-  const saveTracks = async tracks => navigator.onLine && !!await updateState({ preferences: { tracks } });
+  // False when there is no connection to send them over. The deadline lets later picks through when an answer never comes.
+  const saveTracks = async tracks => navigator.onLine && !!await updateState({ preferences: { tracks } }, { deadline: true });
   // The device keeps a track pick at once, so it holds without a connection and through a reload, and sends it when it can.
   async function savePreferences(preferences) {
     const { tracks } = preferences;

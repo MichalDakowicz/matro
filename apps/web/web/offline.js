@@ -292,7 +292,8 @@ export function createOffline(user, { inspect, subtitlePath, sendSubtitle, saveT
   });
   async function savePicks(tracks) {
     await rememberPreferences({ tracks });
-    await sendPicks().catch(error => { if (!networkLost(error)) throw error; });
+    // Only a refusal is worth telling: after anything else they are still queued.
+    await sendPicks().catch(error => { if (error instanceof ApiError && !networkLost(error)) throw error; });
   }
   return {
     picks, withQueued, rememberPreferences, savePicks, sendPicks,

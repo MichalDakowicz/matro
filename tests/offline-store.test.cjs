@@ -172,6 +172,7 @@ test('a track picked offline holds over the server library until the server has 
   const fromServer = { tracks: { show: { off: false, added: { film: 7 } } } };
   server.error = new TypeError('Failed to fetch');
   await offline.savePicks({ show: { off: false, added: { film: 9 } } });
+  server.error = new Error('The server took too long to respond.');
   await offline.savePicks({ show: { off: true, added: { film: null } } });
   assert.deepEqual((await offline.withQueued(fromServer)).tracks.show, { off: true });
   server.error = null;
