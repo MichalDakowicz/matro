@@ -90,7 +90,9 @@ fi
 # Nothing below may touch anything before the first `stop`.
 # An empty folder would become a new Matro without accounts.
 [ -f matro.db ] || [ -d deploy/before ] || { echo "error: there is no matro.db in $DEPLOY_DIR" >&2; exit 1; }
-if docker ps --filter "volume=$DEPLOY_DIR" --format '{{.Label "com.docker.compose.project"}} {{.Names}}' | grep -v "^$project "; then
+# Not Matro's own containers, and not the one this runs in: the CD program labels it with the project. Two of those cannot meet, see the lock.
+users=$(docker ps --filter "volume=$DEPLOY_DIR" --format '{{.Label "com.docker.compose.project"}}|{{.Label "cd.project"}} {{.Names}}')
+if echo "$users" | grep . | grep -v -e "^$project|" -e "^|$project "; then
   echo 'error: this container uses the data too, stop it first' >&2
   exit 1
 fi
