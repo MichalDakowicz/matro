@@ -69,8 +69,9 @@ function build(commit, folder) {
     fs.copyFileSync(googleServices, path.join(app, 'google-services.json'));
     execSync('npm ci --ignore-scripts --no-audit --no-fund', options);
     execFileSync(process.execPath, [path.join(work, 'node_modules/expo/bin/cli'), 'prebuild', '--platform', 'android', '--no-install'], { ...options, cwd: app });
+    // One worker per core ran Windows out of memory beside other work, and that kills programs that have nothing to do with it.
     // The wrapper's jar instead of gradlew.bat, which cannot take a Java path with a space. The Java path wins over the one in ~/.gradle.
-    execFileSync(java, ['-cp', 'gradle/wrapper/gradle-wrapper.jar', 'org.gradle.wrapper.GradleWrapperMain', ':app:assembleRelease', '--no-daemon', '--console=plain',
+    execFileSync(java, ['-cp', 'gradle/wrapper/gradle-wrapper.jar', 'org.gradle.wrapper.GradleWrapperMain', ':app:assembleRelease', '--no-daemon', '--console=plain', '--max-workers=4',
       '-PreactNativeArchitectures=arm64-v8a,x86_64', `-Dorg.gradle.java.home=${JAVA_HOME}`], { ...options, cwd: path.join(app, 'android') });
     fs.mkdirSync(folder, { recursive: true });
     fs.copyFileSync(path.join(app, 'android/app/build/outputs/apk/release/app-release.apk'), path.join(folder, 'unsigned.apk'));
