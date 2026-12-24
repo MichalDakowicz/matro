@@ -82,33 +82,41 @@ function createSubtitleSearch({ dir, secure, envKey = '', appKey = APP_KEY, meta
     const episode = show && item.season != null && item.episode != null ? { season_number: item.season, episode_number: item.episode } : {};
     // A slow or unreadable file only costs the exact match.
     const moviehash = await Promise.race([movieHash(item.path).catch(() => null), delay(HASH_WAIT, null, { ref: false })]);
-    const imdb = idNumber(match?.imdbId), tmdb = idNumber(match?.tmdbId);
+    const imdb = idNumber(match?.imdbId), tmdb = idNumber(match?.tmdbId), same = (theirs, ours) => ours !== null && theirs === ours;
     const id = imdb ? { [show ? 'parent_imdb_id' : 'imdb_id']: imdb } : tmdb ? { [show ? 'parent_tmdb_id' : 'tmdb_id']: tmdb } : null;
     // Parameters filter each other, so an id goes without the title. Sorted lower-case requests are answered without a redirect.
     async function find(about) {
       const params = Object.entries({ ...about, ...episode, languages: REGIONS[lang] || lang, ...(moviehash ? { moviehash } : {}) }).sort(([a], [b]) => a < b ? -1 : 1);
       const reply = await ask(who.owner, 'subtitles?' + new URLSearchParams(params.map(([name, value]) => [name, String(value).toLowerCase()])), { optional: true });
       if (!reply.ok) throw refusal(reply);
-      return resultsOf(reply.body, item, lang, who.id);
+      return resultsOf(reply.body, item, lang, who.id, feature => isAbout(feature, about === id));
+    }
+    // The hash also brings what people linked to it by mistake, for any title. With an id the title must be that one;
+    // without, at least the type, the year and the episode must fit.
+    function isAbout(feature, byId) {
+      if (!feature?.feature_type) return true;
+      if (show && episode.season_number !== undefined && (feature.season_number !== item.season || feature.episode_number !== item.episode)) return false;
+      if (byId) return show ? same(feature.parent_imdb_id, imdb) || same(feature.parent_tmdb_id, tmdb) : same(feature.imdb_id, imdb) || same(feature.tmdb_id, tmdb);
+      return /^episode$/i.test(feature.feature_type) === show && !(year && feature.year && Math.abs(feature.year - year) > 1);
     }
     const byTitle = { query: title, type: show ? 'episode' : 'movie', ...(year ? { year } : {}) };
     let results = await find(id || byTitle), sent = id && match.title || title;
     // The id can be a wrong match, or unknown to OpenSubtitles.
-    if (id && !results.length) { results = await find(byTitle); sent = title; }
-    return { results, searched: { title: sent, year, season: episode.season_number ?? null, episode: episode.episode_number ?? null, language: lang } };
+    if (id && !results.some(result => result.about)) { results = await find(byTitle); sent = title; }
+    return { results: results.map(({ about, ...result }) => result), searched: { title: sent, year, season: episode.season_number ?? null, episode: episode.episode_number ?? null, language: lang } };
   }
-  function resultsOf(body, item, lang, scope) {
+  function resultsOf(body, item, lang, scope, isAbout) {
     const found = [];
     for (const entry of (Array.isArray(body.data) ? body.data : [])) {
-      const attr = entry?.attributes, source = attr?.files?.[0];
-      if (!Number.isSafeInteger(source?.file_id) || source.file_id < 1 || Number(source.cd_number) > 1) continue;
+      const attr = entry?.attributes, source = attr?.files?.[0], about = isAbout(attr?.feature_details);
+      if (!Number.isSafeInteger(source?.file_id) || source.file_id < 1 || attr.files.length > 1 || Number(source.cd_number) > 1) continue; // A release split over CDs does not fit one file.
       const name = String(attr.release || source.file_name || 'OpenSubtitles').trim().slice(0, 200) || 'OpenSubtitles';
       found.push({ fileId: source.file_id, name, language: normalize(attr.language) === 'und' ? lang : normalize(attr.language),
-        kind: attr.foreign_parts_only ? 'forced' : attr.hearing_impaired ? 'sdh' : 'full', exact: attr.moviehash_match === true,
+        kind: attr.foreign_parts_only ? 'forced' : attr.hearing_impaired ? 'sdh' : 'full', exact: attr.moviehash_match === true && about, about,
         region: /^[a-z]{2}-[a-z]{2}$/i.test(attr.language) ? attr.language.toLowerCase() : null });
     }
     for (const [token, result] of matches) if (result.expires <= now()) matches.delete(token);
-    return found.sort((a, b) => b.exact - a.exact).slice(0, 20).map(({ fileId, ...result }) => {
+    return found.sort((a, b) => b.exact - a.exact || b.about - a.about).slice(0, 20).map(({ fileId, ...result }) => {
       const token = randomUUID();
       if (matches.size >= 400) matches.delete(matches.keys().next().value);
       matches.set(token, { ...result, fileId, itemId: item.id, scope, expires: now() + TTL });
