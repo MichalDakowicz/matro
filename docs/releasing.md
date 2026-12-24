@@ -23,6 +23,7 @@ The version is in the root `package.json` and nowhere else. The mobile app, the 
 - The Android SDK with build tools 37.0.0 and a JDK, 17 to 24: `ANDROID_HOME` and `JAVA_HOME`, or `C:/Android/sdk` and `C:/Program Files/Java/jdk-20`.
 - `gh`, signed in with write access.
 - About 10 GB free for the build folder `mr-<commit>` in the root of the drive, which is removed afterwards.
+- About 12 GB of free memory. With less, Windows stops the build or other programs: close emulators first.
 
 ## When it stops
 
