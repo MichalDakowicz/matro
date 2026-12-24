@@ -1,6 +1,5 @@
 {
   "name": "@matro/core",
-  "version": "0.6.0",
   "private": true,
   "type": "commonjs",
   "dependencies": {

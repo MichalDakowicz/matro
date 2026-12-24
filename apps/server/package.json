@@ -1,6 +1,5 @@
 {
   "name": "@matro/server",
-  "version": "0.1.0",
   "description": "Self-hosted Matro: a web library and player with accounts, per-user watch state and shared subtitles.",
   "main": "../../packages/core/server/index.js",
   "private": true,
