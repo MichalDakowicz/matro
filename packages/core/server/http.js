@@ -1,4 +1,5 @@
 const http = require('node:http');
+const fs = require('node:fs');
 const fsp = require('node:fs/promises');
 const path = require('node:path');
 const { BlockList, isIP } = require('node:net');
@@ -123,7 +124,10 @@ function proxySources(entries) {
   return sources;
 }
 
-function createServer({ router, publicDir, authenticate, config }) {
+function createServer({ router, publicDir, authenticate, config, uncheckedMarker }) {
+  // scripts/deploy.sh keeps this folder while a new version is not checked. Going back would lose what a user writes now, so nobody
+  // gets in. It is made only while Matro is stopped, so once it is gone there is nothing left to look for.
+  let unchecked = fs.existsSync(uncheckedMarker);
   const sources = config.trustProxy ? proxySources(config.trustProxyFrom) : null;
   async function serveStatic(req, res, pathname, query) {
     let rel; try { rel = pathname === '/' ? 'index.html' : decodeURIComponent(pathname.slice(1)); } catch { throw new HttpError(404, 'Not found'); }
@@ -147,6 +151,8 @@ function createServer({ router, publicDir, authenticate, config }) {
     try {
       const url = new URL(req.url, 'http://localhost');
       const method = req.method === 'HEAD' ? 'GET' : req.method;
+      if (url.pathname === '/version.json') return void sendJson(res, 200, { commit: config.commit });
+      if (unchecked && (unchecked = fs.existsSync(uncheckedMarker))) throw new HttpError(503, 'Matro is being updated. Try again in a minute.');
       const api = url.pathname.startsWith('/api/');
       const found = api ? router.match(method, url.pathname) : null;
       if (!found) {
