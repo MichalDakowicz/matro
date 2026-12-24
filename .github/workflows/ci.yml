@@ -106,15 +106,19 @@ jobs:
           if-no-files-found: ignore
 
   # Releases: only on main, only with every test green, and only when package.json is above the last published release.
-  # The result is a draft with the Windows installer. The PC adds the APK and publishes, because no signing key is on GitHub (docs/releasing.md).
-  release:
+  # The result is a draft with the Windows installer. The home server adds the APK and publishes, because no signing key is on GitHub (docs/releasing.md).
+  # With nothing to release both jobs still run and skip only their steps: the server takes a skipped job for one that was not green.
+  installer:
     needs: [tested, checks, e2e]
     if: >-
       ${{ !cancelled() && github.ref == 'refs/heads/main'
       && (needs.checks.result == 'success' || contains(needs.tested.outputs.done, '|checks|'))
       && (needs.e2e.result == 'success' || contains(needs.tested.outputs.done, '|e2e|')) }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
     outputs:
       version: ${{ steps.due.outputs.version }}
     steps:
@@ -126,33 +130,25 @@ jobs:
           version=$(node scripts/release.cjs due)
           echo "Release due: ${version:-none}"
           echo "version=$version" >> "$GITHUB_OUTPUT"
-
-  installer:
-    needs: release
-    if: ${{ !cancelled() && needs.release.outputs.version != '' }}
-    runs-on: windows-latest
-    timeout-minutes: 30
-    defaults:
-      run:
-        shell: bash
-    env:
-      VERSION: ${{ needs.release.outputs.version }}
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - if: steps.due.outputs.version
+        uses: actions/setup-node@v7
         with:
           node-version: 24
           cache: npm
-      - run: npm ci
-      - run: npx --no install-electron
-      - run: npm run dist -- --publish never
-      # Without them the installer builds all the same and nothing plays.
-      - run: |
+      - if: steps.due.outputs.version
+        env:
+          VERSION: ${{ steps.due.outputs.version }}
+        run: |
+          npm ci
+          npx --no install-electron
+          npm run dist -- --publish never
+          mv "dist/Matro Setup $VERSION.exe" "dist/Matro.Setup.$VERSION.exe"
+          # Without them the installer builds all the same and nothing plays.
           cd dist/win-unpacked/resources/app.asar.unpacked/node_modules
           ffmpeg-static/ffmpeg.exe -version | head -1
           ffprobe-static/bin/win32/x64/ffprobe.exe -version | head -1
-      - run: mv "dist/Matro Setup $VERSION.exe" "dist/Matro.Setup.$VERSION.exe"
-      - uses: actions/upload-artifact@v7
+      - if: steps.due.outputs.version
+        uses: actions/upload-artifact@v7
         with:
           name: installer
           path: dist/Matro.Setup.*.exe
@@ -162,18 +158,23 @@ jobs:
 
   # The only job that may write, so it installs and builds nothing.
   draft:
-    needs: [release, installer]
+    needs: installer
     if: ${{ !cancelled() && needs.installer.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
       contents: write
+    env:
+      VERSION: ${{ needs.installer.outputs.version }}
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/download-artifact@v8
+      - if: env.VERSION
+        uses: actions/checkout@v7
+      - if: env.VERSION
+        uses: actions/download-artifact@v8
         with:
           name: installer
           path: installer
-      - env:
+      - if: env.VERSION
+        env:
           GH_TOKEN: ${{ github.token }}
         run: node scripts/release.cjs draft installer

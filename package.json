@@ -19,7 +19,6 @@
     "typecheck:mobile": "npm run typecheck --workspace @matro/mobile",
     "test:mobile": "npm test --workspace @matro/mobile",
     "pretest:e2e": "npm run build:web",
-    "release:android": "node scripts/release-android.cjs",
     "start:receiver": "electron . --server"
   },
   "keywords": [],

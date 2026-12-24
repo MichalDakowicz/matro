@@ -36,22 +36,23 @@ uninstall and lose offline downloads.
 
 ## Signing a release
 
-`npm run release:android` does it, see [docs/releasing.md](../../docs/releasing.md). `node scripts/release-android.cjs sign
-<folder>` is the signing step alone. Gradle still signs its APK with the debug key from the generated `android/`; the step
-aligns it, signs it again with both keys and checks the result:
+The home server does it, see [docs/releasing.md](../../docs/releasing.md). `scripts/release.sh` leaves an APK without any
+signature, and a step of its own, which gets the key and none of Matro's code, signs it with both keys like this:
 
 ```sh
 java -jar <build tools 37.0.0>/lib/apksigner.jar sign \
-  --ks credentials/old-debug.keystore --ks-pass pass:android --ks-key-alias androiddebugkey \
-  --next-signer --ks credentials/matro-release.jks --ks-pass stdin --ks-key-alias matro \
+  --ks credentials/old-debug.keystore --ks-pass file:<file with its password> --ks-key-alias androiddebugkey \
+  --next-signer --ks credentials/matro-release.jks --ks-pass file:<file with its password> --ks-key-alias matro \
   --lineage credentials/matro.lineage --rotation-min-sdk-version 28 \
-  --out Matro-<version>-android.apk aligned.apk
+  --out Matro-<version>-android.apk app-release-unsigned.apk
 ```
 
-The password goes in through standard input, never as an argument: other programs can read arguments.
+A password never goes in as an argument: other programs can read arguments. Before the server publishes, it compares the
+signers and the lineage with the last published APK, so any other signature stops there.
 
 The verify output must show `v2 ... true`, `v3 ... true` and
-`V3.0 Signer: certificate DN: CN=Matro`. `zipalign` runs before `apksigner`, never after.
+`V3.0 Signer: certificate DN: CN=Matro`. Gradle has aligned the APK already; `zipalign` after
+`apksigner` would break the signature.
 
 Always sign with this exact command. An APK signed with the debug key alone will not
 install over a rotated one on Android 9+. An APK signed with the release key alone, with
