@@ -261,19 +261,31 @@ Android alerts use Firebase Cloud Messaging. Register the Android package in a F
 
 On Android, use **Movie requests** (head account) or **Request a movie** (viewers) and **Enable phone alerts**. **Send test alert** shows sample request details. The head account gets a notification for each new request with the title, release year when supplied, and requester’s username. Viewers get one when their request is ready or declined. Tapping a notification opens the requests screen. Signing out revokes this phone’s registration.
 
+## Database version
+
+The database keeps the version of its schema (`PRAGMA user_version`). A newer Matro upgrades an older database when it starts, all of it or nothing. An older Matro refuses a database that a newer one changed and leaves it as it is. Going back then needs a backup from before the update. Raise `SCHEMA_VERSION` in `packages/core/server/db.js` with every schema change.
+
+## Automatic deploys
+
+`compose.yml` and `.env.example` in the repository root and `scripts/deploy.sh` describe the author's own server. A deploy program builds the image with the build argument `DEPLOY_COMMIT` and runs `scripts/deploy.sh activate` there. It stops Matro, copies only the database, starts the new version and asks `/version.json` for its commit. If that fails, the database and the version before come back. Until the check has passed Matro answers every other request with 503. The marker is the folder `deploy/before` in the data folder, which no other setup makes.
+
+When deploys end while that folder exists, for example to go back to a setup by hand, stop Matro, put the files from `deploy/before` back in place of `matro.db`, `matro.db-wal` and `matro.db-shm`, then move the folder away.
+
+`bash scripts/verify-deploy.sh` proves the script against a local Docker with throwaway data, including kills at random moments.
+
 ## NVIDIA streaming on the server
 
 Receiver apps request media from the Matro API. Compatibility encoding, prerendering and the prepared-file cache run on the server; the receiving app plays the resulting stream. Compatible media still uses direct play or remuxing to avoid unnecessary encoding.
 
-`Dockerfile.nvidia` packages NVIDIA compute, decode and encode libraries inside the Matro image, pinned to the host's loaded driver version. It uses only `/dev/nvidia0`, `/dev/nvidiactl` and `/dev/nvidia-uvm`, runs the app as `node`, and requires no privileged container or host Docker runtime modification. The supplied library stage targets Ubuntu 26.04's NVIDIA server-driver packages on an x86-64 host. When the host driver changes, update the package version and rebuild the image before restarting Matro.
+The `Dockerfile` in the repository root packages NVIDIA compute, decode and encode libraries inside the Matro image. They must match the driver the host has loaded: the build reads that version from the kernel and gets the Ubuntu 26.04 server-driver packages for it from Launchpad, which keeps superseded versions. On a machine without an NVIDIA driver the image is built without them and encodes in software. It uses only `/dev/nvidia0`, `/dev/nvidiactl` and `/dev/nvidia-uvm`, runs the app as `node`, and requires no privileged container or host Docker runtime modification.
 
-For the standard repository Compose deployment, export `MATRO_NVIDIA_PACKAGE_VERSION` to the exact installed package version (for example, `595.91.07-0ubuntu0.26.04.2` for the matching 595.91.07 loaded driver), then run from the repository root:
+For the standard repository Compose deployment, run from the repository root:
 
 ```sh
 docker compose -f apps/server/docker-compose.yml -f apps/server/compose.nvidia.yml up -d --build --no-deps matro
 ```
 
-`MATRO_NVIDIA_DRIVER_BRANCH` defaults to `595-server`. The current home-server deployment pins these same build arguments in its existing `compose.prod.yml`, preserving all media/data mounts and the separate tunnel service. The old image and Compose file were retained for rollback.
+When the host loads another driver, build again with `--no-cache`, because Docker does not see that change. `MATRO_NVIDIA_PACKAGE_VERSION` (for example `595.91.07-0ubuntu0.26.04.2`) and `MATRO_NVIDIA_DRIVER_BRANCH` (for example `595-server`) choose the packages by hand, to build for another machine or another branch.
 
 Validate the actual image's streaming cache with `scripts/verify-server-gpu.cjs` mounted into the container and run with Node from `/app`. It generates its own short media fixture and checks that the completed preparation used `h264_nvenc`, rather than silently accepting a software fallback. It does not read library files or modify watch progress.
 
