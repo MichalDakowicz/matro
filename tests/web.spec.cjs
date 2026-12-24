@@ -316,7 +316,7 @@ for (const scenario of ['new movie', 'resumed movie', 'rewatching', 'missing med
     const base = `http://127.0.0.1:${server.address().port}`;
     const env = { ...process.env, MATRO_USER_DATA: path.join(root, 'profile'), MATRO_WEB_URL: base, MATRO_METADATA: 'off' }; delete env.ELECTRON_RUN_AS_NODE;
     browser = await electron.launch({ args: [path.resolve(__dirname, 'web-host.cjs')], env });
-    const page = await browser.firstWindow();
+    let page = await browser.firstWindow();
     if (scenario === 'missing media events') await page.evaluate(() => {
       const listen = EventTarget.prototype.addEventListener;
       EventTarget.prototype.addEventListener = function(type, ...args) { if (this instanceof HTMLVideoElement && type === 'timeupdate') return; return listen.call(this, type, ...args); };
