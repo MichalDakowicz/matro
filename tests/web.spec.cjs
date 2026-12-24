@@ -480,6 +480,9 @@ for (const kind of ['movie', 'episode']) test(`leaving playback keeps the latest
       }, clickedPosition);
     }
     await expect.poll(saved, { timeout: 10000 }).toBeGreaterThan(clickedPosition + 2);
+    // The clock on screen follows timeupdate, so it may trail the saved position by a tick: wait for it on its own.
+    const shown = async () => Number((await page.locator('#position').textContent()).split(':').at(-1));
+    await expect.poll(shown).toBeGreaterThanOrEqual(clickedPosition + 2);
     const before = saved();
     const stop = new Promise(resolve => { releaseStop = resolve; });
     await page.route('**/api/playback/stop', async route => { await stop; await route.continue(); });
@@ -488,8 +491,7 @@ for (const kind of ['movie', 'episode']) test(`leaving playback keeps the latest
     // Keep the player mounted after load() reset the decoder and delivered its
     // pause/timeupdate events, as happens on a slow connection to the server.
     await expect(page.locator('video')).toHaveAttribute('data-reset', 'true');
-    const displayedTime = await page.locator('#position').textContent();
-    expect(Number(displayedTime.split(':').at(-1))).toBeGreaterThanOrEqual(Math.floor(before));
+    expect(await shown()).toBeGreaterThanOrEqual(clickedPosition + 2);
     releaseStop();
     await expect(page.locator('video')).toHaveCount(0);
     expect(saved()).toBeGreaterThanOrEqual(before);
