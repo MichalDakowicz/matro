@@ -17,6 +17,7 @@ const { createStreamServer } = require('./stream.cjs');
 const { createPreviews } = require('./previews.cjs');
 const { createSegments } = require('./segments.cjs');
 const { createSegmentScheduler, mergeMarkers } = require('./segment-scheduler.cjs');
+const { HttpError } = require('../server/http');
 const { readEnv, credentials, createMetadata, cleanQuery, yearOf, keyFor } = require('./metadata.cjs');
 const { findUpdate } = require('./update-check.cjs');
 const previews = createPreviews();
@@ -239,7 +240,7 @@ app.whenReady().then(async () => {
   streams = await createStreamServer({ dir: path.join(app.getPath('userData'), 'playback') });
   protocol.handle('matro', request => {
     const url = new URL(request.url);
-    const files = { '/': 'index.html', '/index.html': 'index.html', '/app.js': 'app.js', '/select.js': 'select.js', '/playback-buffer.js': 'playback-buffer.js', '/recovery.js': 'recovery.js', '/mnemo-ui.js': 'mnemo-ui.js', '/watch-page.js': 'watch-page.js', '/player-status.js': 'player-status.js', '/library-states.js': 'library-states.js', '/search-page.js': 'search-page.js', '/letter-rail.js': 'letter-rail.js', '/settings-page.js': 'settings-page.js', '/settings.css': 'settings.css', '/history.js': 'history.js', '/window-strip.js': 'window-strip.js', '/overlay-scroll.js': 'overlay-scroll.js', '/core/client/playback-status.js': '../core/client/playback-status.js', '/core/client/watch-progress.js': '../core/client/watch-progress.js', '/core/client/reel-start.js': '../core/client/reel-start.js', '/core/client/scan-status.js': '../core/client/scan-status.js', '/core/client/subtitle-index.js': '../core/client/subtitle-index.js', '/core/client/track-preferences.js': '../core/client/track-preferences.js', '/core/client/playback-info.js': '../core/client/playback-info.js', '/core/client/quality.js': '../core/client/quality.js', '/core/client/library-browse.js': '../core/client/library-browse.js', '/core/client/media-text.js': '../core/client/media-text.js', '/core/client/cover-seed.js': '../core/client/cover-seed.js', '/core/client/download-text.js': '../core/client/download-text.js', '/core/client/download-rules.js': '../core/client/download-rules.js', '/core/client/auto-skip.js': '../core/client/auto-skip.js', '/core/client/title-shelves.js': '../core/client/title-shelves.js', '/core/client/offline-copy.js': '../core/client/offline-copy.js', '/edition-dialog.js': 'edition-dialog.js', '/core/client/editions.js': '../core/client/editions.js', '/core/client/edition-picks.js': '../core/client/edition-picks.js', '/icons.json': 'icons.json', '/styles.css': 'styles.css', '/theme.js': 'theme.js', '/downloads.js': 'downloads.js', '/downloads-view.js': 'downloads-view.js', '/downloads-discovery.js': 'downloads-discovery.js', '/downloads-settings.js': 'downloads-settings.js', '/downloads.css': 'downloads.css', '/assets/logo.svg': 'assets/logo.svg', '/assets/tmdb.svg': 'assets/tmdb.svg', '/assets/imdb.svg': 'assets/imdb.svg', '/assets/fonts/Geist-Variable.woff2': 'assets/fonts/Geist-Variable.woff2', '/assets/fonts/GeistMono-Variable.woff2': 'assets/fonts/GeistMono-Variable.woff2', '/queue-view.js': 'queue-view.js', '/morph.js': 'morph.js', '/title-actions.js': 'title-actions.js', '/history-view.js': 'history-view.js', '/core/client/up-next.js': '../core/client/up-next.js', '/core/client/title-text.js': '../core/client/title-text.js', '/core/client/title-facts.js': '../core/client/title-facts.js', '/core/client/track-groups.js': '../core/client/track-groups.js', '/core/client/language-names.js': '../core/client/language-names.js' };
+    const files = { '/': 'index.html', '/index.html': 'index.html', '/app.js': 'app.js', '/select.js': 'select.js', '/playback-buffer.js': 'playback-buffer.js', '/recovery.js': 'recovery.js', '/mnemo-ui.js': 'mnemo-ui.js', '/watch-page.js': 'watch-page.js', '/player-status.js': 'player-status.js', '/library-states.js': 'library-states.js', '/search-page.js': 'search-page.js', '/letter-rail.js': 'letter-rail.js', '/settings-page.js': 'settings-page.js', '/settings.css': 'settings.css', '/history.js': 'history.js', '/find-subtitles.js': 'find-subtitles.js', '/core/client/subtitle-find.js': '../core/client/subtitle-find.js', '/window-strip.js': 'window-strip.js', '/overlay-scroll.js': 'overlay-scroll.js', '/core/client/playback-status.js': '../core/client/playback-status.js', '/core/client/watch-progress.js': '../core/client/watch-progress.js', '/core/client/reel-start.js': '../core/client/reel-start.js', '/core/client/scan-status.js': '../core/client/scan-status.js', '/core/client/subtitle-index.js': '../core/client/subtitle-index.js', '/core/client/track-preferences.js': '../core/client/track-preferences.js', '/core/client/playback-info.js': '../core/client/playback-info.js', '/core/client/quality.js': '../core/client/quality.js', '/core/client/library-browse.js': '../core/client/library-browse.js', '/core/client/media-text.js': '../core/client/media-text.js', '/core/client/cover-seed.js': '../core/client/cover-seed.js', '/core/client/download-text.js': '../core/client/download-text.js', '/core/client/download-rules.js': '../core/client/download-rules.js', '/core/client/auto-skip.js': '../core/client/auto-skip.js', '/core/client/title-shelves.js': '../core/client/title-shelves.js', '/core/client/offline-copy.js': '../core/client/offline-copy.js', '/edition-dialog.js': 'edition-dialog.js', '/core/client/editions.js': '../core/client/editions.js', '/core/client/edition-picks.js': '../core/client/edition-picks.js', '/icons.json': 'icons.json', '/styles.css': 'styles.css', '/theme.js': 'theme.js', '/downloads.js': 'downloads.js', '/downloads-view.js': 'downloads-view.js', '/downloads-discovery.js': 'downloads-discovery.js', '/downloads-settings.js': 'downloads-settings.js', '/downloads.css': 'downloads.css', '/assets/logo.svg': 'assets/logo.svg', '/assets/tmdb.svg': 'assets/tmdb.svg', '/assets/imdb.svg': 'assets/imdb.svg', '/assets/fonts/Geist-Variable.woff2': 'assets/fonts/Geist-Variable.woff2', '/assets/fonts/GeistMono-Variable.woff2': 'assets/fonts/GeistMono-Variable.woff2', '/queue-view.js': 'queue-view.js', '/morph.js': 'morph.js', '/title-actions.js': 'title-actions.js', '/history-view.js': 'history-view.js', '/core/client/up-next.js': '../core/client/up-next.js', '/core/client/title-text.js': '../core/client/title-text.js', '/core/client/title-facts.js': '../core/client/title-facts.js', '/core/client/track-groups.js': '../core/client/track-groups.js', '/core/client/language-names.js': '../core/client/language-names.js' };
     const artwork = url.hostname === 'app' && url.pathname.startsWith('/artwork/') && metadata.artworkFile(url.pathname.slice('/artwork/'.length));
     if (artwork) return net.fetch(pathToFileURL(artwork).href);
     const file = url.hostname === 'app' && files[url.pathname];
@@ -253,7 +254,8 @@ app.whenReady().then(async () => {
     win.show();
     if (checkOnStartup) void offerUpdate();
   });
-  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  // The one link the page has: OpenSubtitles asks for it wherever people search.
+  win.webContents.setWindowOpenHandler(({ url }) => { if (url === 'https://www.opensubtitles.com/') void shell.openExternal(url); return { action: 'deny' }; });
   win.webContents.on('will-navigate', event => event.preventDefault());
   // Page zoom: Ctrl + / Ctrl = zoom in (the default menu only binds Ctrl+Shift+=), Ctrl - out, Ctrl 0 reset.
   win.webContents.on('before-input-event', (event, input) => {
@@ -448,14 +450,23 @@ app.whenReady().then(async () => {
     return { text, track, warning };
   });
   handle('media:stop', keepUrl => { streams.stop(typeof keepUrl === 'string' ? keepUrl : null); scanner.setPlayback(false); scanner.setCurrent(null); });
-  const subtitleSearch = require('../server/subtitle-search').createSubtitleSearch({ dir: app.getPath('userData'), secure: safeStorage });
+  const subtitleSearch = require('../server/subtitle-search').createSubtitleSearch({ dir: app.getPath('userData'), secure: safeStorage, metadata: item => metadata.snapshot()[keyFor(item)] });
+  // Electron drops everything but the message of a thrown error, so a failure travels as a value with its reason.
+  const outcome = fn => async options => {
+    try { return await fn(options); }
+    catch (error) { return { failure: { message: error.message, reason: error instanceof HttpError && error.code || null, resetAt: error.resetAt ?? null } }; }
+  };
   handle('subtitle-search:status', () => subtitleSearch.status());
-  handle('subtitle-search:configure', key => subtitleSearch.configure(key));
-  handle('subtitle-search:find', ({ id, language }) => subtitleSearch.search(find(id), language, 'local'));
-  handle('subtitle-search:download', async ({ id, token }) => {
+  // The one person using this computer is the owner of the login.
+  const me = { id: 'local', owner: true };
+  handle('subtitle-search:settings', outcome(() => subtitleSearch.settings()));
+  handle('subtitle-search:sign-in', outcome(login => subtitleSearch.signIn(login)));
+  handle('subtitle-search:sign-out', outcome(() => subtitleSearch.signOut()));
+  handle('subtitle-search:find', outcome(({ id, language, title }) => subtitleSearch.search(find(id), language, me, title)));
+  handle('subtitle-search:download', outcome(async ({ id, token }) => {
     const item = find(id);
     if (remote.isRemote(item.path)) throw new Error('OpenSubtitles downloads need a locally mounted media folder.');
-    const { language, body } = await subtitleSearch.download(item, token, 'local');
+    const { language, body, quota } = await subtitleSearch.download(item, token, me);
     const text = await require('../server/subtitles').toVtt(body, { filename: 'download.srt', language, charset: 'utf-8' });
     const temporary = await fs.mkdtemp(path.join(app.getPath('temp'), 'matro-subtitle-'));
     try {
@@ -464,9 +475,9 @@ app.whenReady().then(async () => {
       const kept = await keepSidecar(item.path, file, language);
       const track = (await sidecars(item.path)).find(entry => entry.path === kept);
       if (track) delete track.path;
-      return { text, track, refreshTracks: true };
+      return { text, track, refreshTracks: true, quota };
     } finally { await fs.rm(temporary, { recursive: true, force: true }); }
-  });
+  }));
   handle('window:action', action => { if (action === 'minimize') win.minimize(); if (action === 'maximize') win.isMaximized() ? win.unmaximize() : win.maximize(); if (action === 'close') win.close(); if (action === 'fullscreen') win.setFullScreen(!win.isFullScreen()); });
   await win.loadURL('matro://app/');
   torrents.start();

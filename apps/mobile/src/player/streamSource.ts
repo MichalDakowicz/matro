@@ -1,5 +1,5 @@
 ﻿import { playbackPath, type Info, type Item, type Library, type TrackPreference } from '../../../../packages/core/client/server.ts';
-import { initialTracks, subtitleTracks, trackKey } from '../../../../packages/core/client/library.ts';
+import { choiceFor, initialTracks, subtitleTracks, trackKey } from '../../../../packages/core/client/library.ts';
 import { streamQuality } from '../../../../packages/core/client/quality.js';
 
 type StreamChoice = { audio: number | null; subtitle: number | null; delay: number; audioDelay: number; quality: string };
@@ -19,7 +19,7 @@ export function streamSource({ base, item, info, position, choice, session, plat
 export const initialTiming = (pref?: TrackPreference) => ({ delay: pref?.delay || 0, audioDelay: pref?.audioDelay || 0 });
 
 export function nextStreamPath(base: string, item: Item, info: Info, data: Library, session: string, platform: string, settings: { mkv: boolean; quality: string }) {
-  const pref = data.preferences.tracks?.[trackKey(item)];
+  const pref = choiceFor(data.preferences, trackKey(item), item.id);
   const tracks = initialTracks({ audio: info.audio, subtitles: subtitleTracks(info) }, pref, data.preferences);
   const progress = data.progress[item.id], resume = progress?.completed ? 0 : progress?.position || 0;
   const position = info.duration > 0 ? Math.min(resume, Math.max(0, info.duration - .1)) : resume;

@@ -58,7 +58,7 @@ function createApp({ dataDir = config.dataDir, watchLibrary = config.watchLibrar
   app.scanner = require('./segments').createScanner({ dataDir, db });
   app.downloads = createDownloads({ dataDir, library, tmdb: app.tmdb, afterImport: fulfilRequests, ...downloadOptions });
   app.movieRequests = createMovieRequests(db, requestOptions, () => tmdb.snapshot());
-  app.subtitleSearch = createSubtitleSearch({ dir: dataDir, ...subtitleOptions });
+  app.subtitleSearch = createSubtitleSearch({ dir: dataDir, envKey: config.openSubtitlesKey, metadata: item => tmdb.metadataOf(item), ...subtitleOptions });
   for (const name of ['account', 'library', 'play', 'admin', 'downloads', 'movie-requests', 'remote', 'signin-catalogue']) require(`./routes/${name}`).register(app);
   require('./routes/mnemo').register(app, mnemoOptions);
   require('./routes/what-to-watch').register(app, ollamaOptions);

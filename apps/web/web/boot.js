@@ -29,7 +29,7 @@ const leave = async () => {
   adapter.offline.shutdown();
   await signOut();
 };
-adapter.matro.settings = accountSettings({ session, getState: adapter.state, signOut: leave });
+adapter.matro.settings = accountSettings({ session, getState: adapter.state, signOut: leave, forgetSubtitle: adapter.forgetSubtitle });
 adapter.matro.savedDownloads = { mount: node => mountSavedDownloads(node, { ...adapter, onOpenTitle: id => document.dispatchEvent(new CustomEvent('matro:saved-title', { detail: id })) }) };
 if (offline) {
   const note = document.createElement('button');

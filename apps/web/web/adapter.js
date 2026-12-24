@@ -1,8 +1,8 @@
 // window.matro for the browser: the desktop renderer calls this object where Electron would call its main process.
 // Everything here turns those calls into requests to the server.
-import { get, post, put, del, api } from './http.js';
+import { ApiError, get, post, put, del, api } from './http.js';
 import { h, say, dialog, languageSelect } from './dom.js';
-import { accountScope, createOffline, mergeProgress, networkLost } from './offline.js';
+import { KIND, accountScope, createOffline, mergeProgress, networkLost } from './offline.js';
 import { newRequestId, resumable, toVtt } from './offline-store.js';
 import { mountMovieRequests } from './movie-requests.js';
 import { alertsOn, notify } from './alerts.js';
@@ -16,11 +16,9 @@ import { describePlayback, savedPlayback as savedDiagnostics } from '../../../pa
 import { qualityPreference, streamQuality, titleQualities } from '../../../packages/core/client/quality.js';
 import { saveDialog } from './save-dialog.js';
 import { matchOfflineTrack, multiAudioServer } from '../../../packages/core/client/offline-rules.js';
-import { initialTracks, offlineStart, offlineTrackPatch } from '../../../packages/core/client/track-preferences.js';
+import { choiceFor, initialTracks, mergePreferences, offlineStart, offlineTrackPatch, tracksForServer } from '../../../packages/core/client/track-preferences.js';
 import { normalizeSavedWebSubtitles, sidecarSubtitleIndex, subtitleRouteKey, uploadSubtitleIndex } from '../../../packages/core/client/subtitle-index.js';
 import { failure } from '../../../packages/core/client/playback-status.js';
-
-const KIND = { full: '', forced: ' (forced)', sdh: ' (SDH)' };
 
 // The matcher stores artwork as `artwork/<name>`; on the server those files live behind the API.
 const artwork = value => typeof value === 'string' ? (value.startsWith('artwork/') ? `/api/${value}` : value) : Array.isArray(value) ? value.map(artwork) : value && typeof value === 'object' ? Object.fromEntries(Object.entries(value).map(([k, v]) => [k, artwork(v)])) : value;
@@ -31,16 +29,33 @@ export function createAdapter(session, remote = null) {
   const accountId = session.user.id;
   const stateRequest = (method, url, body, options) => api(method, url, body, { ...options, accountId });
   let updates = Promise.resolve();
-  const updateState = body => {
+  const updateState = (body, options) => {
     const write = () => {
-      if (!session.offline) return stateRequest('PUT', '/api/state', body);
+      if (!session.offline) return stateRequest('PUT', '/api/state', body, options);
     };
     const update = updates.catch(() => {}).then(write);
     updates = update;
     return update;
   };
+  // False when there is no connection to send them over. The deadline lets later picks through when an answer never comes.
+  const saveTracks = async tracks => navigator.onLine && !!await updateState({ preferences: { tracks } }, { deadline: true });
+  // The device keeps a track pick at once, so it holds without a connection and through a reload, and sends it when it can.
+  async function savePreferences(preferences) {
+    const { tracks } = preferences;
+    if (tracks) {
+      try { return await offline.savePicks(tracks); }
+      catch (error) { if (error instanceof ApiError) throw error; } // Nothing can be stored here: straight to the server.
+      return void await saveTracks(tracksForServer(tracks));
+    }
+    await offline.rememberPreferences(preferences).catch(() => {});
+    return updateState({ preferences });
+  }
+  // The renderer holds the same preferences object, so what changes here has to change in it.
+  function applyPreferences(patch) {
+    if (latest?.preferences) Object.assign(latest.preferences, mergePreferences(latest.preferences, patch));
+  }
   const scope = accountScope(session.user), offline = createOffline(session.user, {
-    inspect: inspectRemote, subtitlePath, sendSubtitle, onSmartSaved: () => { void refreshOfflineSmart().catch(error => say(error.message)); },
+    inspect: inspectRemote, subtitlePath, sendSubtitle, saveTracks, onChosen: applyPreferences, onSmartSaved: () => { void refreshOfflineSmart().catch(error => say(error.message)); },
   });
   function checkAccount(data) {
     if (accountScope(data.user) === scope) return;
@@ -78,6 +93,7 @@ export function createAdapter(session, remote = null) {
   // `strict`: an explicit refresh reports a failed request instead of swapping in the saved library.
   async function load({ strict = false } = {}) {
     if (session.offline) return latest = await offline.library();
+    const picks = await offline.picks().catch(() => null);
     let data;
     try { data = await stateRequest('GET', '/api/library'); }
     catch (error) {
@@ -87,15 +103,18 @@ export function createAdapter(session, remote = null) {
       return latest;
     }
     checkAccount(data);
+    // Not for long: what the server has not taken is put over its library below.
+    await Promise.race([offline.sendPicks({ loading: true }).catch(() => {}), new Promise(resolve => setTimeout(resolve, 5000))]);
     if (await offline.sync(body => stateRequest('PUT', '/api/state', body)).catch(() => false)) {
       data = await stateRequest('GET', '/api/library');
       checkAccount(data);
     }
     if (offlineSync) await offlineSync.catch(() => {});
-    offlineSync = offline.flushSubtitles().catch(() => {});
     data.metadata = artwork(data.metadata);
+    data.preferences = await offline.withQueued(data.preferences, picks).catch(() => data.preferences);
     await offline.remember(data).catch(() => {});
     acceptLibrary(data);
+    offlineSync = offline.flushSubtitles().catch(() => {});
     void offline.resume().catch(error => say(error.message));
     return data;
   }
@@ -134,6 +153,7 @@ export function createAdapter(session, remote = null) {
         if (closed || latest !== before) return;
         checkAccount(data);
         data.metadata = artwork(data.metadata);
+        data.preferences = before.preferences; // The renderer keeps using its own, which has every pick made here.
         acceptLibrary(data);
         void offline.remember(data).catch(() => {});
         callback({ items: data.items, folders: data.folders, metadata: data.metadata, scanStatus: data.scanStatus });
@@ -171,16 +191,25 @@ export function createAdapter(session, remote = null) {
       throw error;
     }
   }
-  // A short deadline, so a slow server does not hold up a saved copy.
-  const inspectOnline = id => session.offline ? Promise.resolve(null) : details.has(id) ? Promise.resolve(details.get(id)) : inspectRemote(id, { signal: AbortSignal.timeout(4000), deadline: true });
+  // A short deadline, so a slow server does not hold up a saved copy, and shorter still when what was last heard can stand in.
+  const inspectOnline = async id => {
+    if (session.offline) return null;
+    try { return await inspectRemote(id, { signal: AbortSignal.timeout(details.has(id) ? 1000 : 4000), deadline: true }); }
+    catch (error) { if (details.has(id)) return details.get(id); throw error; }
+  };
   async function inspectRemote(id, { signal, deadline } = {}) {
     const info = await api('GET', `/api/items/${id}/info`, undefined, { signal, deadline });
     const result = { duration: info.duration, bitrate: info.bitrate, video: info.video, audio: info.audio, chapters: info.chapters, directPlay: info.directPlay, hdrDirectMime: info.hdrDirectMime, hdrToneMap: info.hdrToneMap, qualities: titleQualities(info.video, quality),
       subtitles: [...info.embedded, ...info.uploaded.map(u => track(u)), ...(info.files || []).map(f => ({ index: sidecarSubtitleIndex(f.id), language: f.language, title: f.title, codec: f.codec, text: true, bitmap: false, sidecar: true, forced: f.forced, sdh: f.sdh }))] };
     details.set(id, result);
+    await offline.keepUploads(id, info.uploaded.map(u => u.id)).catch(() => {});
     return result;
   }
-  const track = u => ({ index: uploadSubtitleIndex(u.id), language: u.language, title: `${u.name}${KIND[u.kind] || ''}`, codec: 'vtt', text: true, bitmap: false, sidecar: true, uploaded: true, uploadId: u.id, addedBy: u.addedBy, forced: u.kind === 'forced', sdh: u.kind === 'sdh' });
+  async function forgetSubtitle(uploadId) {
+    details.clear();
+    await offline.forgetUpload(uploadId);
+  }
+  const track = u => ({ index: uploadSubtitleIndex(u.id), language: u.language, title: u.found ? u.name : `${u.name}${KIND[u.kind] || ''}`, ...(u.found ? { found: true } : {}), codec: 'vtt', text: true, bitmap: false, sidecar: true, uploaded: true, uploadId: u.id, addedBy: u.addedBy, forced: u.kind === 'forced', sdh: u.kind === 'sdh' });
   function sendSubtitle({ id, query, body }) {
     return stateRequest('POST', `/api/items/${id}/subtitles?${query}`, body);
   }
@@ -463,7 +492,7 @@ export function createAdapter(session, remote = null) {
   async function offlineSaveOptions(ids, episodes = null) {
     const id = ids[0], first = await inspect(id);
     const selected = latest.items.find(item => item.id === id);
-    const key = selected?.groupId || selected?.group, tracks = latest.preferences?.tracks?.[key];
+    const key = selected?.groupId || selected?.group, tracks = choiceFor(latest.preferences, key, id);
     const start = offlineStart(first, tracks, latest.preferences), wanted = initialTracks(first, tracks, latest.preferences).subtitle;
     const bitmaps = first.subtitles.filter(track => track.bitmap), text = first.subtitles.filter(track => track.text && !track.bitmap);
     const library = new Map(latest.items.map(item => [item.id, item])); // the size estimate looks episodes up on every tick
@@ -471,11 +500,10 @@ export function createAdapter(session, remote = null) {
     if (!picked) return null;
     const { ids: chosen, ...choice } = picked;
     // Tracks picked for the save become the title's choice, so streaming it later plays the same audio and subtitles.
-    const patch = key && offlineTrackPatch(first, start, choice);
+    const patch = key && offlineTrackPatch(first, start, choice, id);
     if (patch) {
-      latest.preferences = latest.preferences || {};
-      latest.preferences.tracks = { ...latest.preferences.tracks, [key]: { ...latest.preferences.tracks?.[key], ...patch } };
-      void updateState({ preferences: { tracks: { [key]: patch } } }).catch(() => {});
+      applyPreferences({ tracks: { [key]: patch } });
+      void savePreferences({ tracks: { [key]: patch } }).catch(() => {});
     }
     const firstAudio = [choice.audio, ...choice.extraAudio].map(index => first.audio.find(track => track.index === index)).filter(Boolean), firstBurn = bitmaps.find(track => track.index === choice.burn);
     const firstText = (choice.subtitles || []).map(index => text.find(track => track.index === index)).filter(Boolean);
@@ -500,6 +528,15 @@ export function createAdapter(session, remote = null) {
     // Opening asks for the picks the server prepared; `another` makes it think again, which can be cancelled with `signal`.
     whatToWatch: (exclude, another, signal) => stateRequest('POST', '/api/what-to-watch', another ? { exclude, another: true } : { exclude }, { signal })
   };
+  const outcome = task => task.catch(error => ({ failure: { reason: error.code ?? null, message: error.message, resetAt: error.resetAt ?? null } }));
+  async function addFound({ id, token }) {
+    const { subtitle, quota } = await stateRequest('POST', `/api/items/${id}/subtitle-search`, { token });
+    const saved = track(subtitle), text = await subtitles({ id, index: saved.index });
+    // A copy saved on this device gets it too, and the next look at the title lists it.
+    await offline.store.addSubtitle(id, saved.index, saved, text).catch(() => {});
+    details.delete(id);
+    return { text, track: saved, quota };
+  }
   let requestPrefill = null;
   const matro = {
     remote,
@@ -508,12 +545,13 @@ export function createAdapter(session, remote = null) {
     load, inspect, inspectOnline, prepare: inspect, savedPlayback, subtitles, loadSubtitle, stream,
     quality: () => quality, setQuality: id => { quality = qualityPreference(id); try { localStorage.setItem('matro-quality', quality); } catch { /* The choice only lasts for this visit. */ } },
     get subtitleSearchStatus() { return session.offline ? null : () => get('/api/subtitle-search'); },
-    searchSubtitles: async ({ id, language }) => (await get(`/api/items/${id}/subtitle-search?${new URLSearchParams({ language })}`)).results,
-    downloadSubtitle: async ({ id, token }) => {
-      const { subtitle } = await stateRequest('POST', `/api/items/${id}/subtitle-search`, { token });
-      const saved = track(subtitle);
-      return { text: await subtitles({ id, index: saved.index }), track: saved };
-    },
+    // These two resolve to { failure: { reason, message, resetAt } } when they do not work, as on desktop.
+    findSubtitles: ({ id, language, title }) => outcome(get(`/api/items/${id}/subtitle-search?${new URLSearchParams({ language, ...(title ? { title } : {}) })}`)),
+    addFoundSubtitle: options => outcome(addFound(options)),
+    // The head account's own OpenSubtitles login.
+    subtitleSearchSettings: () => outcome(get('/api/admin/subtitle-search')),
+    signInSubtitleSearch: login => outcome(stateRequest('PUT', '/api/admin/subtitle-search/account', login)),
+    signOutSubtitleSearch: () => outcome(stateRequest('DELETE', '/api/admin/subtitle-search/account')),
     offlineSaveOptions,
     offlineState: id => saveStates.get(id) ?? null,
     onOfflineChange: callback => { stateListeners.add(callback); return () => stateListeners.delete(callback); },
@@ -544,7 +582,7 @@ export function createAdapter(session, remote = null) {
       }
       catch (error) { if (!networkLost(error)) throw error; return null; }
     },
-    savePreferences: preferences => updateState({ preferences }),
+    savePreferences,
     save: async ({ progress }, { keepalive = false } = {}) => {
       const body = { progress };
       // Keepalive has a small shared in-flight byte quota. Reserve it for exit;
@@ -658,5 +696,5 @@ export function createAdapter(session, remote = null) {
   const watchSaveStates = () => { refreshSaveStates().catch(() => {}); };
   offline.onChange(watchSaveStates);
   watchSaveStates();
-  return { matro, offline, state: () => latest };
+  return { forgetSubtitle, matro, offline, state: () => latest };
 }

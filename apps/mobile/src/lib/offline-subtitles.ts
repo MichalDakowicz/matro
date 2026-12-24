@@ -9,11 +9,9 @@ type Server = Info['uploaded'][number];
 const local = (info: Info, key: string) => (info.uploaded as UploadedTrack[]).find(track => track.upload === key);
 const without = (info: Info, id: number): Info => ({ ...info, uploaded: info.uploaded.filter(track => track.id !== id) });
 
-export function attachSubtitle(info: Info, key: string, label: Omit<Server, 'id'>, vtt: string, random: () => number = Math.random) {
-  let id: number;
-  do id = -(1 + Math.floor(random() * 1_000_000)); while (info.uploaded.some(track => track.id === id));
-  const track: UploadedTrack = { ...label, id, upload: key };
-  return { info: { ...info, uploaded: [...info.uploaded, track] }, write: { [uploadSubtitleIndex(id)]: vtt } };
+export function attachSubtitle(info: Info, key: string, label: Server, vtt: string) {
+  const track: UploadedTrack = { ...label, upload: key };
+  return { info: { ...info, uploaded: [...info.uploaded, track] }, write: { [uploadSubtitleIndex(track.id)]: vtt } };
 }
 export function detachSubtitle(info: Info, key: string) {
   const track = local(info, key);
@@ -27,3 +25,17 @@ export async function reconcileSubtitle(info: Info, key: string, server: Server,
   const write: Record<number, string> = vtt ? { [uploadSubtitleIndex(server.id)]: vtt } : {};
   return { info: { ...rest, uploaded: [...rest.uploaded, server] }, write, remove: [uploadSubtitleIndex(track.id)] };
 }
+/** A subtitle the server already has, such as one found online, joins the saved copy once. */
+export function keepServerSubtitle(info: Info, server: Server, vtt: string) {
+  return { info: { ...info, uploaded: [...without(info, server.id).uploaded, server] }, write: { [uploadSubtitleIndex(server.id)]: vtt } };
+}
+/** Takes subtitles, with their text, out of the saved copy. */
+export function dropSubtitles(info: Info, gone: (track: Server) => boolean) {
+  const dropped = info.uploaded.filter(gone);
+  return dropped.length ? { info: { ...info, uploaded: info.uploaded.filter(track => !gone(track)) }, remove: dropped.map(track => uploadSubtitleIndex(track.id)) } : null;
+}
+/** Added subtitles the server no longer lists. Negative ids are files on this phone still waiting to be uploaded. */
+export const unlisted = (server: Info) => {
+  const listed = new Set(server.uploaded.map(track => track.id));
+  return (track: Server) => track.id > 0 && !listed.has(track.id);
+};

@@ -12,7 +12,7 @@ import { InfoReader } from '../lib/save-reader';
 import { initialPicked, referenceId, remapChoice, saveSeasons, seasonState, setPicked, tierLabel, type SaveSeason } from '../lib/save-picker';
 import type { OfflineChoice } from '../lib/offline';
 import { colors, fonts, themed } from '../theme';
-import { episodeCode, languageName, offlineStart, offlineTrackPatch, subtitleTracks, trackKey } from '../../../../packages/core/client/library';
+import { choiceFor, episodeCode, languageName, offlineStart, offlineTrackPatch, subtitleTracks, trackKey } from '../../../../packages/core/client/library';
 import { isTextCaption, matchOfflineTrack } from '../../../../packages/core/client/offline-rules.js';
 import { qualityOptions } from '../../../../packages/core/client/quality.js';
 import { failure } from '../lib/network-errors';
@@ -53,7 +53,7 @@ export default function OfflineChoices({ base, items, wanted, data, savedIds, sa
   useEffect(() => {
     if (!refInfo || !refItem) return;
     const before = shown.current; shown.current = refInfo;
-    const preferred = offlineStart(refInfo, startPreferences.current.tracks?.[trackKey(refItem)], startPreferences.current);
+    const preferred = offlineStart(refInfo, choiceFor(startPreferences.current, trackKey(refItem), refItem.id), startPreferences.current);
     const initial = legacy ? { ...preferred, burn: null } : preferred; // Without burning, the start has no burned track either, so saving does not record "subtitles off" for the title.
     setStart(initial);
     setChoice(now => before ? remapChoice(before, refInfo, now, initial, tierIds.current) : { ...initial, quality: 'original' });
@@ -98,7 +98,7 @@ export default function OfflineChoices({ base, items, wanted, data, savedIds, sa
       }
       setPhase('writing');
       await save(ready, choices);
-      const patch = offlineTrackPatch(refInfo, start, choice);
+      const patch = offlineTrackPatch(refInfo, start, choice, refItem.id);
       if (patch) onTracks(trackKey(refItem), patch);
       if (!unread.length) return close();
       // What was read is queued; only the files that could not be read stay ticked, for a retry.

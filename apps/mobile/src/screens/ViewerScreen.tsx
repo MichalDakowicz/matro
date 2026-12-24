@@ -12,9 +12,9 @@ import type { TitleLink } from '../lib/mnemo';
 import { WatchPage } from '../components/WatchPage';
 import { whatToWatchAvailable } from '../lib/watch-session';
 import type { RateProps } from '../components/TitleLinks';
-import { progressRecovery, recoveryScope, rememberProgress } from '../lib/storage';
+import { cachedLibrary, progressRecovery, recoveryScope, rememberPreferences, rememberProgress } from '../lib/storage';
 import { savesNeedingAttention } from '../lib/offline-storage';
-import { chosenEdition, continueItems, editionKey, editionServer, episodeEditionServer, editionsOf, episodeWatched, groupLibrary, rememberEdition, metadataFor, nameFor, savedServes, titleKey, trackKey } from '../../../../packages/core/client/library';
+import { chosenEdition, continueItems, editionKey, editionServer, episodeEditionServer, editionsOf, episodeWatched, groupLibrary, rememberEdition, metadataFor, nameFor, savedServes, titleKey, trackKey, choiceFor } from '../../../../packages/core/client/library';
 import { failure, plainNotice } from '../lib/network-errors';
 import { episodeKey, episodeWatcher, includeEpisodeEditions, markedProgress, normalizeProgress, playedLength, seasonOf } from '../../../../packages/core/client/watch-progress.js';
 import { nextEpisode } from '../../../../packages/core/client/up-next.js';
@@ -31,7 +31,8 @@ import { plural } from '../lib/text';
 import { createRequestTeller } from '../lib/request-notice';
 import { uploadSession } from '../lib/upload-session';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { addSubtitle, subtitleQueue } from '../lib/subtitle-uploads';
+import { addSubtitle, dropUnlisted, subtitleQueue } from '../lib/subtitle-uploads';
+import { supportsFindSubtitles } from '../lib/find-subtitles';
 import { SAVED_COPY, savingMany, savingOne } from '../../../../packages/core/client/offline-copy.js';
 import { confirmUnwatched } from '../lib/confirm';
 import NativePlayer, { type RemotePlayer } from './NativePlayer';
@@ -262,11 +263,12 @@ export default function ViewerScreen({ base, onSignedOut, onChangeServer, onSwit
       setProfileWriting(false);
     }
   };
-  // Tracks picked for a save become the title's choice, so streaming it later plays the same audio and subtitles.
-  const rememberSavedTracks = (key: string, patch: TrackPreference) => {
-    if (!data || offline) return;
-    setData(latest => latest?.user.id === data.user.id ? { ...latest, preferences: { ...latest.preferences, tracks: { ...latest.preferences.tracks, [key]: { ...latest.preferences.tracks?.[key], ...patch } } } } : latest);
-    void updateWatchOptions(base, data, { preferences: { tracks: { [key]: patch } } }).catch(error => { if (accountChanged(error)) onSignedOut(); });
+  // Tracks picked for a save, or a subtitle just added, become the title's choice.
+  const rememberTracks = (key: string, patch: TrackPreference) => {
+    if (!data) return;
+    setData(latest => latest?.user.id === data.user.id ? { ...latest, preferences: mergePreferences(latest.preferences, { tracks: { [key]: patch } }) } : latest);
+    if (offline) void rememberPreferences(base, data.user, { tracks: { [key]: patch } }).catch(() => {});
+    else void updateWatchOptions(base, data, { preferences: { tracks: { [key]: patch } } }).catch(error => { if (accountChanged(error)) onSignedOut(); });
   };
   const updateProgress = async (item: Item, dismiss: boolean) => {
     if (!data) return;
@@ -317,7 +319,12 @@ export default function ViewerScreen({ base, onSignedOut, onChangeServer, onSwit
     if (saved && !offline) {
       // A short deadline: when the server is slow to answer, the saved copy plays instead of waiting.
       const full = await inspect(base, item.id, undefined, 4000).catch(() => null);
-      if (full && !savedServes(saved.info, full, data.preferences.tracks?.[trackKey(item)], data.preferences)) saved = undefined;
+      // What the server no longer lists leaves the saved copy before it plays.
+      if (full) {
+        await dropUnlisted(base, data.user, item.id, full).catch(() => {});
+        saved = await savedTitle(base, data.user, item.id).catch(() => saved);
+      }
+      if (saved && full && !savedServes(saved.info, full, choiceFor(data.preferences, trackKey(item), item.id), data.preferences)) saved = undefined;
     }
     if (run !== playRun.current) return;
     if (offline && !saved) { setError('This title is not saved on this device.'); return; }
@@ -390,6 +397,13 @@ export default function ViewerScreen({ base, onSignedOut, onChangeServer, onSwit
     uploadSession.retry.reset();
     flushUploads(offlineUser);
   }, [base, offline, offlineUser?.id, offlineUser?.accountKey]);
+  // An upload moves its choice from the temporary id to the server's in the saved library; the open one follows.
+  useEffect(() => {
+    if (!offlineUser) return;
+    return subtitleQueue(base, offlineUser).onChange(() => void cachedLibrary(base).then(cached => {
+      if (cached) setData(latest => latest?.user.id === cached.user.id ? { ...latest, preferences: { ...latest.preferences, tracks: cached.preferences.tracks } } : latest);
+    }).catch(() => {}));
+  }, [base, offlineUser?.id, offlineUser?.accountKey]);
   const saveName = (item: Item) => data && item.kind !== 'show' ? nameFor(data, item) : item.title;
   useEffect(() => {
     if (!offlineUser) return;
@@ -486,7 +500,7 @@ export default function ViewerScreen({ base, onSignedOut, onChangeServer, onSwit
     if (key && key !== selectedRef.current) { setSavedOnly(false); setOpenedId(undefined); setOpenSeason(undefined); setSelected(key); }
     void load();
   };
-  const player = playing && data ? <View style={StyleSheet.absoluteFill}><StatusBar style="light" /><NativePlayer key={`${playing.item.id}:${playing.start ?? 'resume'}:${playing.remoteStart?.run ?? 'local'}`} {...art} item={playing.item} data={data} initialPosition={playing.start}
+  const player = playing && data ? <View style={StyleSheet.absoluteFill}><StatusBar style="light" /><NativePlayer onRememberTracks={rememberTracks} onNotice={text => notify(text, undefined, true)} key={`${playing.item.id}:${playing.start ?? 'resume'}:${playing.remoteStart?.run ?? 'local'}`} {...art} item={playing.item} data={data} initialPosition={playing.start}
     onDevices={openDevices ? () => openDevices() : undefined} registerRemote={remote ? registerRemote : undefined} confirmRemoteStart={playing.remoteStart?.confirm}
     saved={playing.saved} offline={offline} onComplete={item => updateProgress(item, false)} onPreferences={patch => setData(current => current && { ...current, preferences: { ...current.preferences, ...patch } })} onBack={closePlayer} onSelect={item => void startPlayback(item)} onNext={() => {
       const next = nextEpisode(data.items, playing.item.id, { preferences: data.preferences, progress: data.progress });
@@ -570,8 +584,8 @@ export default function ViewerScreen({ base, onSignedOut, onChangeServer, onSwit
     : tab === 'movie-requests' && !offline && data.movieRequestsEnabled ? top(<MovieRequestsScreen key={alerts.opened} {...art} admin={data.user.role === 'admin'} legacy={legacyServer(data)} alerts={alerts} onSearch={request => { push('downloads'); setRequestSearch(request); }} draft={requestDraft} />)
     : tab === 'history' ? <HistoryScreen {...art} data={data} layout={layout} onOpen={item => open(allGroups.find(items => items.some(i => i.id === item.id)) || [item], item)} />
     : tab === 'password' && !offline ? <PasswordPage base={base} layout={layout} onPasswordChanged={async () => setHeaders(await mediaHeaders(base))} notify={notify} />
-    : tab === 'subtitles' && !offline && !legacyServer(data) ? <SubtitlesPage base={base} layout={layout} admin={admin} notify={notify} />
-    : tab === 'people' && admin ? <PeoplePage base={base} layout={layout} accountId={data.user.id} host={!legacyServer(data)} notify={notify} />
+    : tab === 'subtitles' && !offline && !legacyServer(data) ? <SubtitlesPage base={base} user={data.user} layout={layout} admin={admin} notify={notify} />
+    : tab === 'people' && admin ? <PeoplePage base={base} layout={layout} accountId={data.user.id} host={!legacyServer(data)} findSubtitles={supportsFindSubtitles(data)} notify={notify} />
     : tab === 'downloads' && admin ? top(<DownloadsScreen {...art} initialRequest={requestSearch} />)
     : tab === 'folders' && !offline ? top(<FoldersScreen base={base} data={data} notify={notify} onRefresh={load} onBrowse={path => push('home', path)} />)
     : tab === 'search' ? <SearchView {...common} data={data} groups={allGroups} onPlay={play} />
@@ -590,7 +604,7 @@ export default function ViewerScreen({ base, onSignedOut, onChangeServer, onSwit
       <Dock active={dockTab} onChange={jump} saving={saving} hidden={keyboard} />
     </View>
     {/* The title page is an overlay, so the list underneath stays mounted and keeps its scroll position. */}
-    {detail && data && <View style={s.overlay}><TitleScreen key={`${selected}:${openSeason ?? ''}`} {...art} subtitles={{ send: (item, file, label) => addSubtitle(base, data.user, offline, item.id, file, label), notify }} rate={rate} initialSeason={openSeason} opened={openedId} data={savedData ?? data} items={detail} onBack={() => setSelected(null)} onPlay={play} onEdition={offline || savedOnly || !editionServer(data) ? undefined : chooseEdition} onMark={(list, done) => void markMany(list, done)} online={offline || savedOnly ? undefined : { admin, tmdb: data.metadataEnabled === true, notify, onMetadata: metadata => setData(latest => latest && { ...latest, metadata }) }} onSave={offline || savedOnly ? undefined : item => openOfflineChoices([item])} onSaveMany={offline || savedOnly ? undefined : openOfflineChoices} onRemoveSaved={savedOnly ? removeSaved : undefined} savedIds={savedIds} savingIds={savingIds} unavailableIds={unavailableIds} /></View>}
+    {detail && data && <View style={s.overlay}><TitleScreen key={`${selected}:${openSeason ?? ''}`} {...art} subtitles={{ send: (item, file, label) => addSubtitle(base, data.user, offline, item.id, file, label, trackKey(item)), notify, remember: rememberTracks }} rate={rate} initialSeason={openSeason} opened={openedId} data={savedData ?? data} items={detail} onBack={() => setSelected(null)} onPlay={play} onEdition={offline || savedOnly || !editionServer(data) ? undefined : chooseEdition} onMark={(list, done) => void markMany(list, done)} online={offline || savedOnly ? undefined : { admin, tmdb: data.metadataEnabled === true, notify, onMetadata: metadata => setData(latest => latest && { ...latest, metadata }) }} onSave={offline || savedOnly ? undefined : item => openOfflineChoices([item])} onSaveMany={offline || savedOnly ? undefined : openOfflineChoices} onRemoveSaved={savedOnly ? removeSaved : undefined} savedIds={savedIds} savingIds={savingIds} unavailableIds={unavailableIds} /></View>}
     <Grain />
     <Toast notice={notice} bottom={toastBottom} onDismiss={dismiss} />
   </View>;
@@ -603,7 +617,7 @@ export default function ViewerScreen({ base, onSignedOut, onChangeServer, onSwit
       {player && isAndroidTv ? null : kept.current}
     </View>
     {!player && <>
-      {!offline && data && offlineChoices && <OfflineChoices base={base} items={offlineChoices.items} wanted={offlineChoices.wanted} data={data} savedIds={savedIds} savingIds={savingIds} cappedIds={cappedIds} smart={offlineChoices.items[0].kind !== 'show' || savedOnly || !smartReady ? undefined : { rule: smart.rules[titleKey(offlineChoices.items[0])], onChange: rule => keepRule(offlineChoices.items, rule) }} legacy={legacyServer(data)} multiAudio={multiAudioServer(data)} close={() => setOfflineChoices(null)} onTracks={rememberSavedTracks}
+      {!offline && data && offlineChoices && <OfflineChoices base={base} items={offlineChoices.items} wanted={offlineChoices.wanted} data={data} savedIds={savedIds} savingIds={savingIds} cappedIds={cappedIds} smart={offlineChoices.items[0].kind !== 'show' || savedOnly || !smartReady ? undefined : { rule: smart.rules[titleKey(offlineChoices.items[0])], onChange: rule => keepRule(offlineChoices.items, rule) }} legacy={legacyServer(data)} multiAudio={multiAudioServer(data)} close={() => setOfflineChoices(null)} onTracks={rememberTracks}
         save={async (picked, choices) => {
           // `fresh` re-checks each pick inside the queue edit: one that Smart Keep or another save got to first is left alone.
           const already: string[] = [], skipped = (await saveOfflineBatch(base, data.user, picked, saveName, { choices, fresh: true, skipped: already })).length, started = picked.length - skipped - already.length;
@@ -618,6 +632,6 @@ export default function ViewerScreen({ base, onSignedOut, onChangeServer, onSwit
       </Sheet>}
     </>}
     {remoteDialog}
-  </GlassScope>{player}</BackContext.Provider>;
+  </GlassScope>{player}{player && notice?.overPlayer && <Toast notice={notice} bottom={insets.bottom + 120} onDismiss={dismiss} />}</BackContext.Provider>;
 }
 const s = themed(() => StyleSheet.create({ fill: { flex: 1, backgroundColor: colors.ground }, center: { flex: 1, justifyContent: 'center' }, overlay: { ...StyleSheet.absoluteFill, zIndex: 50, elevation: 24, backgroundColor: colors.ground }, hidden: { flex: 1, opacity: 0 } }));

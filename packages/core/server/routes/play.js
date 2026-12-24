@@ -17,6 +17,8 @@ const { createHash } = require('node:crypto');
 
 const KINDS = ['full', 'forced', 'sdh'];
 const MAX_SUBS_PER_ITEM = 60;
+// Rows of found_subtitles have ids above this; everything else came in as a file someone shared.
+const FOUND_IDS = 1_000_000_000;
 // Subtitle files next to the video (including ones a download left there), converted once per file version. Their ids come from a
 // hash of the file name, so a link survives files being added or removed (24 bits; on a collision the later file is left out).
 const fileCache = new Map();
@@ -45,11 +47,21 @@ function register(app) {
   app.closePlayback = () => { activity.close(); transcode.close(); };
   const q = {
     uploaded: db.prepare(`SELECT s.id, s.name, s.language, s.kind, s.created, s.user_id AS userId, u.username AS addedBy FROM subtitles s
-      LEFT JOIN users u ON u.id = s.user_id WHERE s.item_id = ? ORDER BY s.language, s.name`),
+      LEFT JOIN users u ON u.id = s.user_id WHERE s.item_id = :item
+      UNION ALL SELECT f.id, f.name, f.language, f.kind, f.created, f.user_id, u.username FROM found_subtitles f
+      JOIN users u ON u.id = f.user_id WHERE f.item_id = :item AND f.user_id = :user ORDER BY language, name`),
     sub: db.prepare('SELECT * FROM subtitles WHERE id = ?'),
-    count: db.prepare('SELECT COUNT(*) AS n FROM subtitles WHERE item_id = ?'),
+    found: db.prepare('SELECT * FROM found_subtitles WHERE id = ? AND user_id = ?'),
+    count: db.prepare('SELECT (SELECT COUNT(*) FROM subtitles WHERE item_id = :item) + (SELECT COUNT(*) FROM found_subtitles WHERE item_id = :item AND user_id = :user) AS n'),
+    sameFound: db.prepare('SELECT id, created FROM found_subtitles WHERE item_id = ? AND user_id = ? AND name = ? AND language = ? AND kind = ? AND vtt = ? LIMIT 1'),
+    // The id is the time it was added, or one past the last id ever given: restoring an older backup rewinds only the latter.
+    insertFound: db.prepare(`INSERT INTO found_subtitles (id, item_id, user_id, name, language, kind, vtt, created)
+      SELECT MAX(COALESCE((SELECT seq FROM sqlite_sequence WHERE name = 'found_subtitles'), 0) + 1, ?7), ?1, ?2, ?3, ?4, ?5, ?6, ?7`),
+    updateFound: db.prepare('UPDATE found_subtitles SET name = ?, language = ?, kind = ? WHERE id = ?'),
+    removeFound: db.prepare('DELETE FROM found_subtitles WHERE id = ?'),
     sameSubtitle: db.prepare('SELECT id, created FROM subtitles WHERE item_id = ? AND user_id = ? AND name = ? AND language = ? AND kind = ? AND vtt = ? LIMIT 1'),
-    insert: db.prepare('INSERT INTO subtitles (item_id, user_id, name, language, kind, vtt, created) VALUES (?, ?, ?, ?, ?, ?, ?)'),
+    nextId: db.prepare('UPDATE subtitle_sequence SET last_id = last_id + 1 WHERE singleton = 1 RETURNING last_id'),
+    insert: db.prepare('INSERT INTO subtitles (id, item_id, user_id, name, language, kind, vtt, created) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'),
     update: db.prepare('UPDATE subtitles SET name = ?, language = ?, kind = ? WHERE id = ?'),
     remove: db.prepare('DELETE FROM subtitles WHERE id = ?')
   };
@@ -66,7 +78,9 @@ function register(app) {
     return { name, language, kind };
   };
   const subtitleOut = (row, user) => ({ id: row.id, name: row.name, language: row.language, kind: row.kind, addedBy: row.addedBy, created: row.created,
-    mine: row.userId === user.id, canEdit: row.userId === user.id || user.role === 'admin' });
+    mine: row.userId === user.id, canEdit: row.userId === user.id || user.role === 'admin', ...(row.id > FOUND_IDS ? { found: true } : {}) });
+  // A found subtitle exists only for the account that asked for it; for anyone else, the head account included, there is no such id.
+  const subtitleRow = (id, user) => id > FOUND_IDS ? q.found.get(id, user.id) : q.sub.get(id);
   const qualityOf = query => {
     const quality = query.get('quality');
     if (quality === null || quality === 'original') return null;
@@ -74,28 +88,29 @@ function register(app) {
     return quality;
   };
 
-  const limited = item => q.count.get(item.id).n >= MAX_SUBS_PER_ITEM;
+  const limited = (item, user) => q.count.get({ item: item.id, user: user.id }).n >= MAX_SUBS_PER_ITEM;
   const overLimit = () => new HttpError(409, 'This title already has the maximum number of subtitle tracks.');
-  function saveSubtitle(item, meta, user, vtt, deduplicate) {
-    let row = deduplicate ? q.sameSubtitle.get(item.id, user.id, meta.name, meta.language, meta.kind, vtt) : null;
+  function saveSubtitle(item, meta, user, vtt, { deduplicate, found } = {}) {
+    let row = deduplicate ? (found ? q.sameFound : q.sameSubtitle).get(item.id, user.id, meta.name, meta.language, meta.kind, vtt) : null;
     if (!row) {
-      if (limited(item)) throw overLimit();
-      const created = Date.now(), { lastInsertRowid } = q.insert.run(item.id, user.id, meta.name, meta.language, meta.kind, vtt, created);
+      if (limited(item, user)) throw overLimit();
+      const created = Date.now(), values = [item.id, user.id, meta.name, meta.language, meta.kind, vtt, created];
+      const { lastInsertRowid } = found ? q.insertFound.run(...values) : q.insert.run(q.nextId.get().last_id, ...values);
       row = { id: Number(lastInsertRowid), created };
     }
     return { subtitle: subtitleOut({ ...row, ...meta, userId: user.id, addedBy: user.username }, user) };
   }
 
+  const asking = ({ user }) => ({ id: user.id, owner: user.role === 'admin' });
   router.add('GET', '/api/subtitle-search', () => app.subtitleSearch.status());
-  router.add('GET', '/api/items/:id/subtitle-search', async ctx => ({
-    results: await app.subtitleSearch.search(find(ctx.params.id), ctx.query.get('language'), ctx.user.id)
-  }));
+  router.add('GET', '/api/items/:id/subtitle-search', ctx =>
+    app.subtitleSearch.search(find(ctx.params.id), ctx.query.get('language'), asking(ctx), ctx.query.get('title')));
   router.add('POST', '/api/items/:id/subtitle-search', async ctx => {
     const item = find(ctx.params.id), { token } = await readJson(ctx.req);
-    if (limited(item)) throw overLimit();
-    const { name, language, kind, body } = await app.subtitleSearch.download(item, token, ctx.user.id);
+    if (limited(item, ctx.user)) throw overLimit();
+    const { name, language, kind, body, quota } = await app.subtitleSearch.download(item, token, asking(ctx));
     const vtt = await toVtt(body, { filename: 'download.srt', language, charset: 'utf-8' });
-    return saveSubtitle(item, { name: name.replace(/\s+/g, ' ').slice(0, 60), language, kind }, ctx.user, vtt, true);
+    return { ...saveSubtitle(item, { name: name.replace(/\s+/g, ' ').slice(0, 60), language, kind }, ctx.user, vtt, { deduplicate: true, found: true }), quota };
   });
 
   router.add('GET', '/api/items/:id/info', async ctx => {
@@ -112,7 +127,7 @@ function register(app) {
       hdrDirectMime: canDirectPlay(item.path, info, { hdr: true }) ? hdrDirectType(item.path, info) : null,
       audio: info.audio.map(t => ({ ...t, language: normalize(t.language) })),
       embedded: info.subtitles.map(t => ({ ...t, language: normalize(t.language) })),
-      uploaded: q.uploaded.all(item.id).map(row => subtitleOut(row, ctx.user)),
+      uploaded: q.uploaded.all({ item: item.id, user: ctx.user.id }).map(row => subtitleOut(row, ctx.user)),
       files: files.map(f => ({ id: f.id, language: normalize(f.language), title: f.title, codec: f.codec, forced: f.forced, sdh: f.sdh }))
     };
   });
@@ -215,12 +230,12 @@ function register(app) {
     await sendBytes(ctx.req, ctx.res, jpeg, 'image/jpeg', { 'Cache-Control': 'private, max-age=86400' });
   });
 
-  // Subtitle text for the player: e<stream index> is embedded in the file, u<id> was uploaded by a viewer, f<id> is a file next to the video, named by a hash of its file name.
+  // Subtitle text for the player: e<stream index> is embedded in the file, u<id> was uploaded by a viewer or found online by this account, f<id> is a file next to the video, named by a hash of its file name.
   router.add('GET', '/api/items/:id/subtitles/:key', async ctx => {
     const item = find(ctx.params.id), key = ctx.params.key;
     let vtt;
     if (/^u\d+$/.test(key)) {
-      const row = q.sub.get(Number(key.slice(1)));
+      const row = subtitleRow(Number(key.slice(1)), ctx.user);
       if (!row || row.item_id !== item.id) throw new HttpError(404, 'Subtitles not found.');
       vtt = row.vtt;
     } else if (/^f\d+$/.test(key)) {
@@ -240,21 +255,24 @@ function register(app) {
   router.add('POST', '/api/items/:id/subtitles', async ctx => {
     const item = find(ctx.params.id), meta = label(ctx);
     const queued = ctx.query.get('queued') === '1';
-    if (!queued && limited(item)) throw overLimit();
+    if (!queued && limited(item, ctx.user)) throw overLimit();
     const body = await readBody(ctx.req, MAX_UPLOAD + 1024);
     const vtt = await toVtt(body, { filename: ctx.query.get('filename'), language: meta.language, charset: ctx.query.get('charset') });
-    return saveSubtitle(item, meta, ctx.user, vtt, queued);
+    return saveSubtitle(item, meta, ctx.user, vtt, { deduplicate: queued });
   });
 
   const own = (ctx) => {
-    const row = q.sub.get(Number(ctx.params.id));
+    const row = subtitleRow(Number(ctx.params.id), ctx.user);
     if (!row) throw new HttpError(404, 'Subtitles not found.');
     if (row.user_id !== ctx.user.id && ctx.user.role !== 'admin') throw new HttpError(403, 'Only the person who added these subtitles, or the head account, can change them.');
     return row;
   };
-  // The subtitle files this person added (everyone's, for the head account), for the profile page.
-  router.add('GET', '/api/me/subtitles', ctx => ({ subtitles: db.prepare(`SELECT s.id, s.name, s.language, s.kind, s.created, i.group_title AS groupTitle, i.title, i.kind AS itemKind, i.season, i.episode, u.username AS addedBy
-    FROM subtitles s JOIN items i ON i.id = s.item_id LEFT JOIN users u ON u.id = s.user_id WHERE ? = 'admin' OR s.user_id = ? ORDER BY s.created DESC LIMIT 500`).all(ctx.user.role, ctx.user.id) }));
+  // The subtitle files this person added (everyone's, for the head account) and the ones they found online, for the profile page.
+  router.add('GET', '/api/me/subtitles', ctx => ({ subtitles: db.prepare(`SELECT s.id, s.name, s.language, s.kind, s.created AS created, i.group_title AS groupTitle, i.title, i.kind AS itemKind, i.season, i.episode, u.username AS addedBy
+    FROM subtitles s JOIN items i ON i.id = s.item_id LEFT JOIN users u ON u.id = s.user_id WHERE :role = 'admin' OR s.user_id = :user
+    UNION ALL SELECT f.id, f.name, f.language, f.kind, f.created, i.group_title, i.title, i.kind, i.season, i.episode, u.username
+    FROM found_subtitles f JOIN items i ON i.id = f.item_id JOIN users u ON u.id = f.user_id WHERE f.user_id = :user ORDER BY created DESC LIMIT 500`)
+    .all({ role: ctx.user.role, user: ctx.user.id }).map(row => row.id > FOUND_IDS ? { ...row, found: true } : row) }));
 
   router.add('PATCH', '/api/subtitles/:id', async ctx => {
     const row = own(ctx), body = await readJson(ctx.req);
@@ -263,8 +281,8 @@ function register(app) {
     const kind = body.kind === undefined ? row.kind : body.kind;
     if (!name || name.length > 60) throw new HttpError(400, 'Give the subtitles a name (up to 60 characters).');
     if (!KINDS.includes(kind)) throw new HttpError(400, 'Kind must be full, forced or sdh.');
-    q.update.run(name, language, kind, row.id);
+    (row.id > FOUND_IDS ? q.updateFound : q.update).run(name, language, kind, row.id);
   });
-  router.add('DELETE', '/api/subtitles/:id', ctx => { q.remove.run(own(ctx).id); });
+  router.add('DELETE', '/api/subtitles/:id', ctx => { const { id } = own(ctx); (id > FOUND_IDS ? q.removeFound : q.remove).run(id); });
 }
 module.exports = { register };

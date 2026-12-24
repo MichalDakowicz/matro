@@ -4,6 +4,7 @@
 import { CHUNK, PREFETCH_PIECES, chunkCount, chunkRange } from '../../../packages/core/client/offline-rules.js';
 import { NO_SMART, isSmartBatch, planSmart, sameSmartRule } from '../../../packages/core/client/smart-plan.js';
 import { compareEpisodes, groupTitles, normalizeProgress } from '../../../packages/core/client/watch-progress.js';
+import { normalizeSavedWebSubtitles, uploadSubtitleIndex } from '../../../packages/core/client/subtitle-index.js';
 export { CHUNK, chunkCount, chunkRange };
 export const newRequestId = () => Array.from(crypto.getRandomValues(new Uint32Array(4))).join('-');
 
@@ -256,7 +257,28 @@ export function createStore(backend) {
       return { ...record, info: { ...record.info, subtitles: [...kept, track] }, subtitles };
     }));
   }
-  return { meta, list, enqueue, update, addSubtitle, download, remove, read, file: async id => (await read(id))?.file ?? null, usage,
+  // Takes subtitles, with their text, out of a saved copy.
+  async function dropSubtitles(id, gone) {
+    await update(id, record => {
+      const list = normalizeSavedWebSubtitles(record)?.info?.subtitles;
+      const dropped = list?.filter(track => gone(track, list));
+      if (!dropped?.length) return null;
+      const next = normalizeSavedWebSubtitles(record), subtitles = { ...next.subtitles };
+      for (const track of dropped) delete subtitles[track.index];
+      return { ...next, info: { ...next.info, subtitles: list.filter(track => !dropped.includes(track)) }, subtitles };
+    });
+  }
+  // A file added offline has a temporary index until the server has taken it.
+  async function uploadedSubtitle(id, temporary, uploadId) {
+    await update(id, record => {
+      const list = record?.info?.subtitles, index = uploadSubtitleIndex(uploadId);
+      if (!list?.some(track => track.index === temporary)) return null;
+      const subtitles = { ...record.subtitles, [index]: record.subtitles?.[temporary] };
+      delete subtitles[temporary];
+      return { ...record, info: { ...record.info, subtitles: list.map(track => track.index === temporary ? { ...track, index, uploaded: true, uploadId } : track) }, subtitles };
+    });
+  }
+  return { meta, list, enqueue, update, addSubtitle, dropSubtitles, uploadedSubtitle, download, remove, read, file: async id => (await read(id))?.file ?? null, usage,
     smartSettings, updateSmart, reconcileSmart, changeBatch };
 }
 

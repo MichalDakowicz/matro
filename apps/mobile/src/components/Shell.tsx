@@ -64,13 +64,13 @@ export function Dock({ active, onChange, saving, hidden }: { active: DockTab; on
   </View>;
 }
 
-export type Notice = { id: number; text: string; action?: { label: string; run: () => void } };
+export type Notice = { id: number; text: string; action?: { label: string; run: () => void }; /** Also shown while a title plays; the rest waits under the player. */ overPlayer?: boolean };
 /** A toast that clears itself (about 4 s, 7 s when it carries an action). Newer notices replace older ones. */
 export function useNotice() {
   const [notice, setNotice] = useState<Notice | null>(null), timer = useRef<ReturnType<typeof setTimeout>>(undefined), next = useRef(0);
   const dismiss = useCallback(() => { clearTimeout(timer.current); setNotice(null); }, []);
-  const show = useCallback((text: string, action?: Notice['action']) => {
-    clearTimeout(timer.current); setNotice({ id: ++next.current, text: plainNotice(text), action });
+  const show = useCallback((text: string, action?: Notice['action'], overPlayer?: boolean) => {
+    clearTimeout(timer.current); setNotice({ id: ++next.current, text: plainNotice(text), action, overPlayer });
     timer.current = setTimeout(() => setNotice(null), action ? 7000 : 4000);
   }, []);
   useEffect(() => () => clearTimeout(timer.current), []);

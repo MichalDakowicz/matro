@@ -248,6 +248,8 @@ export async function savedTitle(base: string, user: MatroUser, id: string) {
 }
 /** Reads one caption track of a saved copy, so playback never holds every track at once. */
 export async function savedCaption(saved: SavedMedia, index: number) {
+  // A file added on this phone is listed by its negative id; its caption sits where an upload's would.
+  if (index < 0) index = uploadSubtitleIndex(index);
   if (typeof saved.text[index] === 'string') return saved.text[index]; // Saves from 0.8.0 keep captions in the row until compacted.
   const current = await readWhole(captionFile(saved.uri, index), vtt => vtt.length > 0);
   if (current !== undefined) return current;

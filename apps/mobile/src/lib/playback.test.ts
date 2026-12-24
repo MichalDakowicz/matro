@@ -8,6 +8,8 @@ import { parseVtt } from '../../../../packages/core/client/subtitles.ts';
 import * as subtitleIndex from '../../../../packages/core/client/subtitle-index.js';
 import { createAutoSkip } from '../../../../packages/core/client/auto-skip.js';
 import * as watchProgress from '../../../../packages/core/client/watch-progress.js';
+import * as trackPreferences from '../../../../packages/core/client/track-preferences.js';
+import { subtitleTracks } from '../../../../packages/core/client/library.ts';
 import { createPictureInPictureLifecycle } from '../player/pictureInPicture.ts';
 import * as progressCadence from '../player/progressCadence.ts';
 import * as streamSource from '../player/streamSource.ts';
@@ -54,7 +56,8 @@ function harness(t: any, directPlay = false, savedAtOpen = false, markers: { typ
         return { [id]: entry };
       },
       playbackState: async (_: string, session: string, playing: boolean) => activity.push({ session, playing }), stopPlayback: async () => {}, updateWatchOptions: async (_: string, __: unknown, patch: unknown) => { preferencesSent.push(patch); } },
-    '../../../../packages/core/client/library': { trackKey: () => 'movie', subtitleTracks: () => [], savedServes: () => serves, initialTracks: (details: any) => ({ audio: details.audio[0]?.index ?? null, subtitle: null }) },
+    '../../../../packages/core/client/track-preferences.js': trackPreferences,
+    '../../../../packages/core/client/library': { ...trackPreferences, trackKey: () => 'movie', subtitleTracks, savedServes: () => serves, initialTracks: (details: any) => ({ audio: details.audio[0]?.index ?? null, subtitle: null }) },
     '../../../../packages/core/client/subtitle-index.js': subtitleIndex,
     '../../../../packages/core/client/watch-progress.js': watchProgress,
     '../../../../packages/core/client/quality.js': require('../../../../packages/core/client/quality.js'),
@@ -69,7 +72,7 @@ function harness(t: any, directPlay = false, savedAtOpen = false, markers: { typ
     './playerTools': playerTools,
     '../lib/network-errors': networkErrors,
     './volumeBoost': { maxVolume: 1.5, setBoost: (_: any, percent: number) => boosts.push(percent), releaseBoost: () => boosts.push(0) },
-    '../lib/storage': { recoveryScope: () => 'test', progressRecovery: { write: async () => {} }, saveQuality: async (quality: string) => { qualitySaves.push(quality); } },
+    '../lib/storage': { rememberPreferences: async () => {}, recoveryScope: () => 'test', progressRecovery: { write: async () => {} }, saveQuality: async (quality: string) => { qualitySaves.push(quality); } },
     '../lib/stream-settings': { loadStreamSettings: async () => ({ metered, quality: stream.quality ?? 'auto', mkv: stream.mkv ?? true }), onMeteredNetwork: async () => metered },
     '../lib/offline': { savedTitle: async () => available ? localCopy : undefined },
   };

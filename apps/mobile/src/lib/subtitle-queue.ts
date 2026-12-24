@@ -7,10 +7,12 @@ export type SubtitleUpload = {
   key: string; accountId: number; itemId: string; uri: string; fileName: string; size: number; label: SubtitleLabel; queuedAt: number; error?: string;
   /** The file is still being copied; only an interrupted add leaves this behind. */
   preparing?: boolean;
+  /** The temporary negative id this file is chosen by until the server gives it one. */
+  local?: number;
   /** The server has the file; the saved title still has to swap in its track. */
   done?: { subtitle?: ServerSubtitle };
 };
-export type NewUpload = Pick<SubtitleUpload, 'accountId' | 'itemId' | 'fileName' | 'size' | 'label'>;
+export type NewUpload = Pick<SubtitleUpload, 'accountId' | 'itemId' | 'fileName' | 'size' | 'label' | 'local'>;
 type Storage = { getItem(key: string): Promise<string | null>; setItem(key: string, value: string): Promise<unknown> };
 type Deps = {
   storage: Storage; storageKey: string;

@@ -4,7 +4,7 @@ const path = require('node:path');
 
 // Kept in the file as PRAGMA user_version, so an older Matro does not run on a database that a newer one changed.
 // Raise it with every change to the schema or migrations below. Databases from before it was kept say 0.
-const SCHEMA_VERSION = 1;
+const SCHEMA_VERSION = 2;
 const schema = `
 CREATE TABLE IF NOT EXISTS users (
   id INTEGER PRIMARY KEY, username TEXT NOT NULL UNIQUE COLLATE NOCASE, hash TEXT NOT NULL,
@@ -77,6 +77,21 @@ CREATE TABLE IF NOT EXISTS subtitles (
   kind TEXT NOT NULL DEFAULT 'full' CHECK (kind IN ('full', 'forced', 'sdh')), vtt TEXT NOT NULL, created INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS subtitles_item ON subtitles(item_id);
+-- Uploaded subtitles' ids are never used twice either. The table itself forgets its highest id when that row is deleted,
+-- so the count starts well above any id that may have been deleted before it was kept.
+CREATE TABLE IF NOT EXISTS subtitle_sequence (singleton INTEGER PRIMARY KEY CHECK (singleton = 1), last_id INTEGER NOT NULL);
+INSERT INTO subtitle_sequence (singleton, last_id) VALUES (1, COALESCE((SELECT MAX(id) FROM subtitles), 0) + 1000)
+-- Matro 0.10.1 and older open a newer database too, and give out ids without counting them.
+ON CONFLICT(singleton) DO UPDATE SET last_id = MAX(last_id, COALESCE((SELECT MAX(id) FROM subtitles), 0));
+-- Subtitles an account fetched from OpenSubtitles, for that account only: their terms do not allow serving a copy to others.
+-- A table of its own, so a server from before it never shows them to everyone. Ids are far above any uploaded
+-- subtitle's and never used twice: devices keep saved text under them.
+CREATE TABLE IF NOT EXISTS found_subtitles (
+  id INTEGER PRIMARY KEY AUTOINCREMENT CHECK (id > 1000000000), item_id TEXT NOT NULL REFERENCES items(id) ON DELETE CASCADE,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, name TEXT NOT NULL, language TEXT NOT NULL,
+  kind TEXT NOT NULL DEFAULT 'full' CHECK (kind IN ('full', 'forced', 'sdh')), vtt TEXT NOT NULL, created INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS found_subtitles_owner ON found_subtitles(user_id, item_id);
 CREATE TABLE IF NOT EXISTS movie_requests (
   id INTEGER PRIMARY KEY, user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
   title TEXT NOT NULL, title_key TEXT NOT NULL, year INTEGER NOT NULL DEFAULT 0,

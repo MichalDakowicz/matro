@@ -11,6 +11,7 @@ import * as client from '../../../../packages/core/client/server.ts';
 import * as trackPreferences from '../../../../packages/core/client/track-preferences.js';
 import { withChoice } from '../../../../packages/core/client/offline-rules.js';
 import * as pendingWrites from './pending-writes.ts';
+import * as subtitleQueue from './subtitle-queue.ts';
 
 // Phones and the server update at different times. This runs the real Matro 0.7.12 server (main at 5db39c7, read
 // from git objects) and drives the Android client code against it.
@@ -64,9 +65,13 @@ function mobileServer() {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
   }).outputText;
   const remembered: Record<string, client.Progress> = {}, confirmed: Record<string, client.Progress>[] = [];
+  let picks: ReturnType<typeof trackPreferences.queuePicks> | null = null;
   const storage = {
     recoveryScope: (base: string, user: client.MatroUser) => `${base}:${user.id}`,
     migrateLegacyScope: async () => {}, rememberLibrary: async () => {},
+    rememberPreferences: async (_: string, __: unknown, patch: client.Preferences) => { picks = trackPreferences.queuePicks(picks, patch.tracks); },
+    offlineAccount: () => 'account', withPicks: async (_: string, __: unknown, preferences: client.Preferences) => preferences,
+    queuedPicks: async () => picks, settlePicks: async () => { picks = null; },
     rememberProgress: async (_: string, __: unknown, progress: Record<string, client.Progress>) => { Object.assign(remembered, progress); },
     progressRecovery: { snapshot: async () => null, confirm: async (_: string, __: unknown, progress: Record<string, client.Progress>) => { confirmed.push(progress); } },
   };
@@ -75,6 +80,7 @@ function mobileServer() {
     '../../../../packages/core/client/track-preferences.js': trackPreferences,
     './storage': storage,
     './pending-writes': pendingWrites,
+    './subtitle-queue': subtitleQueue,
   };
   const context = { exports: {} as Record<string, any>, require: (name: string) => { assert.ok(modules[name], name); return modules[name]; } };
   vm.runInNewContext(code, context);

@@ -38,7 +38,7 @@ function watchAttention(button, username, offline) {
   refresh();
 }
 
-export function accountSettings({ session, getState, signOut }) {
+export function accountSettings({ session, getState, signOut, forgetSubtitle }) {
   const user = session.user;
   // Read on every build: a session that drops offline later loses the head account's half until it is back.
   const isAdmin = () => user.role === 'admin' && !session.offline;
@@ -88,23 +88,23 @@ export function accountSettings({ session, getState, signOut }) {
     async function load() {
       const { subtitles } = await get('/api/me/subtitles');
       added.replaceChildren(...(subtitles.length ? subtitles.map(s => h('div', { class: 'source-row web-row' }, h('span', { class: 'source-icon' }, h('span', { class: 'mono' }, s.language.toUpperCase())),
-        h('div', { class: 'min' }, h('span', { class: 'source-name' }, s.name), h('span', { class: 'source-path' }, `${languageName(s.language)} · ${KIND[s.kind]} · ${s.groupTitle}${s.itemKind === 'show' ? ` S${String(s.season).padStart(2, '0')}E${String(s.episode).padStart(2, '0')}` : ''}${isAdmin() && s.addedBy ? ` · by ${s.addedBy}` : ''}`)),
+        h('div', { class: 'min' }, h('span', { class: 'source-name' }, s.name), h('span', { class: 'source-path' }, `${languageName(s.language)} · ${KIND[s.kind]} · ${s.groupTitle}${s.itemKind === 'show' ? ` S${String(s.season).padStart(2, '0')}E${String(s.episode).padStart(2, '0')}` : ''}${s.found ? ' · found online, only for you' : isAdmin() && s.addedBy ? ` · by ${s.addedBy}` : ''}`)),
         h('span'), h('div', { class: 'source-actions' }, h('button', { class: 'pill small', type: 'button', onclick: () => relabel(s) }, 'Edit'),
-          h('button', { class: 'pill small danger', type: 'button', 'aria-label': `Delete ${s.name}`, onclick: async () => { if (confirm(`Delete the subtitles "${s.name}" for everyone?`)) { try { await del(`/api/subtitles/${s.id}`); load(); } catch (e) { fail(e); } } } }, 'Delete'))))
+          h('button', { class: 'pill small danger', type: 'button', 'aria-label': `Delete ${s.name}`, onclick: async () => { if (confirm(s.found ? `Delete the subtitles "${s.name}"?` : `Delete the subtitles "${s.name}" for everyone?`)) { try { await del(`/api/subtitles/${s.id}`); await forgetSubtitle(s.id).catch(() => {}); load(); } catch (e) { fail(e); } } } }, 'Delete'))))
         : [h('p', { class: 'muted' }, 'Subtitles you add from the player show up here, where you can rename or remove them.')]));
     }
     function relabel(s) {
       const name = h('input', { name: 'name', value: s.name, maxLength: 60, required: true }), language = languageSelect(s.language);
       const kind = h('select', { name: 'kind' }, Object.entries(KIND).map(([v, l]) => h('option', { value: v, selected: v === s.kind }, l)));
       const box = dialog('Edit subtitle label', h('form', { onsubmit: async e => { e.preventDefault(); try { await patch(`/api/subtitles/${s.id}`, { name: name.value, language: language.value, kind: kind.value }); box.close(true); load(); } catch (err) { fail(err); } } },
-        h('div', { class: 'ssh-fields web-fields' }, h('label', { class: 'ssh-wide' }, 'Name shown to everyone', name), h('label', {}, 'Language', language), h('label', {}, 'Type', kind)), h('div', { class: 'show-actions' }, h('button', { class: 'pill primary', type: 'submit' }, 'Save'))));
+        h('div', { class: 'ssh-fields web-fields' }, h('label', { class: 'ssh-wide' }, s.found ? 'Name' : 'Name shown to everyone', name), h('label', {}, 'Language', language), h('label', {}, 'Type', kind)), h('div', { class: 'show-actions' }, h('button', { class: 'pill primary', type: 'submit' }, 'Save'))));
     }
     load().catch(fail);
     return added;
   }
-  const playback = ctx => session.offline ? null : panelRow({ label: 'Subtitles you added', hint: 'Rename or remove the subtitle files you added from the player.', push: ctx.push, build: subtitlesAdded, terms: ['Edit subtitle label', 'Delete'] });
+  const playback = ctx => session.offline ? null : panelRow({ label: 'Subtitles you added', hint: 'Rename or remove the subtitles you added.', push: ctx.push, build: subtitlesAdded, terms: ['Edit subtitle label', 'Delete'] });
 
-  // The head account's half: who is watching, the subtitle search key, the people and their invites.
+  // The head account's half: who is watching, the people and their invites.
   function people() {
     const list = h('div', { class: 'sources' }), invites = h('div', { class: 'sources' });
     const when = ms => new Date(ms).toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
@@ -149,19 +149,6 @@ export function accountSettings({ session, getState, signOut }) {
     void refresh();
     return row({ label: 'Now playing', hint: 'Who is streaming from this server right now.', block: true, control: h('div', { class: 'set-stack wide' }, activity, pill('Refresh activity', refresh)) });
   }
-  function openSubtitles() {
-    const status = h('p', { class: 'set-status', role: 'status' });
-    const key = h('input', { type: 'password', required: true, 'aria-label': 'OpenSubtitles API key', maxLength: 200, autocomplete: 'off' });
-    const off = h('button', { class: 'pill', type: 'button', hidden: true, onclick: () => configure('') }, 'Turn off');
-    const show = ({ enabled }) => { off.hidden = !enabled; status.textContent = `Search is ${enabled ? 'on' : 'off'}. A search sends the title and language to OpenSubtitles.`; };
-    async function configure(value) {
-      try { show(await put('/api/admin/subtitle-search', { key: value }, { accountId: user.id })); key.value = ''; }
-      catch (error) { status.textContent = failure(error); }
-    }
-    get('/api/subtitle-search').then(show).catch(fail);
-    return row({ label: 'OpenSubtitles', hint: 'Lets viewers search subtitles from the player.', block: true, control: h('form', { class: 'set-stack wide', onsubmit: event => { event.preventDefault(); void configure(key.value); } },
-      status, h('label', { class: 'search-field small' }, key), h('div', { class: 'show-actions' }, h('button', { class: 'pill primary', type: 'submit' }, 'Save API key'), off)) });
-  }
   // The sign-in page's poster wall is visible to anyone who can reach the server, so the head account can turn it off.
   function signinWall() {
     const control = h('button', { type: 'button', class: 'switch', role: 'switch', 'aria-label': 'Show library on the sign-in page', 'aria-checked': 'false', disabled: true,
@@ -174,7 +161,7 @@ export function accountSettings({ session, getState, signOut }) {
     get('/api/admin/signin-catalogue').then(value => { show(value); control.disabled = false; }).catch(() => { control.hidden = true; });
     return row({ label: 'Show library on the sign-in page', hint: 'Anyone who opens this server sees posters and details of up to 60 titles.', control });
   }
-  const host = ctx => !isAdmin() ? [] : wrap(nowPlaying(), signinWall(), openSubtitles(), ctx.downloadsRow(), panelRow({ label: 'People and invites', hint: 'Accounts, password resets and one-time invite codes.', push: ctx.push, build: people, terms: ['Invites', 'Create invite code', 'Reset password', 'Revoke', 'Remove'] }));
+  const host = ctx => !isAdmin() ? [] : wrap(nowPlaying(), signinWall(), ctx.downloadsRow(), ctx.subtitlesRow(), panelRow({ label: 'People and invites', hint: 'Accounts, password resets and one-time invite codes.', push: ctx.push, build: people, terms: ['Invites', 'Create invite code', 'Reset password', 'Revoke', 'Remove'] }));
 
   return { get admin() { return isAdmin(); }, you, playback, host };
 }
