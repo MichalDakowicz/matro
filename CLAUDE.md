@@ -11,7 +11,7 @@
 ## Server deploys
 
 - The author's server is deployed only by its deploy program, from a green `main`, never by building or copying there by hand. Unless the program is paused, every merge goes live, also one that changes only docs. See "Automatic deploys" in `apps/server/README.md`.
-- Neither the program nor `scripts/deploy.sh` looks whether somebody is watching. The swap takes Matro away for a few seconds.
+- `scripts/deploy.sh` waits while somebody watches, uploads, saves a copy for offline or has media prepared: it changes nothing and the program tries again a minute later. A film paused for ten minutes no longer counts. New kinds of playback or transfer must show up in `app.inUse()` (`packages/core/server/routes/play.js`), or a deploy cuts them off.
 - A change of `packages/core/server/db.js` waits until the user agrees to it on the server.
 
 ## Testing

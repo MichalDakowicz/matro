@@ -54,7 +54,13 @@ restore() {
   sync && rm -rf deploy/finished && mv -T deploy/before deploy/finished && rm -rf deploy/finished
 }
 # The CD program waits a minute on the words `Another deploy is running` and lets a newer commit go first. After 125 it would only repeat this one.
-unreachable() { echo "error: Matro is live here, but its public address does not answer. Waiting as for: Another deploy is running" >&2; }
+later() { echo "error: $1. Waiting as for: Another deploy is running" >&2; }
+unreachable() { later 'Matro is live here, but its public address does not answer'; }
+# Asks the live Matro itself (packages/core/server/deploy-socket.js). No answer means go on: a version from before this question, or one that is
+# down or hangs and waits for its repair.
+wait_for_viewers() {
+  [ "$(curl -s -m 5 --unix-socket deploy/in-use.sock http://matro/ || :)" != 'in use' ] || { later 'somebody is watching, or media is being prepared or copied'; exit 1; }
+}
 cut_off() { [ -e deploy/started ] || [ -d deploy/before ]; }
 back() {
   # 125: nobody knows what is live, so the CD program runs this again.
@@ -110,6 +116,7 @@ if cut_off; then
   echo 'the last run was cut off, taking it back first' >&2
   back || : # then this version is the repair
 fi
+wait_for_viewers # at once, so that a film does not get the tests below next to it every minute
 app "$new" config --quiet
 app "$new" pull --quiet --policy missing cloudflared
 app "$new" run --rm --no-deps -T cloudflared tunnel ingress validate || { echo "error: the tunnel's config does not work" >&2; exit 1; }
@@ -122,6 +129,7 @@ if [ -n "$old" ] && ! answers "$outside" "$old" 15 && answers "$DEPLOY_URL" "$ol
   exit 1
 fi
 
+wait_for_viewers # again, the tests took a while
 touch deploy/started
 stop
 rm -rf deploy/copy

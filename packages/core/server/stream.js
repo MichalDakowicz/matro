@@ -13,6 +13,7 @@ function createStreams({ dataDir = config.dataDir } = {}) {
   transcode.close = () => cache.close();
   transcode.supportsToneMap = () => supportsToneMap(config.ffmpeg);
   transcode.stats = () => cache.stats();
+  transcode.active = () => cache.active();
   transcode.encoder = session => cache.encoder(`${session}:main`);
   transcode.releaseMain = session => cache.release(`${session}:main`);
   transcode.renew = session => {

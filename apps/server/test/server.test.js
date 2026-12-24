@@ -454,6 +454,25 @@ test('the head account sees active sessions, preparation and cache usage', async
   assert.equal((await call('admin', 'GET', '/api/admin/activity')).data.playing.length, 0);
 });
 
+// Each of these is cut by a restart of the server, so a path that forgets to say so lets a deploy interrupt it.
+test('a stream and an offline copy each keep a deploy waiting, an open page does not', async t => {
+  const { groups } = await catalog('sam');
+  const movie = groups[0][0];
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+  const idle = () => { t.mock.timers.tick(10 * 60_000); assert.equal(app.inUse(), false); };
+  idle();
+  await call('sam', 'GET', '/api/library');
+  await call('sam', 'GET', `/api/items/${movie.id}/info`);
+  assert.equal(app.inUse(), false, 'an open page is nobody watching');
+  await call('sam', 'GET', `/api/items/${movie.id}/direct?session=deploy`, undefined, { range: 'bytes=0-99' });
+  assert.equal(app.inUse(), true);
+  await call('sam', 'POST', '/api/playback/stop', { session: 'deploy' });
+  assert.equal(app.inUse(), false);
+  await call('sam', 'GET', `/api/items/${movie.id}/offline`);
+  assert.equal(app.inUse(), true);
+  idle();
+});
+
 test('an offline range still reads its open generation when the media path is replaced', async t => {
   const { groups } = await catalog('sam');
   const movie = groups[0][0], route = `/api/items/${movie.id}/offline`;
@@ -970,10 +989,15 @@ test('one batch call marks several titles watched or unwatched for one person on
   assert.deepEqual((await catalog('sam')).progress, before);
 });
 
-test('head account upload lands in the library; logout and password reset end sessions', async () => {
+test('head account upload lands in the library; logout and password reset end sessions', async t => {
+  // An hour later, so only the upload can keep a deploy waiting: a restart would cut it off.
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() + 3600_000 });
+  assert.equal(app.inUse(), false);
   const bytes = fs.readFileSync(path.join(mediaDir, 'Heat (1995)', 'Heat.1995.mp4'));
   const up = await call('admin', 'POST', '/api/admin/upload?path=' + encodeURIComponent('Up Movie (2001)/../Up.Movie.mp4'), bytes, { 'content-type': 'application/octet-stream' });
   assert.equal(up.status, 200);
+  assert.equal(app.inUse(), true);
+  t.mock.timers.reset();
   assert.ok(fs.existsSync(path.join(mediaDir, 'Up Movie (2001)', '_', 'Up.Movie.mp4')) || fs.existsSync(path.join(mediaDir, 'Up Movie (2001)', 'Up.Movie.mp4')));
   assert.equal((await call('admin', 'POST', '/api/admin/upload?path=notvideo.txt', Buffer.from('x'))).status, 400);
   assert.ok((await catalog('sam')).groups.some(g => g[0].group.startsWith('Up')));

@@ -43,6 +43,45 @@ test('activity without a session id outlives the lease until it reports idle', t
   assert.deepEqual(status, { playing: false, buffering: false });
 });
 
+// A film left paused, a phone that died or an old app that never reports again would block every deploy for good; without the limit a
+// short pause would end in a restart.
+test('a restart waits for running players and transfers, and for at most ten minutes after their last sign', t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'] });
+  const activity = createPlaybackActivity(() => {}), minutes = count => t.mock.timers.tick(count * 60_000);
+  t.after(() => activity.close());
+  const report = (playing, count) => { for (let i = 0; i < count * 3; i++) { t.mock.timers.tick(20_000); activity.set('tv', playing); } };
+  assert.equal(activity.busy(), false);
+  report(true, 180);
+  assert.equal(activity.busy(), true);
+  report(false, 9);
+  assert.equal(activity.busy(), true);
+  report(false, 1);
+  assert.equal(activity.busy(), false);
+
+  activity.set('old app', true, false, true);
+  for (let i = 0; i < 4; i++) { minutes(9); activity.sent('old app'); }
+  assert.equal(activity.busy(), true);
+  minutes(10);
+  assert.equal(activity.busy(), false);
+
+  // Bytes that were on their way when the viewer stopped do not count; a next episode being loaded alone is nobody watching.
+  activity.source('tv', {}, false);
+  activity.stop('tv');
+  activity.sent('tv');
+  activity.source('tv', {}, true);
+  assert.equal(activity.busy(), false);
+  activity.set('phone', true);
+  activity.stop('phone', true);
+  assert.equal(activity.busy(), true, 'the next episode takes over');
+  activity.stop('phone');
+
+  activity.transfer();
+  minutes(1);
+  assert.equal(activity.busy(), true);
+  minutes(1);
+  assert.equal(activity.busy(), false);
+});
+
 test('stopping a playback session releases only its own unfinished transcode', async t => {
   const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), 'matro-session-stop-'));
   const file = path.join(dataDir, 'film.mp4');
@@ -110,7 +149,13 @@ test('stopping a playback session releases only its own unfinished transcode', a
   assert.equal(first.kill.mock.callCount(), 1);
   assert.equal(second.kill.mock.callCount(), 0);
 
+  // Long after the last sign of its viewer, a preparation is still work that a restart would throw away (an offline copy has no viewer at all).
+  const later = Date.now() + 11 * 60_000, clock = t.mock.method(Date, 'now', () => later);
+  assert.equal(app.inUse(), true);
   second.finish(0, 'second transcode');
+  await delay(50);
+  assert.equal(app.inUse(), false);
+  clock.mock.restore();
   const resumed = await transcode('session=second-player&audio=0', AbortSignal.timeout(3000));
   assert.equal(resumed.status, 200);
   assert.equal(await resumed.text(), 'second transcode');
