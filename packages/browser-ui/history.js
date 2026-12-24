@@ -25,6 +25,8 @@ export function createHistory({ capture, apply, getScroll }) {
   let ready = false;
   let restoring = false;
   let scrollTimer = 0;
+  // Who takes the next step back in place of the app: an open dialog.
+  let claim = null;
   let queue = Promise.resolve();
 
   const currentIdx = () => (typeof history.state?.idx === 'number' ? history.state.idx : 0);
@@ -101,11 +103,27 @@ export function createHistory({ capture, apply, getScroll }) {
     return true;
   }
 
+  // A dialog gets a step of its own, so Back closes only the dialog: the page under it is rewritten, not restored.
+  // Call the result when the dialog has closed some other way; `then` runs once that step is gone.
+  function dialogStep(close) {
+    history.pushState(history.state, '');
+    let gone = false;
+    const taken = () => { gone = true; replace(); close(); };
+    claim = taken;
+    return then => {
+      if (gone) return then?.();
+      gone = true;
+      claim = () => { replace(); then?.(); };
+      history.back();
+    };
+  }
+
   const stateMatches = predicate => !!(ready && history.state?.[KEY] && predicate(history.state));
 
   addEventListener('popstate', event => {
     if (!ready) return;
     cancelScrollSave();
+    if (claim) { const take = claim; claim = null; take(); return; }
     const state = event.state;
     if (!state?.[KEY]) {
       // Leave deep-link hashes to hashchange/openDeepLink; otherwise treat an unclaimed null entry as base state so Back is never a no-op.
@@ -122,5 +140,5 @@ export function createHistory({ capture, apply, getScroll }) {
     }).catch(() => {});
   });
 
-  return { init, push, replace, backIf, stateMatches, noteScroll, withoutPush };
+  return { init, push, replace, backIf, dialogStep, stateMatches, noteScroll, withoutPush };
 }

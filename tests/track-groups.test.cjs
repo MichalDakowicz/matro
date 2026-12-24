@@ -68,3 +68,10 @@ test('tracks that would read the same get their format, or their number when the
   const detail = Object.fromEntries([...spanish.tracks, ...spanish.folded].map(e => [e.track.index, e.detail]));
   assert.deepEqual(detail, { 2: 'Track 1', 3: 'PGS', 4: 'Track 3', 5: undefined });
 });
+
+test('a found subtitle keeps its whole release name, and a language code in it is not a kind', async () => {
+  const { trackTitle, trackFlags } = await import('../packages/core/client/track-groups.js');
+  const found = { found: true, language: 'pl', title: 'Northbound.2020.PL.HI.1080p' };
+  assert.equal(trackTitle(found), found.title);
+  assert.equal(trackFlags(found).sdh, false);
+});

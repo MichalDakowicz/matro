@@ -38,7 +38,7 @@ function watchAttention(button, username, offline) {
   refresh();
 }
 
-export function accountSettings({ session, getState, signOut }) {
+export function accountSettings({ session, getState, signOut, forgetSubtitle }) {
   const user = session.user;
   // Read on every build: a session that drops offline later loses the head account's half until it is back.
   const isAdmin = () => user.role === 'admin' && !session.offline;
@@ -90,7 +90,7 @@ export function accountSettings({ session, getState, signOut }) {
       added.replaceChildren(...(subtitles.length ? subtitles.map(s => h('div', { class: 'source-row web-row' }, h('span', { class: 'source-icon' }, h('span', { class: 'mono' }, s.language.toUpperCase())),
         h('div', { class: 'min' }, h('span', { class: 'source-name' }, s.name), h('span', { class: 'source-path' }, `${languageName(s.language)} · ${KIND[s.kind]} · ${s.groupTitle}${s.itemKind === 'show' ? ` S${String(s.season).padStart(2, '0')}E${String(s.episode).padStart(2, '0')}` : ''}${s.found ? ' · found online, only for you' : isAdmin() && s.addedBy ? ` · by ${s.addedBy}` : ''}`)),
         h('span'), h('div', { class: 'source-actions' }, h('button', { class: 'pill small', type: 'button', onclick: () => relabel(s) }, 'Edit'),
-          h('button', { class: 'pill small danger', type: 'button', 'aria-label': `Delete ${s.name}`, onclick: async () => { if (confirm(s.found ? `Delete the subtitles "${s.name}"?` : `Delete the subtitles "${s.name}" for everyone?`)) { try { await del(`/api/subtitles/${s.id}`); load(); } catch (e) { fail(e); } } } }, 'Delete'))))
+          h('button', { class: 'pill small danger', type: 'button', 'aria-label': `Delete ${s.name}`, onclick: async () => { if (confirm(s.found ? `Delete the subtitles "${s.name}"?` : `Delete the subtitles "${s.name}" for everyone?`)) { try { await del(`/api/subtitles/${s.id}`); await forgetSubtitle(s.id).catch(() => {}); load(); } catch (e) { fail(e); } } } }, 'Delete'))))
         : [h('p', { class: 'muted' }, 'Subtitles you add from the player show up here, where you can rename or remove them.')]));
     }
     function relabel(s) {

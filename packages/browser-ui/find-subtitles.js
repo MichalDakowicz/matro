@@ -8,7 +8,7 @@ const resultLanguage = result => result.region ? regions.of(result.region) : lan
 const when = time => new Date(time).toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' });
 const button = (text, cls, onclick, props = {}) => el('button', { type: 'button', class: cls, onclick, ...props }, text);
 
-export function createFindSubtitles({ api, offline, toast }) {
+export function createFindSubtitles({ api, offline, toast, dialogStep }) {
   // The desktop app without a server has no server to speak of.
   const hintText = () => `Works without setup, 5 downloads a day${api.settings ? ' for the whole server' : ''}. Sign in with a free OpenSubtitles account for 20 a day of your own.`;
   const offText = () => `Subtitle search is not set up${api.settings ? ' on this server' : ''}.`;
@@ -54,7 +54,9 @@ export function createFindSubtitles({ api, offline, toast }) {
 
   // `head` may sign in and open settings; `onAdded(loaded, open)` uses the file and resolves to what happened.
   function open({ id, name, language, head, onFile, onAdded, openSettings }) {
-    let custom = '', signedIn = false, checkedAccount = false, shown = null, addedText = 'Added.';
+    let custom = '', signedIn = false, checkedAccount = false, shown = null, addedText = 'Added.', next = null;
+    // What leads elsewhere waits until the dialog and its history step are gone.
+    const closeThen = run => { next = run; dialog.close(); };
     const failedAfterClosing = text => toast(`Couldn’t add the subtitles. ${text}`);
     const finder = createSubtitleFinder({
       search: query => api.findSubtitles({ id, ...query }),
@@ -73,7 +75,7 @@ export function createFindSubtitles({ api, offline, toast }) {
     const titleForm = el('form', { class: 'found-title', hidden: true, onsubmit: event => { event.preventDefault(); custom = input.value.trim(); search(); } },
       el('label', { class: 'search-field small' }, input), el('button', { type: 'submit', class: 'pill' }, 'Search'));
     const another = button('Search another title', 'text-button', () => { titleForm.hidden = false; input.focus(); });
-    const addFile = button('Add a file instead', 'text-button', () => { dialog.close(); void onFile(); });
+    const addFile = button('Add a file instead', 'text-button', () => closeThen(onFile));
     const dialog = el('dialog', { class: 'match-dialog found-dialog', 'aria-label': 'Find subtitles' },
       el('div', { class: 'section-heading' }, el('h2', {}, 'Find subtitles'), button('×', 'icon-button', () => dialog.close(), { 'aria-label': 'Close' })),
       el('p', { class: 'found-name-line' }, name), el('div', { class: 'found-language' }, select), status, offers, account, list,
@@ -165,14 +167,13 @@ export function createFindSubtitles({ api, offline, toast }) {
           account.replaceChildren(accountControl({ focus: true, onSignedIn: () => { signedIn = true; state.failure = null; account.replaceChildren(); render(); select.parentElement.querySelector('.dd-trigger')?.focus(); } }));
           offers.replaceChildren();
         }),
-        offer.settings && button('Open settings', 'pill small', () => { dialog.close(); openSettings(); })
+        offer.settings && button('Open settings', 'pill small', () => closeThen(openSettings))
       ].filter(Boolean);
       offers.replaceChildren(...wanted);
     }
 
-    const leave = () => dialog.close();
-    dialog.addEventListener('close', () => { finder.close(); removeEventListener('popstate', leave); dialog.remove(); }, { once: true });
-    addEventListener('popstate', leave);
+    const stepped = dialogStep(() => dialog.close());
+    dialog.addEventListener('close', () => { finder.close(); dialog.remove(); stepped(next); }, { once: true });
     document.body.append(dialog);
     dialog.showModal();
     search();

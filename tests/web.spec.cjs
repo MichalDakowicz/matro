@@ -2139,14 +2139,22 @@ test('subtitles found on the details page are there when the title plays', async
     await page.getByRole('button', { name: 'Open Northbound', exact: true }).click();
     await page.getByRole('button', { name: 'Find subtitles', exact: true }).click();
     const found = page.getByRole('dialog', { name: 'Find subtitles' });
+    // Back closes only the dialog.
+    await page.goBack();
+    await expect(found).toHaveCount(0);
+    await expect(page.locator('#detail-overlay')).toBeVisible();
+    await page.getByRole('button', { name: 'Find subtitles', exact: true }).click();
     await found.getByRole('button', { name: /^Northbound\.2020\.WEB/ }).click();
-    await expect(found.getByRole('status')).toHaveText('Added. It is ready for the next play.');
+    await expect(found.getByRole('status')).toHaveText('Added. It will be on when you play it.');
     await page.keyboard.press('Escape');
     await expect(found).toHaveCount(0);
     await page.locator('.detail-actions [data-play]').click();
-    await page.getByRole('button', { name: 'Audio and subtitles' }).click();
-    await page.getByRole('button', { name: /Northbound\.2020\.WEB/ }).click();
     await expect(page.locator('#subtitle-caption')).toHaveText('Found line');
+    await page.getByRole('button', { name: 'Audio and subtitles' }).click();
+    await page.getByRole('button', { name: 'Find subtitles online…' }).click();
+    await page.goBack();
+    await expect(found).toHaveCount(0);
+    await expect(page.locator('video')).toHaveCount(1);
     // Settings opened from the player leaves the film: closing Settings must not start it again.
     await page.getByRole('button', { name: 'Find subtitles online…' }).click();
     await dropdown(found.locator('select')).pickValue('fr');

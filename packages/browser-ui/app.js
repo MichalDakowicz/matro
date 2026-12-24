@@ -218,10 +218,21 @@ function trackChoice(t) { return t ? { language: t.language, title: t.title, cod
 function rememberTracks(changed) {
   library.preferences.tracks ||= {};
   const key = titleKey(current), fields = { audio: trackChoice(info.audio.find(t => t.index === audio)), subtitle: trackChoice(info.subtitles.find(t => t.index === subtitle)), off: subtitle === null, delay, audioDelay };
-  const patch = Object.fromEntries(changed.map(field => [field, fields[field]]));
+  rememberChoice(key, Object.fromEntries(changed.map(field => [field, fields[field]])));
+}
+// A subtitle added from outside the player is on at the next play of that title; a later choice there wins.
+function rememberAdded(id, track) {
+  const item = library.items.find(other => other.id === id);
+  if (item && track) rememberChoice(titleKey(item), { subtitle: trackChoice(track), off: false });
+  return item && track ? 'Added. It will be on when you play it.' : null;
+}
+function rememberChoice(key, patch) {
+  library.preferences.tracks ||= {};
   library.preferences.tracks[key] = { ...library.preferences.tracks[key], ...patch };
   // A preloaded next episode used the old choice; prepare it again with this one.
-  discardPrepared(); void attempt(() => savePreferences({ tracks: { [key]: patch } }));
+  discardPrepared();
+  // With no network the choice holds for this visit; trying to save it would only replace what the add said.
+  if (navigator.onLine) void attempt(() => savePreferences({ tracks: { [key]: patch } }));
 }
 // Title metadata comes from TMDB when configured; everything falls back to file names.
 const metaKey = item => item.kind === 'show' ? titleKey(item) : item.editionGroup || item.id;
@@ -1018,8 +1029,8 @@ function detail(id, focus = true) {
   else if (focus) restoreFocus($('.dock-back'));
 }
 const menuToggle = (cls, label, content) => `<button class="${cls} menu-toggle" data-menu aria-haspopup="true" aria-expanded="false" aria-label="${esc(label)}">${content}</button>`;
-const titleActions = createTitleActions({ api, $, esc, icon, code, completed, menuToggle, toast, canFind: canFindSubtitles });
-const subtitleFinder = createFindSubtitles({ api, toast, offline: () => !!api.isOffline || !navigator.onLine });
+const titleActions = createTitleActions({ api, $, esc, icon, code, completed, menuToggle, toast, canFind: canFindSubtitles, rememberAdded });
+const subtitleFinder = createFindSubtitles({ api, toast, dialogStep: close => navHistory.dialogStep(close), offline: () => !!api.isOffline || !navigator.onLine });
 api.onOfflineChange?.(() => titleActions.paint());
 // Cast and production come from TMDB; a missing portrait gets the generated cover, like missing posters do.
 const castPanel = m => m?.cast?.length ? `<section class="panel flat cast-panel" aria-labelledby="cast-h"><div class="panel-head"><h3 id="cast-h">Cast</h3></div><div class="cast-grid">${m.cast.map(c => `<div class="cast-member"><span class="cast-photo art" data-hue="${coverSeed(c.name).hue}">${c.photo ? `<img src="${esc(c.photo)}" alt="" loading="lazy" draggable="false">` : icon('person')}</span><strong>${esc(c.name)}</strong>${c.role ? `<small>${esc(c.role)}</small>` : ''}</div>`).join('')}</div></section>` : '';
@@ -1256,7 +1267,10 @@ async function play(id, compareEdition = false, remotePosition, fromHistory = fa
   if (saved && api.inspectOnline) {
     const full = await api.inspectOnline(id).catch(() => null);
     if (token !== generation) return;
-    if (full && !savedServes(saved.info, full, library.preferences.tracks?.[titleKey(item)], library.preferences, canSwitchSavedAudio())) saved = null;
+    // Asking the server also drops what it no longer has from the saved copy, so that is read again.
+    if (full) saved = await api.savedPlayback(id);
+    if (token !== generation) return;
+    if (saved && full && !savedServes(saved.info, full, library.preferences.tracks?.[titleKey(item)], library.preferences, canSwitchSavedAudio())) saved = null;
   }
   loading = true; frameRun++; selected = null;
   // A preloaded stream is used only if its track choice still matches what this title would pick now.
@@ -1829,7 +1843,8 @@ const signed = value => `${value > 0 ? '+' : ''}${value.toFixed(1)} s`;
 function subtitleRow(group) {
   return ({ track, title, labels, usable, position, detail }) => {
     const name = group.language === 'und' ? `Track ${position}` : group.name;
-    const note = track.sidecar ? 'File next to video' : track.bitmap ? 'Image' : usable ? '' : 'Can’t play';
+    // A negative index is a file added offline, still waiting to be uploaded.
+    const note = track.found ? 'Found on OpenSubtitles' : track.uploaded || track.index < 0 ? 'Uploaded' : track.sidecar ? 'File next to video' : track.bitmap ? 'Image' : usable ? '' : 'Can’t play';
     return menuRow({ attrs: `data-subtitle="${track.index}" data-key="subtitle-${track.index}"`, cls: 'track-option', pressed: track.index === subtitle, disabled: !usable,
       label: `<span class="track-heading"><strong>${esc(name)}</strong>${title ? `<span class="track-title">${esc(title)}</span>` : ''}</span>`, meta: esc([...labels, detail, note].filter(Boolean).join(' · ')) });
   };
@@ -2007,9 +2022,11 @@ function findSubtitles(item, player = false) {
     },
     onAdded: async (loaded, open) => {
       let tracks = null;
+      // Not playing it: from the title page, or autoplay moved on under the dialog.
+      const remembered = playing() ? null : rememberAdded(id, loaded.track);
       if (playing() && loaded.refreshTracks) tracks = (await api.inspect(id)).subtitles;
       if (!playing()) {
-        const added = player ? `Added to ${name}. It is ready when you play it.` : 'Added. It is ready for the next play.';
+        const added = (player ? remembered?.replace('Added.', `Added to ${name}.`) : remembered) || 'Added.';
         if (!open) toast(added);
         return added;
       }

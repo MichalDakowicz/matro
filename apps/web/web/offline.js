@@ -302,6 +302,14 @@ export function createOffline(user, { inspect, subtitlePath, sendSubtitle, onSma
       emit();
     },
     subtitleUploads,
+    // A deleted subtitle leaves every saved copy, and a saved copy keeps only the added ones its server still lists.
+    async forgetUpload(uploadId) {
+      for (const record of await store.list()) await store.dropSubtitles(record.id, track => track.uploadId === uploadId);
+    },
+    async keepUploads(id, uploadIds) {
+      const waiting = new Set((await subtitleUploads()).map(upload => Number(upload.key.slice('upload:'.length))));
+      await store.dropSubtitles(id, track => track.uploaded ? !uploadIds.includes(track.uploadId) : track.index < 0 && !waiting.has(track.index));
+    },
     flushSubtitles: () => serialize(() => withLock('uploads', {}, flushSubtitles)),
     retrySubtitle: key => serialize(() => withLock('uploads', {}, async () => {
       const upload = await backend.get(key);
@@ -328,13 +336,16 @@ export function createOffline(user, { inspect, subtitlePath, sendSubtitle, onSma
     emit();
   }
   async function uploadSubtitle(key, upload) {
-    try { await sendSubtitle(upload); }
+    let sent;
+    try { sent = await sendSubtitle(upload); }
     catch (error) {
       if (error instanceof ApiError && error.status >= 400 && error.status < 500 && ![401, 408, 429].includes(error.status)) {
         await backend.set(key, { ...upload, error: failure(error) });
       }
       return;
     }
+    // The saved copy knows it by the server's id from now on, so deleting it there reaches this copy too.
+    if (sent?.subtitle) await store.uploadedSubtitle(upload.id, Number(key.slice('upload:'.length)), sent.subtitle.id);
     await backend.delete(key);
   }
 }

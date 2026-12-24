@@ -3,7 +3,7 @@ import { removeBody, SAVED_COPY } from '../core/client/offline-copy.js';
 import { compareEpisodes, seasonKey } from '../core/client/watch-progress.js';
 import { markLabel, saveAllLabel, saveFromLabel, saveLabel, savePace, saveSeasonLabel } from '../core/client/title-text.js';
 
-export function createTitleActions({ api, $, esc, icon, code, completed, menuToggle, toast, canFind }) {
+export function createTitleActions({ api, $, esc, icon, code, completed, menuToggle, toast, canFind, rememberAdded }) {
   const menuItem = (attribute, label, glyph, detail = '') => `<button class="pill" role="menuitem" ${attribute}>${glyph ? icon(glyph) : ''}${detail ? `<span class="save-text">${esc(label)}<small class="save-detail">${esc(detail)}</small></span>` : esc(label)}</button>`;
   const saveButton = (item, cls) => `<button class="${cls}" data-offline-save="${esc(item.id)}" data-episode="${item.kind === 'show'}"${api.offlineSave ? '' : ' disabled hidden'}>${icon('download')}<span>${saveLabel('idle', item.kind === 'show')}</span></button>`;
   const subtitleButton = item => item.kind === 'audio' ? ''
@@ -52,7 +52,9 @@ export function createTitleActions({ api, $, esc, icon, code, completed, menuTog
 
   async function addSubtitle(id) {
     const result = await api.loadSubtitle(id);
-    if (result) toast(result.warning || `Added “${result.track?.title || 'subtitles'}”. Pick it in the player’s subtitle list.`);
+    if (!result) return;
+    const remembered = rememberAdded(id, result.track);
+    toast(result.warning || remembered || 'Added. Pick it in the player’s subtitle list.');
   }
 
   return { save, mark, subtitleButton, paint, remove, addSubtitle };
