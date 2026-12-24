@@ -8,6 +8,8 @@
 #   before    the database and the `current` of before, exactly while a version is not checked. Matro answers nobody meanwhile
 #             (packages/core/server/http.js), so going back loses nothing that a user wrote. It comes and goes by a rename: half a copy must
 #             never look like a whole one, and with it a deploy is done or undone as a whole.
+#   now       made by hand: the next `activate` within ten minutes does not wait for viewers. It uses it up, also when it then fails; an older one
+#             is only removed, so a forgotten one never lets a later deploy interrupt somebody
 #   last      what `before` was at the last deploy
 # Killed at any moment, the next run first takes back what it finds. Proof: scripts/verify-deploy.sh
 set -eu
@@ -59,7 +61,7 @@ unreachable() { later 'Matro is live here, but its public address does not answe
 # Asks the live Matro itself (packages/core/server/deploy-socket.js). No answer means go on: a version from before this question, or one that is
 # down or hangs and waits for its repair.
 wait_for_viewers() {
-  [ "$(curl -s -m 5 --unix-socket deploy/in-use.sock http://matro/ || :)" != 'in use' ] || { later 'somebody is watching, or media is being prepared or copied'; exit 1; }
+  [ -n "$now" ] || [ "$(curl -s -m 5 --unix-socket deploy/in-use.sock http://matro/ || :)" != 'in use' ] || { later 'somebody is watching, or media is being prepared or copied'; exit 1; }
 }
 cut_off() { [ -e deploy/started ] || [ -d deploy/before ]; }
 back() {
@@ -79,7 +81,7 @@ undo() {
   trap '' HUP INT TERM
   if [ "$code" != 0 ]; then
     if ! cut_off; then
-      echo 'nothing was changed' >&2
+      echo "${taken_back:-nothing was changed}" >&2
     # Not reachable from outside with the version before either: then it was the internet and not this commit.
     elif back && ! answers "$outside" "$old" 60; then
       unreachable
@@ -114,8 +116,11 @@ mkdir -p deploy
 trap undo EXIT
 if cut_off; then
   echo 'the last run was cut off, taking it back first' >&2
-  back || : # then this version is the repair
+  if back; then taken_back='the run that was cut off was taken back, nothing else was changed'; fi # if not, this version is the repair
 fi
+now=$(find deploy/now -mmin -10 2>/dev/null || :)
+rm -f deploy/now
+[ -z "$now" ] || echo 'deploy/now is there: not waiting for viewers' >&2
 wait_for_viewers # at once, so that a film does not get the tests below next to it every minute
 app "$new" config --quiet
 app "$new" pull --quiet --policy missing cloudflared

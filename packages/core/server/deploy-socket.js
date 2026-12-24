@@ -9,8 +9,12 @@ function answerDeploys(dataDir, inUse) {
   if (!fs.existsSync(path.dirname(file))) return null;
   const server = http.createServer((_req, res) => res.end(inUse() ? 'in use' : 'free'));
   // Without an answer a deploy goes on as before, so this must not keep Matro from starting.
-  server.on('error', error => console.error(`Deploys cannot ask who is watching: ${error.message}`));
-  fs.rmSync(file, { force: true }); // left by a Matro that was killed
-  return server.listen(file).unref();
+  const failed = error => console.error(`Deploys cannot ask who is watching: ${error.message}`);
+  server.on('error', failed);
+  try {
+    fs.rmSync(file, { force: true }); // left by a Matro that was killed
+    server.listen(file).unref();
+  } catch (error) { failed(error); }
+  return server;
 }
 module.exports = { answerDeploys };

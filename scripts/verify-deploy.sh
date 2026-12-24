@@ -190,6 +190,20 @@ sleep 3; player state ',"playing":true'
 code=0; ended || code=$?
 [ $code = 1 ] && grep -q 'somebody is watching.*Another deploy is running' $DIR/log && [ "$(running)" = "$app" ] || fail "somebody starts during the tests: exit $code"
 expect 'somebody starts watching during the tests: nothing touched either' $NEXT 1
+mark() { touch -d "$1" $DIR/data/deploy/now; chown 1000:1000 $DIR/data/deploy/now; }
+mark '11 minutes ago'
+code=0; deploy good || code=$?
+[ $code = 1 ] && grep -q 'somebody is watching.*Another deploy is running' $DIR/log && [ ! -e $DIR/data/deploy/now ] || fail "a forgotten deploy/now: exit $code"
+expect 'a forgotten deploy/now: removed, and it still waits' $NEXT 1
+mark now
+deploy good || fail 'deploy/now does not skip the wait'
+[ ! -e $DIR/data/deploy/now ] || fail 'deploy/now was not used up'
+expect 'deploy/now: goes through while somebody watches' $GOOD 1
+player state ',"playing":true'
+code=0; deploy next || code=$?
+[ $code = 1 ] && grep -q 'somebody is watching' $DIR/log || fail "deploy/now counted twice: exit $code"
+expect 'deploy/now counts once: the next one waits again' $GOOD 1
+mark now; deploy next || fail 'deploy/now for the way back'
 player stop
 deploy good || fail 'nobody watches any more'
 expect 'nobody watches any more: it goes through' $GOOD 1
@@ -224,6 +238,10 @@ code=0; deploy lost || code=$?
 grep -q "tunnel's config does not work" $DIR/log && grep -q 'nothing was changed' $DIR/log || fail 'a tunnel without routes'
 [ "$(of cloudflared)" = "$tunnel" ] || fail 'a tunnel without routes was started'
 expect 'a tunnel without routes changes nothing' $NEXT 1
+touch $DIR/data/deploy/started; chown 1000:1000 $DIR/data/deploy/started
+deploy lost && fail 'a tunnel without routes went live'
+grep -q 'cut off was taken back, nothing else was changed' $DIR/log && ! grep -q '^nothing was changed' $DIR/log || fail 'a cut-off run was taken back, but it says that nothing was changed'
+expect 'a failed check after a cut-off run: says that it was taken back' $NEXT 1
 release lost good-a $GOOD ', networks: !override {elsewhere: }'
 printf 'networks: {elsewhere: {name: ollama, external: true}}\n' >> $DIR/releases/lost/compose.override.yml
 sed -i 's/  matro: {devices: !reset \[\]}/  matro: {devices: !reset [], networks: !override {default: }}/' $DIR/releases/lost/compose.override.yml
