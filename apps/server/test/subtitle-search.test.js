@@ -22,11 +22,12 @@ function service({ on = {}, ...options } = {}) {
     login: () => reply(200, { base_url: 'vip-api.opensubtitles.com', token: 'jwt-1' }),
     'infos/user': () => reply(200, { data: { remaining_downloads: 18, allowed_downloads: 20 } }),
     download: () => reply(200, { link: 'https://www.opensubtitles.com/download/x.srt', remaining: 4, reset_time_utc: RESET }),
+    logout: () => reply(200, { message: 'token successfully destroyed', status: 200 }),
     file: () => reply(200, 'subtitle text'), ...on
   };
   const fetch = async (url, init = {}) => {
     const { host, pathname, searchParams } = new URL(url), endpoint = pathname.startsWith('/api/v1/') ? pathname.slice(8) : 'file';
-    const call = { host, endpoint, query: Object.fromEntries(searchParams), order: [...searchParams.keys()], key: init.headers?.['Api-Key'], auth: init.headers?.Authorization, body: init.body && JSON.parse(init.body) };
+    const call = { host, endpoint, method: init.method ?? 'GET', at: performance.now(), query: Object.fromEntries(searchParams), order: [...searchParams.keys()], key: init.headers?.['Api-Key'], auth: init.headers?.Authorization, body: init.body && JSON.parse(init.body) };
     calls.push(call);
     return answers[endpoint](call, calls.filter(entry => entry.endpoint === endpoint).length);
   };
@@ -56,6 +57,37 @@ test('a search sends the file hash OpenSubtitles defines, and marks and lists ex
   assert.deepEqual(calls[0].query, { imdb_id: '113277', languages: 'pl', moviehash: '0123456789adcdf6' });
   assert.deepEqual(results.map(({ name, exact, language, region }) => [name, exact, language, region]), [['Release 2', true, 'pt', 'pt-br'], ['Release 1', false, 'pl', null]]);
   assert.equal(JSON.stringify(calls).includes('private'), false);
+});
+
+// Cut down from real replies of 2026-12-23: a hash search for a 1984 film also returned these.
+const entry = (id, release, feature_details, { hash, files = 1 } = {}) => ({ id: String(id), type: 'subtitle', attributes: { language: 'en', nb_cd: files, hearing_impaired: false, foreign_parts_only: false, release, feature_details,
+  files: Array.from({ length: files }, (_, n) => ({ file_id: id + n, cd_number: n + 1, file_name: release })), moviehash_match: hash } });
+const BREAKIN = { feature_type: 'Movie', year: 1984, title: "Breakin'", imdb_id: 86998, tmdb_id: 10117 };
+const VIKINGS = { feature_type: 'Episode', year: 2014, title: "Brother's War", imdb_id: 3318116, season_number: 2, episode_number: 1, parent_imdb_id: 2306299, parent_tmdb_id: 44217 };
+const SEA = { feature_type: 'Movie', year: 2004, title: 'The Sea Inside', imdb_id: 369702, tmdb_id: 1913 };
+const HASHED = [entry(10, 'Vikings.S02E01.HDTV', VIKINGS, { hash: true }), entry(20, 'The.Sea.Inside.2004', SEA, { hash: true })];
+
+test('a hash linked to other titles is not called an exact match, by id or by title', async () => {
+  const data = [...HASHED, entry(30, 'Breakin.1984.1080p', BREAKIN, { hash: false }), entry(40, 'breakdance', BREAKIN, { hash: true })];
+  const film = { ...FILM, title: 'Breakin', year: 1984 };
+  for (const metadata of [() => ({ type: 'movie', imdbId: 'tt0086998' }), () => null]) {
+    const { results } = await service({ metadata, on: { subtitles: () => reply(200, { data }) } }).search.search(film, 'en', OWNER);
+    assert.deepEqual(results.map(({ name, exact }) => [name, exact]), [['breakdance', true], ['Breakin.1984.1080p', false], ['Vikings.S02E01.HDTV', false], ['The.Sea.Inside.2004', false]]);
+  }
+  // Only strangers for this id: that is no answer, so the title is searched as well.
+  const { search } = service({ metadata: () => ({ type: 'movie', imdbId: 'tt9999999' }), on: { subtitles: call => reply(200, { data: call.query.query ? data : HASHED }) } });
+  assert.deepEqual((await search.search(film, 'en', OWNER)).results.map(result => result.exact), [true, false, false, false]);
+});
+
+test('subtitles split over several CDs are left out, because only the first part would be added', async () => {
+  const { search } = service({ on: { subtitles: () => reply(200, { data: [entry(10, 'Breakin 2CD', BREAKIN, { files: 2 }), entry(20, 'Breakin', BREAKIN)] }) } });
+  assert.deepEqual((await search.search({ ...FILM, year: 1984 }, 'en', OWNER)).results.map(result => result.name), ['Breakin']);
+});
+
+test('many people searching at once stay under five requests a second', async () => {
+  const { search, calls } = service();
+  await Promise.all([1, 2, 3, 4, 5, 6].map(id => search.search(FILM, 'pl', { id, owner: false })));
+  assert.ok(calls[5].at - calls[0].at >= 1000, `six requests in ${Math.round(calls[5].at - calls[0].at)} ms`);
 });
 
 test('an unreadable or tiny file and an id nobody knows still give results, as one search', async () => {
@@ -148,6 +180,8 @@ test('the owner login is used for downloads, survives a restart and goes away on
   assert.equal(count('login'), 2, 'two requests at once share one sign-in');
   if (process.platform !== 'win32') assert.equal(fs.statSync(path.join(dir, 'opensubtitles.login')).mode & 0o777, 0o600);
   assert.equal((await restarted.signOut()).account, null);
+  for (const until = Date.now() + 5000; !count('logout') && Date.now() < until;) await new Promise(setImmediate);
+  assert.deepEqual(calls.filter(call => call.endpoint === 'logout').map(call => [call.method, call.host, call.auth]), [['DELETE', 'vip-api.opensubtitles.com', 'Bearer jwt-1']]);
   assert.deepEqual(fs.readdirSync(dir), []);
   assert.equal((await create().settings()).account, null);
 });
