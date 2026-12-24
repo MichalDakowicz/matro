@@ -267,9 +267,23 @@ The database keeps the version of its schema (`PRAGMA user_version`). A newer Ma
 
 ## Automatic deploys
 
-`compose.yml` and `.env.example` in the repository root and `scripts/deploy.sh` describe the author's own server. A deploy program builds the image with the build argument `DEPLOY_COMMIT` and runs `scripts/deploy.sh activate` there. It stops Matro, copies only the database, starts the new version and asks `/version.json` for its commit. If that fails, the database and the version before come back. Until the check has passed Matro answers every other request with 503. The marker is the folder `deploy/before` in the data folder, which no other setup makes.
+`compose.yml` and `.env.example` in the repository root and `scripts/deploy.sh` describe the author's own server. A deploy program builds the image with the build argument `DEPLOY_COMMIT` and runs `scripts/deploy.sh activate` there. It stops Matro, copies only the database, starts the new version and asks `/version.json` for its commit, first on the server and then at `MATRO_PUBLIC_URL` through the tunnel. If that fails, the database and the version before come back. Until then Matro answers every other request with 503. The marker is the folder `deploy/before` in the data folder, which no other setup makes.
 
-When deploys end while that folder exists, for example to go back to a setup by hand, stop Matro, put the files from `deploy/before` back in place of `matro.db`, `matro.db-wal` and `matro.db-shm`, then move the folder away.
+It ends with 125 when the live version cannot be reached from outside either. That is not up to the new version, so the program runs it again later.
+
+An image holds the libraries of the NVIDIA driver that was loaded when it was built. After a driver update of the host an older image is refused, also by a rollback: deploy a new build instead.
+
+### The first deploy
+
+A setup made by hand must be described first, or the deploy is refused because there would be no way back. As the user who owns the data folder:
+
+1. Make the folder `<data>/deploy/by-hand` with mode 700 and put a `compose.yml` in it: the one in use, with `name: matro`, without `build`, with the image that runs now, and with absolute paths for all mounts. `docker compose -f <file in use> config` prints it that way, with the secrets filled in; only `build` has to go. Files that `env_file` names go beside it.
+2. `docker compose -f <data>/deploy/by-hand/compose.yml config --quiet` must say nothing. Keep the image: tag it, so that no cleanup takes it.
+3. Write the absolute path of that folder into `<data>/deploy/current`.
+
+### Back to a setup by hand
+
+Pause the deploy program first. When `deploy/before` exists, stop Matro, put its `matro.db`, `matro.db-wal` and `matro.db-shm` back in place of those in the data folder, removing any it does not have, then move the folder away. Then start the other setup.
 
 `bash scripts/verify-deploy.sh` proves the script against a local Docker with throwaway data, including kills at random moments.
 

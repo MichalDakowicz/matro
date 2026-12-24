@@ -1,12 +1,14 @@
 # The author's own server, driven by scripts/deploy.sh. To run Matro yourself, use apps/server/docker-compose.yml.
 # deploy.sh sets DEPLOY_DIR and the values named in .env.example; DEPLOY_IMAGE comes from the .env next to this file.
 name: matro
+x-logging: &logging {driver: json-file, options: {max-size: 10m, max-file: "3"}}
 services:
-  matro:
+  matro: # the tunnel's config names it: http://matro:8484
     image: ${DEPLOY_IMAGE:?}
     pull_policy: never
     init: true
     restart: always
+    logging: *logging
     cap_drop: [ALL]
     devices:
       - /dev/nvidia0:/dev/nvidia0
@@ -16,7 +18,6 @@ services:
     networks: [default, ollama]
     env_file: [{path: secrets.env, format: raw}] # raw: a $ or a quote in a value stays what it is
     environment:
-      TUNNEL_TOKEN: "" # in secrets.env for the tunnel only
       MATRO_TRUST_PROXY: cloudflare
       MATRO_OLLAMA_URL: ${MATRO_OLLAMA_URL:-http://ollama:11434}
       MATRO_REQUEST_FCM_CREDENTIALS: /run/secrets/fcm.json
@@ -32,9 +33,12 @@ services:
   cloudflared:
     image: cloudflare/cloudflared:2026.12.2
     restart: always
-    command: tunnel --no-autoupdate run
-    environment:
-      TUNNEL_TOKEN: ${TUNNEL_TOKEN:?}
+    logging: *logging
+    user: "1000:1000" # who owns the config
+    # Its routes are in config.yml in this folder, not at Cloudflare. That file may name the credentials by another path, the option wins.
+    command: tunnel --no-autoupdate run --credentials-file /etc/cloudflared/credentials.json
+    volumes:
+      - {type: bind, source: "${MATRO_TUNNEL_DIR:?}", target: /etc/cloudflared, read_only: true, bind: {create_host_path: false}}
 networks:
   # Both exist already: Docker on that server has no free address ranges to make one from.
   default: {name: "${MATRO_NETWORK:?}", external: true}
