@@ -7,8 +7,10 @@ const { MAX_UPLOAD } = require('./subtitles');
 const { cleanQuery, yearOf } = require('../desktop/metadata.cjs');
 const { createOpenSubtitles, secretFile, movieHash, refusal, resetOf, unreachable } = require('./opensubtitles');
 
-// The key registered for Matro at OpenSubtitles.com (one per application). Empty until it is registered.
-const APP_KEY = '';
+// The key registered for Matro at OpenSubtitles.com. Public by design: they ask for one key per application, shipped inside it, and it
+// only identifies Matro. To replace it, make a new one at https://www.opensubtitles.com/consumers (anonymous downloads on, 'Under dev'
+// off) and change it here; a server can switch at once with MATRO_OPENSUBTITLES_KEY.
+const APP_KEY = 'ScbuPetFjgfVY0Hg3U4QikAHLJ2JGP04';
 const DOWNLOAD_HOSTS = new Set(['api.opensubtitles.com', 'www.opensubtitles.com', 'dl.opensubtitles.com']);
 const TTL = 10 * 60 * 1000;
 const FILES = 20, FILE_TTL = 24 * 60 * 60 * 1000, HASH_WAIT = 3000;
