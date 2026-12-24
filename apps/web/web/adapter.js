@@ -1,8 +1,8 @@
 // window.matro for the browser: the desktop renderer calls this object where Electron would call its main process.
 // Everything here turns those calls into requests to the server.
-import { get, post, put, del, api } from './http.js';
+import { ApiError, get, post, put, del, api } from './http.js';
 import { h, say, dialog, languageSelect } from './dom.js';
-import { accountScope, createOffline, mergeProgress, networkLost } from './offline.js';
+import { KIND, accountScope, createOffline, mergeProgress, networkLost } from './offline.js';
 import { newRequestId, resumable, toVtt } from './offline-store.js';
 import { mountMovieRequests } from './movie-requests.js';
 import { alertsOn, notify } from './alerts.js';
@@ -16,11 +16,9 @@ import { describePlayback, savedPlayback as savedDiagnostics } from '../../../pa
 import { qualityPreference, streamQuality, titleQualities } from '../../../packages/core/client/quality.js';
 import { saveDialog } from './save-dialog.js';
 import { matchOfflineTrack, multiAudioServer } from '../../../packages/core/client/offline-rules.js';
-import { choiceFor, initialTracks, mergePreferences, offlineStart, offlineTrackPatch } from '../../../packages/core/client/track-preferences.js';
+import { choiceFor, initialTracks, mergePreferences, offlineStart, offlineTrackPatch, tracksForServer } from '../../../packages/core/client/track-preferences.js';
 import { normalizeSavedWebSubtitles, sidecarSubtitleIndex, subtitleRouteKey, uploadSubtitleIndex } from '../../../packages/core/client/subtitle-index.js';
 import { failure } from '../../../packages/core/client/playback-status.js';
-
-const KIND = { full: '', forced: ' (forced)', sdh: ' (SDH)' };
 
 // The matcher stores artwork as `artwork/<name>`; on the server those files live behind the API.
 const artwork = value => typeof value === 'string' ? (value.startsWith('artwork/') ? `/api/${value}` : value) : Array.isArray(value) ? value.map(artwork) : value && typeof value === 'object' ? Object.fromEntries(Object.entries(value).map(([k, v]) => [k, artwork(v)])) : value;
@@ -39,22 +37,25 @@ export function createAdapter(session, remote = null) {
     updates = update;
     return update;
   };
-  // The saved library keeps the choice at once, so a reload without a connection still has it. A queued upload's
-  // temporary index means nothing to the server: it is sent once the upload has its id.
+  // False when there is no connection to send them over.
+  const saveTracks = async tracks => navigator.onLine && !!await updateState({ preferences: { tracks } });
+  // The device keeps a track pick at once, so it holds without a connection and through a reload, and sends it when it can.
   async function savePreferences(preferences) {
+    const { tracks } = preferences;
+    if (tracks) {
+      try { return await offline.savePicks(tracks); }
+      catch (error) { if (error instanceof ApiError) throw error; } // Nothing can be stored here: straight to the server.
+      return void await saveTracks(tracksForServer(tracks));
+    }
     await offline.rememberPreferences(preferences).catch(() => {});
-    if (preferences.tracks && !navigator.onLine) return;
-    const tracks = preferences.tracks && Object.fromEntries(Object.entries(preferences.tracks).map(([key, choice]) => [key, !choice.added ? choice
-      : { ...choice, added: Object.fromEntries(Object.entries(choice.added).map(([id, ref]) => [id, ref < 0 ? null : ref])) }]));
-    return updateState({ preferences: tracks ? { ...preferences, tracks } : preferences });
+    return updateState({ preferences });
   }
-  // A queued upload reached the server: what pointed at it now points at the server's id, here and there.
-  async function uploadChosen(preferences) {
-    await savePreferences(preferences);
-    if (latest?.preferences) Object.assign(latest.preferences, mergePreferences(latest.preferences, preferences));
+  // The renderer holds the same preferences object, so what changes here has to change in it.
+  function applyPreferences(patch) {
+    if (latest?.preferences) Object.assign(latest.preferences, mergePreferences(latest.preferences, patch));
   }
   const scope = accountScope(session.user), offline = createOffline(session.user, {
-    inspect: inspectRemote, subtitlePath, sendSubtitle, savePreferences: uploadChosen, onSmartSaved: () => { void refreshOfflineSmart().catch(error => say(error.message)); },
+    inspect: inspectRemote, subtitlePath, sendSubtitle, saveTracks, onChosen: applyPreferences, onSmartSaved: () => { void refreshOfflineSmart().catch(error => say(error.message)); },
   });
   function checkAccount(data) {
     if (accountScope(data.user) === scope) return;
@@ -92,6 +93,7 @@ export function createAdapter(session, remote = null) {
   // `strict`: an explicit refresh reports a failed request instead of swapping in the saved library.
   async function load({ strict = false } = {}) {
     if (session.offline) return latest = await offline.library();
+    const picks = await offline.picks().catch(() => null);
     let data;
     try { data = await stateRequest('GET', '/api/library'); }
     catch (error) {
@@ -101,13 +103,15 @@ export function createAdapter(session, remote = null) {
       return latest;
     }
     checkAccount(data);
+    // Not for long: what the server has not taken is put over its library below.
+    await Promise.race([offline.sendPicks({ loading: true }).catch(() => {}), new Promise(resolve => setTimeout(resolve, 5000))]);
     if (await offline.sync(body => stateRequest('PUT', '/api/state', body)).catch(() => false)) {
       data = await stateRequest('GET', '/api/library');
       checkAccount(data);
     }
     if (offlineSync) await offlineSync.catch(() => {});
     data.metadata = artwork(data.metadata);
-    data.preferences = await offline.withQueued(data.preferences).catch(() => data.preferences);
+    data.preferences = await offline.withQueued(data.preferences, picks).catch(() => data.preferences);
     await offline.remember(data).catch(() => {});
     acceptLibrary(data);
     offlineSync = offline.flushSubtitles().catch(() => {});
@@ -149,7 +153,7 @@ export function createAdapter(session, remote = null) {
         if (closed || latest !== before) return;
         checkAccount(data);
         data.metadata = artwork(data.metadata);
-        data.preferences = await offline.withQueued(data.preferences).catch(() => data.preferences);
+        data.preferences = before.preferences; // The renderer keeps using its own, which has every pick made here.
         acceptLibrary(data);
         void offline.remember(data).catch(() => {});
         callback({ items: data.items, folders: data.folders, metadata: data.metadata, scanStatus: data.scanStatus });
@@ -498,7 +502,7 @@ export function createAdapter(session, remote = null) {
     // Tracks picked for the save become the title's choice, so streaming it later plays the same audio and subtitles.
     const patch = key && offlineTrackPatch(first, start, choice, id);
     if (patch) {
-      latest.preferences = mergePreferences(latest.preferences || {}, { tracks: { [key]: patch } });
+      applyPreferences({ tracks: { [key]: patch } });
       void savePreferences({ tracks: { [key]: patch } }).catch(() => {});
     }
     const firstAudio = [choice.audio, ...choice.extraAudio].map(index => first.audio.find(track => track.index === index)).filter(Boolean), firstBurn = bitmaps.find(track => track.index === choice.burn);

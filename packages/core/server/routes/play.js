@@ -60,7 +60,8 @@ function register(app) {
     updateFound: db.prepare('UPDATE found_subtitles SET name = ?, language = ?, kind = ? WHERE id = ?'),
     removeFound: db.prepare('DELETE FROM found_subtitles WHERE id = ?'),
     sameSubtitle: db.prepare('SELECT id, created FROM subtitles WHERE item_id = ? AND user_id = ? AND name = ? AND language = ? AND kind = ? AND vtt = ? LIMIT 1'),
-    insert: db.prepare('INSERT INTO subtitles (item_id, user_id, name, language, kind, vtt, created) VALUES (?, ?, ?, ?, ?, ?, ?)'),
+    nextId: db.prepare('UPDATE subtitle_sequence SET last_id = last_id + 1 WHERE singleton = 1 RETURNING last_id'),
+    insert: db.prepare('INSERT INTO subtitles (id, item_id, user_id, name, language, kind, vtt, created) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'),
     update: db.prepare('UPDATE subtitles SET name = ?, language = ?, kind = ? WHERE id = ?'),
     remove: db.prepare('DELETE FROM subtitles WHERE id = ?')
   };
@@ -93,7 +94,8 @@ function register(app) {
     let row = deduplicate ? (found ? q.sameFound : q.sameSubtitle).get(item.id, user.id, meta.name, meta.language, meta.kind, vtt) : null;
     if (!row) {
       if (limited(item, user)) throw overLimit();
-      const created = Date.now(), { lastInsertRowid } = (found ? q.insertFound : q.insert).run(item.id, user.id, meta.name, meta.language, meta.kind, vtt, created);
+      const created = Date.now(), values = [item.id, user.id, meta.name, meta.language, meta.kind, vtt, created];
+      const { lastInsertRowid } = found ? q.insertFound.run(...values) : q.insert.run(q.nextId.get().last_id, ...values);
       row = { id: Number(lastInsertRowid), created };
     }
     return { subtitle: subtitleOut({ ...row, ...meta, userId: user.id, addedBy: user.username }, user) };

@@ -8,7 +8,7 @@ import { fetchWithDeadline } from '../../../../packages/core/client/offline-rule
 import { addedPatch } from '../../../../packages/core/client/track-preferences.js';
 import { uploadSubtitle } from './admin';
 import { updateWatchOptions } from './server';
-import { cachedLibrary, rememberPreferences, waitForUpload, waitingTitle } from './storage';
+import { cachedLibrary, rememberPreferences, stopWaiting, waitForUpload, waitingTitle } from './storage';
 import { subtitleFileProblem } from './names';
 import { changeSavedSubtitles, savedTitle, savedTitles } from './offline';
 import { attachSubtitle, detachSubtitle, dropSubtitles, keepServerSubtitle, reconcileSubtitle, unlisted } from './offline-subtitles';
@@ -32,22 +32,21 @@ export function subtitleQueue(base: string, user: MatroUser) {
       intact: ({ uri, size }) => { const file = new File(uri); return file.exists && file.size === size; },
       sent: async ({ itemId, key, local }, server) => {
         if (!server) return;
-        // The choice moves to the server's id first: if that fails, this runs again and the copy still has what it points at.
+        // The choice moves to the server's id first: if this is cut off, it runs again and the copy still has what it points at.
         const title = local === undefined ? undefined : await waitingTitle(base, user, itemId, local);
         if (title) {
+          // Queued for the server before the file stops waiting, so the choice is never in neither place.
+          await rememberPreferences(base, user, { tracks: { [title]: addedPatch(itemId, { uploadId: server.id }) } });
           const cached = await cachedLibrary(base);
-          // Its preferences are what an older server is sent whole, so without them this waits for the next try.
-          if (cached?.user.id !== user.id) throw new Error('The library of this account is not saved yet.');
-          const patch = { tracks: { [title]: addedPatch(itemId, { uploadId: server.id }) } };
-          try { await updateWatchOptions(base, cached, { preferences: patch }); }
-          catch (error) { await waitForUpload(base, user, itemId, title, local!); throw error; }
+          // A failed send stays queued and goes out with the next library.
+          if (cached?.user.id === user.id) await updateWatchOptions(base, cached, { preferences: { tracks: {} } }).catch(() => {});
         }
         await changeSavedSubtitles(base, user, itemId, (info, caption) => reconcileSubtitle(info, key, server, caption));
       },
       dropped: async ({ itemId, key, local }) => {
         await changeSavedSubtitles(base, user, itemId, info => detachSubtitle(info, key));
         const title = local === undefined ? undefined : await waitingTitle(base, user, itemId, local);
-        if (title) await rememberPreferences(base, user, { tracks: { [title]: { added: { [itemId]: null } } } });
+        if (title) await stopWaiting(base, user, itemId, title);
       },
       forget: uri => { try { new File(uri).delete(); } catch { /* Already gone. */ } },
     });
@@ -63,18 +62,16 @@ export async function queueSubtitle(base: string, user: MatroUser, itemId: strin
   const problem = subtitleFileProblem(picked.name, picked.size);
   if (problem) throw new Error(problem);
   const vtt = toVtt(await picked.text(), picked.name);
-  // Without a saved copy there is no local track; the id still marks the choice until the upload has the server's.
-  let local = -(1 + Math.floor(Math.random() * 1_000_000));
-  await subtitleQueue(base, user).add({ accountId: user.id, itemId, fileName: picked.name, size: picked.size, label }, async ({ key, uri }) => {
+  // Marks the choice, and the track in a saved copy if there is one, until the upload has the server's id.
+  const taken = (await savedTitle(base, user, itemId).catch(() => undefined))?.info.uploaded ?? [];
+  let local: number;
+  do local = -(1 + Math.floor(Math.random() * 1_000_000)); while (taken.some(track => track.id === local));
+  await subtitleQueue(base, user).add({ accountId: user.id, itemId, fileName: picked.name, size: picked.size, label, local }, async ({ key, uri }) => {
+    await waitForUpload(base, user, itemId, title, local);
+    if (vtt) await changeSavedSubtitles(base, user, itemId, info => attachSubtitle(info, key, { id: local, language: label.language, name: label.name, kind: label.kind }, vtt));
+    // Last: a whole file is what tells an interrupted add that the steps above were done.
     folder().create({ idempotent: true, intermediates: true });
     await picked.copy(new File(uri));
-    if (vtt) await changeSavedSubtitles(base, user, itemId, info => {
-      const change = attachSubtitle(info, key, { language: label.language, name: label.name, kind: label.kind }, vtt);
-      local = change.info.uploaded.at(-1)!.id;
-      return change;
-    });
-    await waitForUpload(base, user, itemId, title, local);
-    return { local };
   });
   return local;
 }

@@ -1,9 +1,9 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { requireOptionalNativeModule } from 'expo';
 import { qualityPreference } from '../../../../packages/core/client/quality.js';
-import { mergePreferences } from '../../../../packages/core/client/track-preferences.js';
+import { failedPicks, mergePreferences, queuePicks } from '../../../../packages/core/client/track-preferences.js';
 import { createProgressRecovery } from '../../../../packages/core/client/recovery';
-import type { Library, MatroUser, Preferences, Progress } from '../../../../packages/core/client/server';
+import type { Library, MatroUser, Preferences, Progress, TrackPreference } from '../../../../packages/core/client/server';
 import { activeOfflineAccountKey as active, migrateOfflineAccount, offlineAccount, offlineLibraryKey as libraryKey } from './offline-storage';
 export { recoveryScope } from './offline-storage';
 import { forgetFromHistory, rememberServer } from './server-history';
@@ -41,6 +41,20 @@ function writeCache(task: () => Promise<void>) {
 const rowReader = requireOptionalNativeModule<{ readStorageRow(key: string): Promise<string | null> }>('MatroKeepAlive');
 export const migrateLegacyScope = (base: string, user: MatroUser) =>
   writeCache(() => migrateOfflineAccount(AsyncStorage, base, user, key => rowReader?.readStorageRow(key) ?? Promise.resolve(null)));
+// Track picks the server has not confirmed yet. Every library it sends gets them again until it has.
+type Picks = { tracks: Record<string, TrackPreference>; revision: string; failed: number };
+const picksKey = (scope: string) => `matro:track-picks:${scope}`;
+export async function queuedPicks(base: string, user: MatroUser) {
+  await cacheWrites.catch(() => {});
+  return readStored<Picks>(picksKey(offlineAccount(base, user)));
+}
+/** The server took or refused what was sent; `failed`: it did neither. A pick made in the meantime keeps the row. */
+export const settlePicks = (base: string, user: MatroUser, sent: Picks, failed = false) => writeCache(async () => {
+  const key = picksKey(offlineAccount(base, user));
+  if ((await readStored<Picks>(key))?.revision !== sent.revision) return;
+  const keep = failed ? failedPicks(sent) : null;
+  if (keep) await AsyncStorage.setItem(key, JSON.stringify(keep)); else await AsyncStorage.removeItem(key);
+});
 // Subtitles added here whose upload is still waiting, by item ID: the server cannot know these choices, so every
 // library it sends gets them again until the upload has its id or another track is picked there.
 type Waiting = Record<string, { title: string; ref: number }>;
@@ -55,14 +69,18 @@ async function editCached(scope: string, edit: (preferences: Preferences) => Pre
 }
 
 export const rememberLibrary = (base: string, data: Library) => writeCache(async () => {
-  const scope = offlineAccount(base, data.user);
+  const scope = offlineAccount(base, data.user), picks = await readStored<Picks>(picksKey(scope));
+  if (picks) data.preferences = mergePreferences(data.preferences, { tracks: picks.tracks });
   for (const [itemId, { title, ref }] of Object.entries(await waiting(scope))) data.preferences = withAdded(data.preferences, title, itemId, ref);
   await AsyncStorage.setItem(libraryKey(scope), JSON.stringify(data));
   await AsyncStorage.setItem(active(base), scope);
 });
-/** A track choice reaches the saved library at once, so it holds when the server is gone before the library loads again. */
+/** A track choice is queued for the server and reaches the saved library at once, so it holds when the server is gone. */
 export const rememberPreferences = (base: string, user: MatroUser, patch: Preferences | { tracks: null }) => writeCache(async () => {
   const scope = offlineAccount(base, user), rows = await waiting(scope), tracks = patch.tracks;
+  // First, so that being killed further down loses nothing.
+  if (tracks === null) await AsyncStorage.removeItem(picksKey(scope));
+  else if (Object.keys(tracks ?? {}).length) await AsyncStorage.setItem(picksKey(scope), JSON.stringify(queuePicks(await readStored<Picks>(picksKey(scope)), tracks!)));
   // Another pick on a title ends the wait for what was added to it.
   for (const [itemId, row] of Object.entries(rows)) {
     if (tracks === null || Object.values(tracks ?? {}).some(choice => choice.added && itemId in choice.added && choice.added[itemId] !== row.ref)) delete rows[itemId];
@@ -74,6 +92,12 @@ export const waitForUpload = (base: string, user: MatroUser, itemId: string, tit
   const scope = offlineAccount(base, user);
   await storeWaiting(scope, { ...await waiting(scope), [itemId]: { title, ref } });
   await editCached(scope, preferences => withAdded(preferences, title, itemId, ref));
+});
+/** The file was given up: its choice goes, and the server's next library decides again. */
+export const stopWaiting = (base: string, user: MatroUser, itemId: string, title: string) => writeCache(async () => {
+  const scope = offlineAccount(base, user), { [itemId]: _, ...rest } = await waiting(scope);
+  await storeWaiting(scope, rest);
+  await editCached(scope, preferences => mergePreferences(preferences, { tracks: { [title]: { added: { [itemId]: null } } } }));
 });
 /** The show entry still waiting for this upload, if nothing else was picked meanwhile. */
 export async function waitingTitle(base: string, user: MatroUser, itemId: string, ref: number) {

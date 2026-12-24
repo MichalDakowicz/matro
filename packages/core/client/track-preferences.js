@@ -35,6 +35,16 @@ const isRef = (track, ref) => typeof ref === 'number' ? track.index === (ref < 0
 export const addedPatch = (itemId, track) => ({ added: { [itemId]: addedRef(track) } });
 /** The same when one is picked by hand, or Off (no track): it replaces what was remembered for this title. */
 export const pickedPatch = (itemId, track) => ({ added: { [itemId]: track && isAddedSubtitle(track) ? addedRef(track) : null } });
+/** Track patches as the server gets them. A queued upload's temporary index means nothing to it: for it nothing is added yet. */
+export const tracksForServer = tracks => Object.fromEntries(Object.entries(tracks).map(([key, choice]) => [key, !choice.added ? choice
+  : { ...choice, added: Object.fromEntries(Object.entries(choice.added).map(([id, ref]) => [id, ref < 0 ? null : ref])) }]));
+// Every client keeps its track picks on the device until the server has them: { tracks, revision, failed }. The last pick
+// of a title wins, and `null` for an added subtitle stays, as the server still has to forget it.
+export const queuePicks = (waiting, tracks) => ({ failed: 0, revision: `${Date.now()}-${Math.random()}`,
+  tracks: Object.entries(tracksForServer(tracks)).reduce((all, [key, choice]) => ({ ...all, [key]: { ...all[key], ...choice,
+    ...(choice.added ? { added: { ...all[key]?.added, ...choice.added } } : {}) } }), waiting?.tracks || {}) });
+/** Picks that a server which just sent its library failed to take: the row to keep, or null once they are given up. */
+export const failedPicks = picks => picks.failed < 4 ? { ...picks, failed: picks.failed + 1 } : null;
 /** The choice one film or episode opens with: the show's, plus the subtitle added to this one. */
 export function choiceFor(preferences, key, itemId) {
   const choice = preferences?.tracks?.[key], added = choice?.added?.[itemId];
@@ -103,7 +113,8 @@ function mergeChoice(previous, patch) {
   if (patch.added) {
     const added = Object.fromEntries(Object.entries({ ...previous?.added, ...patch.added }).filter(([, ref]) => ref != null));
     if (Object.keys(added).length) next.added = added; else delete next.added;
-  }
+  // Only a client from before `added` picks a subtitle, or Off, without it. What was added would win over that pick.
+  } else if (Object.hasOwn(patch, 'subtitle') || Object.hasOwn(patch, 'off')) delete next.added;
   return next;
 }
 // A preferences patch over the saved preferences: per-title track choices merge key by key, `tracks: null` clears them.

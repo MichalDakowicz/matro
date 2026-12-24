@@ -77,6 +77,11 @@ CREATE TABLE IF NOT EXISTS subtitles (
   kind TEXT NOT NULL DEFAULT 'full' CHECK (kind IN ('full', 'forced', 'sdh')), vtt TEXT NOT NULL, created INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS subtitles_item ON subtitles(item_id);
+-- Uploaded subtitles' ids are never used twice either. The table itself forgets its highest id when that row is deleted,
+-- so the count starts well above any id that may have been deleted before it was kept.
+CREATE TABLE IF NOT EXISTS subtitle_sequence (singleton INTEGER PRIMARY KEY CHECK (singleton = 1), last_id INTEGER NOT NULL);
+INSERT INTO subtitle_sequence (singleton, last_id) VALUES (1, COALESCE((SELECT MAX(id) FROM subtitles), 0) + 1000)
+ON CONFLICT(singleton) DO NOTHING;
 -- Subtitles an account fetched from OpenSubtitles, for that account only: their terms do not allow serving a copy to others.
 -- A table of its own, so a server from before it never shows them to everyone. Ids are far above any uploaded
 -- subtitle's and never used twice: devices keep saved text under them.

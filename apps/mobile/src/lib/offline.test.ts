@@ -2346,10 +2346,9 @@ test('a subtitle added on the phone plays from the saved copy, then is swapped f
   await until(async () => (await records()).some(record => record.complete));
   const tracks = async () => plain((await offline.savedTitle(base, user, 'one'))!.info.uploaded.map(track => track.id));
   const caption = async (id: number) => offline.savedCaption((await offline.savedTitle(base, user, 'one'))!, uploadSubtitleIndex(id));
-  const attach = (key: string) => offline.changeSavedSubtitles(base, user, 'one', info => attachSubtitle(info, key, { language: 'pl', name: key, kind: 'full' }, `WEBVTT ${key}`));
-  assert.deepEqual(await Promise.all([attach('a'), attach('b')]), [true, true]);
+  const attach = (key: string, id: number) => offline.changeSavedSubtitles(base, user, 'one', info => attachSubtitle(info, key, { id, language: 'pl', name: key, kind: 'full' }, `WEBVTT ${key}`));
+  assert.deepEqual(await Promise.all([attach('a', -1), attach('b', -2)]), [true, true]);
   const [first, second] = await tracks();
-  assert.notEqual(first, second, 'ids are allocated one edit at a time');
   assert.equal(await caption(first), 'WEBVTT a');
   await offline.changeSavedSubtitles(base, user, 'one', (info, read) => reconcileSubtitle(info, 'a', { id: 9, language: 'pl', name: 'a' }, read));
   assert.deepEqual(await tracks(), [second, 9]);
@@ -2371,11 +2370,16 @@ async function added(uploaded: { id: number; language: string; name: string }[] 
   await until(async () => (await records()).some(record => record.complete));
   const library = { user, api: 3, items: items('one'), progress: {}, preferences: { tracks: { show: { off: true } } }, metadata: {} };
   await made.storage.rememberLibrary(base, structuredClone(library));
-  modules['../../../../packages/core/client/server'] = { ...client, writeWatchState: async (_: string, __: number, body: any) => { sent.push(body); return {}; } };
-  modules['./pending-writes'] = pendingWrites;
+  // The server: `failure` is what a save answers with; `rows` is every write of the upload queue.
+  const app = { failure: undefined as Error | undefined, tries: 0, rows: [] as string[], library: async () => { throw new Error('offline'); } };
+  modules['../../../../packages/core/client/server'] = { ...client, library: () => app.library(),
+    writeWatchState: async (_: string, __: number, body: any) => { app.tries++; if (app.failure) throw app.failure; sent.push(body); return {}; } };
+  const { setItem } = fixture.storage;
+  fixture.storage.setItem = async (key, value) => { if (key.startsWith('matro:subtitle-uploads:')) app.rows.push(value); await setItem(key, value); };
+  Object.assign(modules, { './pending-writes': pendingWrites, './subtitle-queue': subtitleQueueModule });
   const server = load<typeof import('./server.ts')>(serverCode);
   Object.assign(modules, {
-    './server': server, './names': names, './offline-subtitles': offlineSubtitles, './subtitle-queue': subtitleQueueModule,
+    './server': server, './names': names, './offline-subtitles': offlineSubtitles,
     '../../../../packages/core/client/subtitle-vtt.js': subtitleVtt,
     './admin': { uploadSubtitle: async () => ({ subtitle: { id: 8, language: 'pl', name: 'Mine' } }) },
     './upload-session': { uploadSession: { signal: () => new AbortController().signal, retry: { reset() {} } } },
@@ -2386,13 +2390,68 @@ async function added(uploaded: { id: number; language: string; name: string }[] 
   const cached = async () => plain((await made.storage.cachedLibrary(base))!.preferences.tracks!.show);
   const reload = () => made.storage.rememberLibrary(base, structuredClone(library));
   const listed = async () => plain((await offline.savedTitle(base, user, 'one'))!.info.uploaded.map(track => track.id));
-  return { ...made, server, uploads, library, sent, queue, cached, reload, listed };
+  return { ...made, client: app, server, uploads, library, sent, queue, cached, reload, listed };
 }
 
 test('a subtitle added online is still the choice in the offline library before it loads again', async () => {
   const { server, library, cached } = await added();
   await server.updateWatchOptions(base, library as never, { preferences: { tracks: { show: { added: { one: 7 } } } } });
   assert.deepEqual(await cached(), { off: true, added: { one: 7 } });
+});
+
+// Bug: subtitles turned off without a connection are back on after reconnecting, and the server never hears of it.
+test('a track picked offline reaches the server with the next library and holds until the server has it', async () => {
+  const { server, storage, library, cached, sent, client: app } = await added();
+  const old = { show: { subtitle: { language: 'pl', title: '' }, added: { one: 7 } } };
+  const online = () => { app.library = async () => structuredClone({ ...library, preferences: { tracks: old } }) as never; };
+  online();
+  await storage.rememberPreferences(base, user, { tracks: { show: { off: false, subtitle: { language: 'en', title: '' }, added: { one: 9 } } } });
+  await storage.rememberPreferences(base, user, { tracks: { show: { off: true, subtitle: null, added: { one: null } } } });
+  const picked = { off: true, subtitle: null };
+  app.failure = new client.ServerError('Down', 500);
+  assert.deepEqual(plain((await server.library(base)).preferences.tracks!.show), picked, 'the send failed: the library still loads, with the pick');
+  assert.deepEqual(await cached(), picked);
+  assert.equal(sent.length, 0);
+  app.failure = undefined;
+  assert.deepEqual(plain((await server.library(base)).preferences.tracks!.show), picked);
+  assert.deepEqual(plain(sent), [{ preferences: { tracks: { show: { ...picked, added: { one: null } } } } }]);
+  assert.deepEqual(plain((await server.library(base)).preferences.tracks!.show), old.show, 'delivered: from now on the server decides');
+  assert.equal(sent.length, 1);
+});
+
+// Bug: a pick the server cannot take is sent with every library load for good, and hides what the server has.
+test('a pick the server refuses, or keeps failing on, is given up', async () => {
+  const { server, storage, library, client: app } = await added();
+  app.library = async () => structuredClone(library) as never;
+  const pick = () => storage.rememberPreferences(base, user, { tracks: { show: { off: false, added: { one: 9 } } } });
+  const loads = async (error: Error) => {
+    app.failure = error; app.tries = 0;
+    await pick();
+    for (let n = 0; n < 12; n++) await server.library(base);
+    return [app.tries, plain((await server.library(base)).preferences.tracks!.show)];
+  };
+  assert.deepEqual(await loads(new client.ServerError('Bad preferences.', 400)), [1, { off: true }]);
+  assert.deepEqual(await loads(new client.ServerError('Broken', 500)), [5, { off: true }]);
+});
+
+// Bug: the app is killed while a file is being added or its choice is being saved, and the file is never the choice.
+test('a file whose adding or uploading was cut off is still the choice', async () => {
+  const { uploads, queue, cached, entries, server, library, sent, client: app } = await added();
+  app.library = async () => structuredClone(library) as never;
+  const { local } = await queue();
+  // Killed right after the file was copied: the last write of the queue row is missing.
+  const key = [...entries.keys()].find(name => name.startsWith('matro:subtitle-uploads:'))!;
+  const [first] = app.rows, [row] = JSON.parse(entries.get(key)!);
+  assert.equal(JSON.parse(first)[0].local, local, 'the row knows its choice from its first write');
+  entries.set(key, first);
+  // Killed while the choice was being sent: nothing after that ran.
+  app.failure = new TypeError('Network request failed');
+  await uploads.subtitleQueue(base, user).flush();
+  assert.deepEqual((await cached()).added, { one: 8 });
+  app.failure = undefined;
+  assert.deepEqual(plain((await server.library(base)).preferences.tracks!.show.added), { one: 8 });
+  assert.deepEqual(plain(sent), [{ preferences: { tracks: { show: { added: { one: 8 } } } } }]);
+  assert.ok(row.key);
 });
 
 test('a file added while offline is the choice at once, survives a reload and moves to the server id', async () => {

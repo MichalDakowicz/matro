@@ -9,11 +9,9 @@ type Server = Info['uploaded'][number];
 const local = (info: Info, key: string) => (info.uploaded as UploadedTrack[]).find(track => track.upload === key);
 const without = (info: Info, id: number): Info => ({ ...info, uploaded: info.uploaded.filter(track => track.id !== id) });
 
-export function attachSubtitle(info: Info, key: string, label: Omit<Server, 'id'>, vtt: string, random: () => number = Math.random) {
-  let id: number;
-  do id = -(1 + Math.floor(random() * 1_000_000)); while (info.uploaded.some(track => track.id === id));
-  const track: UploadedTrack = { ...label, id, upload: key };
-  return { info: { ...info, uploaded: [...info.uploaded, track] }, write: { [uploadSubtitleIndex(id)]: vtt } };
+export function attachSubtitle(info: Info, key: string, label: Server, vtt: string) {
+  const track: UploadedTrack = { ...label, upload: key };
+  return { info: { ...info, uploaded: [...info.uploaded, track] }, write: { [uploadSubtitleIndex(track.id)]: vtt } };
 }
 export function detachSubtitle(info: Info, key: string) {
   const track = local(info, key);

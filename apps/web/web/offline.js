@@ -6,7 +6,7 @@ import { CAPPED_ERROR, SAVED_COPY, failedTitle, readyTitle } from '../../../pack
 import { ApiError, api } from './http.js';
 import { copyRecoveryScope, copyStoredScope, scopeRange } from '../../../packages/browser-ui/recovery.js';
 import { failure } from '../../../packages/core/client/playback-status.js';
-import { mergePreferences } from '../../../packages/core/client/track-preferences.js';
+import { failedPicks, mergePreferences, queuePicks } from '../../../packages/core/client/track-preferences.js';
 
 const database = () => new Promise((resolve, reject) => {
   const request = indexedDB.open('matro-saved-media', 1);
@@ -78,6 +78,10 @@ export async function migrateLegacyScope(user) {
   await finishRecovery();
 }
 export const networkLost = error => error instanceof TypeError || error instanceof ApiError && error.status >= 500;
+// A refusal that trying again cannot fix.
+const refused = error => error instanceof ApiError && error.status >= 400 && error.status < 500 && ![401, 408, 429].includes(error.status) && error.code !== 'account-changed';
+// What the server's subtitles show after their name.
+export const KIND = { full: '', forced: ' (forced)', sdh: ' (SDH)' };
 export async function lastOfflineUser() {
   const scope = await db.get(activeKey);
   if (!scope?.startsWith('account-v2:')) return null;
@@ -99,7 +103,7 @@ export function mergeProgress(previous, incoming) {
   return merged;
 }
 
-export function createOffline(user, { inspect, subtitlePath, sendSubtitle, savePreferences, onSmartSaved, backend: given } = {}) {
+export function createOffline(user, { inspect, subtitlePath, sendSubtitle, saveTracks, onChosen, onSmartSaved, backend: given } = {}) {
   const scope = `${accountScope(user)}:`;
   const backend = given || {
     get: key => db.get(scope + key), set: (key, value) => db.set(scope + key, value), delete: key => db.delete(scope + key),
@@ -245,18 +249,23 @@ export function createOffline(user, { inspect, subtitlePath, sendSubtitle, saveP
   }
   // A queued upload's temporary index, from its key.
   const temporaryIndex = key => Number(key.slice('upload:'.length));
-  // Preferences plus the subtitles added here that the server has not taken yet; its copy cannot know them.
-  async function withQueued(preferences) {
+  const picks = () => backend.get('picks');
+  // Preferences plus the picks and the subtitles added here that the server has not taken yet; its copy cannot know them.
+  // `earlier`: the picks that waited when it was asked; they may have reached it just after it answered.
+  async function withQueued(preferences, earlier) {
     let next = preferences;
+    for (const waiting of [earlier, await picks()]) if (waiting) next = mergePreferences(next || {}, { tracks: waiting.tracks });
     for (const { key, id, chosen } of await subtitleUploads()) {
       if (chosen) next = mergePreferences(next || {}, { tracks: { [chosen]: { added: { [id]: temporaryIndex(key) } } } });
     }
     return next;
   }
-  // A choice reaches the saved library at once. A queued upload remembers the title entry that points at it.
+  // A choice reaches the saved library and the queue for the server at once. A queued upload remembers the title entry that points at it.
   const rememberPreferences = patch => backend.transaction('readwrite', async tx => {
     const saved = await tx.get('library');
     if (saved) await tx.set('library', { ...saved, preferences: mergePreferences(saved.preferences || {}, patch) });
+    if (patch.tracks) await tx.set('picks', queuePicks(await tx.get('picks'), patch.tracks));
+    else if (patch.tracks === null) await tx.delete('picks');
     for (const key of await tx.keys('upload:')) {
       const upload = await tx.get(key);
       let chosen = patch.tracks === null ? undefined : upload.chosen;
@@ -266,8 +275,27 @@ export function createOffline(user, { inspect, subtitlePath, sendSubtitle, saveP
       if (chosen !== upload.chosen) await tx.set(key, { ...upload, chosen });
     }
   });
+  // Sends every waiting pick. `loading`: the server has just sent its library, so a failure counts towards giving them up.
+  const sendPicks = ({ loading = false } = {}) => withLock('picks', {}, async () => {
+    const waiting = await picks();
+    if (!waiting) return;
+    const settle = keep => backend.transaction('readwrite', async tx => {
+      if ((await tx.get('picks'))?.revision !== waiting.revision) return; // Another pick joined them meanwhile.
+      if (keep) await tx.set('picks', keep); else await tx.delete('picks');
+    });
+    try { if (!await saveTracks(waiting.tracks)) return; } // Nothing was sent: this page is offline.
+    catch (error) {
+      if (refused(error)) await settle(); else if (loading) await settle(failedPicks(waiting));
+      throw error;
+    }
+    await settle();
+  });
+  async function savePicks(tracks) {
+    await rememberPreferences({ tracks });
+    await sendPicks().catch(error => { if (!networkLost(error)) throw error; });
+  }
   return {
-    withQueued, rememberPreferences,
+    picks, withQueued, rememberPreferences, savePicks, sendPicks,
     store, enqueue, resume, library, cancel, jobs, changeBatch, reconcileSmart,
     get capped() { return capped; },
     async updateSmart(change) { await store.updateSmart(change); emit(); },
@@ -335,7 +363,8 @@ export function createOffline(user, { inspect, subtitlePath, sendSubtitle, saveP
       const waiting = new Set((await subtitleUploads()).map(upload => temporaryIndex(upload.key)));
       // A file added offline and saved by 0.9.x keeps its temporary index: it goes only once the copy has the server's.
       await store.dropSubtitles(id, (track, list) => track.uploaded ? !uploadIds.includes(track.uploadId)
-        : track.index < 0 && !waiting.has(track.index) && list.some(other => other.uploaded && other.language === track.language && other.title.startsWith(track.title)));
+        : track.index < 0 && !waiting.has(track.index) && list.some(other => other.uploaded && !other.found && other.language === track.language
+          && Object.values(KIND).some(suffix => other.title === track.title + suffix)));
     },
     flushSubtitles: () => serialize(() => withLock('uploads', {}, flushSubtitles)),
     retrySubtitle: key => serialize(() => withLock('uploads', {}, async () => {
@@ -370,7 +399,7 @@ export function createOffline(user, { inspect, subtitlePath, sendSubtitle, saveP
     let sent;
     try { sent = await sendSubtitle(upload); }
     catch (error) {
-      if (error instanceof ApiError && error.status >= 400 && error.status < 500 && ![401, 408, 429].includes(error.status)) {
+      if (refused(error)) {
         await backend.set(key, { ...upload, error: failure(error) });
       }
       return;
@@ -378,10 +407,11 @@ export function createOffline(user, { inspect, subtitlePath, sendSubtitle, saveP
     // The saved copy knows it by the server's id from now on, so deleting it there reaches this copy too.
     if (sent?.subtitle) {
       const chosen = (await backend.get(key))?.chosen;
-      // Not saved: the upload stays queued and is sent again, which the server answers with the same subtitle.
       if (chosen) {
-        try { await savePreferences({ tracks: { [chosen]: { added: { [upload.id]: sent.subtitle.id } } } }); }
-        catch { return; }
+        // One transaction lets go of the upload and queues the pick of the server's id, so no failure here loses the choice.
+        const tracks = { [chosen]: { added: { [upload.id]: sent.subtitle.id } } };
+        await savePicks(tracks).catch(() => {});
+        onChosen?.({ tracks });
       }
       await store.uploadedSubtitle(upload.id, temporaryIndex(key), sent.subtitle.id);
     }

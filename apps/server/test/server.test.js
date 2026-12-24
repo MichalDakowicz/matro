@@ -644,6 +644,27 @@ test('any viewer can add labelled subtitles; only owner or head account can edit
   assert.equal((await call('eve', 'GET', '/api/me/subtitles')).data.subtitles.length, 0);
   assert.equal((await call('admin', 'GET', '/api/me/subtitles')).data.subtitles.length, 2);
   assert.equal((await call('admin', 'DELETE', `/api/subtitles/${id}`)).status, 200);
+  // A device may still hold the newest one's text under its id: the next upload must not be taken for it.
+  assert.equal((await call('sam', 'DELETE', `/api/subtitles/${old.data.subtitle.id}`)).status, 200);
+  const next = await call('sam', 'POST', `/api/items/${movie.id}/subtitles?name=Next&lang=en&filename=next.srt`, srt);
+  assert.ok(next.data.subtitle.id > old.data.subtitle.id);
+  assert.equal((await call('sam', 'DELETE', `/api/subtitles/${next.data.subtitle.id}`)).status, 200);
+});
+
+// Bug: an app from before added subtitles turns subtitles off, and the subtitle remembered for the film stays on.
+test('a pick from an app that does not know added subtitles replaces them for that show', async () => {
+  const state = tracks => call('sam', 'PUT', '/api/state', { preferences: { tracks } });
+  const saved = async () => (await call('sam', 'GET', '/api/library')).data.preferences.tracks.old;
+  await state({ old: { added: { a: 7, b: 8 } } });
+  await state({ old: { audio: { language: 'en' } } });
+  assert.deepEqual((await saved()).added, { a: 7, b: 8 }, 'another sound track is no subtitle pick');
+  await state({ old: { off: true, subtitle: null, added: { a: null } } });
+  assert.deepEqual((await saved()).added, { b: 8 }, 'a new app says which film it means');
+  await state({ old: { off: true, subtitle: null } });
+  assert.equal((await saved()).added, undefined);
+  await state({ old: { added: { a: 7 } } });
+  await state({ old: { subtitle: { language: 'pl', title: 'Polish' } } });
+  assert.equal((await saved()).added, undefined);
 });
 
 test('a subtitle found online belongs to the account that asked and nobody else can list, read or change it', async () => {

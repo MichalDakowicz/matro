@@ -728,12 +728,11 @@ test('a receiver plays saved media during an outage and syncs offline changes af
   const { app, server, db, library } = createApp({ dataDir: path.join(root, 'data'), tmdb: { env: {} } });
   const respond = server.listeners('request')[0];
   let disconnected = false, hangPlayback = false, rejectedUploads = 0, browser;
-  const blocked = [];
   server.removeListener('request', respond);
   server.on('request', (req, res) => {
     const url = new URL(req.url, 'http://localhost');
     if (disconnected) { req.socket.destroy(); return; }
-    if (hangPlayback && /\/(?:info|state|stop)$/.test(url.pathname)) { blocked.push(url.pathname); return; }
+    if (hangPlayback && /\/(?:info|state|stop)$/.test(url.pathname)) return;
     if (req.method === 'POST' && url.searchParams.get('filename') === 'rejected.srt') {
       rejectedUploads++;
       res.writeHead(422, { 'content-type': 'application/json' }).end(JSON.stringify({ error: 'Subtitle rejected by the server.' }));
@@ -773,11 +772,11 @@ test('a receiver plays saved media during an outage and syncs offline changes af
     await expect(page.getByRole('button', { name: 'Remove from this device', exact: true })).toBeVisible();
     await expect(optionsDialog).toHaveCount(0);
     await expect.poll(() => page.evaluate(() => !!navigator.serviceWorker.controller)).toBe(true);
+    // The player asks the server what the title has now, but a server that never answers holds the copy up for a few seconds at most.
     hangPlayback = true;
     await page.locator('.detail-actions').getByRole('button', { name: /^(Play now|Resume .+)$/ }).click();
-    await expect.poll(() => page.locator('video').evaluate(v => v.currentTime)).toBeGreaterThan(.2);
+    await expect.poll(() => page.locator('video').evaluate(v => v.currentTime), { timeout: 15000 }).toBeGreaterThan(.2);
     expect(await page.locator('video').evaluate(v => v.src.startsWith('blob:'))).toBe(true);
-    expect(blocked.some(url => url.endsWith('/info'))).toBe(false);
     // A copy made from some other file claims a wrong length: the player must measure the copy instead.
     await page.evaluate(async () => {
       for (const { name } of await indexedDB.databases()) {
@@ -1213,6 +1212,21 @@ test('an added subtitle stays with its episode, the one added last plays, and it
     await expect.poll(() => page.evaluate(async () => Object.values((await (await fetch('/api/library')).json()).preferences.tracks || {}).flatMap(t => Object.values(t.added || {}))[0] > 0), { timeout: 15000 }).toBe(true);
     await openShow(); await play(1);
     await expect(caption).toHaveText('My line');
+    await leave();
+    // Turned off without a connection: still off after reconnecting, and the server knows it.
+    await offline(true); await reload(); await openShow();
+    await play(1);
+    await expect(caption).toHaveText('My line');
+    await page.getByRole('button', { name: 'Audio and subtitles' }).click();
+    await page.locator('.tracks-panel').getByRole('button', { name: /^Off/ }).click();
+    await expect(caption).toHaveText('');
+    await leave();
+    await offline(false); await reload(); await openShow();
+    await play(1);
+    await expect(page.locator('video')).toHaveCount(1);
+    await page.waitForTimeout(1000);
+    await expect(caption).toHaveText('');
+    expect(await page.evaluate(async () => Object.values((await (await fetch('/api/library')).json()).preferences.tracks).map(track => [track.off, track.added]))).toEqual([[true, undefined]]);
   } finally {
     await browser?.close(); app.downloads.close(); app.closePlayback();
     server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); db.close();
