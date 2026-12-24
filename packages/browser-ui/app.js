@@ -1835,9 +1835,9 @@ function panelHead(title, back, closeLabel = `Close ${title.toLowerCase()}`) {
   return `<header class="panel-head">${back ? `<button class="icon-button panel-back" data-panel="${back}" aria-label="Back">${icon('back')}</button>` : ''}<h3>${esc(title)}</h3><button class="icon-button panel-close" data-action="close-panel" aria-label="${closeLabel}">${icon('close')}</button></header>`;
 }
 // One full-width row. `pressed` makes it a choice (check and aria-pressed); `next` opens another view of the panel.
-function menuRow({ attrs = '', label, meta = '', pressed, next = false, disabled = false, cls = '' }) {
+function menuRow({ attrs = '', label, meta = '', pressed, next = false, disabled = false, cls = '', below = '' }) {
   const choice = pressed !== undefined;
-  return `<button class="menu-row ${cls} ${pressed ? 'selected' : ''}" ${attrs} ${choice ? `aria-pressed="${pressed}"` : ''} ${disabled ? 'disabled' : ''}>${choice ? `<span class="row-check" aria-hidden="true">${pressed ? icon('check') : ''}</span>` : ''}<span class="row-label">${label}</span>${meta ? `<small class="row-meta">${meta}</small>` : ''}${next ? `<span class="row-next" aria-hidden="true">${icon('chevron')}</span>` : ''}</button>`;
+  return `<button class="menu-row ${cls} ${pressed ? 'selected' : ''}" ${attrs} ${choice ? `aria-pressed="${pressed}"` : ''} ${disabled ? 'disabled' : ''}>${choice ? `<span class="row-check" aria-hidden="true">${pressed ? icon('check') : ''}</span>` : ''}<span class="row-label">${label}</span>${meta ? `<small class="row-meta">${meta}</small>` : ''}${next ? `<span class="row-next" aria-hidden="true">${icon('chevron')}</span>` : ''}${below}</button>`;
 }
 const signed = value => `${value > 0 ? '+' : ''}${value.toFixed(1)} s`;
 function subtitleRow(group) {
@@ -1845,8 +1845,11 @@ function subtitleRow(group) {
     const name = group.language === 'und' ? `Track ${position}` : group.name;
     // A negative index is a file added offline, still waiting to be uploaded.
     const note = track.found ? 'Found on OpenSubtitles' : track.uploaded || track.index < 0 ? 'Uploaded' : track.sidecar ? 'File next to video' : track.bitmap ? 'Image' : usable ? '' : 'Can’t play';
-    return menuRow({ attrs: `data-subtitle="${track.index}" data-key="subtitle-${track.index}"`, cls: 'track-option', pressed: track.index === subtitle, disabled: !usable,
-      label: `<span class="track-heading"><strong>${esc(name)}</strong>${title ? `<span class="track-title">${esc(title)}</span>` : ''}</span>`, meta: esc([...labels, detail, note].filter(Boolean).join(' · ')) });
+    // An added file's name is what tells two of one language apart, so it gets a line of its own.
+    const own = title && (track.found || track.uploaded || track.index < 0);
+    return menuRow({ attrs: `data-subtitle="${track.index}" data-key="subtitle-${track.index}"`, cls: `track-option${own ? ' named' : ''}`, pressed: track.index === subtitle, disabled: !usable,
+      below: own ? `<span class="track-name">${esc(title)}</span>` : '',
+      label: `<span class="track-heading"><strong>${esc(name)}</strong>${title && !own ? `<span class="track-title">${esc(title)}</span>` : ''}</span>`, meta: esc([...labels, detail, note].filter(Boolean).join(' · ')) });
   };
 }
 // Subtitles grouped by language, the account's and the audio's languages first; repeats and unplayable tracks fold under
