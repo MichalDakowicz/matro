@@ -132,7 +132,10 @@ test('a file added offline by 0.9.x stays in the copy until the server version i
   await store.addSubtitle('film', 100000008, upload(100000008, 8, { title: 'Mine 2' }), 'another');
   await offline.keepUploads('film', [8]);
   assert.deepEqual(await copy(), [[-5, 100000008], { '-5': 'added offline', 100000008: 'another' }]);
-  await store.addSubtitle('film', 100000008, upload(100000008, 8, { title: 'Mine (SDH)' }), 'from the server');
+  await store.addSubtitle('film', 100000009, upload(100000009, 9, { addedBy: 'other' }), 'same name');
+  await offline.keepUploads('film', [9]);
+  assert.deepEqual((await copy())[0], [-5, 100000009], 'another person used the same name');
+  await store.addSubtitle('film', 100000008, upload(100000008, 8, { title: 'Mine (SDH)', addedBy: 'u' }), 'from the server');
   await offline.keepUploads('film', [8]);
   assert.deepEqual(await copy(), [[100000008], { 100000008: 'from the server' }]);
 });

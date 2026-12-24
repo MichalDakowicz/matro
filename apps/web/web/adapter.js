@@ -191,10 +191,10 @@ export function createAdapter(session, remote = null) {
       throw error;
     }
   }
-  // A short deadline, so a slow server does not hold up a saved copy; what was last heard stands in for it.
+  // A short deadline, so a slow server does not hold up a saved copy, and shorter still when what was last heard can stand in.
   const inspectOnline = async id => {
     if (session.offline) return null;
-    try { return await inspectRemote(id, { signal: AbortSignal.timeout(4000), deadline: true }); }
+    try { return await inspectRemote(id, { signal: AbortSignal.timeout(details.has(id) ? 1000 : 4000), deadline: true }); }
     catch (error) { if (details.has(id)) return details.get(id); throw error; }
   };
   async function inspectRemote(id, { signal, deadline } = {}) {

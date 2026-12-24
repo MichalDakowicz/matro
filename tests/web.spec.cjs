@@ -775,7 +775,7 @@ test('a receiver plays saved media during an outage and syncs offline changes af
     // The player asks the server what the title has now, but a server that never answers holds the copy up for a few seconds at most.
     hangPlayback = true;
     await page.locator('.detail-actions').getByRole('button', { name: /^(Play now|Resume .+)$/ }).click();
-    await expect.poll(() => page.locator('video').evaluate(v => v.currentTime), { timeout: 15000 }).toBeGreaterThan(.2);
+    await expect.poll(() => page.locator('video').evaluate(v => v.currentTime), { timeout: 8000 }).toBeGreaterThan(.2);
     expect(await page.locator('video').evaluate(v => v.src.startsWith('blob:'))).toBe(true);
     // A copy made from some other file claims a wrong length: the player must measure the copy instead.
     await page.evaluate(async () => {

@@ -5,7 +5,7 @@ import { failedPicks, mergePreferences, queuePicks } from '../../../../packages/
 import { createProgressRecovery } from '../../../../packages/core/client/recovery';
 import type { Library, MatroUser, Preferences, Progress, TrackPreference } from '../../../../packages/core/client/server';
 import { activeOfflineAccountKey as active, migrateOfflineAccount, offlineAccount, offlineLibraryKey as libraryKey } from './offline-storage';
-export { recoveryScope } from './offline-storage';
+export { offlineAccount, recoveryScope } from './offline-storage';
 import { forgetFromHistory, rememberServer } from './server-history';
 
 const KEY = 'matro.server';
@@ -68,10 +68,22 @@ async function editCached(scope: string, edit: (preferences: Preferences) => Pre
   if (cached) await AsyncStorage.setItem(libraryKey(scope), JSON.stringify({ ...cached, preferences: edit(cached.preferences) }));
 }
 
-export const rememberLibrary = (base: string, data: Library) => writeCache(async () => {
-  const scope = offlineAccount(base, data.user), picks = await readStored<Picks>(picksKey(scope));
-  if (picks) data.preferences = mergePreferences(data.preferences, { tracks: picks.tracks });
-  for (const [itemId, { title, ref }] of Object.entries(await waiting(scope))) data.preferences = withAdded(data.preferences, title, itemId, ref);
+/** `sent`: picks that reached the server while it was answering, so its answer may not have them. */
+type Sent = { scope: string; tracks: Record<string, TrackPreference> }[];
+async function overlay(scope: string, preferences: Preferences, sent: Sent): Promise<Preferences> {
+  const picks = await readStored<Picks>(picksKey(scope));
+  for (const { tracks } of [...sent.filter(entry => entry.scope === scope), ...picks ? [picks] : []]) preferences = mergePreferences(preferences, { tracks });
+  for (const [itemId, { title, ref }] of Object.entries(await waiting(scope))) preferences = withAdded(preferences, title, itemId, ref);
+  return preferences;
+}
+/** The preferences with every pick made on this phone that the server's answer can be missing. */
+export async function withPicks(base: string, user: MatroUser, preferences: Preferences, sent: Sent) {
+  await cacheWrites.catch(() => {});
+  return overlay(offlineAccount(base, user), preferences, sent);
+}
+export const rememberLibrary = (base: string, data: Library, sent: Sent = []) => writeCache(async () => {
+  const scope = offlineAccount(base, data.user);
+  data.preferences = await overlay(scope, data.preferences, sent);
   await AsyncStorage.setItem(libraryKey(scope), JSON.stringify(data));
   await AsyncStorage.setItem(active(base), scope);
 });

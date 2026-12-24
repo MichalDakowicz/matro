@@ -70,6 +70,7 @@ function mobileServer() {
     recoveryScope: (base: string, user: client.MatroUser) => `${base}:${user.id}`,
     migrateLegacyScope: async () => {}, rememberLibrary: async () => {},
     rememberPreferences: async (_: string, __: unknown, patch: client.Preferences) => { picks = trackPreferences.queuePicks(picks, patch.tracks); },
+    offlineAccount: () => 'account', withPicks: async (_: string, __: unknown, preferences: client.Preferences) => preferences,
     queuedPicks: async () => picks, settlePicks: async () => { picks = null; },
     rememberProgress: async (_: string, __: unknown, progress: Record<string, client.Progress>) => { Object.assign(remembered, progress); },
     progressRecovery: { snapshot: async () => null, confirm: async (_: string, __: unknown, progress: Record<string, client.Progress>) => { confirmed.push(progress); } },

@@ -81,7 +81,8 @@ CREATE INDEX IF NOT EXISTS subtitles_item ON subtitles(item_id);
 -- so the count starts well above any id that may have been deleted before it was kept.
 CREATE TABLE IF NOT EXISTS subtitle_sequence (singleton INTEGER PRIMARY KEY CHECK (singleton = 1), last_id INTEGER NOT NULL);
 INSERT INTO subtitle_sequence (singleton, last_id) VALUES (1, COALESCE((SELECT MAX(id) FROM subtitles), 0) + 1000)
-ON CONFLICT(singleton) DO NOTHING;
+-- Matro 0.10.1 and older open a newer database too, and give out ids without counting them.
+ON CONFLICT(singleton) DO UPDATE SET last_id = MAX(last_id, COALESCE((SELECT MAX(id) FROM subtitles), 0));
 -- Subtitles an account fetched from OpenSubtitles, for that account only: their terms do not allow serving a copy to others.
 -- A table of its own, so a server from before it never shows them to everyone. Ids are far above any uploaded
 -- subtitle's and never used twice: devices keep saved text under them.

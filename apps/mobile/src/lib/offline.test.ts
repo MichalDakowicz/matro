@@ -2371,9 +2371,9 @@ async function added(uploaded: { id: number; language: string; name: string }[] 
   const library = { user, api: 3, items: items('one'), progress: {}, preferences: { tracks: { show: { off: true } } }, metadata: {} };
   await made.storage.rememberLibrary(base, structuredClone(library));
   // The server: `failure` is what a save answers with; `rows` is every write of the upload queue.
-  const app = { failure: undefined as Error | undefined, tries: 0, rows: [] as string[], library: async () => { throw new Error('offline'); } };
+  const app = { failure: undefined as Error | undefined, tries: 0, onSave: async () => {}, rows: [] as string[], library: async () => { throw new Error('offline'); } };
   modules['../../../../packages/core/client/server'] = { ...client, library: () => app.library(),
-    writeWatchState: async (_: string, __: number, body: any) => { app.tries++; if (app.failure) throw app.failure; sent.push(body); return {}; } };
+    writeWatchState: async (_: string, __: number, body: any) => { app.tries++; await app.onSave(); if (app.failure) throw app.failure; sent.push(body); return {}; } };
   const { setItem } = fixture.storage;
   fixture.storage.setItem = async (key, value) => { if (key.startsWith('matro:subtitle-uploads:')) app.rows.push(value); await setItem(key, value); };
   Object.assign(modules, { './pending-writes': pendingWrites, './subtitle-queue': subtitleQueueModule });
@@ -2417,6 +2417,21 @@ test('a track picked offline reaches the server with the next library and holds 
   assert.deepEqual(plain(sent), [{ preferences: { tracks: { show: { ...picked, added: { one: null } } } } }]);
   assert.deepEqual(plain((await server.library(base)).preferences.tracks!.show), old.show, 'delivered: from now on the server decides');
   assert.equal(sent.length, 1);
+});
+
+// Bug: a track picked while the library loads jumps back to the server's older one until the next load.
+test('a track picked while the library loads is in it, whether the server has it already or not', async () => {
+  const { server, storage, library, cached, client: app } = await added();
+  const pick = (id: number) => ({ tracks: { show: { off: false, added: { one: id } } } });
+  // Picked and taken by the server while it was still sending the older library, every time it was asked.
+  app.library = async () => { await server.updateWatchOptions(base, library as never, { preferences: pick(7) }); return structuredClone(library) as never; };
+  assert.deepEqual(plain((await server.library(base)).preferences.tracks!.show), pick(7).tracks.show);
+  assert.deepEqual(await cached(), pick(7).tracks.show);
+  // Picked after the library arrived, while an earlier pick was being sent.
+  app.library = async () => structuredClone(library) as never;
+  await storage.rememberPreferences(base, user, pick(8));
+  app.onSave = async () => { app.onSave = async () => {}; await storage.rememberPreferences(base, user, pick(9)); };
+  assert.deepEqual(plain((await server.library(base)).preferences.tracks!.show), pick(9).tracks.show);
 });
 
 // Bug: a pick the server cannot take is sent with every library load for good, and hides what the server has.

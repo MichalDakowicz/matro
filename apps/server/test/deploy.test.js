@@ -85,6 +85,11 @@ test('a database from version 1 gains the found subtitles and keeps every row', 
   db.close();
   db = open(file);
   assert.equal(db.prepare('SELECT last_id FROM subtitle_sequence').get().last_id, last, 'a restart does not use ids up');
+  // Matro 0.10.1 has no version check: gone back to for a while, it adds uploads the counter does not know.
+  db.exec(`INSERT INTO subtitles (id, item_id, name, language, vtt, created) VALUES (${last + 1}, 'film', 'Older Matro', 'en', 'WEBVTT', 1)`);
+  db.close();
+  db = open(file);
+  assert.equal(db.prepare('SELECT last_id FROM subtitle_sequence').get().last_id, last + 1);
   db.close();
 });
 

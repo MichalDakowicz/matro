@@ -364,7 +364,7 @@ export function createOffline(user, { inspect, subtitlePath, sendSubtitle, saveT
       const waiting = new Set((await subtitleUploads()).map(upload => temporaryIndex(upload.key)));
       // A file added offline and saved by 0.9.x keeps its temporary index: it goes only once the copy has the server's.
       await store.dropSubtitles(id, (track, list) => track.uploaded ? !uploadIds.includes(track.uploadId)
-        : track.index < 0 && !waiting.has(track.index) && list.some(other => other.uploaded && !other.found && other.language === track.language
+        : track.index < 0 && !waiting.has(track.index) && list.some(other => other.uploaded && !other.found && other.addedBy === user.username && other.language === track.language
           && Object.values(KIND).some(suffix => other.title === track.title + suffix)));
     },
     flushSubtitles: () => serialize(() => withLock('uploads', {}, flushSubtitles)),
