@@ -8,6 +8,7 @@ import type { ArtProps } from '../components/LibraryParts';
 import { subtitleSearchEnabled, uploadSubtitle } from '../lib/admin';
 import type { Item, Library, Preferences, TrackPreference } from '../lib/server';
 import { supportsFindSubtitles, type AddedTrack } from '../lib/find-subtitles';
+import { failure } from '../lib/network-errors';
 import { keepOnPhone } from '../lib/subtitle-uploads';
 import { PlaybackSheet, settingsTitles, type SettingsView } from './PlaybackSheet';
 import { pickSubtitleFile } from './pickSubtitleFile';
@@ -36,11 +37,11 @@ type Props = ArtProps & {
   p: ReturnType<typeof usePlayback>; offline?: boolean; bitmap: boolean; subtitlePosition: SubtitlePosition;
   setSubtitlePosition: (position: SubtitlePosition) => void; subStyle: SubtitleStyle; changeSubtitleStyle: (change: Partial<SubtitleStyle>) => void;
   editing: ReturnType<typeof useSkipEditing>; sleep: ReturnType<typeof useSleepTimer>; background: boolean; setBackground: (value: boolean) => void;
-  setPreference: (patch: Partial<Preferences>) => void; onSelect: (item: Item) => void; onRememberTracks: (key: string, patch: TrackPreference) => void; onComplete: (item: Item) => void | Promise<void | boolean>;
+  setPreference: (patch: Partial<Preferences>) => void; onSelect: (item: Item) => void; onRememberTracks: (key: string, patch: TrackPreference) => void; onComplete: (item: Item) => void | Promise<void | boolean>; onNotice: (text: string) => void;
 };
 
 export function PlayerSheets({ base, headers, panel, show, close, landscape, width, height, data, item, episodes, p, offline, bitmap,
-  subtitlePosition, setSubtitlePosition, subStyle, changeSubtitleStyle, editing, sleep, background, setBackground, setPreference, onSelect, onComplete, onRememberTracks }: Props) {
+  subtitlePosition, setSubtitlePosition, subStyle, changeSubtitleStyle, editing, sleep, background, setBackground, setPreference, onSelect, onComplete, onRememberTracks, onNotice }: Props) {
   const [canSearch, setCanSearch] = useState(false), [picked, setPicked] = useState<{ item: Item; file: File } | null>(null);
   const picker = useRef(false), alive = useRef(true);
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
@@ -48,8 +49,8 @@ export function PlayerSheets({ base, headers, panel, show, close, landscape, wid
   const online = p.online && !!p.info;
   // With the feature the entry is always there, also while a saved copy plays; an older server is asked whether it has a key.
   const findable = supportsFindSubtitles(data), connected = !offline && !!p.info;
-  const current = useRef(item.id);
-  current.current = item.id;
+  const sheetOpen = useRef(false);
+  sheetOpen.current = connected && !!picked;
   useEffect(() => {
     if (!online || findable) { setCanSearch(false); return; }
     const controller = new AbortController();
@@ -72,23 +73,23 @@ export function PlayerSheets({ base, headers, panel, show, close, landscape, wid
       });
     } finally { picker.current = false; }
   };
-  const selectUploaded = async (id: number) => {
-    if (!alive.current) return;
-    try { await p.reloadSubtitles(uploadSubtitleIndex(id)); }
+  // Autoplay may move on, or the sheet close, while a subtitle is being added: say what really happened, where it outlives this player.
+  const addedTo = (target: Item) => `Added to ${nameFor(data, target)}${target.kind === 'show' ? ` · ${episodeCode(target)}` : ''}. It will be on when you play it.`;
+  const selectUploaded = async (target: Item, id: number) => {
+    try { if (alive.current) await p.reloadSubtitles(uploadSubtitleIndex(id)); }
     catch (error) { if (alive.current) p.showNotice(error instanceof Error ? error.message : 'Could not load the saved subtitles.'); }
+    if (!alive.current) onNotice(addedTo(target));
   };
-  // Autoplay may move on, or the sheet close, while a subtitle is being added: say what really happened.
   const addedFound = async (track: AddedTrack, open: boolean) => {
     onRememberTracks(trackKey(item), addedPatch(item.id, { uploadId: track.id }));
-    if (!alive.current || current.current !== item.id) {
-      const text = `Added to ${nameFor(data, item)}${item.kind === 'show' ? ` · ${episodeCode(item)}` : ''}. It will be on when you play it.`;
-      if (!open) p.showNotice(text);
-      return text;
-    }
+    let said = 'Added.';
     try {
-      await p.reloadSubtitles(uploadSubtitleIndex(track.id), open);
-      return open ? 'Added and switched on.' : 'Added.';
-    } catch { if (!open) p.showNotice('Subtitles added.'); return 'Added.'; }
+      if (alive.current) await p.reloadSubtitles(uploadSubtitleIndex(track.id), open);
+      if (open) said = 'Added and switched on.';
+    } catch { if (!open && alive.current) p.showNotice('Subtitles added.'); }
+    if (alive.current) return said;
+    onNotice(addedTo(item));
+    return addedTo(item);
   };
   const subtitles = p.info ? subtitleTracks(p.info) : [];
   const quality = shownQuality(p.qualities, p.quality);
@@ -103,7 +104,7 @@ export function PlayerSheets({ base, headers, panel, show, close, landscape, wid
       position={subtitlePosition} onPosition={setSubtitlePosition} style={subStyle} onStyle={changeSubtitleStyle} />
     : panel === 'tracks/find' ? <ScrollView style={{ flexGrow: 0, flexShrink: 1 }} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled"><Pad>
       <SubtitleSearch key={item.id} base={base} item={item} name={nameFor(data, item)} user={data.user} preferences={data.preferences} offline={offline}
-        onAddFile={() => void loadFile()} onAdded={addedFound} toast={p.showNotice} />
+        onAddFile={() => void loadFile()} onAdded={addedFound} toast={onNotice} />
     </Pad></ScrollView>
     : panel === 'volume' ? <VolumeControl volume={p.volume} max={p.maxVolume} muted={p.muted} onMute={p.toggleMute}
       onChange={(value, save) => { const volume = p.setVolume(value); if (save) setPreference({ volume }); }} />
@@ -118,13 +119,16 @@ export function PlayerSheets({ base, headers, panel, show, close, landscape, wid
     <PlayerSheet open={!!panel} view={panel || ''} landscape={landscape} full={panel === 'upNext'} width={width} height={height} title={title}
       closeLabel={closeLabels[back || panel || ''] || `Close ${title.toLowerCase()}`} onBack={back ? () => show(back) : undefined} onClose={close}>{body}</PlayerSheet>
     {connected && picked && <SubtitleSheet send={async (target, file, label) => {
-      const track: AddedTrack | undefined = (await uploadSubtitle(base, target.id, file, label))?.subtitle;
+      const track: AddedTrack | undefined = (await uploadSubtitle(base, target.id, file, label).catch(error => {
+        if (!alive.current || !sheetOpen.current) onNotice(failure(error, 'Couldn’t upload the subtitles.'));
+        throw error;
+      }))?.subtitle;
       if (track) {
         await keepOnPhone(base, data.user, target.id, track);
         onRememberTracks(trackKey(target), addedPatch(target.id, { uploadId: track.id }));
       }
       return { result: 'sent', id: track?.id };
     }} picked={picked} onClose={() => setPicked(null)}
-      onDone={(_, id) => { if (typeof id === 'number') void selectUploaded(id); }} />}
+      onDone={(_, id) => { if (typeof id === 'number') void selectUploaded(picked.item, id); }} />}
   </>;
 }

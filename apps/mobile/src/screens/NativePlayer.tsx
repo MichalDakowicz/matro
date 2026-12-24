@@ -39,9 +39,9 @@ import type { RemoteCommand, RemotePlayback } from '../../../../packages/core/cl
 
 export type RemotePlayer = { playback: () => RemotePlayback | null; receive: (command: RemoteCommand) => void; pause: () => Promise<void> };
 type Props = ArtProps & { item: Item; data: Library; initialPosition?: number; saved?: SavedMedia; offline?: boolean; onBack: () => void; onSelect: (item: Item) => void; onNext: () => void; onPreferences: (patch: Partial<Preferences>) => void; onComplete: (item: Item) => void | Promise<void | boolean>;
-  onDevices?: () => void; onRememberTracks: (key: string, patch: TrackPreference) => void; registerRemote?: (player: RemotePlayer | null) => void; confirmRemoteStart?: (ok: boolean) => void };
+  onDevices?: () => void; onRememberTracks: (key: string, patch: TrackPreference) => void; /** Says what must outlive this player, which autoplay replaces. */ onNotice: (text: string) => void; registerRemote?: (player: RemotePlayer | null) => void; confirmRemoteStart?: (ok: boolean) => void };
 
-export default function NativePlayer({ base, headers, item, data, initialPosition, saved, offline, onBack, onSelect, onNext, onPreferences, onComplete, onDevices, registerRemote, confirmRemoteStart, onRememberTracks }: Props) {
+export default function NativePlayer({ base, headers, item, data, initialPosition, saved, offline, onBack, onSelect, onNext, onPreferences, onComplete, onDevices, registerRemote, confirmRemoteStart, onRememberTracks, onNotice }: Props) {
   // The timer ends playback at the end of the episode or after a set time. It reads the player lazily because the player is created after it.
   const sleep = useSleepTimer(() => { if (p.playing) p.toggle(); setControls(true); });
   const [background, setBackground] = useBackgroundAudio();
@@ -216,7 +216,7 @@ export default function NativePlayer({ base, headers, item, data, initialPositio
     <PlayerSheets base={base} headers={headers} panel={sheet} show={setSheet} close={() => setSheet(null)} landscape={landscape} width={width} height={height}
       data={data} item={item} episodes={upcoming} p={p} offline={offline} bitmap={bitmap} subtitlePosition={subtitlePosition} setSubtitlePosition={setSubtitlePosition}
       subStyle={subStyle} changeSubtitleStyle={changeSubtitleStyle} editing={editing} sleep={sleep} background={background} setBackground={setBackground}
-      setPreference={setPreference} onSelect={entry => void select(entry)} onComplete={onComplete} onRememberTracks={onRememberTracks} />
+      setPreference={setPreference} onSelect={entry => void select(entry)} onComplete={onComplete} onRememberTracks={onRememberTracks} onNotice={onNotice} />
   </View>;
 }
 const s = StyleSheet.create({

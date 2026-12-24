@@ -500,7 +500,7 @@ export default function ViewerScreen({ base, onSignedOut, onChangeServer, onSwit
     if (key && key !== selectedRef.current) { setSavedOnly(false); setOpenedId(undefined); setOpenSeason(undefined); setSelected(key); }
     void load();
   };
-  const player = playing && data ? <View style={StyleSheet.absoluteFill}><StatusBar style="light" /><NativePlayer onRememberTracks={rememberTracks} key={`${playing.item.id}:${playing.start ?? 'resume'}:${playing.remoteStart?.run ?? 'local'}`} {...art} item={playing.item} data={data} initialPosition={playing.start}
+  const player = playing && data ? <View style={StyleSheet.absoluteFill}><StatusBar style="light" /><NativePlayer onRememberTracks={rememberTracks} onNotice={text => notify(text, undefined, true)} key={`${playing.item.id}:${playing.start ?? 'resume'}:${playing.remoteStart?.run ?? 'local'}`} {...art} item={playing.item} data={data} initialPosition={playing.start}
     onDevices={openDevices ? () => openDevices() : undefined} registerRemote={remote ? registerRemote : undefined} confirmRemoteStart={playing.remoteStart?.confirm}
     saved={playing.saved} offline={offline} onComplete={item => updateProgress(item, false)} onPreferences={patch => setData(current => current && { ...current, preferences: { ...current.preferences, ...patch } })} onBack={closePlayer} onSelect={item => void startPlayback(item)} onNext={() => {
       const next = nextEpisode(data.items, playing.item.id, { preferences: data.preferences, progress: data.progress });
@@ -632,6 +632,6 @@ export default function ViewerScreen({ base, onSignedOut, onChangeServer, onSwit
       </Sheet>}
     </>}
     {remoteDialog}
-  </GlassScope>{player}</BackContext.Provider>;
+  </GlassScope>{player}{player && notice?.overPlayer && <Toast notice={notice} bottom={insets.bottom + 120} onDismiss={dismiss} />}</BackContext.Provider>;
 }
 const s = themed(() => StyleSheet.create({ fill: { flex: 1, backgroundColor: colors.ground }, center: { flex: 1, justifyContent: 'center' }, overlay: { ...StyleSheet.absoluteFill, zIndex: 50, elevation: 24, backgroundColor: colors.ground }, hidden: { flex: 1, opacity: 0 } }));
