@@ -35,7 +35,7 @@ const server = http.createServer(async (req, res) => {
   const base = `http://127.0.0.1:${server.address().port}/`;
   const makeJob = (hash, title, year, phase) => ({ id: hash.slice(0, 8), hash, target: 'local', url: base, username: 'michu', release: { title, year, kind: 'movie' }, storage: { movieRoot: '/Movies' }, seed: false, phase, error: phase === 'error' ? 'Torrent is not in the client.' : '', plan: phase === 'complete' ? { files: [], skip: [], root: '/Movies' } : undefined });
   await fs.writeFile(path.join(profile, 'download-jobs.json'), JSON.stringify([makeJob(active, 'Akira', '1988', 'complete'), makeJob(absent, 'Old download', '2020', 'error')]));
-  const env = { ...process.env, MATRO_USER_DATA: profile, MATRO_METADATA: 'off' }; delete env.ELECTRON_RUN_AS_NODE;
+  const env = { ...process.env, MATRO_USER_DATA: profile, MATRO_METADATA: 'off', MATRO_TEST_WINDOW: '1' }; delete env.ELECTRON_RUN_AS_NODE;
   let app;
   try {
     app = await electron.launch({ args: [repo], env, cwd: repo });
