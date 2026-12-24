@@ -1,4 +1,5 @@
 import { browseIdentity } from '../lib/browse-identity';
+import { titleAfterPlayer } from '../lib/player-exit';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AccessibilityInfo, Alert, AppState, BackHandler, Keyboard, Platform, StyleSheet, Text, View } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
@@ -476,12 +477,21 @@ export default function ViewerScreen({ base, onSignedOut, onChangeServer, onSwit
         return player && playback ? { ...playback, pause: async () => { if (remotePlayer.current === player) await player.pause(); } } : null;
       },
     } : undefined} /> : null;
+  // NativePlayer's back handler can hold an older closePlayer, so the open title is read through a ref.
+  const selectedRef = useRef(selected); selectedRef.current = selected;
+  // Every way out of the player lands on the played title's page; the tab underneath stays, so Back returns there.
+  const closePlayer = () => {
+    const key = data && playing ? titleAfterPlayer(data.items, playing.item) : null;
+    playRun.current++; setPlaying(null);
+    if (key && key !== selectedRef.current) { setSavedOnly(false); setOpenedId(undefined); setOpenSeason(undefined); setSelected(key); }
+    void load();
+  };
   const player = playing && data ? <View style={StyleSheet.absoluteFill}><StatusBar style="light" /><NativePlayer key={`${playing.item.id}:${playing.start ?? 'resume'}:${playing.remoteStart?.run ?? 'local'}`} {...art} item={playing.item} data={data} initialPosition={playing.start}
     onDevices={openDevices ? () => openDevices() : undefined} registerRemote={remote ? registerRemote : undefined} confirmRemoteStart={playing.remoteStart?.confirm}
-    saved={playing.saved} offline={offline} onComplete={item => updateProgress(item, false)} onPreferences={patch => setData(current => current && { ...current, preferences: { ...current.preferences, ...patch } })} onBack={() => { playRun.current++; setPlaying(null); void load(); }} onSelect={item => void startPlayback(item)} onNext={() => {
+    saved={playing.saved} offline={offline} onComplete={item => updateProgress(item, false)} onPreferences={patch => setData(current => current && { ...current, preferences: { ...current.preferences, ...patch } })} onBack={closePlayer} onSelect={item => void startPlayback(item)} onNext={() => {
       const next = nextEpisode(data.items, playing.item.id, { preferences: data.preferences, progress: data.progress });
       if (next && data.preferences.autoplay !== false) void startPlayback(next);
-      else { setPlaying(null); void load(); }
+      else closePlayer();
     }} /></View> : null;
   const admin = !offline && data?.user.role === 'admin', layout = { top: insets.top + (offline ? 44 : 0), bottom: insets.bottom };
   const libraryTab = ['home', 'movie', 'show'].includes(tab);

@@ -21,7 +21,7 @@ import { useReduceMotion } from '../components/Motion';
 import { content, type Layout } from './layout';
 import { BackRow } from '../components/BackRow';
 
-type Shelf = { id: string; name: string; groups: Item[][] };
+type Shelf = { id: string; name: string; groups: Item[][]; lead: Item[] };
 /** One grid cell: a title, a collection stack, or the card that folds the open collection back. */
 type Cell = Item[] | Shelf | { fold: Shelf };
 /** A poster grid (Movies, Shows or one folder) with one scrolling row of status filters and sorts. With `collections`, TMDB collections pack into one stack. Long A–Z grids get a letter scrubber. */
@@ -43,9 +43,9 @@ export function BrowseView({ data, groups, kind, title, layout, chips, refreshin
   const cells = useMemo<Cell[]>(() => (shown as (Item[] | Shelf)[]).flatMap((entry): Cell[] => Array.isArray(entry) ? [entry] : entry.id === openId ? [{ fold: entry }, ...entry.groups] : [entry]), [shown, openId]);
   const toggle = (id: string | null) => { if (!reduce) LayoutAnimation.configureNext(LayoutAnimation.create(400, 'easeInEaseOut', 'opacity')); setOpened(id); };
   const noun = kind === 'show' ? 'show' : 'title', empty = emptyState(groups.length, data.user.role === 'admin', art.offline), keyOf = (entry: Cell) => Array.isArray(entry) ? titleKey(entry[0]) : 'fold' in entry ? 'fold:' + entry.fold.id : entry.id, top = layout.top + 16;
-  const nameOf = (entry: Cell) => nameFor(data, Array.isArray(entry) ? entry[0] : 'fold' in entry ? entry.fold.groups[0][0] : entry.groups[0][0]);
-  // A collection tile sits where its first film sorts, so it files under that film's letter.
-  const letters = useMemo(() => sort === 'title' && !isAndroidTv && cells.length >= 30 ? letterStarts(cells.map(nameOf)) : [], [cells, sort, data]);
+  // A collection sits where its first film in this sort stands, so it and its unstacked films file under that letter.
+  const namesOf = (entry: Item[] | Shelf) => Array.isArray(entry) ? [nameFor(data, entry[0])] : Array<string>(entry.id === openId ? entry.groups.length + 1 : 1).fill(nameFor(data, entry.lead[0]));
+  const letters = useMemo(() => sort === 'title' && !isAndroidTv && cells.length >= 30 ? letterStarts(shown.flatMap(namesOf)) : [], [cells, sort, data]);
   const scrubBottom = dockBottom(layout.bottom) + dock.height + 12, slot = letters.length > 1 ? scrubSlot(height - top - scrubBottom, letters.length) : 0;
   const gutter = slot ? scrubGutter - 18 : 0, cardWidth = gridCardWidth(width - gutter, columns), rowHeight = gridRowHeight(cardWidth, fontScale);
   // Rows are one fixed height (see gridRowHeight), so offsets are exact below the top padding and the measured header.
