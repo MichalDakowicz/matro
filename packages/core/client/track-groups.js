@@ -9,13 +9,15 @@ const escapeRe = text => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 /** Forced, SDH, commentary and default, from the stream's dispositions or, failing that, its title. */
 export function trackFlags(track) {
-  const title = track.title || '';
+  // A found subtitle's title is a release name, which says nothing about its kind: `.HI.` there is a language.
+  const title = track.found ? '' : track.title || '';
   return { forced: !!track.forced || /\bforced\b/i.test(title), sdh: !!track.sdh || SDH.test(title), commentary: !!track.commentary || /\bcommentary\b/i.test(title), default: !!track.default };
 }
 export const flagLabels = flags => [flags.forced && 'Forced', flags.sdh && 'SDH', flags.commentary && 'Commentary', flags.default && 'Default'].filter(Boolean);
 
 /** What a track's title adds beyond its language and flags ("English (SDH)" adds nothing; "Signs & Songs" stays). */
 export function trackTitle(track) {
+  if (track.found) return String(track.title || '');
   const language = normalizeLanguage(track.language);
   let rest = String(track.title || '');
   const words = language === 'und' ? [] : [languageLabel(language), String(track.language || ''), language];

@@ -1,6 +1,7 @@
 // The OpenSubtitles.com REST client: requests, the optional login of this server's owner, and the reasons a request can fail.
 const fs = require('node:fs/promises');
 const { createHash, randomUUID } = require('node:crypto');
+const { setTimeout: delay } = require('node:timers/promises');
 const { HttpError } = require('./http');
 
 const HOST = 'api.opensubtitles.com';
@@ -12,6 +13,8 @@ const TOKEN_LIFE = 23 * 60 * 60 * 1000;
 // Their limit is 30 sign-ins an hour. The pause doubles with every failure in a row, which leaves about ten in the first hour.
 const PAUSE = 5000, LONGEST_PAUSE = 60 * 60 * 1000, REFUSED_FOR = 10 * 60 * 1000;
 const CHUNK = 65536;
+// Five requests a second are allowed for this address, whoever they are for.
+const GAP = 210;
 
 const unreachable = (message = 'Could not reach OpenSubtitles.') => new HttpError(502, message, 'unreachable');
 
@@ -93,13 +96,20 @@ function createOpenSubtitles({ fetch, now, apiKey, loginFile }) {
       return { status: response.status, ok: response.ok, location: response.headers.get('location'), bytes: await bytes(response, limit) };
     } catch (error) { throw error instanceof HttpError ? error : unreachable(); }
   }
-  async function send(host, endpoint, { data, token } = {}) {
-    const headers = { 'Api-Key': await apiKey(), 'User-Agent': USER_AGENT, Accept: 'application/json',
+  let nextRequest = 0;
+  async function turn() {
+    const wait = nextRequest - performance.now();
+    nextRequest = Math.max(nextRequest, performance.now()) + GAP;
+    if (wait > 0) await delay(wait);
+  }
+  async function send(host, endpoint, { method, data, token } = {}) {
+    const headers = { 'Api-Key': await apiKey(), 'User-Agent': USER_AGENT, Accept: '*/*',
       ...(data ? { 'Content-Type': 'application/json' } : {}), ...(token ? { Authorization: `Bearer ${token}` } : {}) };
     let url = new URL(`https://${host}/api/v1/${endpoint}`);
     // The service redirects searches to its cached address; a request with a body is never replayed elsewhere.
     for (let hop = 0; hop < 4; hop++) {
-      const reply = await request(url, { headers, redirect: data ? 'error' : 'manual', ...(data ? { method: 'POST', body: JSON.stringify(data) } : {}) }, 1024 * 1024);
+      await turn();
+      const reply = await request(url, { headers, ...(method ? { method } : {}), redirect: data || method ? 'error' : 'manual', ...(data ? { method: 'POST', body: JSON.stringify(data) } : {}) }, 1024 * 1024);
       if (reply.status < 300 || reply.status >= 400) {
         let body = null;
         try { body = JSON.parse(reply.bytes.toString('utf8')); } catch { /* Error pages are HTML; the status says enough. */ }
@@ -192,7 +202,12 @@ function createOpenSubtitles({ fetch, now, apiKey, loginFile }) {
       reset(); worked();
       session = opened;
     }),
-    signOut: () => edit(async () => { await loginFile.remove(); reset(); }),
+    signOut: () => edit(async () => {
+      const ended = session;
+      await loginFile.remove(); reset();
+      // Asked for by OpenSubtitles. The token is forgotten here either way and expires within a day.
+      if (ended) void send(ended.host, 'logout', { method: 'DELETE', token: ended.token }).catch(() => {});
+    }),
     async account() {
       const saved = await login();
       if (!saved) return null;

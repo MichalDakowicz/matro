@@ -1,5 +1,4 @@
 const { contextBridge, ipcRenderer, webUtils } = require('electron');
-const orThrow = reply => reply.then(value => { if (value.failure) throw new Error(value.failure.message); return value; });
 contextBridge.exposeInMainWorld('matro', {
   localEditions: true,
   chooseSource: () => ipcRenderer.invoke('desktop:source-open'),
@@ -52,8 +51,6 @@ contextBridge.exposeInMainWorld('matro', {
   signOutSubtitleSearch: () => ipcRenderer.invoke('subtitle-search:sign-out'),
   findSubtitles: options => ipcRenderer.invoke('subtitle-search:find', options),
   addFoundSubtitle: options => ipcRenderer.invoke('subtitle-search:download', options),
-  searchSubtitles: options => orThrow(ipcRenderer.invoke('subtitle-search:find', options)).then(found => found.results),
-  downloadSubtitle: options => orThrow(ipcRenderer.invoke('subtitle-search:download', options)),
   stop: keepUrl => ipcRenderer.invoke('media:stop', keepUrl),
   prepare: id => ipcRenderer.invoke('media:prepare', id),
   save: state => ipcRenderer.invoke('library:save', state),

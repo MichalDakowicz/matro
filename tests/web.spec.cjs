@@ -1,4 +1,4 @@
-const { test, expect, _electron: electron } = require('@playwright/test');
+const { test, expect, chromium, _electron: electron } = require('@playwright/test');
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const { fixtures } = require('./fixtures.cjs');
@@ -2113,16 +2113,16 @@ test('TMDB collections pack into one tile that unstacks in place', async () => {
   }
 });
 
-test('an OpenSubtitles result is saved as a track from the player', async () => {
+test('subtitles found on the details page are there when the title plays', async () => {
   const f = await fixtures(), root = await fs.mkdtemp(path.join(f.dir, 'web-subtitle-search-'));
   const media = path.join(root, 'media'); await fs.mkdir(media);
   await fs.copyFile(f.mkv, path.join(media, 'Northbound.mkv'));
-  const requests = [];
-  const provider = async (url, options = {}) => {
-    const u = new URL(url); requests.push(u.pathname);
-    if (u.pathname.endsWith('/subtitles')) return Response.json({ data: [{ attributes: { release: 'Northbound.2020.WEB', language: 'pl', files: [{ file_id: 7 }] } }] });
+  const provider = async url => {
+    const u = new URL(url);
+    if (u.searchParams.get('languages') === 'fr') return new Response('', { status: 500 });
+    if (u.pathname.endsWith('/subtitles')) return Response.json({ data: [{ attributes: { release: 'Northbound.2020.WEB', language: 'en', files: [{ file_id: 7 }] } }] });
     if (u.pathname.endsWith('/download')) return Response.json({ link: 'https://www.opensubtitles.com/download/x/n.srt' });
-    return new Response('1\n00:00:01,000 --> 00:00:02,000\nWitaj\n');
+    return new Response('1\n00:00:00,000 --> 00:00:30,000\nFound line\n');
   };
   const { app, server, db, library } = createApp({ dataDir: path.join(root, 'data'), tmdb: { env: {} }, subtitleSearch: { fetch: provider, appKey: 'test-key' } });
   let browser;
@@ -2130,24 +2130,41 @@ test('an OpenSubtitles result is saved as a track from the player', async () => 
     await app.createUser('head', 'native-and-web-test', 'admin');
     await library.addFolder(media);
     await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
-    const env = { ...process.env, MATRO_USER_DATA: path.join(root, 'profile'), MATRO_WEB_URL: `http://127.0.0.1:${server.address().port}`, MATRO_METADATA: 'off' }; delete env.ELECTRON_RUN_AS_NODE;
-    browser = await electron.launch({ args: [path.resolve(__dirname, 'web-host.cjs')], env });
-    const page = await browser.firstWindow();
+    browser = await chromium.launch();
+    const page = await browser.newPage();
+    await page.goto(`http://127.0.0.1:${server.address().port}`);
     await page.getByRole('textbox', { name: 'Username', exact: true }).fill('head');
     await page.getByLabel('Password', { exact: true }).fill('native-and-web-test');
     await page.getByRole('button', { name: 'Sign in', exact: true }).click();
     await page.getByRole('button', { name: 'Open Northbound', exact: true }).click();
-    await page.locator('.detail-actions').getByRole('button', { name: /^(Play now|Resume .+)$/ }).click();
+    await page.getByRole('button', { name: 'Find subtitles', exact: true }).click();
+    const found = page.getByRole('dialog', { name: 'Find subtitles' });
+    // Back closes only the dialog.
+    await page.goBack();
+    await expect(found).toHaveCount(0);
+    await expect(page.locator('#detail-overlay')).toBeVisible();
+    await page.getByRole('button', { name: 'Find subtitles', exact: true }).click();
+    await found.getByRole('button', { name: /^Northbound\.2020\.WEB/ }).click();
+    await expect(found.getByRole('status')).toHaveText('Added. It will be on when you play it.');
+    await page.keyboard.press('Escape');
+    await expect(found).toHaveCount(0);
+    await page.locator('.detail-actions [data-play]').click();
+    await expect(page.locator('#subtitle-caption')).toHaveText('Found line');
     await page.getByRole('button', { name: 'Audio and subtitles' }).click();
-    await expect(page.getByRole('button', { name: 'Load subtitle file…' })).toBeVisible();
-    expect(requests).toEqual([]);
     await page.getByRole('button', { name: 'Find subtitles online…' }).click();
-    await dropdown(page.getByRole('dialog', { name: 'Find subtitles' }).locator('select')).pickValue('pl');
-    await page.getByRole('button', { name: 'Search OpenSubtitles' }).click();
-    await page.getByRole('button', { name: 'Northbound.2020.WEB' }).click();
-    await expect(page.getByRole('button', { name: /Northbound\.2020\.WEB/ })).toHaveCount(1);
-    await expect(page.locator('.track-option.selected', { hasText: 'Northbound.2020.WEB' })).toBeVisible();
-    expect((await app.db.prepare('SELECT language, name FROM found_subtitles').all()).map(s => [s.language, s.name])).toEqual([['pl', 'Northbound.2020.WEB']]);
+    await page.goBack();
+    await expect(found).toHaveCount(0);
+    await expect(page.locator('video')).toHaveCount(1);
+    // Settings opened from the player leaves the film: closing Settings must not start it again.
+    await page.getByRole('button', { name: 'Find subtitles online…' }).click();
+    await dropdown(found.locator('select')).pickValue('fr');
+    await found.getByRole('button', { name: 'Open settings' }).click();
+    await expect(page.locator('.set-layer')).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(page.locator('.set-layer')).toHaveCount(0);
+    await expect(page.locator('#detail-overlay')).toBeVisible();
+    await page.waitForTimeout(1000);
+    await expect(page.locator('video')).toHaveCount(0);
   } finally {
     await browser?.close(); app.downloads.close(); app.closePlayback();
     server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); db.close();

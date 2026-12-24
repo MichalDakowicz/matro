@@ -97,3 +97,15 @@ test('removing an unfinished save leaves a completed one alone', async () => {
   await store.remove('wait', { unfinished: true });
   assert.deepEqual(ids(await store.list()), ['done']);
 });
+
+test('a deleted subtitle leaves the saved copy, also one first added offline, and the rest stay', async () => {
+  const { store, backend } = await setup();
+  const added = (index, uploadId) => ({ index, language: 'en', uploaded: true, uploadId });
+  await backend.set('meta:film', { id: 'film', complete: true, info: { subtitles: [{ index: 2, language: 'en' }, added(100000007, 7), { index: -5, language: 'en', sidecar: true }] },
+    subtitles: { 2: 'embedded', 100000007: 'deleted', '-5': 'added offline' } });
+  await store.uploadedSubtitle('film', -5, 8);
+  await store.dropSubtitles('film', track => track.uploadId === 7);
+  const record = await store.meta('film');
+  assert.deepEqual(record.info.subtitles.map(track => track.index), [2, 100000008]);
+  assert.deepEqual(record.subtitles, { 2: 'embedded', 100000008: 'added offline' });
+});

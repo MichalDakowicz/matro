@@ -556,3 +556,43 @@ body.reduce-motion .watch-body.is-landing .watch-more:not(.wtw-gone){animation:w
   .watch-cards{transition:opacity .35s cubic-bezier(.2,.75,.15,1)}.watch-body.is-thinking>.watch-cards{opacity:0}
   .watch-body.is-landing .watch-more:not(.wtw-gone){animation:wtw-fade .5s cubic-bezier(.2,.75,.15,1) backwards}
 }
+/* Find subtitles: plain rows under the language, the whole dialog scrolls; a sheet on a phone. */
+.found-dialog{overflow-y:auto}
+.found-dialog>*{flex:none}
+.found-name-line{color:var(--muted);overflow-wrap:anywhere;margin-bottom:14px}
+.found-language .dd{min-width:220px}
+.found-status{font-size:13px;line-height:1.5;color:var(--muted);margin-top:14px;overflow-wrap:anywhere}
+.found-status:empty{display:none}
+.found-status.warn{color:var(--warn)}
+.found-offers{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+.found-offers:empty{display:none}
+.found-list{list-style:none;margin:10px -10px 0;padding:0}
+.found-list.waiting{min-height:240px}
+.found-list:empty:not(.waiting){margin-top:0}
+.found-row{display:flex;align-items:center;gap:14px;width:100%;min-height:52px;padding:8px 10px;border-radius:10px;text-align:left}
+.found-row:hover:not([aria-disabled=true]),.found-row:focus-visible{background:rgb(var(--ink) / 0.06)}
+.found-row[aria-disabled=true]{cursor:default;opacity:.45}
+.found-row.adding,.found-row.done{opacity:1}
+.found-text{flex:1;min-width:0}
+.found-release{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;overflow-wrap:anywhere;font-weight:500}
+.found-text small{display:block;margin-top:3px;color:var(--dim)}
+.found-state{flex:none;font-size:12px;color:var(--muted)}.found-row.done .found-state{color:var(--good)}
+.found-title{display:flex;gap:10px;margin-top:14px}
+.found-title[hidden]{display:none}
+.found-title .search-field{flex:1;min-width:0;height:44px;box-shadow:none}
+.found-title input{width:100%;min-width:0;border:0;background:none;color:var(--text);outline:0}
+.found-title .search-field:focus-within{outline:2px solid var(--white);outline-offset:2px}
+.found-more{display:flex;flex-wrap:wrap;gap:4px 12px;margin:14px -8px 0}
+.found-more .text-button{min-height:44px}
+.found-credit{margin-top:14px;font-size:12px;color:var(--dim)}
+.found-credit a{color:var(--muted)}
+.found-signin{display:flex;flex-direction:column;align-items:flex-start;gap:12px;width:100%}
+.ssh-fields.found-fields{grid-template-columns:1fr 1fr;margin:0;width:100%}
+.found-dialog .found-account{margin-top:14px}
+.episode-find{flex:none;align-self:flex-start;width:44px;height:44px;margin:4px 4px 0 0;color:var(--dim)}
+.episode-find:hover{color:var(--text)}
+@media(max-width:720px){
+  .match-dialog.found-dialog{width:100%;max-width:100%;max-height:92vh;max-height:92dvh;margin:auto 0 0;padding:20px;border-radius:20px 20px 0 0}
+  .found-language .dd{display:flex}
+  .ssh-fields.found-fields{grid-template-columns:1fr}
+}

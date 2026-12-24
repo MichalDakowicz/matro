@@ -171,16 +171,25 @@ export function createAdapter(session, remote = null) {
       throw error;
     }
   }
-  // A short deadline, so a slow server does not hold up a saved copy.
-  const inspectOnline = id => session.offline ? Promise.resolve(null) : details.has(id) ? Promise.resolve(details.get(id)) : inspectRemote(id, { signal: AbortSignal.timeout(4000), deadline: true });
+  // A short deadline, so a slow server does not hold up a saved copy; what was last heard stands in for it.
+  const inspectOnline = async id => {
+    if (session.offline) return null;
+    try { return await inspectRemote(id, { signal: AbortSignal.timeout(4000), deadline: true }); }
+    catch (error) { if (details.has(id)) return details.get(id); throw error; }
+  };
   async function inspectRemote(id, { signal, deadline } = {}) {
     const info = await api('GET', `/api/items/${id}/info`, undefined, { signal, deadline });
     const result = { duration: info.duration, bitrate: info.bitrate, video: info.video, audio: info.audio, chapters: info.chapters, directPlay: info.directPlay, hdrDirectMime: info.hdrDirectMime, hdrToneMap: info.hdrToneMap, qualities: titleQualities(info.video, quality),
       subtitles: [...info.embedded, ...info.uploaded.map(u => track(u)), ...(info.files || []).map(f => ({ index: sidecarSubtitleIndex(f.id), language: f.language, title: f.title, codec: f.codec, text: true, bitmap: false, sidecar: true, forced: f.forced, sdh: f.sdh }))] };
     details.set(id, result);
+    await offline.keepUploads(id, info.uploaded.map(u => u.id)).catch(() => {});
     return result;
   }
-  const track = u => ({ index: uploadSubtitleIndex(u.id), language: u.language, title: `${u.name}${KIND[u.kind] || ''}`, codec: 'vtt', text: true, bitmap: false, sidecar: true, uploaded: true, uploadId: u.id, addedBy: u.addedBy, forced: u.kind === 'forced', sdh: u.kind === 'sdh' });
+  async function forgetSubtitle(uploadId) {
+    details.clear();
+    await offline.forgetUpload(uploadId);
+  }
+  const track = u => ({ index: uploadSubtitleIndex(u.id), language: u.language, title: u.found ? u.name : `${u.name}${KIND[u.kind] || ''}`, ...(u.found ? { found: true } : {}), codec: 'vtt', text: true, bitmap: false, sidecar: true, uploaded: true, uploadId: u.id, addedBy: u.addedBy, forced: u.kind === 'forced', sdh: u.kind === 'sdh' });
   function sendSubtitle({ id, query, body }) {
     return stateRequest('POST', `/api/items/${id}/subtitles?${query}`, body);
   }
@@ -503,8 +512,11 @@ export function createAdapter(session, remote = null) {
   const outcome = task => task.catch(error => ({ failure: { reason: error.code ?? null, message: error.message, resetAt: error.resetAt ?? null } }));
   async function addFound({ id, token }) {
     const { subtitle, quota } = await stateRequest('POST', `/api/items/${id}/subtitle-search`, { token });
-    const saved = track(subtitle);
-    return { text: await subtitles({ id, index: saved.index }), track: saved, quota };
+    const saved = track(subtitle), text = await subtitles({ id, index: saved.index });
+    // A copy saved on this device gets it too, and the next look at the title lists it.
+    await offline.store.addSubtitle(id, saved.index, saved, text).catch(() => {});
+    details.delete(id);
+    return { text, track: saved, quota };
   }
   let requestPrefill = null;
   const matro = {
@@ -517,8 +529,10 @@ export function createAdapter(session, remote = null) {
     // These two resolve to { failure: { reason, message, resetAt } } when they do not work, as on desktop.
     findSubtitles: ({ id, language, title }) => outcome(get(`/api/items/${id}/subtitle-search?${new URLSearchParams({ language, ...(title ? { title } : {}) })}`)),
     addFoundSubtitle: options => outcome(addFound(options)),
-    searchSubtitles: async ({ id, language }) => (await get(`/api/items/${id}/subtitle-search?${new URLSearchParams({ language })}`)).results,
-    downloadSubtitle: addFound,
+    // The head account's own OpenSubtitles login.
+    subtitleSearchSettings: () => outcome(get('/api/admin/subtitle-search')),
+    signInSubtitleSearch: login => outcome(stateRequest('PUT', '/api/admin/subtitle-search/account', login)),
+    signOutSubtitleSearch: () => outcome(stateRequest('DELETE', '/api/admin/subtitle-search/account')),
     offlineSaveOptions,
     offlineState: id => saveStates.get(id) ?? null,
     onOfflineChange: callback => { stateListeners.add(callback); return () => stateListeners.delete(callback); },
@@ -663,5 +677,5 @@ export function createAdapter(session, remote = null) {
   const watchSaveStates = () => { refreshSaveStates().catch(() => {}); };
   offline.onChange(watchSaveStates);
   watchSaveStates();
-  return { matro, offline, state: () => latest };
+  return { forgetSubtitle, matro, offline, state: () => latest };
 }
