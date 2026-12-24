@@ -47,6 +47,7 @@ java -jar <build tools 37.0.0>/lib/apksigner.jar sign \
   --out Matro-<version>-android.apk app-release-unsigned.apk
 ```
 
+Each key has a password file of its own, also when the passwords are the same: apksigner reads a shared one line by line.
 A password never goes in as an argument: other programs can read arguments. Before the server publishes, it compares the
 signers and the lineage with the last published APK, so any other signature stops there.
 
