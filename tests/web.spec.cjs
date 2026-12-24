@@ -2165,6 +2165,21 @@ test('subtitles found on the details page are there when the title plays', async
     await expect(page.locator('#detail-overlay')).toBeVisible();
     await page.waitForTimeout(1000);
     await expect(page.locator('video')).toHaveCount(0);
+    // A reload with the dialog open lands on the details page, and Back from there still leads to the library.
+    for (const inPlayer of [false, true]) {
+      if (inPlayer) {
+        await page.locator('.detail-actions [data-play]').click();
+        await page.getByRole('button', { name: 'Audio and subtitles' }).click();
+        await page.getByRole('button', { name: 'Find subtitles online…' }).click();
+      } else await page.getByRole('button', { name: 'Find subtitles', exact: true }).click();
+      await expect(found).toBeVisible();
+      await page.reload();
+      await expect(page.locator('#detail-overlay')).toBeVisible();
+      await page.waitForTimeout(1000);
+      await expect(page.locator('video')).toHaveCount(0);
+    }
+    await page.goBack();
+    await expect(page.locator('#detail-overlay')).toHaveCount(0);
   } finally {
     await browser?.close(); app.downloads.close(); app.closePlayback();
     server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); db.close();
@@ -2478,5 +2493,98 @@ test('browser back and forward step through tabs, title details, settings and pl
     await browser?.close();
     server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); db.close();
     await fs.rm(root, { recursive: true, force: true, maxRetries: 8, retryDelay: 100 });
+  }
+});
+
+test('an added subtitle stays with its episode, the one added last plays, and it survives going offline', async () => {
+  const f = await fixtures(), root = await fs.mkdtemp(path.join(f.dir, 'web-added-subtitle-'));
+  const media = path.join(root, 'media'), show = path.join(media, 'Shows', 'Harbor'); await fs.mkdir(show, { recursive: true });
+  for (const n of [1, 2]) await fs.copyFile(f.mkv, path.join(show, `Harbor.S01E0${n}.mkv`));
+  const result = file_id => ({ attributes: { release: 'Harbor.WEB', language: 'en', files: [{ file_id }] } });
+  const provider = async (url, options) => {
+    const u = new URL(url);
+    if (u.pathname.endsWith('/subtitles')) return Response.json({ data: [result(7), result(8)] });
+    if (u.pathname.endsWith('/download')) return Response.json({ link: `https://www.opensubtitles.com/download/x/${JSON.parse(options.body).file_id}.srt` });
+    return new Response(`1\n00:00:00,000 --> 00:00:30,000\nFound line ${u.pathname.match(/(\d+)\.srt/)[1]}\n`);
+  };
+  const { app, server, db, library } = createApp({ dataDir: path.join(root, 'data'), tmdb: { env: {} }, subtitleSearch: { fetch: provider, appKey: 'test-key' } });
+  let browser;
+  try {
+    await app.createUser('head', 'native-and-web-test', 'admin');
+    await library.addFolder(media);
+    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+    browser = await chromium.launch();
+    const page = await browser.newPage();
+    const caption = page.locator('#subtitle-caption');
+    const openShow = () => page.getByRole('button', { name: 'Open Harbor', exact: true }).click();
+    const play = n => page.locator('#detail-overlay .episode-row').nth(n - 1).click();
+    const leave = async () => { await page.goBack(); await expect(page.locator('video')).toHaveCount(0); };
+    const offline = async value => {
+      if (value) await page.route('**/api/**', route => route.abort()); else await page.unroute('**/api/**');
+      await page.context().setOffline(value);
+    };
+    // The page itself still comes from the server; only the app's requests fail, as with a lost connection to it.
+    const reload = async () => {
+      const away = await page.evaluate(() => !navigator.onLine);
+      if (away) await page.context().setOffline(false);
+      await page.reload();
+      await expect(page.getByRole('button', { name: 'Open Harbor', exact: true })).toBeVisible();
+      if (away) await page.context().setOffline(true);
+    };
+    await page.goto(`http://127.0.0.1:${server.address().port}`);
+    await page.getByRole('textbox', { name: 'Username', exact: true }).fill('head');
+    await page.getByLabel('Password', { exact: true }).fill('native-and-web-test');
+    await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+    await openShow();
+    await page.getByRole('button', { name: 'Save episode offline', exact: true }).click();
+    await page.getByRole('dialog', { name: 'Save offline' }).getByRole('button', { name: 'Start download' }).click();
+    await expect(page.getByRole('status').filter({ hasText: 'ready offline' })).toBeVisible({ timeout: 30000 });
+    // Two results with one release name, one after the other: the second is the one that plays.
+    await page.getByRole('button', { name: 'Find subtitles for S1 E1' }).click();
+    const found = page.getByRole('dialog', { name: 'Find subtitles' });
+    for (const n of [0, 1]) {
+      await found.getByRole('button', { name: /^Harbor\.WEB/ }).nth(n).click();
+      await expect(found.getByRole('status')).toHaveText('Added. It will be on when you play it.');
+    }
+    await page.keyboard.press('Escape');
+    await expect(found).toHaveCount(0);
+    // A2: offline before the library loads again.
+    await offline(true); await reload(); await openShow();
+    await play(1);
+    await expect(caption).toHaveText('Found line 8');
+    await leave();
+    await offline(false); await reload(); await openShow();
+    await play(1);
+    await expect(caption).toHaveText('Found line 8');
+    await page.getByRole('button', { name: 'Audio and subtitles' }).click();
+    await expect(page.locator('.tracks-panel .track-name', { hasText: 'Harbor.WEB' })).toHaveCount(2);
+    await leave();
+    // The other episode keeps what the show had: nothing.
+    await play(2);
+    await expect(page.locator('video')).toHaveCount(1);
+    await page.waitForTimeout(1000);
+    await expect(caption).toHaveText('');
+    await leave();
+    // A file added without a connection is on at once, after a reload, and after it reached the server.
+    await offline(true); await reload(); await openShow();
+    await play(1);
+    await page.getByRole('button', { name: 'Audio and subtitles' }).click();
+    const chooser = page.getByRole('dialog', { name: 'Add subtitles' });
+    await page.getByRole('button', { name: 'Load subtitle file…' }).click();
+    await chooser.locator('input[type=file]').setInputFiles({ name: 'Mine.srt', mimeType: 'text/plain', buffer: Buffer.from('1\n00:00:00,000 --> 00:00:30,000\nMy line\n') });
+    await chooser.getByRole('button', { name: 'Add subtitles' }).click();
+    await expect(caption).toHaveText('My line');
+    await leave(); await reload(); await openShow();
+    await play(1);
+    await expect(caption).toHaveText('My line');
+    await leave();
+    await offline(false); await reload();
+    await expect.poll(() => page.evaluate(async () => Object.values((await (await fetch('/api/library')).json()).preferences.tracks || {}).flatMap(t => Object.values(t.added || {}))[0] > 0), { timeout: 15000 }).toBe(true);
+    await openShow(); await play(1);
+    await expect(caption).toHaveText('My line');
+  } finally {
+    await browser?.close(); app.downloads.close(); app.closePlayback();
+    server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); db.close();
+    await fs.rm(root, { recursive: true, force: true });
   }
 });
