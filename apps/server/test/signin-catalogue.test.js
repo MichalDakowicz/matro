@@ -178,11 +178,19 @@ test('a build overtaken by a library change never publishes, and removed titles 
 
 test('closing stops a build before it writes', async t => {
   const { dataDir, catalog, tmdb } = await standIn(t, ['Alpha', 'Beta']);
+  // The build is held where it looks for the first thumbnail, so close() lands inside it on any machine.
+  const started = Promise.withResolvers(), release = Promise.withResolvers();
+  const access = fs.access;
+  t.mock.method(fs, 'access', async (...args) => {
+    started.resolve(); await release.promise;
+    return access(...args);
+  });
   const wall = createSigninCatalogue({ dataDir, catalog, tmdb });
   const running = wall.rebuild();
-  await new Promise(resolve => setTimeout(resolve, 30)); // ffmpeg is making the first poster by now
-  await wall.close();
-  await running;
+  await started.promise;
+  const closing = wall.close();
+  release.resolve();
+  await Promise.all([closing, running]);
   assert.deepEqual(await fs.readdir(path.join(dataDir, 'signin')).catch(() => []), []);
   assert.deepEqual(await wall.list(), []);
 });

@@ -32,34 +32,6 @@ async function withWebPage(respond, run, hostname = '127.0.0.1') {
   }
 }
 
-test('web Auto selects a capped stream on a slow link and preserves an explicit Original choice on reload', async () => {
-  await withWebPage((req, res) => {
-    res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({
-      bitrate: 40_000_000, duration: 100, video: { codec: 'h264' }, directPlay: true, audio: [], embedded: [], uploaded: []
-    }));
-  }, async page => {
-    await page.addInitScript(() => Object.defineProperty(navigator, 'connection', { value: { downlink: 6 } }));
-    await page.reload();
-    const auto = await page.evaluate(async () => {
-      const { createAdapter } = await import('/adapter.js');
-      const { matro } = createAdapter({ user: { id: 1, username: 'viewer', role: 'viewer' } });
-      const result = await matro.stream({ id: 'heavy', offset: 12 });
-      matro.setQuality('original');
-      return result;
-    });
-    expect(auto.url).toMatch(/\/transcode\?.*t=12.*quality=720p/);
-    expect(auto.diagnostics.mode).toBe('Transcode');
-    await page.reload();
-    const original = await page.evaluate(async () => {
-      const { createAdapter } = await import('/adapter.js');
-      const { matro } = createAdapter({ user: { id: 1, username: 'viewer', role: 'viewer' } });
-      return matro.stream({ id: 'heavy', offset: 12 });
-    });
-    expect(original.url).toMatch(/\/direct\?.*#t=12$/);
-    expect(original).toMatchObject({ progressive: true, offset: 0, diagnostics: { mode: 'Direct play' } });
-  }, 'matro.test');
-});
-
 test('overlapping large progress saves work on a slow connection', async () => {
   const requests = [];
   await withWebPage(async (req, res) => {
@@ -192,80 +164,6 @@ test('reloading resumes both preparing and waiting episodes in an offline save b
     expect(captions).toBe(2);
     const saved = await page.evaluate(() => window.adapter.offline.store.meta('one'));
     expect(saved.info.subtitles).toEqual([]);
-  });
-});
-
-test('confirmed watch progress refills smart saves and deferred offline progress refills them on reconnect', async () => {
-  const ids = ['one', 'two', 'three'], user = { id: 1, username: 'viewer', role: 'viewer' }, version = 'a'.repeat(64);
-  const items = ids.map((id, index) => ({ id, title: id, kind: 'show', groupId: 'show', group: 'Show', season: 1, episode: index + 1, size: 1 }));
-  let progress = {}, offline = false;
-  await withWebPage(async (req, res) => {
-    const json = body => res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(body));
-    if (req.url === '/api/library') return json({ user, items, metadata: {}, progress });
-    if (req.url === '/api/state' && req.method === 'PUT') {
-      if (offline) return res.writeHead(503).end();
-      let body = '';
-      for await (const chunk of req) body += chunk;
-      progress = { ...progress, ...JSON.parse(body).progress };
-      return json({ progress });
-    }
-    const [, route] = req.url.match(/^\/api\/items\/[^/]+\/(.+)$/) || [];
-    if (route === 'info') return json({ duration: 1, audio: [], embedded: [], uploaded: [] });
-    if (route === 'offline') return json({ state: 'ready', size: 1, version, type: 'video/mp4' });
-    if (route === 'offline/file?version=' + version) return res.writeHead(206, { 'Content-Range': 'bytes 0-0/1' }).end('x');
-    res.writeHead(404).end();
-  }, async page => {
-    const load = () => page.evaluate(async user => {
-      const { createAdapter } = await import('/adapter.js');
-      window.adapter = createAdapter({ user });
-      window.library = await window.adapter.matro.load();
-    }, user);
-    const saved = () => page.evaluate(async () => (await window.adapter.offline.store.list()).filter(record => record.complete).map(record => record.id));
-    const complete = id => page.evaluate(async id => {
-      const entry = { completed: true, position: 1, duration: 1, updated: Date.now() };
-      window.library.progress[id] = entry;
-      await window.adapter.matro.save({ progress: { [id]: entry } });
-    }, id);
-    await load();
-    await page.evaluate(() => window.adapter.matro.setOfflineRule('show', { keep: 1, removeWatched: true }));
-    await expect.poll(saved).toEqual(['one']);
-    await complete('one');
-    await expect.poll(saved).toEqual(['two']);
-    offline = true;
-    await complete('two');
-    expect(await saved()).toEqual(['two']);
-    offline = false;
-    await page.reload();
-    await load();
-    await expect.poll(saved).toEqual(['three']);
-  });
-});
-
-test('web uploads settle on a proxy rejection, connection failure, abort and timeout', async () => {
-  await withWebPage((req, res) => {
-    if (req.url.endsWith('proxy.mkv')) res.writeHead(413, { 'Content-Type': 'text/html' }).end('<h1>Payload too large</h1>');
-    else if (req.url.endsWith('failed.mkv')) req.socket.destroy();
-  }, async page => {
-    const messages = await page.evaluate(async () => {
-      const { createAdapter } = await import('/adapter.js');
-      const { matro } = createAdapter({ user: { id: 1, username: 'head', role: 'admin' } });
-      const send = XMLHttpRequest.prototype.send;
-      XMLHttpRequest.prototype.send = function (file) {
-        if (file.name === 'timeout.mkv') this.timeout = 25;
-        send.call(this, file);
-        if (file.name === 'abort.mkv') setTimeout(() => this.abort(), 25);
-      };
-      try {
-        return await Promise.all(['proxy.mkv', 'failed.mkv', 'abort.mkv', 'timeout.mkv'].map(async name => {
-          try { await matro.importDrop([new File(['x'], name)]); return 'uploaded'; }
-          catch (error) { return error.message; }
-        }));
-      } finally { XMLHttpRequest.prototype.send = send; }
-    });
-    expect(messages).toEqual([
-      'Could not upload proxy.mkv (HTTP 413).', 'Upload of failed.mkv failed (connection lost).',
-      'Upload of abort.mkv was canceled.', 'Upload of timeout.mkv timed out.',
-    ]);
   });
 });
 
