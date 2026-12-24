@@ -1,5 +1,6 @@
 #!/bin/bash
 # Runs the real scripts/deploy.sh against a real Docker, without a GPU and with throwaway data: good and bad versions, kills at random moments.
+# Each run gets a container of its own, made as cd-deployer makes it (start() and swap() in its deployer.py): keep the two alike.
 # Needs only Docker. From the repository root:  bash scripts/verify-deploy.sh [number of kills]
 set -eu
 NAME=matro-proof DIR=/srv/matro-proof PORT=18484 OUTSIDE=18485
@@ -7,22 +8,24 @@ if [ -z "${INSIDE:-}" ]; then
   export MSYS_NO_PATHCONV=1
   docker build -q -t $NAME:good . > /dev/null
   docker build -q -t $NAME:tools - > /dev/null <<'TOOLS'
-FROM ubuntu:24.04
-RUN apt-get update && apt-get install -y --no-install-recommends curl ca-certificates procps
-COPY --from=docker:29-cli /usr/local/bin/docker /usr/local/bin/docker
+# The base of its image, and what it adds for deploys. The rest there is for builds.
+FROM ghcr.io/actions/actions-runner:latest
 COPY --from=docker/compose-bin:v2.40.3 /docker-compose /usr/libexec/docker/cli-plugins/docker-compose
+USER 1000:1000
 TOOLS
   docker network create $NAME > /dev/null
   docker network inspect ollama > /dev/null 2>&1 || { docker network create ollama > /dev/null; made=ollama; }
   cleanup() {
+    docker ps -aq --filter label=cd.project=$NAME | xargs -r docker rm -f > /dev/null
     docker ps -aq --filter label=com.docker.compose.project=$NAME | xargs -r docker rm -f > /dev/null
-    docker run --rm -v /srv:/srv $NAME:tools rm -rf $DIR
+    docker run --rm -u 0 -v /srv:/srv $NAME:tools rm -rf $DIR
+    docker rm -f $NAME-foreign $NAME-lock > /dev/null 2>&1 || :
     docker network rm $NAME ${made:-} > /dev/null
     docker images -q $NAME | sort -u | xargs -r docker rmi -f > /dev/null
   }
   trap cleanup EXIT
-  tar -c compose.yml scripts/deploy.sh scripts/verify-deploy.sh | docker run --rm -i --init --network host -e INSIDE=1 \
-    -v /var/run/docker.sock:/var/run/docker.sock -v $DIR:$DIR $NAME:tools sh -c "mkdir /code && tar -x -C /code && cd /code && bash scripts/verify-deploy.sh ${1:-12}"
+  tar -c compose.yml scripts/deploy.sh scripts/verify-deploy.sh | docker run --rm -i --init -u 0 --network host -e INSIDE=1 \
+    -v /var/run/docker.sock:/var/run/docker.sock -v $DIR:$DIR $NAME:tools sh -c "mkdir /code && tar -x --no-same-owner -C /code && cd /code && bash scripts/verify-deploy.sh ${1:-12}"
   exit
 fi
 
@@ -66,8 +69,24 @@ services:
   matro: {devices: !reset []}
   cloudflared: {image: "$NAME:tunnel", pull_policy: never, init: true, ports: ["127.0.0.1:$OUTSIDE:80"], sysctls: {net.ipv4.ip_unprivileged_port_start: 0}${4:-}}
 X
+  chmod 600 $DIR/releases/"$1"/secrets.env
+  chown -R 1000:1000 $DIR/releases/"$1"
 }
-deploy() { (cd $DIR/releases/"$1" && exec sh scripts/deploy.sh "${2:-activate}") > $DIR/log 2>&1; }
+SOCKET=/var/run/docker.sock RUN=cd-$NAME-activate-1
+start() { # version, command, more for docker
+  docker run -d --init --name $RUN --label cd.project=$NAME --user 1000:1000 --cap-drop ALL --security-opt no-new-privileges --log-opt max-size=20m \
+    -e HOME=/tmp -e DEPLOY_DIR -e DEPLOY_URL -e COMPOSE_PROJECT_NAME --network host --cpus 2 --memory 1g --pids-limit 512 --read-only --tmpfs /tmp \
+    --mount type=bind,src=$SOCKET,dst=$SOCKET --group-add "$(stat -c %g $SOCKET)" --mount type=bind,src=$DIR/releases,dst=$DIR/releases,readonly \
+    --mount "type=bind,src=$DEPLOY_DIR,dst=$DEPLOY_DIR" -w $DIR/releases/"$1" ${3:-} $NAME:tools sh scripts/deploy.sh "${2:-activate}" > /dev/null
+}
+ended() { # its exit code
+  local code
+  code=$(docker wait $RUN)
+  docker logs $RUN > $DIR/log 2>&1
+  docker rm $RUN > /dev/null
+  return "$code"
+}
+deploy() { start "$@" && ended; }
 served() { curl -s -m 3 $DEPLOY_URL/version.json | grep -o '[0-9a-f]\{40\}'; }
 status() { curl -s -m 3 -o /dev/null -w '%{http_code}' $DEPLOY_URL/api/status || :; }
 of() { docker ps -aq --no-trunc --filter label=com.docker.compose.project=$NAME --filter label=com.docker.compose.service="$1"; }
@@ -112,6 +131,13 @@ docker compose -f $DIR/data/deploy/by-hand/compose.yml up -d 2> /dev/null
 for _ in {1..40}; do [ "$(status)" != 200 ] || break; sleep 1; done
 write
 before=$(running)
+for label in some=thing cd.project=another; do
+  docker run -d --name $NAME-foreign --init --label $label -v $DIR/data:/data $NAME:good sleep 600 > /dev/null
+  deploy good && fail 'went live while another container uses the data'
+  docker rm -f $NAME-foreign > /dev/null
+  grep -q "$NAME-foreign" $DIR/log && grep -q 'uses the data too' $DIR/log && [ "$(running)" = "$before" ] || fail "a foreign container with $label"
+done
+echo 'ok   a foreign container on the data is refused, also one of another project of the CD program'
 deploy good && fail 'went on without a way back'
 grep -q 'no way back' $DIR/log && [ "$(running)" = "$before" ] && [ "$(status)" = 200 ] || fail 'the first deploy without current'
 echo 'ok   the first deploy without deploy/current is refused, the old containers run on'
@@ -186,30 +212,32 @@ deploy bad && fail 'went live without a library'
 mv $DIR/away $DIR/shows
 expect 'a missing library folder changes nothing' $NEXT 1
 
-(cd $DIR/data && exec 9< . && flock 9 && sleep 3) & sleep 0.5
+docker run -d --rm --name $NAME-lock --label cd.project=$NAME -v $DIR/data:$DIR/data -w $DIR/data $NAME:tools sh -c 'exec 9< .; flock 9; sleep 600' > /dev/null
+sleep 1
 deploy bad && fail 'two at once'
 grep -q 'Another deploy is running' $DIR/log || fail 'two at once: wrong message'
-wait $!
+docker rm -f $NAME-lock > /dev/null
 expect 'two at once: the second one waits' $NEXT 1
 
-(cd $DIR/releases/bad && exec setsid sh scripts/deploy.sh activate) > $DIR/log 2>&1 & pid=$!
+# As the CD program does when the time is up.
+start bad
 until [ -d $DIR/data/deploy/before ]; do sleep 0.1; done
-kill -TERM $pid
-code=0; wait $pid || code=$?
+docker stop -t 60 $RUN > /dev/null
+code=0; ended || code=$?
 [ $code = 143 ] || fail "stopped from outside: exit $code"
-expect 'stopped from outside: undone' $NEXT 1
+expect 'stopped from outside, a minute to undo: undone' $NEXT 1
 
 # Killed between writing `current` and moving `before`: PATH leads to an `mv` that kills there.
-mkdir $DIR/bin
-cat > $DIR/bin/mv <<'X'
+mkdir $DIR/releases/bin
+cat > $DIR/releases/bin/mv <<'X'
 #!/bin/sh
 /bin/mv "$@" || exit
 [ "$2" != deploy/current ] || kill -9 $PPID
 X
-chmod +x $DIR/bin/mv
+chmod +x $DIR/releases/bin/mv
 for again in undo activate; do
   write
-  PATH=$DIR/bin:$PATH deploy v2 && fail 'was not killed at the end'
+  deploy v2 activate "-e PATH=$DIR/releases/bin:/usr/local/bin:/usr/bin:/bin" && fail 'was not killed at the end'
   [ "$(cat $DIR/data/deploy/current)" = $DIR/releases/v2 ] && [ -d $DIR/data/deploy/before ] || fail 'was not killed at that place'
   [ "$(status)" = 503 ] || fail 'users got in before the end'
   if [ $again = undo ]; then deploy next undo || fail 'undo at the end'; else deploy bad && fail 'a bad version went live'; fi
@@ -218,13 +246,12 @@ done
 
 for n in $(seq "$1"); do
   write
-  (cd $DIR/releases/bad && exec setsid sh scripts/deploy.sh activate) > $DIR/log 2>&1 & pid=$!
+  start bad
   after=$((RANDOM % 14)).$((RANDOM % 10))
   sleep $after
   marker=$([ -d $DIR/data/deploy/before ] && echo unchecked || echo 'not started')
-  pkill -9 -s $pid || : # the session: docker puts its compose into a group of its own, and in the real thing all die with the container
-  wait $pid 2> /dev/null || :
-  while pkill -9 -s $pid; do sleep 0.1; done # one that was started at that moment would still hold the lock
+  docker kill $RUN > /dev/null 2>&1 || :
+  ended || :
   if [ $((n % 2)) = 1 ]; then
     deploy next undo || fail "undo after a kill after $after s"
     expect "killed after $after s ($marker), undo" $NEXT 1
