@@ -1,10 +1,11 @@
 services:
   matro:
     build:
-      dockerfile: apps/server/Dockerfile.nvidia
+      dockerfile: Dockerfile
       args:
-        NVIDIA_DRIVER_BRANCH: ${MATRO_NVIDIA_DRIVER_BRANCH:-595-server}
-        NVIDIA_PACKAGE_VERSION: ${MATRO_NVIDIA_PACKAGE_VERSION:?Set the NVIDIA package version matching the loaded host driver}
+        # Empty: the build reads the version of the driver that this machine has loaded.
+        NVIDIA_DRIVER_BRANCH: ${MATRO_NVIDIA_DRIVER_BRANCH:-}
+        NVIDIA_PACKAGE_VERSION: ${MATRO_NVIDIA_PACKAGE_VERSION:-}
     devices:
       - /dev/nvidia0:/dev/nvidia0
       - /dev/nvidiactl:/dev/nvidiactl
