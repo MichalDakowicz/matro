@@ -1,6 +1,5 @@
 {
   "name": "@matro/desktop",
-  "version": "0.10.1",
   "private": true,
   "main": "main.cjs",
   "scripts": {
