@@ -50,11 +50,12 @@ USER node
 ENTRYPOINT ["cloudflared"]
 X
 
+SCHEMA=$(docker run --rm $NAME:good node -p "require('./packages/core/server/db').SCHEMA_VERSION")
 # An image that says $2, and with $3 one with a newer schema that changes every row at its start.
 image() {
   local more=
   [ -z "${3:-}" ] || more="USER root
-RUN sed -i 's/^const SCHEMA_VERSION = 1;/const SCHEMA_VERSION = 2;/; s/PRAGMA user_version = .{SCHEMA_VERSION};/PRAGMA user_version = 2; UPDATE users SET created = 99;/' packages/core/server/db.js && grep -q created.=.99 packages/core/server/db.js
+RUN sed -i 's/^const SCHEMA_VERSION = $SCHEMA;/const SCHEMA_VERSION = $((SCHEMA + 1));/; s/PRAGMA user_version = .{SCHEMA_VERSION};/& UPDATE users SET created = 99;/' packages/core/server/db.js && grep -q 'SCHEMA_VERSION = $((SCHEMA + 1));' packages/core/server/db.js && grep -q created.=.99 packages/core/server/db.js
 USER node"
   printf 'FROM %s:good\n%s\nENV DEPLOY_COMMIT=%s\n' $NAME "$more" "$2" | docker build -q -t $NAME:"$1" - > /dev/null
 }
@@ -104,10 +105,10 @@ player() { # path, more JSON
 }
 fail() { echo "FAIL $*"; cat $DIR/log; exit 1; }
 # The version is live and open, its schema fits, every row is there, and the tunnel is the same container as at the beginning.
-expect() { # what, commit, schema
+expect() { # what, commit, schema: 1 for the one of today, 2 for the newer one
   [ "$(served)" = "$2" ] || fail "$1: serves $(served)"
   [ "$(status)" = 200 ] || fail "$1: status $(status)"
-  [ "$(sql "SELECT (SELECT user_version FROM pragma_user_version), (SELECT COUNT(*) FROM users), (SELECT COUNT(*) > 0 FROM users WHERE created = 99), (SELECT integrity_check FROM pragma_integrity_check)")" = "[[$3,$users,$(($3 - 1)),\"ok\"]]" ] || fail "$1: database $(sql 'SELECT COUNT(*) FROM users')"
+  [ "$(sql "SELECT (SELECT user_version FROM pragma_user_version), (SELECT COUNT(*) FROM users), (SELECT COUNT(*) > 0 FROM users WHERE created = 99), (SELECT integrity_check FROM pragma_integrity_check)")" = "[[$((SCHEMA + $3 - 1)),$users,$(($3 - 1)),\"ok\"]]" ] || fail "$1: database $(sql 'SELECT COUNT(*) FROM users')"
   [ ! -e $DIR/data/deploy/before ] && [ ! -e $DIR/data/deploy/started ] || fail "$1: still marked as unfinished"
   [ "$(outside)" = "{\"commit\":\"$2\"}" ] || fail "$1: outside $(outside)"
   [ "$(sed -n 's/^DEPLOY_COMMIT=//p' "$(cat $DIR/data/deploy/current)/.env")" = "$2" ] || fail "$1: current is $(cat $DIR/data/deploy/current)"
