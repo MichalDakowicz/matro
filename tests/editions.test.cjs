@@ -160,3 +160,66 @@ test('a mixed batch keeps each show\'s own dismissal, whichever show comes first
     assert.equal(patch.b2.hidden, false, order + ': B was never dismissed');
   }
 });
+
+test('season-edition helpers suggest targets, build edition filenames, and sort standard encodes before named cuts', async () => {
+  const { defaultEditionLabel, sanitizeEditionLabel, suggestSeasonAttachments, editionFilename } = await import('../packages/core/client/season-editions.js');
+  const { compareEditions } = await import('../packages/core/client/watch-progress.js');
+  const { titleWithoutEdition } = await import('../packages/core/client/editions.js');
+
+  assert.equal(defaultEditionLabel('DC'), "Director's Cut");
+  assert.equal(defaultEditionLabel('ext'), 'Extended');
+  assert.equal(defaultEditionLabel('Uncut_Cut'), 'Uncut Cut');
+  assert.equal(sanitizeEditionLabel("Director's/Cut {bad}"), "Director's Cut bad");
+
+  const standard = [21, 22, 23, 24].map(n => ({
+    id: `s1e${n}`, kind: 'show', group: 'Neon Genesis Evangelion', season: 1, episode: n,
+    path: `/mnt/media/Shows/Neon Genesis Evangelion/S01/S01E${n} Neon Genesis Evangelion (1995) [720p].mkv`
+  }));
+  const dc = [21, 22, 23, 24].map((n, i) => ({
+    id: `dc${n}`, kind: 'show', group: 'Neon Genesis Evangelion', season: 1, episode: i + 1, seasonGroup: 'DC',
+    path: `/mnt/media/Shows/Neon Genesis Evangelion/DC/DC ${n} Neon Genesis Evangelion (1995) [720p].mkv`
+  }));
+  const matches = suggestSeasonAttachments(dc, standard, 'DC');
+  assert.deepEqual([...matches], [['dc21', 's1e21'], ['dc22', 's1e22'], ['dc23', 's1e23'], ['dc24', 's1e24']]);
+
+  // Numbers inside the show title ("24") or release year "(2001)" are not mistaken for episode numbers.
+  const show24 = [{ id: 't5', kind: 'show', group: '24', season: 1, episode: 5, path: '/shows/24/S01/24.S01E05.mkv' }];
+  const cut24 = [{ id: 'c5', kind: 'show', group: '24', season: 1, episode: 1, seasonGroup: 'DC', path: '/shows/24/DC/DC 05 24 (2001) [1080p].mkv' }];
+  assert.equal(suggestSeasonAttachments(cut24, show24, 'DC').get('c5'), 't5');
+
+  // Unnumbered bonus files are left skipped by default, and explicit S02E04 picks season 2.
+  const multi = [
+    { id: 'm1', kind: 'show', group: 'Show', season: 1, episode: 4, path: '/s/S01/Show.S01E04.mkv' },
+    { id: 'm2', kind: 'show', group: 'Show', season: 2, episode: 4, path: '/s/S02/Show.S02E04.mkv' },
+  ];
+  const extras = [
+    { id: 'x1', kind: 'show', group: 'Show', season: 1, episode: 1, seasonGroup: 'Cut', path: '/s/Cut/Show.S02E04.Cut.mkv' },
+    { id: 'x2', kind: 'show', group: 'Show', season: 1, episode: 2, seasonGroup: 'Cut', path: '/s/Cut/Bonus Interview.mkv' },
+  ];
+  const multiMatches = suggestSeasonAttachments(extras, multi, 'Cut');
+  assert.equal(multiMatches.get('x1'), 'm2');
+  assert.equal(multiMatches.get('x2'), null);
+
+  assert.equal(
+    editionFilename(standard[0].path, dc[0].path, "Director's Cut"),
+    "S01E21 Neon Genesis Evangelion (1995) {edition-Director's Cut} [720p].mkv"
+  );
+  assert.equal(
+    editionFilename('/s/S01/S01E21 Show (1995) [720p].mkv', '/s/DC/DC 21 Show (1995) [1080p].mp4', "Director's Cut"),
+    "S01E21 Show (1995) {edition-Director's Cut} [1080p].mp4"
+  );
+  assert.equal(
+    editionFilename('/s/S03/Show.S03E04.1080p.WEB-DL.Part.2.mkv', '/s/DC/DC 4.mkv', 'Extended'),
+    'Show.S03E04.1080p.WEB-DL.Part.2 {edition-Extended}.mkv'
+  );
+
+  // Quality-only standard encodes sort before cut editions regardless of dot vs bracket naming.
+  const dotStd = { id: '1', kind: 'show', path: '/s/Show.S01E21.720p.mkv', editionLabel: '720p' };
+  const dotCut = { id: '2', kind: 'show', path: "/s/Show.S01E21.{edition-Director's Cut}.720p.mkv", editionLabel: "Director's Cut · 720p" };
+  assert.deepEqual([dotCut, dotStd].sort(compareEditions).map(i => i.id), ['1', '2']);
+
+  assert.equal(
+    titleWithoutEdition({ kind: 'show', title: "S01E21 Neon Genesis Evangelion (1995) {edition-Director's Cut}", editionLabel: "Director's Cut · 720p" }),
+    'S01E21 Neon Genesis Evangelion (1995)'
+  );
+});

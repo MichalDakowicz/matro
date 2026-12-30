@@ -11,7 +11,8 @@ const { remote } = require('./ssh-media.cjs');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { mediaArgs } = require('./open-with.cjs');
-const { scan, describe, groupFolders, existingShowGroups, applyPreludes, sidecars, keepSidecar, SIDECAR, extensions, probe, probeDurations, probeWithDurationKey, run, ffmpeg } = require('./media.cjs');
+const { scan, describe, groupFolders, existingShowGroups, applyPreludes, sidecars, keepSidecar, SIDECAR, extensions, probe, probeDurations, probeWithDurationKey, run, ffmpeg, idFor } = require('./media.cjs');
+const { containsPath, editionFilename, sanitizeEditionLabel, verifyEditionMerge, findMatchingSidecars, executeEditionMoves, migrateUserStateIds } = require('../attach-editions-fs.cjs');
 const { nearEndMinutes, reconcileProgress } = require('../client/watch-progress.js');
 const { createStreamServer } = require('./stream.cjs');
 const { createPreviews } = require('./previews.cjs');
@@ -359,6 +360,47 @@ app.whenReady().then(async () => {
       if (!(await fs.stat(result.filePaths[0])).isFile()) throw new Error('Choose a video file.');
       state.preludes[options.key] = path.resolve(result.filePaths[0]);
     }
+    return rescan();
+  });
+  handle('library:attach-editions', async options => {
+    const groupId = options?.key, label = sanitizeEditionLabel(options?.label), attachments = options?.attachments;
+    if (typeof groupId !== 'string' || !groupId) throw new Error('Choose a show.');
+    if (!label) throw new Error('Enter an edition label.');
+    if (!Array.isArray(attachments) || !attachments.length || attachments.length > 500) throw new Error('Choose at least one episode to attach.');
+    const byId = new Map(state.items.map(item => [item.id, item]));
+    const seenSources = new Set(), seenDest = new Set(), plans = [];
+    for (const pair of attachments) {
+      if (!pair || typeof pair.sourceId !== 'string' || typeof pair.targetId !== 'string') throw new Error('Each attachment needs a source and target episode.');
+      if (seenSources.has(pair.sourceId)) throw new Error('Each file can only be attached once.');
+      seenSources.add(pair.sourceId);
+      const source = byId.get(pair.sourceId), target = byId.get(pair.targetId);
+      if (!source || !target) throw new Error('One of the selected episodes is no longer in the library.');
+      if (source.kind !== 'show' || target.kind !== 'show' || source.groupId !== groupId || target.groupId !== groupId) throw new Error('Both files must belong to this show.');
+      if (source.prelude || target.prelude) throw new Error('A show prelude cannot be attached this way.');
+      if (!source.seasonGroup) throw new Error('Only files from a sub-season folder can be attached.');
+      if (target.seasonGroup || !Number.isInteger(target.season) || target.season <= 0) throw new Error('Choose a numbered season episode as the target.');
+      if (remote.isRemote(source.path) || remote.isRemote(target.path)) throw new Error('Files on an SSH source cannot be renamed from Matro.');
+      const destDir = path.dirname(target.path);
+      const destName = editionFilename(target.path, source.path, label);
+      const destPath = path.join(destDir, destName);
+      if (target.root && !containsPath(path.resolve(target.root), destPath)) throw new Error('Target path is outside the library folder.');
+      if (!verifyEditionMerge({ targetPath: target.path, destPath, groupKey: groupId, season: target.season, episode: target.episode })) {
+        throw new Error(`Episode S${target.season} E${target.episode} does not have an episode number in its filename, so editions cannot attach to it.`);
+      }
+      const destKey = destPath.toLowerCase();
+      if (seenDest.has(destKey)) throw new Error('Two files cannot be attached to the same episode with the same label.');
+      seenDest.add(destKey);
+      const sourceStatInfo = await fs.lstat(source.path).catch(() => null);
+      if (!sourceStatInfo || !sourceStatInfo.isFile()) throw new Error('One of the source files is missing on disk.');
+      const destExists = await fs.lstat(destPath).then(() => true, error => error.code !== 'ENOENT');
+      if (destExists) throw new Error(`A file named "${destName}" already exists.`);
+      const matchingSidecars = await findMatchingSidecars(source.path, destPath);
+      plans.push({ source, target, destPath, newId: idFor(destPath), sidecars: matchingSidecars });
+    }
+    await executeEditionMoves(plans.map(p => ({ sourcePath: p.source.path, destPath: p.destPath, sidecars: p.sidecars })));
+    const idMap = new Map(plans.map(p => [p.source.id, p.newId]));
+    migrateUserStateIds(state, idMap);
+    await persist();
     return rescan();
   });
   // The page only names a title; the address is built here so nothing but TMDB and IMDb title pages can ever be opened.
