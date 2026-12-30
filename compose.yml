@@ -28,7 +28,8 @@ services:
       - {type: bind, source: "${DEPLOY_DIR:?}", target: /data, bind: {create_host_path: false}}
       - {type: bind, source: "${MATRO_MEDIA_DIR:?}", target: /media, bind: {create_host_path: false}}
       - {type: bind, source: "${MATRO_MOVIES_DIR:?}", target: "${MATRO_MOVIES_TARGET:-/library/Movies}", read_only: true, bind: {create_host_path: false}}
-      - {type: bind, source: "${MATRO_SHOWS_DIR:?}", target: "${MATRO_SHOWS_TARGET:-/library/Shows}", read_only: true, bind: {create_host_path: false}}
+      # Writable so the head account can rename and attach sub-season files as episode editions.
+      - {type: bind, source: "${MATRO_SHOWS_DIR:?}", target: "${MATRO_SHOWS_TARGET:-/library/Shows}", bind: {create_host_path: false}}
       - {type: bind, source: "${MATRO_FCM_FILE:?}", target: /run/secrets/fcm.json, read_only: true, bind: {create_host_path: false}}
   # Says nothing about the version, so `up` leaves it running. A new image here restarts it once. It must not depend on matro.
   cloudflared:
