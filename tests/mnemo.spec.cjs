@@ -1,5 +1,5 @@
 // Mnemo link, ratings and What to watch in the web UI, run in the desktop receiver with a mocked Mnemo, TMDB and Ollama.
-const { test, expect, _electron: electron } = require('@playwright/test');
+const { test, expect } = require('@playwright/test');
 const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
@@ -26,7 +26,7 @@ const recommendations = [
   { id: 157336, title: 'Interstellar', release_date: '2014-11-05' }
 ];
 
-async function start({ rpc = {}, ollama = { url: '' }, who = 'head' } = {}) {
+async function start(browser, { rpc = {}, ollama = { url: '' }, who = 'head', initScript } = {}) {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'matro-mnemo-ui-'));
   const mnemoCalls = [], searches = [], handlers = {
     link_start: () => ({ code: `ABCD-${mnemoCalls.filter(c => c.name === 'link_start').length}XYZ`, secret: 's', expires_at: new Date(Date.now() + 600_000).toISOString() }),
@@ -71,12 +71,10 @@ async function start({ rpc = {}, ollama = { url: '' }, who = 'head' } = {}) {
   app.scanner.refresh = () => {};
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   const base = `http://127.0.0.1:${server.address().port}`;
-  const env = { ...process.env, MATRO_USER_DATA: path.join(root, 'profile'), MATRO_WEB_URL: base };
-  delete env.ELECTRON_RUN_AS_NODE;
-  const browser = await electron.launch({ args: [path.resolve(__dirname, 'web-host.cjs')], env });
-  const page = await browser.firstWindow();
-  await browser.evaluate(({ BrowserWindow }) => { BrowserWindow.getAllWindows()[0].show(); });
-  await page.setViewportSize({ width: 1280, height: 860 });
+  const context = await browser.newContext({ serviceWorkers: 'block', viewport: { width: 1280, height: 860 } });
+  const page = await context.newPage();
+  if (initScript) await page.addInitScript(initScript);
+  await page.goto(base);
   const login = async () => {
     await page.getByRole('textbox', { name: 'Username', exact: true }).fill(who);
     await page.getByLabel('Password', { exact: true }).fill(PASSWORD);
@@ -89,7 +87,7 @@ async function start({ rpc = {}, ollama = { url: '' }, who = 'head' } = {}) {
     page, api, login, mnemoCalls, searches, handlers, base, ownerId,
     ratings: async () => (await api('GET', '/api/library')).ratings || {},
     async close() {
-      await browser.close();
+      await context.close();
       server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); db.close();
       await fs.rm(root, { recursive: true, force: true, maxRetries: 8, retryDelay: 100 });
     }
@@ -105,8 +103,11 @@ async function linkNow(h) {
 // Escape folds an open rating drawer first and closes the page the second time.
 const leave = async page => { await page.keyboard.press('Escape'); if (await page.locator('#detail-overlay').count()) await page.keyboard.press('Escape'); };
 const openTitle = (page, name) => page.getByRole('button', { name: `Open ${name}`, exact: true }).first().click();
-test('account settings link Mnemo with a code, wait for approval and unlink after confirming', async () => {
-  const h = await start();
+test('account settings link Mnemo with a code, wait for approval and unlink after confirming', async ({ browser }) => {
+  const h = await start(browser, { initScript: () => {
+    const raw = window.setTimeout;
+    window.setTimeout = (fn, ms, ...args) => raw(fn, ms === 2000 ? 100 : ms, ...args);
+  } });
   try {
     const { page } = h;
     await openProfile(page);
@@ -131,8 +132,8 @@ test('account settings link Mnemo with a code, wait for approval and unlink afte
   } finally { await h.close(); }
 });
 
-test('ratings use Mnemo scales: overall, four categories, per season, cleared, kept on reload', async () => {
-  const h = await start();
+test('ratings use Mnemo scales: overall, four categories, per season, cleared, kept on reload', async ({ browser }) => {
+  const h = await start(browser);
   try {
     const { page } = h;
     const field = async (key, name) => (await h.ratings())[key]?.[name] ?? 0;
@@ -219,19 +220,20 @@ test('ratings use Mnemo scales: overall, four categories, per season, cleared, k
   } finally { await h.close(); }
 });
 
-test('a saved rating survives a late Mnemo read and the next edit sends only what changed', async () => {
-  const h = await start();
+test('a saved rating survives a late Mnemo read and the next edit sends only what changed', async ({ browser }) => {
+  const h = await start(browser);
   try {
     const { page } = h;
     await linkNow(h);
     const puts = [];
     page.on('request', request => { if (request.method() === 'PUT' && request.url().includes('/api/ratings/')) puts.push(request.postDataJSON()); });
     // The read leaves before the edit and arrives after its save has settled: it describes a title nobody had rated yet.
-    let delivered;
+    let delivered, releaseLate;
     const late = new Promise(resolve => { delivered = resolve; });
+    const hold = new Promise(resolve => { releaseLate = resolve; });
     await page.route('**/api/mnemo/title/movie%3A603', async route => {
       const response = await route.fetch();
-      await sleep(1800);
+      await hold;
       await route.fulfill({ response });
       delivered();
     }, { times: 1 });
@@ -240,8 +242,9 @@ test('a saved rating survives a late Mnemo read and the next edit sends only wha
     await box.getByRole('button', { name: 'Your rating for The Matrix' }).click();
     await box.getByRole('slider', { name: 'Overall, out of 5' }).fill('3.7');
     await expect.poll(async () => (await h.ratings())['movie:603']?.overall).toBe(3.7);
+    releaseLate();
     await late;
-    await sleep(200);
+    await sleep(50);
     await expect(box.locator('[data-rate-field="overall"] output')).toHaveText('3.7 / 5');
     await box.getByRole('button', { name: 'Story 5.0 of 5', exact: true }).click();
     await expect.poll(async () => (await h.ratings())['movie:603']?.story).toBe(5);
@@ -250,13 +253,15 @@ test('a saved rating survives a late Mnemo read and the next edit sends only wha
   } finally { await h.close(); }
 });
 
-test('the featured carousel opens What to watch as a page: reels spin, picks land with a reason, a pick opens the title and Esc goes back', async () => {
-  const h = await start();
+test('the featured carousel opens What to watch as a page: reels spin, picks land with a reason, a pick opens the title and Esc goes back', async ({ browser }) => {
+  const h = await start(browser);
   try {
     const { page } = h;
     const pick = (key, itemId, title) => ({ key, itemId, title, year: 1999, reason: `Because you liked ${title}.` });
     const data = { picks: [pick('movie:348', 'alien', 'Alien'), pick('movie:329865', 'arrival', 'Arrival'), pick('local:primer', 'primer', 'Primer')], discover: [{ key: 'movie:335984', title: 'Blade Runner 2049', year: 2017, reason: 'Close in tone.' }], source: 'ollama', cached: false, generatedAt: new Date().toISOString(), canSearchDownloads: true, canRequest: false };
-    await page.route('**/api/what-to-watch', async route => { await sleep(900); await route.fulfill({ contentType: 'application/json', body: JSON.stringify(data) }); });
+    let releasePicks;
+    const holdPicks = new Promise(resolve => { releasePicks = resolve; });
+    await page.route('**/api/what-to-watch', async route => { await holdPicks; await route.fulfill({ contentType: 'application/json', body: JSON.stringify(data) }); });
     // No pill on the landing page and no dice in the dock: the way in sits under the featured title.
     await expect(page.locator('.landing-tools')).toHaveCount(0);
     await expect(page.getByRole('navigation', { name: 'Library' }).getByRole('button', { name: 'What to watch' })).toHaveCount(0);
@@ -267,6 +272,7 @@ test('the featured carousel opens What to watch as a page: reels spin, picks lan
     await expect(view.getByRole('heading', { name: 'What to watch', level: 1 })).toBeFocused();
     await expect(view.locator('.watch-reel').first()).toBeVisible();
     await shot(page, '21-watch-reels');
+    releasePicks();
     // While the cards land nothing in them can take focus or a click; the side column waits too.
     await expect(view.locator('.watch-cards [data-detail]').first()).toBeAttached();
     await expect(view.locator('.watch-body')).toHaveAttribute('inert', '');

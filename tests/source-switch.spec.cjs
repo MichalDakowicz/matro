@@ -89,10 +89,10 @@ test('the local desktop opens server movie requests without changing playback so
   }
 });
 
-test('the visible switch connects, remembers receiver mode, preserves remote isolation and returns to the local library', async () => {
+test('the visible switch connects, remembers receiver mode, preserves remote isolation and returns to the local library', async ({}, testInfo) => {
   // A window opened by a window can take the focus for a moment on Windows, past test-window.cjs, and swallow typing.
   test.skip(process.platform === 'win32' && !process.env.CI, 'Takes the focus on a working screen; runs in CI.');
-  const root = path.resolve(__dirname, '../.test-media', `source-switch-${Date.now()}`); await fs.mkdir(root, { recursive: true });
+  const root = testInfo.outputPath('source-switch'); await fs.mkdir(root, { recursive: true });
   const progress = { demo: { position: 120, duration: 1000, updated: 1 } };
   await fs.writeFile(path.join(root, 'library.json'), JSON.stringify({ libraryVersion: 2, folders: [], items: [], progress, queue: [], preferences: { autoplay: true, volume: .5 } }));
   const server = http.createServer((req, res) => { res.setHeader('content-type', req.url === '/api/status' ? 'application/json' : 'text/html'); res.end(req.url === '/api/status' ? '{"setup":false,"user":null}' : '<h1>Server library</h1>'); });
@@ -140,8 +140,8 @@ test('the visible switch connects, remembers receiver mode, preserves remote iso
   } finally { await close(app); server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); }
 });
 
-test('an unreachable remembered server leaves the source settings available', async () => {
-  const root = path.resolve(__dirname, '../.test-media', `offline-source-${Date.now()}`); await fs.mkdir(root, { recursive: true });
+test('an unreachable remembered server leaves the source settings available', async ({}, testInfo) => {
+  const root = testInfo.outputPath('offline-source'); await fs.mkdir(root, { recursive: true });
   const server = http.createServer(); await new Promise(resolve => server.listen(0, '127.0.0.1', resolve)); const port = server.address().port; await new Promise(resolve => server.close(resolve));
   await fs.writeFile(path.join(root, 'server.json'), JSON.stringify({ url: `http://127.0.0.1:${port}`, enabled: true }));
   const app = await launch(root);

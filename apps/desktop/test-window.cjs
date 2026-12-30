@@ -36,6 +36,8 @@ module.exports = function configureTestWindows(app) {
       win[name] = (...args) => { call(...args); letGo(win); setTimeout(letGo, 100, win); };
     }
     win.show = () => win.showInactive();
+    // A window left hidden on Windows still throttles rAF to ~0.5 Hz, adding ~2s to every Playwright click stability check.
+    win.once('ready-to-show', () => win.show());
     win.on('closed', letAllGo);
     win.focus = win.moveTop = win.minimize = win.setAlwaysOnTop = () => {};
   });

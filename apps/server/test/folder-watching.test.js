@@ -43,7 +43,7 @@ test('file changes update the client catalog revision and admin folder edits upd
     return handle;
   });
 
-  const { app, server, library, root, media, stop } = await fixture(t);
+  const { app, server, library, root, media, stop } = await fixture(t, { watchDelay: 50 });
   await library.addFolder(media);
   const admin = app.auth.create(await app.createUser('head', 'test passphrase', 'admin'));
   const viewer = app.auth.create(await app.createUser('viewer', 'test passphrase', 'viewer'));

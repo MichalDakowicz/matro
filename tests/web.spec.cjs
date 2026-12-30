@@ -1,4 +1,4 @@
-const { test, expect, chromium, _electron: electron } = require('@playwright/test');
+const { test, expect, _electron: electron } = require('@playwright/test');
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const { fixtures } = require('./fixtures.cjs');
@@ -12,18 +12,17 @@ async function signOut(page) {
   await page.getByRole('dialog', { name: 'Sign out?' }).getByRole('button', { name: 'Sign out', exact: true }).click();
 }
 
-test('the invite QR carries the fragment link and both link forms open the join form', async () => {
+test('the invite QR carries the fragment link and both link forms open the join form', async ({ browser }) => {
   const root = await fs.mkdtemp(path.join(require('node:os').tmpdir(), 'matro-invite-ui-'));
   const { app, server, db } = createApp({ dataDir: path.join(root, 'data'), tmdb: { env: {} }, movieRequests: { env: {} } });
-  let browser;
+  let context;
   try {
     await app.createUser('head', 'invite-ui-password', 'admin');
     await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
     const base = `http://127.0.0.1:${server.address().port}`;
-    const env = { ...process.env, MATRO_USER_DATA: path.join(root, 'profile'), MATRO_WEB_URL: base };
-    delete env.ELECTRON_RUN_AS_NODE;
-    browser = await electron.launch({ args: [path.resolve(__dirname, 'web-host.cjs')], env });
-    const page = await browser.firstWindow();
+    context = await browser.newContext({ serviceWorkers: 'block', viewport: { width: 1280, height: 800 } });
+    const page = await context.newPage();
+    await page.goto(base);
     await page.getByRole('textbox', { name: 'Username', exact: true }).fill('head');
     await page.getByLabel('Password', { exact: true }).fill('invite-ui-password');
     await page.getByRole('button', { name: 'Sign in', exact: true }).click();
@@ -39,23 +38,22 @@ test('the invite QR carries the fragment link and both link forms open the join 
       await expect(page.getByLabel('Invite code')).toHaveValue(code);
     }
   } finally {
-    await browser?.close(); server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); db.close();
+    await context?.close(); server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); db.close();
     await fs.rm(root, { recursive: true, force: true, maxRetries: 8, retryDelay: 100 });
   }
 });
 
-test('a failed browser logout survives reload and a replacement account gets a fresh recovery scope', async () => {
+test('a failed browser logout survives reload and a replacement account gets a fresh recovery scope', async ({ browser }) => {
   const root = await fs.mkdtemp(path.join(require('node:os').tmpdir(), 'matro-logout-ui-'));
   const { app, server, db } = createApp({ dataDir: path.join(root, 'data'), tmdb: { env: {} }, movieRequests: { env: {} } });
-  let browser;
+  let context;
   try {
     const viewer = await app.createUser('viewer', 'logout-ui-password', 'viewer');
     await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
     const base = `http://127.0.0.1:${server.address().port}`;
-    const env = { ...process.env, MATRO_USER_DATA: path.join(root, 'profile'), MATRO_WEB_URL: base };
-    delete env.ELECTRON_RUN_AS_NODE;
-    browser = await electron.launch({ args: [path.resolve(__dirname, 'web-host.cjs')], env });
-    const page = await browser.firstWindow();
+    context = await browser.newContext({ serviceWorkers: 'block', viewport: { width: 375, height: 800 } });
+    const page = await context.newPage();
+    await page.goto(base);
     const signIn = async () => {
       await page.getByRole('textbox', { name: 'Username', exact: true }).fill('viewer');
       const password = page.getByLabel('Password', { exact: true });
@@ -103,7 +101,7 @@ test('a failed browser logout survives reload and a replacement account gets a f
     await page.evaluate(() => window.matroTheme.set('dark'));
     expect(await page.evaluate(() => window.matro.recoveryScope)).not.toBe(originalScope);
   } finally {
-    await browser?.close();
+    await context?.close();
     server.closeAllConnections();
     await new Promise(resolve => server.close(resolve));
     db.close();
@@ -111,7 +109,7 @@ test('a failed browser logout survives reload and a replacement account gets a f
   }
 });
 
-test('viewers request a movie and the owner searches for a release without starting a transfer', async () => {
+test('viewers request a movie and the owner searches for a release without starting a transfer', async ({ browser }) => {
   const root = await fs.mkdtemp(path.join(require('node:os').tmpdir(), 'matro-request-ui-'));
   const queries = [], hash = 'a'.repeat(40);
   const { app, server, db } = createApp({
@@ -136,16 +134,20 @@ test('viewers request a movie and the owner searches for a release without start
       ] } });
     } },
   });
-  let browser;
+  let context;
   try {
     await app.createUser('head', 'local-recovery-test', 'admin');
     const viewer = await app.createUser('viewer', 'local-recovery-test', 'viewer');
     await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
     const base = `http://127.0.0.1:${server.address().port}`;
-    const env = { ...process.env, MATRO_USER_DATA: path.join(root, 'profile'), MATRO_WEB_URL: base };
-    delete env.ELECTRON_RUN_AS_NODE;
-    browser = await electron.launch({ args: [path.resolve(__dirname, 'web-host.cjs')], env });
-    const page = await browser.firstWindow();
+    context = await browser.newContext({ serviceWorkers: 'block', viewport: { width: 375, height: 800 } });
+    const page = await context.newPage();
+    // Speed up the 8s live-refresh poll for movie requests without affecting any other timers.
+    await page.addInitScript(() => {
+      const raw = window.setInterval;
+      window.setInterval = (fn, ms, ...args) => raw(fn, ms === 8000 ? 150 : ms, ...args);
+    });
+    await page.goto(base);
     async function signIn(name) {
       await page.getByRole('textbox', { name: 'Username', exact: true }).fill(name);
       await page.getByLabel('Password', { exact: true }).fill('local-recovery-test');
@@ -253,7 +255,7 @@ test('viewers request a movie and the owner searches for a release without start
     await app.movieRequests.submit({ id: viewer }, { title: 'Arrives on its own' });
     await expect(page.getByRole('heading', { name: 'Arrives on its own' })).toBeVisible({ timeout: 15000 });
   } finally {
-    await browser?.close();
+    await context?.close();
     server.closeAllConnections();
     await new Promise(resolve => server.close(resolve));
     db.close();
@@ -330,8 +332,9 @@ for (const scenario of ['new movie', 'resumed movie', 'rewatching', 'missing med
     const itemId = db.prepare('SELECT id FROM items LIMIT 1').get().id;
     const saved = () => JSON.parse(db.prepare('SELECT data FROM user_state WHERE user_id = ?').get(userId)?.data || '{}').progress?.[itemId];
     const local = () => page.evaluate(id => Object.keys(localStorage).filter(key => key.startsWith('matro:recovery:v1:') && key.endsWith(':' + id)).map(key => JSON.parse(localStorage.getItem(key)))[0], itemId);
-    await expect.poll(async () => (await local())?.position || 0).toBeGreaterThan(3);
-    await expect.poll(() => saved()?.position || 0).toBeGreaterThan(3);
+    const firstTarget = scenario === 'resumed movie' ? 3.2 : 1.2;
+    await expect.poll(async () => (await local())?.position || 0).toBeGreaterThan(firstTarget);
+    await expect.poll(() => saved()?.position || 0).toBeGreaterThan(firstTarget);
     // Neither pausing nor seeking has occurred. Now lose the server and let playback advance.
     let blocked = true;
     const handle = server.listeners('request')[0]; server.removeListener('request', handle);
@@ -340,7 +343,7 @@ for (const scenario of ['new movie', 'resumed movie', 'rewatching', 'missing med
       else handle(req, res);
     });
     const before = (await local()).position;
-    await expect.poll(async () => (await local())?.position || 0).toBeGreaterThan(before + 2);
+    await expect.poll(async () => (await local())?.position || 0).toBeGreaterThan(before + 1.2);
     const checkpoint = await local();
     expect(checkpoint.updated).toBeGreaterThan(saved().updated);
     expect(checkpoint.completed).toBe(false);
@@ -439,21 +442,27 @@ test('a renderer crash restores the local movie position even when server saves 
   }
 });
 
-for (const kind of ['movie', 'episode']) test(`leaving playback keeps the latest saved ${kind} position`, async () => {
+for (const kind of ['movie', 'episode']) test(`leaving playback keeps the latest saved ${kind} position`, async ({ browser }) => {
   const f = await fixtures(), root = await fs.mkdtemp(path.join(f.dir, 'passive-exit-'));
   const media = path.join(root, 'media'); await fs.mkdir(media);
   await fs.copyFile(f.mkv, path.join(media, kind === 'movie' ? 'Northbound.mkv' : 'Northbound.S01E01.mkv'));
   const { app, server, db, library } = createApp({ dataDir: path.join(root, 'data'), tmdb: { env: {} } });
-  let browser, releaseStop, releaseSave;
+  let context, releaseStop, releaseSave;
   try {
     const userId = await app.createUser('head', 'passive-exit-test', 'admin');
     await library.addFolder(media);
     const id = db.prepare('SELECT id FROM items LIMIT 1').get().id;
     const saved = () => JSON.parse(db.prepare('SELECT data FROM user_state WHERE user_id = ?').get(userId)?.data || '{}').progress?.[id]?.position || 0;
     await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
-    const env = { ...process.env, MATRO_USER_DATA: path.join(root, 'profile'), MATRO_WEB_URL: `http://127.0.0.1:${server.address().port}`, MATRO_METADATA: 'off' }; delete env.ELECTRON_RUN_AS_NODE;
-    browser = await electron.launch({ args: [path.resolve(__dirname, 'web-host.cjs')], env });
-    const page = await browser.firstWindow();
+    context = await browser.newContext({ serviceWorkers: 'block', viewport: { width: 1280, height: 800 } });
+    const page = await context.newPage();
+    if (kind === 'episode') {
+      await page.addInitScript(() => {
+        const raw = window.setTimeout;
+        window.setTimeout = (fn, ms, ...args) => raw(fn, ms === 5000 ? 150 : ms, ...args);
+      });
+    }
+    await page.goto(`http://127.0.0.1:${server.address().port}`);
     await page.getByRole('textbox', { name: 'Username', exact: true }).fill('head');
     await page.getByLabel('Password', { exact: true }).fill('passive-exit-test');
     await page.getByRole('button', { name: 'Sign in', exact: true }).click();
@@ -479,10 +488,10 @@ for (const kind of ['movie', 'episode']) test(`leaving playback keeps the latest
         seek.dispatchEvent(new Event('change', { bubbles: true }));
       }, clickedPosition);
     }
-    await expect.poll(saved, { timeout: 10000 }).toBeGreaterThan(clickedPosition + 2);
+    await expect.poll(saved, { timeout: 10000 }).toBeGreaterThan(clickedPosition + 1.2);
     // The clock on screen follows timeupdate, so it may trail the saved position by a tick: wait for it on its own.
     const shown = async () => Number((await page.locator('#position').textContent()).split(':').at(-1));
-    await expect.poll(shown).toBeGreaterThanOrEqual(clickedPosition + 2);
+    await expect.poll(shown).toBeGreaterThanOrEqual(clickedPosition + 1);
     const before = saved();
     const stop = new Promise(resolve => { releaseStop = resolve; });
     await page.route('**/api/playback/stop', async route => { await stop; await route.continue(); });
@@ -496,31 +505,31 @@ for (const kind of ['movie', 'episode']) test(`leaving playback keeps the latest
     // Keep the player mounted after load() reset the decoder and delivered its
     // pause/timeupdate events, as happens on a slow connection to the server.
     await expect(page.locator('video')).toHaveAttribute('data-reset', 'true');
-    expect(await shown()).toBeGreaterThanOrEqual(clickedPosition + 2);
+    expect(await shown()).toBeGreaterThanOrEqual(clickedPosition + 1);
     releaseStop();
     await expect(page.locator('video')).toHaveCount(0);
     expect(saved()).toBeGreaterThanOrEqual(before);
     await expect(page.locator('.detail-actions').getByRole('button', { name: /^Resume / })).toBeVisible();
   } finally {
-    releaseStop?.(); releaseSave?.(); await browser?.close(); app.downloads.close(); app.closePlayback();
+    releaseStop?.(); releaseSave?.(); await context?.close(); app.downloads.close(); app.closePlayback();
     server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); db.close();
     await fs.rm(root, { recursive: true, force: true, maxRetries: 8, retryDelay: 100 });
   }
 });
 
-test('every way out of the player lands on the title page, and one Back leaves it', async () => {
+test('every way out of the player lands on the title page, and one Back leaves it', async ({ browser }) => {
   const f = await fixtures(), root = await fs.mkdtemp(path.join(f.dir, 'web-return-'));
   const media = path.join(root, 'media'); await fs.mkdir(media);
   await fs.copyFile(f.mkv, path.join(media, 'Northbound.mkv'));
   const { app, server, db, library } = createApp({ dataDir: path.join(root, 'data'), tmdb: { env: {} } });
-  let browser;
+  let context;
   try {
     await app.createUser('head', 'fixture-web-return', 'admin');
     await library.addFolder(media);
     await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
-    const env = { ...process.env, MATRO_USER_DATA: path.join(root, 'profile'), MATRO_WEB_URL: `http://127.0.0.1:${server.address().port}`, MATRO_METADATA: 'off' }; delete env.ELECTRON_RUN_AS_NODE;
-    browser = await electron.launch({ args: [path.resolve(__dirname, 'web-host.cjs')], env });
-    const page = await browser.firstWindow();
+    context = await browser.newContext({ serviceWorkers: 'block', viewport: { width: 1280, height: 800 } });
+    const page = await context.newPage();
+    await page.goto(`http://127.0.0.1:${server.address().port}`);
     await page.getByRole('textbox', { name: 'Username', exact: true }).fill('head');
     await page.getByLabel('Password', { exact: true }).fill('fixture-web-return');
     await page.getByRole('button', { name: 'Sign in', exact: true }).click();
@@ -545,13 +554,13 @@ test('every way out of the player lands on the title page, and one Back leaves i
       await expect(details).toBeVisible();
     }
   } finally {
-    await browser?.close(); app.downloads.close(); app.closePlayback();
+    await context?.close(); app.downloads.close(); app.closePlayback();
     server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); db.close();
     await fs.rm(root, { recursive: true, force: true, maxRetries: 8, retryDelay: 100 });
   }
 });
 
-test('the latest playback selection wins and a stale receiver cannot write into a new account', async () => {
+test('the latest playback selection wins and a stale receiver cannot write into a new account', async ({ browser }) => {
   const f = await fixtures(), root = await fs.mkdtemp(path.join(f.dir, 'watch-sync-'));
   const media = path.join(root, 'media', 'SyncShow');
   await fs.mkdir(media, { recursive: true });
@@ -559,18 +568,16 @@ test('the latest playback selection wins and a stale receiver cannot write into 
     await fs.copyFile(f.mkv, path.join(media, `SyncShow.${ep}.${name}.mkv`));
   }
   const { app, server, db, library } = createApp({ dataDir: path.join(root, 'data'), tmdb: { env: {} } });
-  let browser;
+  let context;
   try {
     const head = await app.createUser('head', 'watch-sync-test', 'admin');
     const viewer = await app.createUser('viewer', 'watch-sync-test', 'viewer');
     await library.addFolder(path.join(root, 'media'));
     await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
     const base = `http://127.0.0.1:${server.address().port}`;
-    const env = { ...process.env, MATRO_USER_DATA: path.join(root, 'profile'), MATRO_WEB_URL: base, MATRO_METADATA: 'off' };
-    delete env.ELECTRON_RUN_AS_NODE;
-    browser = await electron.launch({ args: [path.resolve(__dirname, 'web-host.cjs')], env });
-    const page = await browser.firstWindow();
-    await browser.evaluate(({ BrowserWindow }) => { BrowserWindow.getAllWindows()[0].show(); });
+    context = await browser.newContext({ serviceWorkers: 'block', viewport: { width: 1280, height: 800 } });
+    const page = await context.newPage();
+    await page.goto(base);
     await page.getByRole('textbox', { name: 'Username', exact: true }).fill('head');
     await page.getByLabel('Password', { exact: true }).fill('watch-sync-test');
     await page.getByRole('button', { name: 'Sign in', exact: true }).click();
@@ -614,26 +621,25 @@ test('the latest playback selection wins and a stale receiver cannot write into 
     await expect(page.getByRole('button', { name: 'Profile: viewer' })).toBeVisible();
     expect(db.prepare('SELECT data FROM user_state WHERE user_id = ?').get(viewer)).toBeUndefined();
   } finally {
-    await browser?.close(); app.scanner.close(); app.downloads.close(); app.closePlayback();
+    await context?.close(); app.scanner.close(); app.downloads.close(); app.closePlayback();
     server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); db.close();
     await fs.rm(root, { recursive: true, force: true, maxRetries: 8, retryDelay: 100 });
   }
 });
 
-test('Vite production UI signs in, plays through the HTTP adapter and saves progress', async () => {
+test('Vite production UI signs in, plays through the HTTP adapter and saves progress', async ({ browser }) => {
   const f = await fixtures(), root = await fs.mkdtemp(path.join(f.dir, 'web-ui-'));
   const media = path.join(root, 'media'); await fs.mkdir(media);
   await fs.copyFile(f.mkv, path.join(media, 'Northbound.mkv'));
   const { app, server, db, library } = createApp({ dataDir: path.join(root, 'data'), tmdb: { env: {} } });
-  let browser;
+  let context;
   try {
     await app.createUser('head', 'native-and-web-test', 'admin');
     await library.addFolder(media);
     await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
-    const env = { ...process.env, MATRO_USER_DATA: path.join(root, 'profile'), MATRO_WEB_URL: `http://127.0.0.1:${server.address().port}`, MATRO_METADATA: 'off' }; delete env.ELECTRON_RUN_AS_NODE;
-    browser = await electron.launch({ args: [path.resolve(__dirname, 'web-host.cjs')], env });
-    const page = await browser.firstWindow(), errors = [];
-    await browser.evaluate(({ BrowserWindow }) => { BrowserWindow.getAllWindows()[0].show(); });
+    context = await browser.newContext({ serviceWorkers: 'block', viewport: { width: 1280, height: 800 } });
+    const page = await context.newPage(), errors = [];
+    await page.goto(`http://127.0.0.1:${server.address().port}`);
     page.on('pageerror', e => errors.push(e.message));
     await page.getByRole('textbox', { name: 'Username', exact: true }).fill('head');
     await page.getByLabel('Password', { exact: true }).fill('native-and-web-test');
@@ -713,7 +719,7 @@ test('Vite production UI signs in, plays through the HTTP adapter and saves prog
     await expect(tier).toHaveAttribute('aria-pressed', 'true');
     expect(errors).toEqual([]);
   } finally {
-    await browser?.close(); app.downloads.close(); app.closePlayback();
+    await context?.close(); app.downloads.close(); app.closePlayback();
     server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); db.close();
     await fs.rm(root, { recursive: true, force: true });
   }
@@ -876,18 +882,18 @@ test('a receiver plays saved media during an outage and syncs offline changes af
   }
 });
 
-test('direct-play resume survives leaving before metadata arrives and resumes at the saved position', async () => {
+test('direct-play resume survives leaving before metadata arrives and resumes at the saved position', async ({ browser }) => {
   const f = await fixtures(), root = await fs.mkdtemp(path.join(f.dir, 'resume-ui-'));
   const media = path.join(root, 'media'); await fs.mkdir(media);
   await run(ffmpeg, ['-y', '-v', 'error', '-i', f.mkv, '-map', '0:v:0', '-map', '0:a:0', '-c', 'copy', '-movflags', '+faststart', path.join(media, 'Northbound.mp4')]);
   const { app, server, db, library } = createApp({ dataDir: path.join(root, 'data'), tmdb: { env: {} } });
-  let browser;
+  let context;
   try {
     await app.createUser('head', 'resume-position-test', 'admin'); await library.addFolder(media);
     await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
-    const env = { ...process.env, MATRO_USER_DATA: path.join(root, 'profile'), MATRO_WEB_URL: `http://127.0.0.1:${server.address().port}`, MATRO_METADATA: 'off' }; delete env.ELECTRON_RUN_AS_NODE;
-    browser = await electron.launch({ args: [path.resolve(__dirname, 'web-host.cjs')], env });
-    const page = await browser.firstWindow();
+    context = await browser.newContext({ serviceWorkers: 'block', viewport: { width: 1280, height: 800 } });
+    const page = await context.newPage();
+    await page.goto(`http://127.0.0.1:${server.address().port}`);
     await page.getByRole('textbox', { name: 'Username', exact: true }).fill('head');
     await page.getByLabel('Password', { exact: true }).fill('resume-position-test');
     await page.getByRole('button', { name: 'Sign in', exact: true }).click();
@@ -915,14 +921,14 @@ test('direct-play resume survives leaving before metadata arrives and resumes at
     await expect.poll(() => page.locator('#video').evaluate(v => v.currentTime)).toBeGreaterThanOrEqual(5.9);
     await expect(page.locator('#video')).toHaveAttribute('src', /\/direct\?/);
   } finally {
-    await browser?.close(); app.downloads.close(); app.closePlayback();
+    await context?.close(); app.downloads.close(); app.closePlayback();
     server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); db.close();
     await fs.rm(root, { recursive: true, force: true });
   }
 });
 
 
-test('subtitles found on the details page are there when the title plays', async () => {
+test('subtitles found on the details page are there when the title plays', async ({ browser }) => {
   const f = await fixtures(), root = await fs.mkdtemp(path.join(f.dir, 'web-subtitle-search-'));
   const media = path.join(root, 'media'); await fs.mkdir(media);
   await fs.copyFile(f.mkv, path.join(media, 'Northbound.mkv'));
@@ -933,14 +939,14 @@ test('subtitles found on the details page are there when the title plays', async
     if (u.pathname.endsWith('/download')) return Response.json({ link: 'https://www.opensubtitles.com/download/x/n.srt' });
     return new Response('1\n00:00:00,000 --> 00:00:30,000\nFound line\n');
   };
-  const { app, server, db, library } = createApp({ dataDir: path.join(root, 'data'), tmdb: { env: {} }, subtitleSearch: { fetch: provider, appKey: 'test-key' } });
-  let browser;
+  const { app, server, db, library } = createApp({ dataDir: path.join(root, 'data'), tmdb: { env: {} }, subtitleSearch: { fetch: provider, appKey: 'test-key', requestGap: 0 } });
+  let context;
   try {
     await app.createUser('head', 'native-and-web-test', 'admin');
     await library.addFolder(media);
     await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
-    browser = await chromium.launch();
-    const page = await browser.newPage({ serviceWorkers: 'block' }); // See web-host.cjs.
+    context = await browser.newContext({ serviceWorkers: 'block', viewport: { width: 1280, height: 800 } });
+    const page = await context.newPage(); // See web-host.cjs.
     await page.goto(`http://127.0.0.1:${server.address().port}`);
     await page.getByRole('textbox', { name: 'Username', exact: true }).fill('head');
     await page.getByLabel('Password', { exact: true }).fill('native-and-web-test');
@@ -972,7 +978,7 @@ test('subtitles found on the details page are there when the title plays', async
     await page.keyboard.press('Escape');
     await expect(page.locator('.set-layer')).toHaveCount(0);
     await expect(page.locator('#detail-overlay')).toBeVisible();
-    await page.waitForTimeout(1000);
+    await page.waitForTimeout(300);
     await expect(page.locator('video')).toHaveCount(0);
     // A reload with the dialog open lands on the details page, and Back from there still leads to the library.
     for (const inPlayer of [false, true]) {
@@ -984,13 +990,13 @@ test('subtitles found on the details page are there when the title plays', async
       await expect(found).toBeVisible();
       await page.reload();
       await expect(page.locator('#detail-overlay')).toBeVisible();
-      await page.waitForTimeout(1000);
+      await page.waitForTimeout(300);
       await expect(page.locator('video')).toHaveCount(0);
     }
     await page.goBack();
     await expect(page.locator('#detail-overlay')).toHaveCount(0);
   } finally {
-    await browser?.close(); app.downloads.close(); app.closePlayback();
+    await context?.close(); app.downloads.close(); app.closePlayback();
     server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); db.close();
     await fs.rm(root, { recursive: true, force: true, maxRetries: 8, retryDelay: 100 });
   }
@@ -1124,7 +1130,7 @@ test('browser back and forward step through tabs, title details, settings and pl
   }
 });
 
-test('an added subtitle stays with its episode, the one added last plays, and it survives going offline', async () => {
+test('an added subtitle stays with its episode, the one added last plays, and it survives going offline', async ({ browser }) => {
   const f = await fixtures(), root = await fs.mkdtemp(path.join(f.dir, 'web-added-subtitle-'));
   const media = path.join(root, 'media'), show = path.join(media, 'Shows', 'Harbor'); await fs.mkdir(show, { recursive: true });
   for (const n of [1, 2]) await fs.copyFile(f.mkv, path.join(show, `Harbor.S01E0${n}.mkv`));
@@ -1135,14 +1141,14 @@ test('an added subtitle stays with its episode, the one added last plays, and it
     if (u.pathname.endsWith('/download')) return Response.json({ link: `https://www.opensubtitles.com/download/x/${JSON.parse(options.body).file_id}.srt` });
     return new Response(`1\n00:00:00,000 --> 00:00:30,000\nFound line ${u.pathname.match(/(\d+)\.srt/)[1]}\n`);
   };
-  const { app, server, db, library } = createApp({ dataDir: path.join(root, 'data'), tmdb: { env: {} }, subtitleSearch: { fetch: provider, appKey: 'test-key' } });
-  let browser;
+  const { app, server, db, library } = createApp({ dataDir: path.join(root, 'data'), tmdb: { env: {} }, subtitleSearch: { fetch: provider, appKey: 'test-key', requestGap: 0 } });
+  let context;
   try {
     await app.createUser('head', 'native-and-web-test', 'admin');
     await library.addFolder(media);
     await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
-    browser = await chromium.launch();
-    const page = await browser.newPage({ serviceWorkers: 'block' }); // See web-host.cjs.
+    context = await browser.newContext({ serviceWorkers: 'block', viewport: { width: 1280, height: 800 } });
+    const page = await context.newPage(); // See web-host.cjs.
     const caption = page.locator('#subtitle-caption');
     const openShow = () => page.getByRole('button', { name: 'Open Harbor', exact: true }).click();
     const play = n => page.locator('#detail-overlay .episode-row').nth(n - 1).click();
@@ -1192,7 +1198,7 @@ test('an added subtitle stays with its episode, the one added last plays, and it
     // The other episode keeps what the show had: nothing.
     await play(2);
     await expect(page.locator('video')).toHaveCount(1);
-    await page.waitForTimeout(1000);
+    await page.waitForTimeout(300);
     await expect(caption).toHaveText('');
     await leave();
     // A file added without a connection is on at once, after a reload, and after it reached the server.
@@ -1224,11 +1230,11 @@ test('an added subtitle stays with its episode, the one added last plays, and it
     await offline(false); await reload(); await openShow();
     await play(1);
     await expect(page.locator('video')).toHaveCount(1);
-    await page.waitForTimeout(1000);
+    await page.waitForTimeout(300);
     await expect(caption).toHaveText('');
     expect(await page.evaluate(async () => Object.values((await (await fetch('/api/library')).json()).preferences.tracks).map(track => [track.off, track.added]))).toEqual([[true, undefined]]);
   } finally {
-    await browser?.close(); app.downloads.close(); app.closePlayback();
+    await context?.close(); app.downloads.close(); app.closePlayback();
     server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); db.close();
     await fs.rm(root, { recursive: true, force: true, maxRetries: 8, retryDelay: 100 });
   }

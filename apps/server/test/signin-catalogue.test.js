@@ -9,7 +9,7 @@ const { createApp } = require('../../../packages/core/server');
 const { createSigninCatalogue } = require('../../../packages/core/server/signin-catalogue');
 const { sendBytes } = require('../../../packages/core/server/http');
 
-const video = file => execFileSync(ffmpeg, ['-v', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc=size=160x120:rate=10:duration=1', '-pix_fmt', 'yuv420p', file]);
+const video = file => execFileSync(ffmpeg, ['-v', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc=size=160x120:rate=10:duration=1', '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', file]);
 const poster = (file, color) => execFileSync(ffmpeg, ['-v', 'error', '-y', '-f', 'lavfi', '-i', `color=c=${color}:s=600x900`, '-frames:v', '1', file]);
 
 test('the sign-in catalogue is public, holds only snapshot facts and posters, and can be turned off', async t => {
@@ -17,12 +17,13 @@ test('the sign-in catalogue is public, holds only snapshot facts and posters, an
   const media = path.join(root, 'media'), dataDir = path.join(root, 'data');
   const film = path.join(media, 'Movies', 'Harbour Lights'), show = path.join(media, 'Shows', 'Northbound'), bare = path.join(media, 'Movies', 'No Art');
   for (const dir of [film, path.join(show, 'Season 1'), bare]) await fs.mkdir(dir, { recursive: true });
-  video(path.join(film, 'Harbour Lights.mp4'));
+  const clip = path.join(film, 'Harbour Lights.mp4');
+  video(clip);
   poster(path.join(film, 'poster.jpg'), 'red');
   await fs.writeFile(path.join(film, 'movie.nfo'), `<movie><title>Harbour Lights</title><year>2021</year><tmdbid>603</tmdbid><plot>${'A quiet port town keeps a secret. '.repeat(20)}</plot></movie>`);
-  for (const n of [1, 2]) video(path.join(show, 'Season 1', `Northbound.S01E0${n}.mp4`));
+  for (const n of [1, 2]) await fs.copyFile(clip, path.join(show, 'Season 1', `Northbound.S01E0${n}.mp4`));
   poster(path.join(show, 'poster.jpg'), 'blue');
-  video(path.join(bare, 'No Art.mp4'));
+  await fs.copyFile(clip, path.join(bare, 'No Art.mp4'));
 
   const { app, server, db, library } = createApp({ dataDir, tmdb: { env: {} }, movieRequests: { env: {} } });
   t.after(async () => {
@@ -114,7 +115,11 @@ async function standIn(t, names) {
   const art = path.join(root, 'art');
   await fs.mkdir(art);
   const group = (name, index) => ({ key: `local:${name}`, groupKey: name, items: [{ kind: 'movie', group: name, year: 2000 + index, added: index }], metadata: { title: name, poster: `artwork/${name}.jpg` } });
-  for (const name of names) poster(path.join(art, `${name}.jpg`), 'green');
+  if (names.length) {
+    const first = path.join(art, `${names[0]}.jpg`);
+    poster(first, 'green');
+    for (const name of names.slice(1)) await fs.copyFile(first, path.join(art, `${name}.jpg`));
+  }
   const library = { groups: names.map(group), onRead: null };
   const catalog = { read() { library.onRead?.(); return { groups: library.groups }; } };
   const tmdb = { artworkFile: name => path.join(art, name) };

@@ -74,18 +74,20 @@ async function fakeOpenSubtitles(url, options = {}) {
 }
 
 test.before(async () => {
-  make(path.join(mediaDir, 'Heat (1995)', 'Heat.1995.mp4'), ['-f', 'lavfi', '-i', 'sine=frequency=440:duration=4', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-shortest', '-movflags', '+faststart']);
+  make(path.join(mediaDir, 'Heat (1995)', 'Heat.1995.mp4'), ['-f', 'lavfi', '-i', 'sine=frequency=440:duration=4', '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-shortest', '-movflags', '+faststart']);
   const srt = path.join(root, 'in.srt');
   fs.writeFileSync(srt, '1\n00:00:00,500 --> 00:00:02,000\nHello there\n');
-  for (const n of [1, 2]) make(path.join(mediaDir, 'Show', `Show.S01E0${n}.mkv`), ['-f', 'lavfi', '-i', 'sine=frequency=440:duration=4', '-f', 'lavfi', '-i', 'sine=frequency=880:duration=4', '-i', srt,
-    '-map', '0:v', '-map', '1:a', '-map', '2:a', '-map', '3:s', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-c:s', 'srt', '-metadata:s:a:0', 'language=eng', '-metadata:s:a:1', 'language=jpn', '-metadata:s:s:0', 'language=eng', '-shortest'], '1280x720');
+  const ep1 = path.join(mediaDir, 'Show', 'Show.S01E01.mkv');
+  make(ep1, ['-f', 'lavfi', '-i', 'sine=frequency=440:duration=4', '-f', 'lavfi', '-i', 'sine=frequency=880:duration=4', '-i', srt,
+    '-map', '0:v', '-map', '1:a', '-map', '2:a', '-map', '3:s', '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-c:s', 'srt', '-metadata:s:a:0', 'language=eng', '-metadata:s:a:1', 'language=jpn', '-metadata:s:s:0', 'language=eng', '-shortest'], '1280x720');
+  fs.copyFileSync(ep1, path.join(mediaDir, 'Show', 'Show.S01E02.mkv'));
   // Subtitle files beside a video, as a download or the owner leaves them: language and flags come from the name.
   const heat = path.join(mediaDir, 'Heat (1995)');
   fs.writeFileSync(path.join(heat, 'Heat.1995.en.srt'), '1\n00:00:00,500 --> 00:00:02,000\nSidecar line\n');
   fs.writeFileSync(path.join(heat, 'Heat.1995.pl.forced.srt'), '1\n00:00:01,000 --> 00:00:02,000\nTylko obce\n');
   fs.writeFileSync(path.join(heat, 'Heat.1995.broken.srt'), 'not a subtitle');
   fs.writeFileSync(path.join(heat, 'Other.en.srt'), '1\n00:00:00,500 --> 00:00:02,000\nNot ours\n');
-  const created = createApp({ dataDir, tmdb: { fetchImpl: fakeTmdb, env: { TMDB_API_KEY: 'test-key' } }, subtitleSearch: { fetch: fakeOpenSubtitles, appKey: 'secret-key-123', envKey: '' } }), { server, library, db } = created;
+  const created = createApp({ dataDir, tmdb: { fetchImpl: fakeTmdb, env: { TMDB_API_KEY: 'test-key' } }, subtitleSearch: { fetch: fakeOpenSubtitles, appKey: 'secret-key-123', envKey: '', requestGap: 0 } }), { server, library, db } = created;
   app = created.app;
   database = db;
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));

@@ -23,7 +23,7 @@ const REGIONS = { pt: 'pt-br,pt-pt', zh: 'zh-cn,zh-tw' };
 const idNumber = value => { const id = Number(String(value ?? '').replace(/^tt/, '')); return Number.isSafeInteger(id) && id > 0 ? id : null; };
 const count = value => Number.isFinite(value) ? Math.max(0, value) : null;
 
-function createSubtitleSearch({ dir, secure, envKey = '', appKey = APP_KEY, metadata = () => null, fetch = globalThis.fetch, limits = {}, now = Date.now }) {
+function createSubtitleSearch({ dir, secure, envKey = '', appKey = APP_KEY, metadata = () => null, fetch = globalThis.fetch, limits = {}, now = Date.now, requestGap }) {
   const matches = new Map(), files = new Map();
   const max = { ...LIMITS, ...limits }, hits = new Map();
   // What the API last said is left today: for the server's address, and for the owner's login while it stays signed in.
@@ -46,7 +46,7 @@ function createSubtitleSearch({ dir, secure, envKey = '', appKey = APP_KEY, meta
     if (!key) throw new HttpError(403, 'OpenSubtitles search is off.', 'search-off');
     return key;
   }
-  const service = createOpenSubtitles({ fetch, now, apiKey, loginFile: secretFile(path.join(dir, 'opensubtitles.login'), secure) });
+  const service = createOpenSubtitles({ fetch, now, apiKey, loginFile: secretFile(path.join(dir, 'opensubtitles.login'), secure), requestGap });
   const status = () => ({ enabled: !!key });
   // Unknown until the first download, and again once it has reset or the login it counted for is gone.
   const left = ({ quota }) => quota?.resetAt && quota.resetAt <= now() ? null : quota;

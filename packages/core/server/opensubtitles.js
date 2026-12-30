@@ -83,7 +83,7 @@ function refusal({ status, body }) {
   return unreachable('OpenSubtitles could not answer. Try again later.');
 }
 
-function createOpenSubtitles({ fetch, now, apiKey, loginFile }) {
+function createOpenSubtitles({ fetch, now, apiKey, loginFile, requestGap = GAP }) {
   let session = null, signingIn = null, failures = 0, pausedUntil = 0, refused = null, edits = Promise.resolve();
   const edit = apply => { const task = edits.then(apply); edits = task.catch(() => {}); return task; };
   function reset() { session = null; signingIn = null; }
@@ -98,8 +98,9 @@ function createOpenSubtitles({ fetch, now, apiKey, loginFile }) {
   }
   let nextRequest = 0;
   async function turn() {
+    if (requestGap <= 0) return;
     const wait = nextRequest - performance.now();
-    nextRequest = Math.max(nextRequest, performance.now()) + GAP;
+    nextRequest = Math.max(nextRequest, performance.now()) + requestGap;
     if (wait > 0) await delay(wait);
   }
   async function send(host, endpoint, { method, data, token } = {}) {

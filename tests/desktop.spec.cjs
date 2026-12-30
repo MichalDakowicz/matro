@@ -86,8 +86,8 @@ test('desktop update checks require opt-in and remember the setting across launc
   }
 });
 
-test('existing automatic skip markers are corrected when the desktop library opens', async () => {
-  const f = await fixtures(), profile = path.join(f.dir, `legacy-markers-${Date.now()}`);
+test('existing automatic skip markers are corrected when the desktop library opens', async ({}, testInfo) => {
+  const f = await fixtures(), profile = testInfo.outputPath('legacy-markers');
   await fs.mkdir(profile); const item = describe(f.mkv);
   const marker = (type, start, end) => ({ type, start, end, source: 'automatic' });
   await fs.writeFile(path.join(profile, 'library.json'), JSON.stringify({ libraryVersion: 2, folders: [], items: [item], queue: [], progress: {}, preferences: { autoplay: false, volume: .3 }, markers: { [item.id]: [marker('intro', 0, 1), marker('intro', 4, 7), marker('recap', 7, 8), marker('outro', 8, 10)] } }));
@@ -99,8 +99,8 @@ test('existing automatic skip markers are corrected when the desktop library ope
   } finally { await app.close(); }
 });
 
-test('existing folder library migrates to two shows and one movie without losing progress', async () => {
-  const root = path.resolve(__dirname, '../.test-media', `grouping-${Date.now()}`);
+test('existing folder library migrates to two shows and one movie without losing progress', async ({}, testInfo) => {
+  const root = testInfo.outputPath('grouping');
   const media = path.join(root, 'Media'), shows = path.join(media, 'Shows'), movies = path.join(media, 'Movies');
   const files = ['Movies/Akira/Akira (1988).mkv'];
   for (let season = 1; season <= 2; season++) for (let episode = 1; episode <= 10; episode++) files.push(`Shows/Cyberpunk Edgerunners/S0${season}/S0${season}E${String(episode).padStart(2, '0')} - Episode.mkv`);
@@ -141,9 +141,9 @@ test('existing folder library migrates to two shows and one movie without losing
   } finally { await app.close(); }
 });
 
-test('desktop library, MKV playback, tracks, seeking, Up next and persistence', async () => {
+test('desktop library, MKV playback, tracks, seeking, Up next and persistence', async ({}, testInfo) => {
   const f = await fixtures();
-  const profile = path.join(f.dir, `profile-${Date.now()}`); await fs.mkdir(profile, { recursive: true });
+  const profile = testInfo.outputPath('profile'); await fs.mkdir(profile, { recursive: true });
   const launch = launchOptions(profile);
   let app = await electron.launch(launch);
   let page = await app.firstWindow();
@@ -243,14 +243,15 @@ test('desktop library, MKV playback, tracks, seeking, Up next and persistence', 
   } finally { await app.close(); }
 });
 
-test('show tracking, early progress, completion, season groups, skip markers and track choices persist', async () => {
+test('show tracking, early progress, completion, season groups, skip markers and track choices persist', async ({}, testInfo) => {
   const f = await fixtures();
   const { run, ffmpeg } = require('../packages/core/desktop/media.cjs');
-  const second = path.join(f.dir, 'Northbound.S01E04.Second.mkv');
-  const third = path.join(f.dir, 'Northbound.S02E01.Third.mkv');
+  const root = testInfo.outputPath('tracking'); await fs.mkdir(root, { recursive: true });
+  const second = path.join(root, 'Northbound.S01E04.Second.mkv');
+  const third = path.join(root, 'Northbound.S02E01.Third.mkv');
   await run(ffmpeg, ['-y', '-v', 'error', '-i', f.mkv, '-map', '0:v', '-map', '0:s', '-map', '0:a:0', '-map', '0:a:1', '-c', 'copy', second]);
   await fs.copyFile(second, third);
-  const profile = path.join(f.dir, `tracking-profile-${Date.now()}`); await fs.mkdir(profile, { recursive: true });
+  const profile = path.join(root, 'profile'); await fs.mkdir(profile, { recursive: true });
   const launch = launchOptions(profile);
   let app = await electron.launch(launch), page = await app.firstWindow();
   const errors = []; page.on('pageerror', e => errors.push(e.message));
@@ -343,13 +344,14 @@ test('show tracking, early progress, completion, season groups, skip markers and
   } finally { await app.close(); }
 });
 
-test('show Up next lists remaining episodes by season, autoplays next episode, and stays hidden for movies', async () => {
+test('show Up next lists remaining episodes by season, autoplays next episode, and stays hidden for movies', async ({}, testInfo) => {
   const f = await fixtures();
-  const second = path.join(f.dir, 'Northbound.S01E04.Queue.mkv'), last = path.join(f.dir, 'Northbound.S02E01.Queue.mkv');
-  const other = path.join(f.dir, 'Elsewhere.S01E01.Queue.mkv'), movie = path.join(f.dir, 'QueueMovie.mkv'), arriving = path.join(f.dir, 'Northbound.S01E05.Arrival.mkv');
+  const root = testInfo.outputPath('up-next'); await fs.mkdir(root, { recursive: true });
+  const second = path.join(root, 'Northbound.S01E04.Queue.mkv'), last = path.join(root, 'Northbound.S02E01.Queue.mkv');
+  const other = path.join(root, 'Elsewhere.S01E01.Queue.mkv'), movie = path.join(root, 'QueueMovie.mkv'), arriving = path.join(root, 'Northbound.S01E05.Arrival.mkv');
   for (const file of [second, last, other, movie, arriving]) await fs.copyFile(f.mkv, file);
   const items = [f.mkv, second, last, other, movie].map(file => describe(file));
-  const profile = path.join(f.dir, `up-next-profile-${Date.now()}`); await fs.mkdir(profile, { recursive: true });
+  const profile = path.join(root, 'profile'); await fs.mkdir(profile, { recursive: true });
   await fs.writeFile(path.join(profile, 'library.json'), JSON.stringify({ libraryVersion: 2, folders: [], items, progress: {}, preferences: { autoplay: true, volume: .3 } }));
   const app = await electron.launch(launchOptions(profile)), page = await app.firstWindow();
   try {
@@ -430,12 +432,13 @@ test('show Up next lists remaining episodes by season, autoplays next episode, a
   } finally { await app.close(); }
 });
 
-test('show continuation crosses seasons, finds a skipped episode and preserves dismissal', async () => {
+test('show continuation crosses seasons, finds a skipped episode and preserves dismissal', async ({}, testInfo) => {
   const f = await fixtures();
-  const last = path.join(f.dir, 'Northbound.S01E04.Continuation.mkv'), next = path.join(f.dir, 'Northbound.S02E01.Continuation.mkv');
+  const root = testInfo.outputPath('continuation'); await fs.mkdir(root, { recursive: true });
+  const last = path.join(root, 'Northbound.S01E04.Continuation.mkv'), next = path.join(root, 'Northbound.S02E01.Continuation.mkv');
   await Promise.all([fs.copyFile(f.mkv, last), fs.copyFile(f.mkv, next)]);
   const [skipped, seasonEnd, seasonStart] = [f.mkv, last, next].map(file => describe(file));
-  const profile = path.join(f.dir, `continuation-profile-${Date.now()}`); await fs.mkdir(profile);
+  const profile = path.join(root, 'profile'); await fs.mkdir(profile);
   await fs.writeFile(path.join(profile, 'library.json'), JSON.stringify({
     libraryVersion: 2, folders: [], items: [skipped, seasonStart, seasonEnd], queue: [],
     progress: { [seasonEnd.id]: { position: 11.8, duration: 12 } },
@@ -523,8 +526,8 @@ test('show continuation crosses seasons, finds a skipped episode and preserves d
   } finally { await app.close(); }
 });
 
-test('subtitles stay right after seeks and 5-second skips, paused or playing', async () => {
-  const f = await fixtures(), items = [describe(f.mkv)], profile = path.join(f.dir, `subtitle-seek-profile-${Date.now()}`); await fs.mkdir(profile);
+test('subtitles stay right after seeks and 5-second skips, paused or playing', async ({}, testInfo) => {
+  const f = await fixtures(), items = [describe(f.mkv)], profile = testInfo.outputPath('subtitle-seek'); await fs.mkdir(profile, { recursive: true });
   await fs.writeFile(path.join(profile, 'library.json'), JSON.stringify({ libraryVersion: 2, items, folders: [], queue: [], progress: {}, preferences: { autoplay: false, volume: .3, motion: 'off' } }));
   const app = await electron.launch(launchOptions(profile)), page = await app.firstWindow();
   const active = () => page.locator('video').evaluate(v => [...(v.textTracks[0]?.activeCues || [])].map(c => c.text).join('|'));
@@ -567,8 +570,8 @@ test('subtitles stay right after seeks and 5-second skips, paused or playing', a
   } finally { await app.close(); }
 });
 
-test('position is saved when leaving right after a seek and when the window is closed', async () => {
-  const f = await fixtures(), item = describe(f.mkv), profile = path.join(f.dir, `exit-profile-${Date.now()}`); await fs.mkdir(profile);
+test('position is saved when leaving right after a seek and when the window is closed', async ({}, testInfo) => {
+  const f = await fixtures(), item = describe(f.mkv), profile = testInfo.outputPath('exit-profile'); await fs.mkdir(profile, { recursive: true });
   await fs.writeFile(path.join(profile, 'library.json'), JSON.stringify({ libraryVersion: 2, items: [item], folders: [], queue: [], progress: {}, preferences: { autoplay: false, volume: .3, motion: 'off' } }));
   const launch = launchOptions(profile); let app = await electron.launch(launch), page = await app.firstWindow();
   const saved = async () => (await page.evaluate(() => window.matro.load())).progress[item.id]?.position || 0;
@@ -652,12 +655,13 @@ test('movie browsing combines sorting, watch status and runtime with keyboard fo
   } finally { await app.close(); }
 });
 
-test('a season or a whole show is marked watched in one step', async () => {
+test('a season or a whole show is marked watched in one step', async ({}, testInfo) => {
   const f = await fixtures();
-  const names = ['Batchwatch.S01E01.One.mkv', 'Batchwatch.S01E02.Two.mkv', 'Batchwatch.S02E01.Three.mkv'].map(name => path.join(f.dir, name));
+  const root = testInfo.outputPath('batchwatch'); await fs.mkdir(root, { recursive: true });
+  const names = ['Batchwatch.S01E01.One.mkv', 'Batchwatch.S01E02.Two.mkv', 'Batchwatch.S02E01.Three.mkv'].map(name => path.join(root, name));
   await Promise.all(names.map(file => fs.copyFile(f.mkv, file)));
   const [one, two, three] = names.map(file => describe(file));
-  const profile = path.join(f.dir, `batch-profile-${Date.now()}`); await fs.mkdir(profile);
+  const profile = path.join(root, 'profile'); await fs.mkdir(profile);
   await fs.writeFile(path.join(profile, 'library.json'), JSON.stringify({ libraryVersion: 2, folders: [], items: [one, two, three], queue: [], progress: {}, preferences: { autoplay: false, volume: .3, motion: 'off' } }));
   const app = await electron.launch(launchOptions(profile)), page = await app.firstWindow();
   const done = async () => Object.entries((await page.evaluate(() => window.matro.load())).progress).filter(([, p]) => p.completed).map(([id]) => id).sort();
@@ -675,12 +679,13 @@ test('a season or a whole show is marked watched in one step', async () => {
   } finally { await app.close(); }
 });
 
-test('watch history lists what was played with dates and opens the title', async () => {
+test('watch history lists what was played with dates and opens the title', async ({}, testInfo) => {
   const f = await fixtures();
-  const names = ['Historian.S01E01.One.mkv', 'Historian.S01E02.Two.mkv', 'Historian.S01E03.Three.mkv'].map(name => path.join(f.dir, name));
+  const root = testInfo.outputPath('history'); await fs.mkdir(root, { recursive: true });
+  const names = ['Historian.S01E01.One.mkv', 'Historian.S01E02.Two.mkv', 'Historian.S01E03.Three.mkv'].map(name => path.join(root, name));
   await Promise.all(names.map(file => fs.copyFile(f.mkv, file)));
   const [one, two, three] = names.map(file => describe(file)), now = Date.now();
-  const profile = path.join(f.dir, `history-profile-${Date.now()}`); await fs.mkdir(profile);
+  const profile = path.join(root, 'profile'); await fs.mkdir(profile);
   await fs.writeFile(path.join(profile, 'library.json'), JSON.stringify({ libraryVersion: 2, folders: [], items: [one, two, three], queue: [], preferences: { autoplay: false, volume: .3, motion: 'off' },
     progress: { [one.id]: { position: 5, duration: 12, completed: false, updated: now }, [two.id]: { position: 11.9, duration: 12, completed: true, updated: now - 20 * 864e5 }, [three.id]: { position: 0, duration: 12, completed: true, updated: now } } }));
   const app = await electron.launch(launchOptions(profile)), page = await app.firstWindow();
@@ -738,8 +743,8 @@ test('watch history lists what was played with dates and opens the title', async
   } finally { await app.close(); }
 });
 
-test('a file that cannot open offers details, Try again and Back, and a slow one can be cancelled', async () => {
-  const f = await fixtures(), folder = path.join(f.dir, `player-status-${Date.now()}`), profile = path.join(folder, 'profile'); await fs.mkdir(profile, { recursive: true });
+test('a file that cannot open offers details, Try again and Back, and a slow one can be cancelled', async ({}, testInfo) => {
+  const folder = testInfo.outputPath('player-status'), profile = path.join(folder, 'profile'); await fs.mkdir(profile, { recursive: true });
   const broken = path.join(folder, 'Broken.mkv'); await fs.writeFile(broken, 'not a video');
   await fs.writeFile(path.join(profile, 'library.json'), JSON.stringify({ libraryVersion: 2, items: [describe(broken)], folders: [], queue: [], progress: {}, preferences: { autoplay: false, volume: .3, motion: 'off' } }));
   const app = await electron.launch(launchOptions(profile)), page = await app.firstWindow();

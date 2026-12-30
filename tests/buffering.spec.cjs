@@ -2,8 +2,8 @@ const { test, expect, _electron: electron } = require('@playwright/test');
 const path = require('node:path');
 const fs = require('node:fs/promises');
 
-test('downloading reaches EOF on disk while a paused decoder has stopped consuming, and exit removes the buffer', async () => {
-  const profile = path.resolve(__dirname, '../.test-media', `disk-buffer-${Date.now()}`);
+test('downloading reaches EOF on disk while a paused decoder has stopped consuming, and exit removes the buffer', async ({}, testInfo) => {
+  const profile = testInfo.outputPath('disk-buffer');
   await fs.mkdir(profile, { recursive: true });
   const env = { ...process.env, MATRO_USER_DATA: profile, MATRO_METADATA: 'off' }; delete env.ELECTRON_RUN_AS_NODE;
   const app = await electron.launch({ args: [path.resolve(__dirname, '..')], env });

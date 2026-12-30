@@ -13,8 +13,8 @@ function options(profile) {
   return { args: [path.resolve(__dirname, '..')], env, ...(process.env.MATRO_ELECTRON_BINARY ? { executablePath: process.env.MATRO_ELECTRON_BINARY } : {}) };
 }
 
-test('SSH settings open from welcome and folders, and failed connections stay in the dialog', async () => {
-  const profile = path.resolve(__dirname, '../.test-media', `ssh-ui-${Date.now()}`);
+test('SSH settings open from welcome and folders, and failed connections stay in the dialog', async ({}, testInfo) => {
+  const profile = testInfo.outputPath('ssh-ui');
   const app = await electron.launch(options(profile)), page = await app.firstWindow();
   const errors = []; page.on('pageerror', error => errors.push(error.message));
   try {
