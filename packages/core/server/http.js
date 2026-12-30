@@ -11,7 +11,8 @@ const { pipeline } = require('node:stream');
 const API_LEVEL = 3;
 // episodeEditions: shows carry episodeEditionGroup. editionPrefs: a preferences write merges edition choices one key at a time.
 // findSubtitles: subtitle search takes a title, flags exact matches, names its failures and has an optional owner login.
-const FEATURES = ['episodeEditions', 'editionPrefs', 'findSubtitles'];
+// attachEditions: admins can rename/move sub-season files onto standard episodes as editions.
+const FEATURES = ['episodeEditions', 'editionPrefs', 'findSubtitles', 'attachEditions'];
 class HttpError extends Error { constructor(status, message, code, resetAt) { super(message); this.status = status; this.code = code; this.resetAt = resetAt; } }
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml',
   '.woff2': 'font/woff2', '.txt': 'text/plain; charset=utf-8', '.png': 'image/png', '.ico': 'image/x-icon', '.json': 'application/json', '.webmanifest': 'application/manifest+json',

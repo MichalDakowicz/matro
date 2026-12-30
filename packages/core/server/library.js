@@ -1,8 +1,9 @@
 const fs = require('node:fs/promises');
 const { randomUUID } = require('node:crypto');
 const path = require('node:path');
-const { scan } = require('./scan');
+const { scan, idFor } = require('./scan');
 const { firstSeasonOf } = require('../media-scan.cjs');
+const { editionFilename, sanitizeEditionLabel, verifyEditionMerge, findMatchingSidecars, executeEditionMoves, migrateUserStateIds } = require('../attach-editions-fs.cjs');
 const { probe } = require('./media');
 const { HttpError } = require('./http');
 const { tx } = require('./db');
@@ -70,6 +71,15 @@ function createLibrary(db, {
       ON CONFLICT(group_id) DO UPDATE SET item_id = excluded.item_id, created = excluded.created`),
     deletePrelude: db.prepare('DELETE FROM show_preludes WHERE group_id = ?'),
     deletePreludeByItem: db.prepare('DELETE FROM show_preludes WHERE item_id = ? AND group_id != ?'),
+    deleteRemovedByIdOrPath: db.prepare('DELETE FROM items WHERE removed = 1 AND (id = ? OR path = ?)'),
+    insertMigratedItem: db.prepare(`INSERT INTO items (id, folder_id, path, title, group_id, group_title, year, kind, season, episode, size, mtime, added, duration, probe, removed, fingerprint, probe_failures, probe_error, probed_at, retry_probe_after, edition_group, edition_label, season_group, probe_stale)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, NULL, NULL, NULL, ?)`),
+    moveSubtitles: db.prepare('UPDATE subtitles SET item_id = ? WHERE item_id = ?'),
+    copyMnemoWatches: db.prepare('INSERT OR IGNORE INTO mnemo_recent_watches (user_id, item_id, recorded_at) SELECT user_id, ?, recorded_at FROM mnemo_recent_watches WHERE item_id = ?'),
+    deleteMnemoWatches: db.prepare('DELETE FROM mnemo_recent_watches WHERE item_id = ?'),
+    allUserStates: db.prepare('SELECT user_id, data, updated FROM user_state'),
+    updateUserState: db.prepare('UPDATE user_state SET data = ?, updated = ?, revision = revision + 1 WHERE user_id = ?'),
+    activeByPath: db.prepare('SELECT id FROM active_items WHERE path = ?'),
     setProbe: db.prepare(`UPDATE items SET probe = ?, duration = ?, probe_stale = 0, probe_failures = 0, probe_error = NULL, probed_at = ?, retry_probe_after = NULL
       WHERE id = ? AND fingerprint IS ? AND removed = 0`),
     setProbeFailure: db.prepare(`UPDATE items SET probe_failures = ?, probe_error = ?, probed_at = ?, retry_probe_after = ?
@@ -367,11 +377,111 @@ function createLibrary(db, {
     if (removed) changed();
     return { groupId, cleared: true };
   }
+  async function attachSeasonEditions(groupId, body) {
+    if (typeof groupId !== 'string' || !groupId) throw new HttpError(400, 'Choose a show.');
+    const label = sanitizeEditionLabel(body?.label);
+    if (!label) throw new HttpError(400, 'Enter an edition label.');
+    const attachments = body?.attachments;
+    if (!Array.isArray(attachments) || !attachments.length || attachments.length > 500) {
+      throw new HttpError(400, 'Choose at least one episode to attach.');
+    }
+    const preludeIds = new Set(q.preludes.all().map(row => row.item_id));
+    const seenSources = new Set(), seenDest = new Set(), plans = [];
+    const folderCache = new Map();
+    const resolveFolder = async folderId => {
+      if (folderCache.has(folderId)) return folderCache.get(folderId);
+      const folder = q.folder.get(folderId);
+      if (!folder) throw new HttpError(404, 'Library folder is no longer available.');
+      const canonical = await fs.realpath(folder.path).catch(() => folder.canonical_path ?? folder.path);
+      const info = { ...folder, canonical };
+      folderCache.set(folderId, info);
+      return info;
+    };
+    for (const pair of attachments) {
+      if (!pair || typeof pair.sourceId !== 'string' || typeof pair.targetId !== 'string') {
+        throw new HttpError(400, 'Each attachment needs a source and target episode.');
+      }
+      if (seenSources.has(pair.sourceId)) throw new HttpError(400, 'Each file can only be attached once.');
+      seenSources.add(pair.sourceId);
+      const source = q.item.get(pair.sourceId), target = q.item.get(pair.targetId);
+      if (!source || !target) throw new HttpError(404, 'One of the selected episodes is no longer in the library.');
+      if (source.kind !== 'show' || target.kind !== 'show' || source.group_id !== groupId || target.group_id !== groupId) {
+        throw new HttpError(400, 'Both files must belong to this show.');
+      }
+      if (preludeIds.has(source.id) || preludeIds.has(target.id)) {
+        throw new HttpError(400, 'A show prelude cannot be attached this way.');
+      }
+      if (!source.season_group) throw new HttpError(400, 'Only files from a sub-season folder can be attached.');
+      if (target.season_group || !Number.isInteger(target.season) || target.season <= 0) {
+        throw new HttpError(400, 'Choose a numbered season episode as the target.');
+      }
+      if (source.id === target.id) throw new HttpError(400, 'A file cannot be attached to itself.');
+      const sourceFolder = await resolveFolder(source.folder_id);
+      const targetFolder = await resolveFolder(target.folder_id);
+      const destDir = path.dirname(target.path);
+      const destName = editionFilename(target.path, source.path, label);
+      const destPath = path.join(destDir, destName);
+      const canonicalDestDir = await fs.realpath(destDir).catch(() => null);
+      const canonicalSourceDir = await fs.realpath(path.dirname(source.path)).catch(() => null);
+      if (!canonicalDestDir || !contains(targetFolder.canonical, canonicalDestDir) || !contains(targetFolder.path, destPath)
+          || !canonicalSourceDir || !contains(sourceFolder.canonical, canonicalSourceDir)) {
+        throw new HttpError(400, 'Target path is outside the library folder.');
+      }
+      if (!verifyEditionMerge({ targetPath: target.path, destPath, groupKey: groupId, season: target.season, episode: target.episode })) {
+        throw new HttpError(400, `Episode S${target.season} E${target.episode} does not have an episode number in its filename, so editions cannot attach to it.`);
+      }
+      const destKey = destPath.toLowerCase();
+      if (seenDest.has(destKey)) throw new HttpError(409, 'Two files cannot be attached to the same episode with the same label.');
+      seenDest.add(destKey);
+      const sourceStatInfo = await fs.lstat(source.path).catch(() => null);
+      if (!sourceStatInfo || !sourceStatInfo.isFile()) throw new HttpError(404, 'One of the source files is missing on disk.');
+      const destExists = await fs.lstat(destPath).then(() => true, error => error.code !== 'ENOENT');
+      if (destExists || q.activeByPath.get(destPath)) {
+        throw new HttpError(409, `A file named "${destName}" already exists.`);
+      }
+      const sidecars = await findMatchingSidecars(source.path, destPath);
+      plans.push({ source, target, destPath, newId: idFor(destPath), sidecars });
+    }
+
+    try {
+      await executeEditionMoves(plans.map(p => ({ sourcePath: p.source.path, destPath: p.destPath, sidecars: p.sidecars })));
+    } catch (error) {
+      throw new HttpError(500, `Could not rename files on disk: ${error.message}`);
+    }
+
+    const idMap = new Map(plans.map(p => [p.source.id, p.newId]));
+    const now = Date.now();
+    tx(db, () => {
+      for (const { source, target, destPath, newId } of plans) {
+        q.deleteRemovedByIdOrPath.run(newId, destPath);
+        q.insertMigratedItem.run(newId, target.folder_id, destPath, source.title, target.group_id, target.group_title,
+          target.year, 'show', target.season, target.episode, source.size, source.mtime, source.added, source.duration,
+          source.probe, source.fingerprint, source.probe_failures, source.probe_error, source.probed_at,
+          source.retry_probe_after, source.probe_stale);
+        q.moveSubtitles.run(newId, source.id);
+        q.copyMnemoWatches.run(newId, source.id);
+        q.deleteMnemoWatches.run(source.id);
+        q.dropItem.run(source.id);
+      }
+      for (const row of q.allUserStates.all()) {
+        let parsed;
+        try { parsed = JSON.parse(row.data); } catch { continue; }
+        if (migrateUserStateIds(parsed, idMap)) {
+          q.updateUserState.run(JSON.stringify(parsed), Math.max(now, (row.updated || 0) + 1), row.user_id);
+        }
+      }
+    }, 'BEGIN IMMEDIATE');
+
+    const affectedFolders = [...new Set(plans.flatMap(p => [p.source.folder_id, p.target.folder_id]))];
+    for (const folderId of affectedFolders) await rescan(folderId);
+    changed();
+    return { attached: plans.length, label };
+  }
   function scanStatus(admin) {
     return { scanning: state.scanning || scanningFolder || queuedScans.size > 0, lastScanAt: state.lastScanAt || null,
       errors: [...scanErrors.values()].map(row => admin ? row : { folder: path.basename(row.folder || ''), error: 'Folder could not be scanned completely.' }) };
   }
-  return { scanStatus, changed, folders: () => q.folders.all(), addFolder, removeFolder, rescan, rescanAll, item, episodes, preludes, setPrelude, clearPrelude, info, probeSoon, state,
+  return { scanStatus, changed, folders: () => q.folders.all(), addFolder, removeFolder, rescan, rescanAll, item, episodes, preludes, setPrelude, clearPrelude, attachSeasonEditions, info, probeSoon, state,
     byPath: p => { const folder = q.byPath.get(p); return folder?.removed === 0 ? folder : undefined; }, coveringFolder };
 }
 module.exports = { createLibrary, fingerprintOf, sourceStat };

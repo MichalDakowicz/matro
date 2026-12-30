@@ -76,6 +76,7 @@ function register(app) {
   router.add('POST', '/api/admin/rescan', { auth: 'admin' }, async () => library.rescanAll());
   router.add('PUT', '/api/admin/shows/:groupId/prelude', { auth: 'admin' }, async ctx => library.setPrelude(ctx.params.groupId, (await readJson(ctx.req)).itemId));
   router.add('DELETE', '/api/admin/shows/:groupId/prelude', { auth: 'admin' }, ctx => library.clearPrelude(ctx.params.groupId));
+  router.add('POST', '/api/admin/shows/:groupId/attach-editions', { auth: 'admin' }, async ctx => library.attachSeasonEditions(ctx.params.groupId, await readJson(ctx.req)));
 
   // Fixing a wrong TMDB match from the title page (the desktop's "Fix match").
   router.add('GET', '/api/admin/metadata/search', { auth: 'admin' }, async ctx => {

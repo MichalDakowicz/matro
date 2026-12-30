@@ -36,9 +36,17 @@ function hasEditionLabel(item) {
   return Boolean(item.editionLabel && item.editionLabel !== filename);
 }
 
+const QUALITY_ONLY_LABEL = /^(?:(?:\d{3,4}p|4k|uhd|x26[45]|h[ .]?26[45]|hevc|av1)(?:\s*·\s*)?)+$/i;
+
+/** @param {Item} item */
+function editionRank(item) {
+  if (!hasEditionLabel(item)) return 0;
+  return item.kind === 'show' && QUALITY_ONLY_LABEL.test(item.editionLabel || '') ? 1 : 2;
+}
+
 /** @param {Item} a @param {Item} b */
 export function compareEditions(a, b) {
-  return Number(hasEditionLabel(a)) - Number(hasEditionLabel(b))
+  return editionRank(a) - editionRank(b)
     || (a.path ?? '').localeCompare(b.path ?? '', 'en') || a.id.localeCompare(b.id);
 }
 

@@ -389,6 +389,12 @@ export function createAdapter(session, remote = null) {
     await put(`/api/admin/shows/${encodeURIComponent(key)}/prelude`, { itemId });
     return load();
   }
+  async function attachSeasonEditions({ key, label, attachments } = {}) {
+    headOnly('Only the head account can rename and attach episode editions.');
+    if (session.offline) throw new Error('Reconnect to attach episode editions.');
+    await post(`/api/admin/shows/${encodeURIComponent(key)}/attach-editions`, { label, attachments });
+    return load();
+  }
   const send = (file, folder = '') => new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     xhr.open('POST', `/api/admin/upload?path=${encodeURIComponent([folder, file.name].filter(Boolean).join('/'))}`);
@@ -656,7 +662,7 @@ export function createAdapter(session, remote = null) {
       const url = site === 'imdb' && /^tt\d{5,12}$/.test(imdbId || '') ? `https://www.imdb.com/title/${imdbId}/` : site === 'tmdb' && Number.isInteger(Number(tmdbId)) ? `https://www.themoviedb.org/${type === 'tv' ? 'tv' : 'movie'}/${Number(tmdbId)}` : null;
       if (url) window.open(url, '_blank', 'noopener');
     },
-    connectSSH: unsupported('SSH sources'), setPrelude,
+    connectSSH: unsupported('SSH sources'), setPrelude, attachSeasonEditions,
     downloadHostOnly: true,
     get movieRequests() {
       if (session.offline) return null;
@@ -673,6 +679,7 @@ export function createAdapter(session, remote = null) {
     canCompareEditions: false,
     canEditMetadata: session.user.role === 'admin' && !session.offline,
     get canEditPrelude() { return session.user?.role === 'admin' && !session.offline; },
+    get canAttachSeasonEditions() { return session.user?.role === 'admin' && !session.offline && latest?.features?.includes('attachEditions') === true; },
     downloadSeriesSearch: value => download('series-search', value), downloadSeriesReleases: value => download('series-releases', value),
     downloadSeriesSource: async id => { window.open(id === 'license' ? 'https://creativecommons.org/licenses/by-sa/4.0/' : `https://www.tvmaze.com/shows/${Number(id)}`, '_blank', 'noopener'); },
     downloadUpgrade: unsupported('Edition upgrades'), downloadFavorite: unsupported('Edition favorites'),

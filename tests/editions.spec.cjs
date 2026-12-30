@@ -144,3 +144,103 @@ test('a title with two editions asks which to play, remembers it, switches from 
     await fs.rm(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 });
   }
 });
+
+test('a show sub-season like DC can be renamed and attached onto standard episodes as playable editions', async () => {
+  const f = await fixtures(), root = await fs.mkdtemp(path.join(f.dir, 'web-attach-editions-'));
+  const show = path.join(root, 'media', 'Shows', 'Neon Genesis Evangelion');
+  const s01 = path.join(show, 'S01'), dc = path.join(show, 'DC');
+  await fs.mkdir(s01, { recursive: true }); await fs.mkdir(dc, { recursive: true });
+  for (const n of [21, 22]) {
+    await fs.copyFile(f.mkv, path.join(s01, `S01E${n} Neon Genesis Evangelion (1995) [720p].mkv`));
+    await fs.copyFile(f.mkv, path.join(dc, `DC ${n} Neon Genesis Evangelion (1995) [720p].mkv`));
+  }
+  const { app, server, db, library } = createApp({ dataDir: path.join(root, 'data'), tmdb: { env: {} } });
+  let browser;
+  try {
+    await app.createUser('head', 'attach-test-password', 'admin');
+    await library.addFolder(path.join(root, 'media'));
+    const dc21Old = db.prepare("SELECT id FROM active_items WHERE path LIKE '%DC 21%'").get().id;
+    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+    const env = { ...process.env, MATRO_USER_DATA: path.join(root, 'profile'), MATRO_WEB_URL: `http://127.0.0.1:${server.address().port}`, MATRO_METADATA: 'off' }; delete env.ELECTRON_RUN_AS_NODE;
+    browser = await electron.launch({ args: [path.resolve(__dirname, 'web-host.cjs')], env });
+    const page = await browser.firstWindow(), streamed = [];
+    page.on('request', request => { const match = request.url().match(/\/api\/items\/([0-9a-f]+)\/(?:direct|transcode)/); if (match) streamed.push(match[1]); });
+    await page.getByRole('textbox', { name: 'Username', exact: true }).fill('head');
+    await page.getByLabel('Password', { exact: true }).fill('attach-test-password');
+    await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+    await expect(page.getByRole('button', { name: 'Open Neon Genesis Evangelion', exact: true })).toBeVisible();
+
+    // Seed watch progress on DC 21 before attaching.
+    await page.evaluate(async id => {
+      const res = await fetch('/api/state', { method: 'PUT', headers: { 'x-matro': '1', 'content-type': 'application/json' },
+        body: JSON.stringify({ progress: { [id]: { position: 6, duration: 12, completed: false, updated: Date.now() } } }) });
+      if (!res.ok) throw new Error(`PUT /api/state failed: ${res.status}`);
+    }, dc21Old);
+    await page.reload();
+
+    await page.getByRole('button', { name: 'Open Neon Genesis Evangelion', exact: true }).click();
+    const tabs = page.getByRole('tablist', { name: 'Seasons' }).getByRole('tab');
+    await expect(tabs).toHaveText(['Season 10/2', 'DC0/2']);
+    await tabs.nth(1).click();
+    const dcPanel = page.locator('[data-season-panel="DC"]');
+    const attachTrigger = dcPanel.getByRole('button', { name: 'Attach as editions…' });
+    await attachTrigger.focus();
+    await page.keyboard.press('Enter');
+
+    const dialog = page.getByRole('dialog', { name: 'Attach DC as editions' });
+    await expect(dialog).toBeVisible();
+    // Esc closes the dialog and returns focus to the trigger button.
+    await page.keyboard.press('Escape');
+    await expect(dialog).toHaveCount(0);
+    await expect(attachTrigger).toBeFocused();
+    await attachTrigger.press('Enter');
+    await expect(dialog).toBeVisible();
+    await expect(dialog.locator('input[name="label"]')).toHaveValue("Director's Cut");
+    await expect(dialog.locator('[data-attach-preview="0"]')).toContainText("→ S01/S01E21 Neon Genesis Evangelion (1995) {edition-Director's Cut} [720p].mkv");
+    await expect(dialog.locator('[data-attach-preview="1"]')).toContainText("→ S01/S01E22 Neon Genesis Evangelion (1995) {edition-Director's Cut} [720p].mkv");
+
+    // Check both themes and narrow width layout stay within the viewport.
+    await page.evaluate(() => window.matroTheme?.set?.('light'));
+    await page.setViewportSize({ width: 375, height: 800 });
+    const box = await dialog.boundingBox();
+    expect(box.x).toBeGreaterThanOrEqual(0);
+    expect(box.x + box.width).toBeLessThanOrEqual(375);
+    await page.evaluate(() => window.matroTheme?.set?.('dark'));
+    await page.setViewportSize({ width: 1280, height: 800 });
+
+    // A server failure keeps the dialog open and shows the error inline.
+    await page.route('**/attach-editions', route => route.fulfill({ status: 409, contentType: 'application/json', body: '{"error":"test: conflict"}' }));
+    await dialog.getByRole('button', { name: 'Rename & attach' }).click();
+    await expect(dialog.getByRole('alert')).toHaveText('test: conflict');
+    await expect(dialog).toBeVisible();
+    await page.unroute('**/attach-editions');
+
+    await dialog.getByRole('button', { name: 'Rename & attach' }).click();
+    await expect(dialog).toHaveCount(0);
+    await expect(page.getByText("Attached 2 editions as Director's Cut.")).toBeVisible();
+
+    // DC tab is gone immediately; Season 1 now has both episodes with edition pickers and preserved progress on E21, surviving reload.
+    await expect(page.getByRole('tablist', { name: 'Seasons' })).toHaveCount(0);
+    await expect(page.locator('.episode-entry')).toHaveCount(2);
+    await page.reload();
+    await page.getByRole('button', { name: 'Open Neon Genesis Evangelion', exact: true }).click();
+    await expect(page.getByRole('tablist', { name: 'Seasons' })).toHaveCount(0);
+    const entries = page.locator('.episode-entry');
+    await expect(entries).toHaveCount(2);
+    await expect(entries.nth(0)).toContainText('S1 E21');
+    await expect(entries.nth(0)).toContainText("Director's Cut · 720p");
+    await expect(entries.nth(0)).toContainText('0:06 watched');
+
+    // Episode 22 has no chosen edition yet, so clicking it asks with standard first and Director's Cut second.
+    await entries.nth(1).locator('[data-play]').click();
+    const ask = page.getByRole('dialog', { name: 'Which edition?' });
+    await expect(ask.locator('.edition-row')).toHaveText([/^720p/, /^Director's Cut · 720p/]);
+    await ask.getByRole('button', { name: /Director's Cut/ }).click();
+    const newDc22 = db.prepare("SELECT id FROM active_items WHERE path LIKE '%S01E22%{edition-Director''s Cut}%'").get().id;
+    await expect.poll(() => streamed.includes(newDc22)).toBe(true);
+  } finally {
+    await browser?.close(); app.downloads.close(); app.closePlayback();
+    server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); db.close();
+    await fs.rm(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 });
+  }
+});
