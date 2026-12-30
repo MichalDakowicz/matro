@@ -102,7 +102,7 @@ body.reduce-motion .reel-lines path{animation:none!important;stroke-dashoffset:0
 .detail-panels{display:flex;flex-wrap:wrap;gap:20px;margin-top:36px}.panel{flex:1 1 420px;min-width:0;padding:22px 24px;border-radius:14px;background:rgb(var(--ink) / 0.04);border:1px solid rgb(var(--ink) / 0.08)}.panel.wide{flex:999 1 560px}.panel-head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:14px}.panel-actions{display:flex;align-items:center;gap:16px;flex-wrap:wrap}.panel-head h3{font-size:13px;font-weight:600}
 .facts{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:18px}.facts p{font-size:11px;color:var(--dim);margin-bottom:6px}.facts strong{display:block;font-size:14px;font-weight:500}.facts small{display:block;margin-top:3px;color:var(--dim)}.path-box{display:flex;align-items:center;gap:10px;margin-top:18px;padding-top:16px;border-top:1px solid rgb(var(--ink) / 0.08);font-size:12px;color:var(--soft);overflow-wrap:anywhere}.path-box svg{width:15px;height:15px;color:var(--dim)}.note{margin-top:14px;font-size:12px;color:var(--dim);line-height:1.6}
 .season-heading{font-size:12px;color:var(--dim);font-weight:500;letter-spacing:.02em;padding:16px 12px 8px}.season-heading:first-child{padding-top:0}
-.season-bar{display:flex;align-items:center;justify-content:space-between;gap:8px}.season-bar .text-button{min-height:44px}
+.season-bar{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px}.season-bar-actions{display:flex;align-items:center;gap:14px;flex-wrap:wrap}.season-bar .text-button{min-height:44px}
 .episode-row{display:flex;align-items:center;gap:14px;padding:8px 10px;border-radius:10px;text-align:left;flex:1;min-width:0}.episode-code{flex:none;display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:600;color:#fff;position:relative;text-shadow:0 1px 6px #000c}.episode-row strong{display:block;font-size:13.5px;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.episode-row small{display:block;margin-top:3px;color:var(--dim)}.episode-entry.current small{color:var(--text)}
 /* Player */
 .player-layout{position:relative;height:100%;overflow:hidden;background:#000}.stage{position:absolute;inset:0;background:#000;overflow:hidden;isolation:isolate}.stage video{width:100%;height:100%;object-fit:contain;display:block}
@@ -357,6 +357,19 @@ body.in-player .desktop-source-button{display:none}
 :root[data-theme=light] .reel-poster:before{content:'';position:absolute;inset:0;z-index:3;pointer-events:none;background:rgb(var(--bg-rgb));opacity:var(--wash,0)}
 .scan-errors{display:grid;gap:6px;color:var(--muted);font-size:13px;margin:8px 0 0;padding-left:22px}.scan-errors:empty{display:none}
 .edition-row{min-height:44px}.edition-row>svg{width:20px;height:20px;flex:none}
+.attach-dialog{width:min(680px,calc(100vw - 32px))}.attach-form{display:flex;flex-direction:column;min-height:0;flex:1 1 auto}
+.attach-label-field{display:grid;gap:6px;margin-bottom:14px}.attach-label-field span{font-size:13px;font-weight:600;color:var(--soft)}
+.attach-label-field input{width:100%;box-sizing:border-box;padding:10px 12px;border:1px solid rgb(var(--ink) / 0.19);border-radius:9px;background:rgb(var(--ink) / 0.03);color:var(--text);font:inherit;font-size:14px}
+.attach-label-field input:focus-visible{outline:none;border-color:rgb(var(--ink) / 0.48)}
+.attach-list{overflow-y:auto;max-height:44vh;display:flex;flex-direction:column;gap:8px;padding-right:2px}
+.attach-row{display:flex;flex-direction:column;gap:6px;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:rgb(var(--ink) / 0.02)}
+.attach-row-top{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.attach-source{font-size:13px;font-weight:600;min-width:0;flex:1 1 200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.attach-row-top .dd{flex:0 1 280px;max-width:100%;min-width:180px}.attach-row-top .dd-trigger{width:100%;min-height:38px;padding:0 12px;border-color:rgb(var(--ink) / .19);border-radius:9px;background:var(--surface)}
+.attach-preview{font-size:11.5px;color:var(--dim);overflow-wrap:anywhere;line-height:1.45}.attach-preview.attach-warn{color:var(--danger,#e5534b)}
+.attach-status{margin:10px 0 0;font-size:13px;color:var(--danger,#e5534b)}.attach-status:empty{display:none}
+.attach-footer{flex-wrap:wrap}.attach-summary{font-size:13px;color:var(--muted)}.attach-actions{display:flex;align-items:center;gap:8px;margin-left:auto}
+@media(max-width:600px){.attach-row-top{flex-direction:column;align-items:stretch}.attach-row-top .dd{flex:1 1 auto;width:100%}}
 
 /* Browse toolbar: status segments, the runtime toggle and two select pills on one glass row; wraps to a tidy grid on phones. */
 .browse-bar{display:flex;flex-wrap:wrap;align-items:center;gap:12px;margin:0 0 32px}.browse-selects{display:flex;flex-wrap:wrap;gap:12px;margin-left:auto}

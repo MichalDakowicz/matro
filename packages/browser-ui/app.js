@@ -19,10 +19,11 @@ import { createDownloadBrowser } from './downloads.js';
 import { bufferPlayback, releaseBuffer } from './playback-buffer.js';
 import { createRecovery } from './recovery.js';
 import { randomReelStart } from '../core/client/reel-start.js';
-import { compareEditions, compareEpisodes, continueWatching, dismissedProgress, episodeCompleted, episodeKey, episodeWatcher, groupTitles, includeEpisodeEditions, isCompleted, isContinueDismissed, markedProgress, NEAR_END_CHOICES, nearEndMinutes, nearEndSeconds, normalizeProgress, playedLength, reconcileProgress, savedDuration, reachedCompletion, reachedOutro, reachedPlaybackEnd, resumeTarget, seasonKey, seasonKeys, seasonLabel } from '../core/client/watch-progress.js';
+import { compareEditions, compareEpisodes, continueWatching, dismissedProgress, episodeCompleted, episodeKey, episodeWatcher, groupEpisodes, groupTitles, includeEpisodeEditions, isCompleted, isContinueDismissed, markedProgress, NEAR_END_CHOICES, nearEndMinutes, nearEndSeconds, normalizeProgress, playedLength, reconcileProgress, savedDuration, reachedCompletion, reachedOutro, reachedPlaybackEnd, resumeTarget, seasonKey, seasonKeys, seasonLabel } from '../core/client/watch-progress.js';
 import { addedPatch, choiceFor, initialTracks, LANGUAGES, mergePreferences, pickedPatch, savedServes, SUBTITLE_MODES, trackDefaults } from '../core/client/track-preferences.js';
 import { chosenEdition, collapseEpisodes, editionDetail, editionKey, editionNames, editionServer, episodeEditionServer, editionsOf, rememberEdition, titleWithoutEdition } from '../core/client/editions.js';
 import { askEdition } from './edition-dialog.js';
+import { askAttachEditions } from './attach-editions-dialog.js';
 import { createEditionPicks } from '../core/client/edition-picks.js';
 import { createAutoSkip } from '../core/client/auto-skip.js';
 import { channelLabel, flagLabels, groupTracks, matchesTrack, trackFlags } from '../core/client/track-groups.js';
@@ -1079,14 +1080,46 @@ function shownSeason(items, target) {
 }
 // What the Save control saves follows the season on show: the episode Play would start in it, or its first episode.
 const saveTarget = (items, target, season) => String(seasonKey(target)) === String(season) ? target : items.find(i => String(seasonKey(i)) === String(season)) || target;
+const canAttachSeason = items => typeof api.attachSeasonEditions === 'function' && api.canAttachSeasonEditions !== false && items.some(i => !i.seasonGroup && !i.prelude && (i.season ?? 1) > 0);
 // Three flat areas, no panel behind them: season pills (left), show actions (right), then the episodes, each its own bordered row.
 function episodesPanel(selected, items, resume, open, target) {
-  const seasons = seasonKeys(items);
+  const seasons = seasonKeys(items), attachable = canAttachSeason(items);
   const stats = s => { const eps = items.filter(i => seasonKey(i) === s); return { eps, watched: eps.filter(i => completed(i.id)).length }; };
-  return `<section class="episodes" aria-labelledby="episodes-h"><h3 id="episodes-h" class="sr-only">Episodes</h3><div class="episodes-bar">${seasons.length > 1 ? `<div class="chip-row season-tabs" role="tablist" aria-label="Seasons">${seasons.map(s => { const { eps, watched } = stats(s); return `<button class="chip" role="tab" data-season-tab="${esc(s)}" aria-selected="${s === open}" aria-pressed="${s === open}">${esc(seasonLabel(s))}<span class="season-count">${watched}/${eps.length}</span></button>`; }).join('')}</div>` : ''}<div class="episodes-actions"><span class="save-slot">${titleActions.save(items, saveTarget(items, target, open))}</span><button class="text-button" data-mark-show>${markShowLabel(items.every(i => completed(i.id)))}</button>${preludeActions(items)}</div></div>${seasons.map(s => { const { eps, watched } = stats(s); return `<section class="season" data-season-panel="${esc(s)}" ${s === open ? '' : 'hidden'}><div class="season-bar"><h3 class="season-heading">${esc(seasonLabel(s))} · ${eps.length} ${eps.length === 1 ? 'episode' : 'episodes'} · ${watched} watched</h3><button class="text-button" data-mark-season="${esc(s)}">${markSeasonLabel(watched === eps.length)}</button></div><div class="episode-grid">${eps.map(i => episodeCard(i, resume)).join('')}</div></section>`; }).join('')}</section>`;
+  return `<section class="episodes" aria-labelledby="episodes-h"><h3 id="episodes-h" class="sr-only">Episodes</h3><div class="episodes-bar">${seasons.length > 1 ? `<div class="chip-row season-tabs" role="tablist" aria-label="Seasons">${seasons.map(s => { const { eps, watched } = stats(s); return `<button class="chip" role="tab" data-season-tab="${esc(s)}" aria-selected="${s === open}" aria-pressed="${s === open}">${esc(seasonLabel(s))}<span class="season-count">${watched}/${eps.length}</span></button>`; }).join('')}</div>` : ''}<div class="episodes-actions"><span class="save-slot">${titleActions.save(items, saveTarget(items, target, open))}</span><button class="text-button" data-mark-show>${markShowLabel(items.every(i => completed(i.id)))}</button>${preludeActions(items)}</div></div>${seasons.map(s => { const { eps, watched } = stats(s); return `<section class="season" data-season-panel="${esc(s)}" ${s === open ? '' : 'hidden'}><div class="season-bar"><h3 class="season-heading">${esc(seasonLabel(s))} · ${eps.length} ${eps.length === 1 ? 'episode' : 'episodes'} · ${watched} watched</h3><div class="season-bar-actions">${attachable && typeof s === 'string' ? `<button class="text-button" data-attach-season="${esc(s)}">Attach as editions…</button>` : ''}<button class="text-button" data-mark-season="${esc(s)}">${markSeasonLabel(watched === eps.length)}</button></div></div><div class="episode-grid">${eps.map(i => episodeCard(i, resume)).join('')}</div></section>`; }).join('')}</section>`;
 }
 // Any file can be the prelude, whatever it is called: the picker opens in the show's folder.
 const preludeActions = items => api.canEditPrelude === false ? '' : items.some(i => i.prelude) ? `<button class="text-button" data-action="pick-prelude">Change prelude…</button><button class="text-button" data-action="clear-prelude">Remove prelude</button>` : '<button class="text-button" data-action="pick-prelude">Add prelude…</button>';
+async function attachSeasonEditions(seasonGroup) {
+  const key = selected?.groupId; if (!key) return;
+  const all = library.items.filter(i => i.kind === 'show' && i.groupId === key && !i.prelude);
+  const sources = all.filter(i => i.seasonGroup === seasonGroup).sort(compareEpisodes);
+  const targets = groupEpisodes(all.filter(i => !i.seasonGroup && (i.season ?? 1) > 0))
+    .map(group => [...group].sort(compareEditions)[0])
+    .sort(compareEpisodes);
+  if (!sources.length || !targets.length) return;
+  const outcome = await askAttachEditions({
+    seasonGroup,
+    sources,
+    targets,
+    episodeLabel: item => `${code(item)} · ${episodeName(item)}`,
+    esc,
+    failure,
+    submit: ({ label, attachments }) => api.attachSeasonEditions({ key, label, attachments }),
+  });
+  if (!outcome) return;
+  library = outcome.result;
+  if (outcome.result.metadata) metadata = outcome.result.metadata;
+  const reopen = library.items.find(i => i.id === outcome.firstTargetId)
+    || library.items.find(i => i.groupId === key && i.kind === 'show' && !i.prelude)
+    || library.items.find(i => i.groupId === key);
+  selected = reopen || null;
+  if (reopen && !library.items.some(i => i.groupId === key && i.seasonGroup === seasonGroup)) {
+    detailSeason = { key: titleKey(reopen), season: String(seasonKey(reopen)) };
+  }
+  toast(`Attached ${outcome.count} ${outcome.count === 1 ? 'edition' : 'editions'} as ${outcome.label}.`);
+  rerender();
+  navHistory.replace();
+}
 async function setPrelude(clear) {
   const key = selected?.groupId; if (!key) return;
   const updated = await api.setPrelude({ key, clear }); if (!updated) return;
@@ -2517,6 +2550,7 @@ document.addEventListener('click', event => {
     if (btn.dataset.window) { btn.blur(); return api.window(btn.dataset.window); }
     if (btn.dataset.slot !== undefined) return reelPick(Number(btn.dataset.slot));
     if (btn.dataset.seasonTab) return showSeason(btn.dataset.seasonTab);
+    if (btn.dataset.attachSeason) return attachSeasonEditions(btn.dataset.attachSeason);
     if (btn.dataset.moreToggle !== undefined) return toggleOverview(btn);
     if (btn.dataset.matchPick) return assignMatch(Number(btn.dataset.matchPick));
     if (btn.dataset.matchNone !== undefined) return assignMatch(null);

@@ -9,6 +9,9 @@ export const editionServer = server => server?.features?.includes('editionPrefs'
 /** @param {{ features?: string[] } | null | undefined} server */
 export const episodeEditionServer = server => server?.features?.includes('episodeEditions') === true && editionServer(server);
 
+/** @param {{ features?: string[] } | null | undefined} server */
+export const attachEditionsServer = server => server?.features?.includes('attachEditions') === true && episodeEditionServer(server);
+
 /** @typedef {{ id: string, kind?: string, prelude?: boolean, path?: string, title?: string, editionGroup?: string, episodeEditionGroup?: string, editionLabel?: string, size?: number, duration?: number | null, format?: string }} Edition */
 
 /** Every file of the item's title that is a version of it, standard first. @template {Edition} T @param {T[]} items @param {T} item @returns {T[]} */
@@ -40,6 +43,9 @@ export const rememberEdition = item => ({ editions: { [/** @type {string} */ (ed
 
 /** A show file's title without its edition tag: "Show S01E01 - 4K" names the episode like "Show S01E01" does. @param {Edition} item */
 export const titleWithoutEdition = item => {
-  const title = item.title ?? '', label = item.editionLabel;
-  return label && item.kind === 'show' && title.toLowerCase().endsWith(label.toLowerCase()) ? title.slice(0, title.length - label.length).replace(/[\s._\-–·:()[\]]+$/, '') : title;
+  const raw = item.title ?? '';
+  if (item.kind !== 'show') return raw;
+  const title = raw.replace(/\s*\{edition-[^}]+\}/gi, '').replace(/[\s._\-–·:]+$/, '');
+  const label = item.editionLabel;
+  return label && title.toLowerCase().endsWith(label.toLowerCase()) ? title.slice(0, title.length - label.length).replace(/[\s._\-–·:()[\]]+$/, '') : title;
 };

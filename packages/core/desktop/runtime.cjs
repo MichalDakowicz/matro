@@ -11,7 +11,8 @@ const { remote } = require('./ssh-media.cjs');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { mediaArgs } = require('./open-with.cjs');
-const { scan, describe, groupFolders, existingShowGroups, applyPreludes, sidecars, keepSidecar, SIDECAR, extensions, probe, probeDurations, probeWithDurationKey, run, ffmpeg } = require('./media.cjs');
+const { scan, describe, groupFolders, existingShowGroups, applyPreludes, sidecars, keepSidecar, SIDECAR, extensions, probe, probeDurations, probeWithDurationKey, run, ffmpeg, idFor } = require('./media.cjs');
+const { containsPath, editionFilename, sanitizeEditionLabel, verifyEditionMerge, findMatchingSidecars, executeEditionMoves, migrateUserStateIds } = require('../attach-editions-fs.cjs');
 const { nearEndMinutes, reconcileProgress } = require('../client/watch-progress.js');
 const { createStreamServer } = require('./stream.cjs');
 const { createPreviews } = require('./previews.cjs');
@@ -240,7 +241,7 @@ app.whenReady().then(async () => {
   streams = await createStreamServer({ dir: path.join(app.getPath('userData'), 'playback') });
   protocol.handle('matro', request => {
     const url = new URL(request.url);
-    const files = { '/': 'index.html', '/index.html': 'index.html', '/app.js': 'app.js', '/select.js': 'select.js', '/playback-buffer.js': 'playback-buffer.js', '/recovery.js': 'recovery.js', '/mnemo-ui.js': 'mnemo-ui.js', '/watch-page.js': 'watch-page.js', '/player-status.js': 'player-status.js', '/library-states.js': 'library-states.js', '/search-page.js': 'search-page.js', '/letter-rail.js': 'letter-rail.js', '/settings-page.js': 'settings-page.js', '/settings.css': 'settings.css', '/history.js': 'history.js', '/find-subtitles.js': 'find-subtitles.js', '/core/client/subtitle-find.js': '../core/client/subtitle-find.js', '/window-strip.js': 'window-strip.js', '/overlay-scroll.js': 'overlay-scroll.js', '/core/client/playback-status.js': '../core/client/playback-status.js', '/core/client/watch-progress.js': '../core/client/watch-progress.js', '/core/client/reel-start.js': '../core/client/reel-start.js', '/core/client/scan-status.js': '../core/client/scan-status.js', '/core/client/subtitle-index.js': '../core/client/subtitle-index.js', '/core/client/track-preferences.js': '../core/client/track-preferences.js', '/core/client/playback-info.js': '../core/client/playback-info.js', '/core/client/quality.js': '../core/client/quality.js', '/core/client/library-browse.js': '../core/client/library-browse.js', '/core/client/media-text.js': '../core/client/media-text.js', '/core/client/cover-seed.js': '../core/client/cover-seed.js', '/core/client/download-text.js': '../core/client/download-text.js', '/core/client/download-rules.js': '../core/client/download-rules.js', '/core/client/auto-skip.js': '../core/client/auto-skip.js', '/core/client/title-shelves.js': '../core/client/title-shelves.js', '/core/client/offline-copy.js': '../core/client/offline-copy.js', '/edition-dialog.js': 'edition-dialog.js', '/core/client/editions.js': '../core/client/editions.js', '/core/client/edition-picks.js': '../core/client/edition-picks.js', '/icons.json': 'icons.json', '/styles.css': 'styles.css', '/theme.js': 'theme.js', '/downloads.js': 'downloads.js', '/downloads-view.js': 'downloads-view.js', '/downloads-discovery.js': 'downloads-discovery.js', '/downloads-settings.js': 'downloads-settings.js', '/downloads.css': 'downloads.css', '/assets/logo.svg': 'assets/logo.svg', '/assets/tmdb.svg': 'assets/tmdb.svg', '/assets/imdb.svg': 'assets/imdb.svg', '/assets/fonts/Geist-Variable.woff2': 'assets/fonts/Geist-Variable.woff2', '/assets/fonts/GeistMono-Variable.woff2': 'assets/fonts/GeistMono-Variable.woff2', '/queue-view.js': 'queue-view.js', '/morph.js': 'morph.js', '/title-actions.js': 'title-actions.js', '/history-view.js': 'history-view.js', '/core/client/up-next.js': '../core/client/up-next.js', '/core/client/title-text.js': '../core/client/title-text.js', '/core/client/title-facts.js': '../core/client/title-facts.js', '/core/client/track-groups.js': '../core/client/track-groups.js', '/core/client/language-names.js': '../core/client/language-names.js' };
+    const files = { '/': 'index.html', '/index.html': 'index.html', '/app.js': 'app.js', '/select.js': 'select.js', '/playback-buffer.js': 'playback-buffer.js', '/recovery.js': 'recovery.js', '/mnemo-ui.js': 'mnemo-ui.js', '/watch-page.js': 'watch-page.js', '/player-status.js': 'player-status.js', '/library-states.js': 'library-states.js', '/search-page.js': 'search-page.js', '/letter-rail.js': 'letter-rail.js', '/settings-page.js': 'settings-page.js', '/settings.css': 'settings.css', '/history.js': 'history.js', '/find-subtitles.js': 'find-subtitles.js', '/core/client/subtitle-find.js': '../core/client/subtitle-find.js', '/window-strip.js': 'window-strip.js', '/overlay-scroll.js': 'overlay-scroll.js', '/core/client/playback-status.js': '../core/client/playback-status.js', '/core/client/watch-progress.js': '../core/client/watch-progress.js', '/core/client/reel-start.js': '../core/client/reel-start.js', '/core/client/scan-status.js': '../core/client/scan-status.js', '/core/client/subtitle-index.js': '../core/client/subtitle-index.js', '/core/client/track-preferences.js': '../core/client/track-preferences.js', '/core/client/playback-info.js': '../core/client/playback-info.js', '/core/client/quality.js': '../core/client/quality.js', '/core/client/library-browse.js': '../core/client/library-browse.js', '/core/client/media-text.js': '../core/client/media-text.js', '/core/client/cover-seed.js': '../core/client/cover-seed.js', '/core/client/download-text.js': '../core/client/download-text.js', '/core/client/download-rules.js': '../core/client/download-rules.js', '/core/client/auto-skip.js': '../core/client/auto-skip.js', '/core/client/title-shelves.js': '../core/client/title-shelves.js', '/core/client/offline-copy.js': '../core/client/offline-copy.js', '/edition-dialog.js': 'edition-dialog.js', '/attach-editions-dialog.js': 'attach-editions-dialog.js', '/core/client/editions.js': '../core/client/editions.js', '/core/client/season-editions.js': '../core/client/season-editions.js', '/core/client/edition-picks.js': '../core/client/edition-picks.js', '/icons.json': 'icons.json', '/styles.css': 'styles.css', '/theme.js': 'theme.js', '/downloads.js': 'downloads.js', '/downloads-view.js': 'downloads-view.js', '/downloads-discovery.js': 'downloads-discovery.js', '/downloads-settings.js': 'downloads-settings.js', '/downloads.css': 'downloads.css', '/assets/logo.svg': 'assets/logo.svg', '/assets/tmdb.svg': 'assets/tmdb.svg', '/assets/imdb.svg': 'assets/imdb.svg', '/assets/fonts/Geist-Variable.woff2': 'assets/fonts/Geist-Variable.woff2', '/assets/fonts/GeistMono-Variable.woff2': 'assets/fonts/GeistMono-Variable.woff2', '/queue-view.js': 'queue-view.js', '/morph.js': 'morph.js', '/title-actions.js': 'title-actions.js', '/history-view.js': 'history-view.js', '/core/client/up-next.js': '../core/client/up-next.js', '/core/client/title-text.js': '../core/client/title-text.js', '/core/client/title-facts.js': '../core/client/title-facts.js', '/core/client/track-groups.js': '../core/client/track-groups.js', '/core/client/language-names.js': '../core/client/language-names.js' };
     const artwork = url.hostname === 'app' && url.pathname.startsWith('/artwork/') && metadata.artworkFile(url.pathname.slice('/artwork/'.length));
     if (artwork) return net.fetch(pathToFileURL(artwork).href);
     const file = url.hostname === 'app' && files[url.pathname];
@@ -359,6 +360,47 @@ app.whenReady().then(async () => {
       if (!(await fs.stat(result.filePaths[0])).isFile()) throw new Error('Choose a video file.');
       state.preludes[options.key] = path.resolve(result.filePaths[0]);
     }
+    return rescan();
+  });
+  handle('library:attach-editions', async options => {
+    const groupId = options?.key, label = sanitizeEditionLabel(options?.label), attachments = options?.attachments;
+    if (typeof groupId !== 'string' || !groupId) throw new Error('Choose a show.');
+    if (!label) throw new Error('Enter an edition label.');
+    if (!Array.isArray(attachments) || !attachments.length || attachments.length > 500) throw new Error('Choose at least one episode to attach.');
+    const byId = new Map(state.items.map(item => [item.id, item]));
+    const seenSources = new Set(), seenDest = new Set(), plans = [];
+    for (const pair of attachments) {
+      if (!pair || typeof pair.sourceId !== 'string' || typeof pair.targetId !== 'string') throw new Error('Each attachment needs a source and target episode.');
+      if (seenSources.has(pair.sourceId)) throw new Error('Each file can only be attached once.');
+      seenSources.add(pair.sourceId);
+      const source = byId.get(pair.sourceId), target = byId.get(pair.targetId);
+      if (!source || !target) throw new Error('One of the selected episodes is no longer in the library.');
+      if (source.kind !== 'show' || target.kind !== 'show' || source.groupId !== groupId || target.groupId !== groupId) throw new Error('Both files must belong to this show.');
+      if (source.prelude || target.prelude) throw new Error('A show prelude cannot be attached this way.');
+      if (!source.seasonGroup) throw new Error('Only files from a sub-season folder can be attached.');
+      if (target.seasonGroup || !Number.isInteger(target.season) || target.season <= 0) throw new Error('Choose a numbered season episode as the target.');
+      if (remote.isRemote(source.path) || remote.isRemote(target.path)) throw new Error('Files on an SSH source cannot be renamed from Matro.');
+      const destDir = path.dirname(target.path);
+      const destName = editionFilename(target.path, source.path, label);
+      const destPath = path.join(destDir, destName);
+      if (target.root && !containsPath(path.resolve(target.root), destPath)) throw new Error('Target path is outside the library folder.');
+      if (!verifyEditionMerge({ targetPath: target.path, destPath, groupKey: groupId, season: target.season, episode: target.episode })) {
+        throw new Error(`Episode S${target.season} E${target.episode} does not have an episode number in its filename, so editions cannot attach to it.`);
+      }
+      const destKey = destPath.toLowerCase();
+      if (seenDest.has(destKey)) throw new Error('Two files cannot be attached to the same episode with the same label.');
+      seenDest.add(destKey);
+      const sourceStatInfo = await fs.lstat(source.path).catch(() => null);
+      if (!sourceStatInfo || !sourceStatInfo.isFile()) throw new Error('One of the source files is missing on disk.');
+      const destExists = await fs.lstat(destPath).then(() => true, error => error.code !== 'ENOENT');
+      if (destExists) throw new Error(`A file named "${destName}" already exists.`);
+      const matchingSidecars = await findMatchingSidecars(source.path, destPath);
+      plans.push({ source, target, destPath, newId: idFor(destPath), sidecars: matchingSidecars });
+    }
+    await executeEditionMoves(plans.map(p => ({ sourcePath: p.source.path, destPath: p.destPath, sidecars: p.sidecars })));
+    const idMap = new Map(plans.map(p => [p.source.id, p.newId]));
+    migrateUserStateIds(state, idMap);
+    await persist();
     return rescan();
   });
   // The page only names a title; the address is built here so nothing but TMDB and IMDb title pages can ever be opened.

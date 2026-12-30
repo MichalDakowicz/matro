@@ -1,6 +1,6 @@
 {
   "name": "matro",
-  "version": "0.11.0",
+  "version": "0.11.1",
   "description": "Matro desktop, web and native mobile media player monorepo.",
   "main": "apps/desktop/main.cjs",
   "scripts": {
@@ -55,8 +55,31 @@
     "fileAssociations": [
       {
         "ext": [
-          "mkv", "mp4", "m4v", "avi", "mov", "webm", "flv", "wmv", "mpg", "mpeg", "mts", "m2ts", "vob", "ogv", "3gp",
-          "mp3", "flac", "wav", "aac", "m4a", "ogg", "opus", "wma", "aiff", "alac"
+          "mkv",
+          "mp4",
+          "m4v",
+          "avi",
+          "mov",
+          "webm",
+          "flv",
+          "wmv",
+          "mpg",
+          "mpeg",
+          "mts",
+          "m2ts",
+          "vob",
+          "ogv",
+          "3gp",
+          "mp3",
+          "flac",
+          "wav",
+          "aac",
+          "m4a",
+          "ogg",
+          "opus",
+          "wma",
+          "aiff",
+          "alac"
         ],
         "name": "Media file",
         "description": "Media file",
