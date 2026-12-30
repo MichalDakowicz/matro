@@ -145,7 +145,7 @@ test('a title with two editions asks which to play, remembers it, switches from 
   }
 });
 
-test('a show sub-season like DC can be renamed and attached onto standard episodes as playable editions', async () => {
+test('a show sub-season like DC can be renamed and attached onto standard episodes as playable editions', async ({ browser }) => {
   const f = await fixtures(), root = await fs.mkdtemp(path.join(f.dir, 'web-attach-editions-'));
   const show = path.join(root, 'media', 'Shows', 'Neon Genesis Evangelion');
   const s01 = path.join(show, 'S01'), dc = path.join(show, 'DC');
@@ -155,15 +155,15 @@ test('a show sub-season like DC can be renamed and attached onto standard episod
     await fs.copyFile(f.mkv, path.join(dc, `DC ${n} Neon Genesis Evangelion (1995) [720p].mkv`));
   }
   const { app, server, db, library } = createApp({ dataDir: path.join(root, 'data'), tmdb: { env: {} } });
-  let browser;
+  let context;
   try {
     await app.createUser('head', 'attach-test-password', 'admin');
     await library.addFolder(path.join(root, 'media'));
     const dc21Old = db.prepare("SELECT id FROM active_items WHERE path LIKE '%DC 21%'").get().id;
     await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
-    const env = { ...process.env, MATRO_USER_DATA: path.join(root, 'profile'), MATRO_WEB_URL: `http://127.0.0.1:${server.address().port}`, MATRO_METADATA: 'off' }; delete env.ELECTRON_RUN_AS_NODE;
-    browser = await electron.launch({ args: [path.resolve(__dirname, 'web-host.cjs')], env });
-    const page = await browser.firstWindow(), streamed = [];
+    context = await browser.newContext({ serviceWorkers: 'block', viewport: { width: 1280, height: 800 } });
+    const page = await context.newPage(), streamed = [];
+    await page.goto(`http://127.0.0.1:${server.address().port}`);
     page.on('request', request => { const match = request.url().match(/\/api\/items\/([0-9a-f]+)\/(?:direct|transcode)/); if (match) streamed.push(match[1]); });
     await page.getByRole('textbox', { name: 'Username', exact: true }).fill('head');
     await page.getByLabel('Password', { exact: true }).fill('attach-test-password');
@@ -239,7 +239,7 @@ test('a show sub-season like DC can be renamed and attached onto standard episod
     const newDc22 = db.prepare("SELECT id FROM active_items WHERE path LIKE '%S01E22%{edition-Director''s Cut}%'").get().id;
     await expect.poll(() => streamed.includes(newDc22)).toBe(true);
   } finally {
-    await browser?.close(); app.downloads.close(); app.closePlayback();
+    await context?.close(); app.downloads.close(); app.closePlayback();
     server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); db.close();
     await fs.rm(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 });
   }
