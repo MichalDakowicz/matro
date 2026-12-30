@@ -446,6 +446,8 @@ function createLibrary(db, {
     try {
       await executeEditionMoves(plans.map(p => ({ sourcePath: p.source.path, destPath: p.destPath, sidecars: p.sidecars })));
     } catch (error) {
+      if (error.code === 'EROFS') throw new HttpError(403, 'This library folder is mounted read-only on the server, so Matro cannot rename files in it.');
+      if (error.code === 'EACCES' || error.code === 'EPERM') throw new HttpError(403, 'The server does not have permission to rename files in this library folder.');
       throw new HttpError(500, `Could not rename files on disk: ${error.message}`);
     }
 
