@@ -14,7 +14,7 @@ function makeVideo(file) {
   execFileSync(ffmpeg, [
     '-v', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc=size=160x120:rate=10:duration=2',
     '-f', 'lavfi', '-i', 'sine=frequency=440:duration=2',
-    '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-shortest', '-movflags', '+faststart', file
+    '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-shortest', '-movflags', '+faststart', file
   ]);
 }
 
@@ -75,7 +75,8 @@ test('server preludes enforce admin auth, validate targets, overlay library/info
   const film = path.join(media, 'Movies', 'Film', 'Opening Short.mp4');
   const cutA = path.join(media, 'Movies', 'Cuts', 'Epic 1080p.mp4');
   const cutB = path.join(media, 'Movies', 'Cuts', 'Epic 2160p.mp4');
-  for (const file of [nb1, nb2, seasonal1, seasonalExtra, solo1, other1, film, cutA, cutB]) makeVideo(file);
+  makeVideo(nb1);
+  for (const file of [nb2, seasonal1, seasonalExtra, solo1, other1, film, cutA, cutB]) await fs.copyFile(nb1, file);
 
   const created = createApp({ dataDir, tmdb: { env: {} }, movieRequests: { env: {} } });
   const { app, server, db, library } = created;

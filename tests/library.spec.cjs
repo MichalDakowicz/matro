@@ -1,4 +1,4 @@
-const { test, expect, _electron: electron } = require('@playwright/test');
+const { test, expect } = require('@playwright/test');
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const { fixtures } = require('./fixtures.cjs');
@@ -8,22 +8,19 @@ const { dropdown } = require('./dropdown.cjs');
 // Thirty-one films, so the A–Z rail has enough to appear.
 const NAMES = ['Amber Road', ...Array.from({ length: 28 }, (_, n) => `Harbor ${String(n + 1).padStart(2, '0')}`), 'Meridian', 'Zephyr Line'];
 
-test('library states: loading skeleton, load error, letter jump, search and removing a folder', async () => {
+test('library states: loading skeleton, load error, letter jump, search and removing a folder', async ({ browser }) => {
   const f = await fixtures(), root = await fs.mkdtemp(path.join(f.dir, 'library-'));
   const media = path.join(root, 'media'); await fs.mkdir(media);
   for (const name of NAMES) await fs.copyFile(f.mkv, path.join(media, `${name}.mkv`));
   const { app, server, db, library } = createApp({ dataDir: path.join(root, 'data'), tmdb: { env: {} } });
-  let browser;
+  let context;
   try {
     await app.createUser('head', 'library-pass', 'admin');
     await library.addFolder(media);
     await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
-    const env = { ...process.env, MATRO_USER_DATA: path.join(root, 'profile'), MATRO_WEB_URL: `http://127.0.0.1:${server.address().port}` };
-    delete env.ELECTRON_RUN_AS_NODE;
-    browser = await electron.launch({ args: [path.resolve(__dirname, 'web-host.cjs')], env });
-    const page = await browser.firstWindow();
-    await browser.evaluate(({ BrowserWindow }) => { BrowserWindow.getAllWindows()[0].show(); });
-    await page.setViewportSize({ width: 1280, height: 800 });
+    context = await browser.newContext({ serviceWorkers: 'block', viewport: { width: 1280, height: 800 } });
+    const page = await context.newPage();
+    await page.goto(`http://127.0.0.1:${server.address().port}`);
 
     let releaseLoad;
     const hold = new Promise(resolve => { releaseLoad = resolve; });
@@ -105,7 +102,7 @@ test('library states: loading skeleton, load error, letter jump, search and remo
     await expect(page.getByText('Add a folder on your server to fill this shelf.')).toBeVisible();
     await expect(fs.readdir(media)).resolves.toHaveLength(31);
   } finally {
-    await browser?.close();
+    await context?.close();
     server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); db.close();
     await fs.rm(root, { recursive: true, force: true, maxRetries: 8, retryDelay: 100 });
   }

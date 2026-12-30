@@ -3,20 +3,10 @@ const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
 const { createApp } = require('../packages/core/server');
-const { ffmpeg, run } = require('../packages/core/desktop/media.cjs');
+const { longMp4 } = require('./fixtures.cjs');
 
-async function makeLongMp4(file, seconds = 1200) {
-  await run(ffmpeg, [
-    '-y', '-v', 'error',
-    '-f', 'lavfi', '-i', 'color=c=black:size=160x90:rate=1',
-    '-f', 'lavfi', '-i', 'anullsrc=r=48000:cl=mono',
-    '-c:v', 'libx264', '-preset', 'ultrafast', '-tune', 'stillimage', '-g', '1',
-    '-c:a', 'aac', '-b:a', '16k',
-    '-movflags', '+faststart',
-    '-t', String(seconds),
-    file,
-  ]);
-}
+const VIDEO_SECONDS = 1200;
+const NEAR_END_SEEK = 1020; // duration - 3 min, inside the default 5-min window
 
 async function seekTo(page, seconds) {
   await page.locator('#seek').evaluate((input, value) => {
@@ -29,7 +19,7 @@ async function seekTo(page, seconds) {
 async function waitForPlayback(page) {
   const video = page.locator('video');
   await expect.poll(() => video.evaluate(v => v.videoWidth)).toBeGreaterThan(0);
-  await expect.poll(() => video.evaluate(v => v.duration)).toBeGreaterThan(1180);
+  await expect.poll(() => video.evaluate(v => v.duration)).toBeGreaterThan(VIDEO_SECONDS - 20);
   await expect.poll(() => video.evaluate(v => v.played.length > 0 && v.played.end(0) - v.played.start(0))).toBeGreaterThan(0.05);
   return video;
 }
@@ -42,7 +32,7 @@ function desktopLaunchOptions(profile) {
     : { args: [path.resolve(__dirname, '..')], env };
 }
 
-test('count as watched near the end marks movies and episodes on leave/beforeunload/ended, skips visibilitychange and unplayed resumes, and respects Off', async () => {
+test('count as watched near the end marks movies and episodes on leave/beforeunload/ended, skips visibilitychange and unplayed resumes, and respects Off', async ({ browser }) => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'matro-near-end-'));
   const media = path.join(root, 'media');
   await fs.mkdir(media);
@@ -53,11 +43,11 @@ test('count as watched near the end marks movies and episodes on leave/beforeunl
   const movieE = path.join(media, 'Saved.Unplayed.mp4');
   const ep1 = path.join(media, 'Northbound.S01E01.mp4');
   const ep2 = path.join(media, 'Northbound.S01E02.mp4');
-  await makeLongMp4(movieA, 1200);
-  for (const target of [movieB, movieC, movieD, movieE, ep1, ep2]) await fs.copyFile(movieA, target);
+  const source = await longMp4(VIDEO_SECONDS);
+  for (const target of [movieA, movieB, movieC, movieD, movieE, ep1, ep2]) await fs.copyFile(source, target);
 
   const { app, server, db, library } = createApp({ dataDir: path.join(root, 'data'), tmdb: { env: {} } });
-  let browser;
+  let context;
   try {
     const userId = await app.createUser('head', 'near-end-password', 'admin');
     await library.addFolder(media);
@@ -73,10 +63,9 @@ test('count as watched near the end marks movies and episodes on leave/beforeunl
 
     await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
     const base = `http://127.0.0.1:${server.address().port}`;
-    const env = { ...process.env, MATRO_USER_DATA: path.join(root, 'profile'), MATRO_WEB_URL: base };
-    delete env.ELECTRON_RUN_AS_NODE;
-    browser = await electron.launch({ args: [path.resolve(__dirname, 'web-host.cjs')], env });
-    const page = await browser.firstWindow();
+    context = await browser.newContext({ serviceWorkers: 'block', viewport: { width: 1280, height: 800 } });
+    const page = await context.newPage();
+    await page.goto(base);
 
     await page.getByLabel('Username', { exact: true }).fill('head');
     await page.getByLabel('Password', { exact: true }).fill('near-end-password');
@@ -108,13 +97,13 @@ test('count as watched near the end marks movies and episodes on leave/beforeunl
     await page.setViewportSize({ width: 1280, height: 800 });
     await settings.getByRole('button', { name: 'Close settings' }).click();
 
-    // 1. Movie with default 5 min: seek to duration - 3 min (1020 s).
+    // 1. Movie with default 5 min: seek to duration - 3 min.
     // visibilitychange hidden must NOT mark watched; Back to library MUST mark watched (manual: false).
     await page.getByRole('button', { name: 'Open Harbor Lights', exact: true }).click();
     await page.getByRole('button', { name: 'Play now', exact: true }).click();
     await waitForPlayback(page);
-    await seekTo(page, 1020);
-    await expect.poll(() => readState().progress?.[movieAId]?.position || 0).toBeGreaterThanOrEqual(1019);
+    await seekTo(page, NEAR_END_SEEK);
+    await expect.poll(() => readState().progress?.[movieAId]?.position || 0).toBeGreaterThanOrEqual(NEAR_END_SEEK - 1);
     await page.evaluate(() => {
       Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' });
       document.dispatchEvent(new Event('visibilitychange'));
@@ -133,8 +122,8 @@ test('count as watched near the end marks movies and episodes on leave/beforeunl
     await page.getByRole('button', { name: 'Open Northbound', exact: true }).click();
     await page.getByRole('button', { name: 'Play now', exact: true }).click();
     await waitForPlayback(page);
-    await seekTo(page, 1020);
-    await expect.poll(() => readState().progress?.[ep1Id]?.position || 0).toBeGreaterThanOrEqual(1019);
+    await seekTo(page, NEAR_END_SEEK);
+    await expect.poll(() => readState().progress?.[ep1Id]?.position || 0).toBeGreaterThanOrEqual(NEAR_END_SEEK - 1);
     await page.mouse.move(200, 200);
     await page.getByRole('button', { name: 'Next episode', exact: true }).click();
     await expect.poll(() => readState().progress?.[ep1Id]?.completed).toBe(true);
@@ -148,8 +137,8 @@ test('count as watched near the end marks movies and episodes on leave/beforeunl
     await page.getByRole('button', { name: 'Open Before Unload', exact: true }).click();
     await page.getByRole('button', { name: 'Play now', exact: true }).click();
     await waitForPlayback(page);
-    await seekTo(page, 1020);
-    await expect.poll(() => readState().progress?.[movieCId]?.position || 0).toBeGreaterThanOrEqual(1019);
+    await seekTo(page, NEAR_END_SEEK);
+    await expect.poll(() => readState().progress?.[movieCId]?.position || 0).toBeGreaterThanOrEqual(NEAR_END_SEEK - 1);
     expect(readState().progress?.[movieCId]?.completed).toBe(false);
     await page.reload();
     await page.getByRole('button', { name: 'Close details' }).click();
@@ -170,10 +159,10 @@ test('count as watched near the end marks movies and episodes on leave/beforeunl
     await expect(page.getByRole('button', { name: 'Profile: head' })).toBeVisible();
 
     // 5. Film already saved near the end, opened and left without playing, must NOT mark watched.
-    await page.evaluate(async id => {
+    await page.evaluate(async ([id, position, duration]) => {
       await fetch('/api/state', { method: 'PUT', headers: { 'x-matro': '1', 'content-type': 'application/json' },
-        body: JSON.stringify({ progress: { [id]: { position: 1020, duration: 1200, completed: false, updated: Date.now() } } }) });
-    }, movieEId);
+        body: JSON.stringify({ progress: { [id]: { position, duration, completed: false, updated: Date.now() } } }) });
+    }, [movieEId, NEAR_END_SEEK, VIDEO_SECONDS]);
     await page.reload();
     await expect(page.getByRole('button', { name: 'Profile: head' })).toBeVisible();
     await page.route(`**/api/items/${movieEId}/direct*`, route => route.abort());
@@ -199,19 +188,19 @@ test('count as watched near the end marks movies and episodes on leave/beforeunl
     await expect(group.getByRole('button', { name: 'Off', exact: true })).toHaveAttribute('aria-pressed', 'true');
     await settings.getByRole('button', { name: 'Close settings' }).click();
 
-    // 7. Movie with Off: seek to duration - 3 min (1020 s) and go back -> NOT watched (re-checked after settle delay).
+    // 7. Movie with Off: seek to duration - 3 min and go back -> NOT watched (re-checked after settle delay).
     await page.getByRole('button', { name: 'Open Night Ferry', exact: true }).click();
     await page.getByRole('button', { name: 'Play now', exact: true }).click();
     await waitForPlayback(page);
-    await seekTo(page, 1020);
-    await expect.poll(() => readState().progress?.[movieBId]?.position || 0).toBeGreaterThanOrEqual(1019);
+    await seekTo(page, NEAR_END_SEEK);
+    await expect.poll(() => readState().progress?.[movieBId]?.position || 0).toBeGreaterThanOrEqual(NEAR_END_SEEK - 1);
     await page.mouse.move(200, 200);
     await page.getByRole('button', { name: 'Back (Esc)' }).click();
     await expect(page.locator('.cw', { hasText: 'Night Ferry' })).toBeVisible();
     await page.waitForTimeout(400);
     expect(readState().progress?.[movieBId]?.completed).toBe(false);
   } finally {
-    await browser?.close();
+    await context?.close();
     server.closeAllConnections();
     await new Promise(resolve => server.close(resolve));
     db.close();

@@ -31,7 +31,7 @@ function service({ on = {}, ...options } = {}) {
     calls.push(call);
     return answers[endpoint](call, calls.filter(entry => entry.endpoint === endpoint).length);
   };
-  const create = more => createSubtitleSearch({ dir, fetch, appKey: 'app-key', ...options, ...more });
+  const create = more => createSubtitleSearch({ dir, fetch, appKey: 'app-key', requestGap: 0, ...options, ...more });
   return { dir, calls, create, search: create(), count: endpoint => calls.filter(call => call.endpoint === endpoint).length };
 }
 const add = async (search, item = FILM, who = OWNER) => search.download(item, (await search.search(item, 'pl', who)).results[0].token, who);
@@ -85,7 +85,7 @@ test('subtitles split over several CDs are left out, because only the first part
 });
 
 test('many people searching at once stay under five requests a second', async () => {
-  const { search, calls } = service();
+  const { search, calls } = service({ requestGap: undefined });
   await Promise.all([1, 2, 3, 4, 5, 6].map(id => search.search(FILM, 'pl', { id, owner: false })));
   assert.ok(calls[5].at - calls[0].at >= 1000, `six requests in ${Math.round(calls[5].at - calls[0].at)} ms`);
 });

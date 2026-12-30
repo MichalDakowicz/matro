@@ -1,4 +1,4 @@
-const { test, expect, _electron: electron } = require('@playwright/test');
+const { test, expect } = require('@playwright/test');
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const { fixtures } = require('./fixtures.cjs');
@@ -7,7 +7,7 @@ const { createApp } = require('../packages/core/server');
 const { ffmpeg, run } = require('../packages/core/desktop/media.cjs');
 
 // A show with three episodes in two seasons. S01E01 has two audio tracks and a subtitle; the others are plain, one with a single audio track.
-async function start(name, prepare, apiLevel) {
+async function start(browser, name, prepare, apiLevel) {
   const f = await fixtures(), root = await fs.mkdtemp(path.join(f.dir, `${name}-`)), media = path.join(root, 'media');
   await fs.mkdir(media);
   const plain = path.join(root, 'plain.mkv');
@@ -20,25 +20,23 @@ async function start(name, prepare, apiLevel) {
   const { app, server, db, library } = createApp({ dataDir: path.join(root, 'data'), tmdb: { env: {} } });
   await app.createUser('head', 'save-offline-test', 'admin'); await library.addFolder(media);
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
-  const env = { ...process.env, MATRO_USER_DATA: path.join(root, 'profile'), MATRO_WEB_URL: `http://127.0.0.1:${server.address().port}` };
-  delete env.ELECTRON_RUN_AS_NODE;
-  const browser = await electron.launch({ args: [path.resolve(__dirname, 'web-host.cjs')], env });
-  const page = await browser.firstWindow();
-  await browser.evaluate(({ BrowserWindow }) => { BrowserWindow.getAllWindows()[0].show(); });
+  const context = await browser.newContext({ serviceWorkers: 'block', viewport: { width: 1280, height: 800 } });
+  const page = await context.newPage();
+  await page.goto(`http://127.0.0.1:${server.address().port}`);
   // Pretend to be an older server: the library answer carries that API level.
   if (apiLevel) await page.route('**/api/library*', async route => { const response = await route.fetch(); await route.fulfill({ response, json: { ...await response.json(), api: apiLevel } }); });
   await page.getByLabel('Username', { exact: true }).fill('head');
   await page.getByLabel('Password', { exact: true }).fill('save-offline-test');
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
   const close = async () => {
-    await browser.close(); server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); db.close();
+    await context.close(); server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); db.close();
     await fs.rm(root, { recursive: true, force: true, maxRetries: 8, retryDelay: 100 });
   };
   return { page, close };
 }
 
-test('Save offline picks episodes, subtitles and audio with the shared dropdown', async () => {
-  const { page, close } = await start('save-dialog');
+test('Save offline picks episodes, subtitles and audio with the shared dropdown', async ({ browser }) => {
+  const { page, close } = await start(browser, 'save-dialog');
   try {
     await page.evaluate(() => window.matroTheme.set('dark'));
     await page.getByRole('button', { name: 'Shows', exact: true }).click();
@@ -136,8 +134,10 @@ test('Save offline picks episodes, subtitles and audio with the shared dropdown'
 // A show whose episodes carry exactly two text subtitles, to save one of two, none of two, and to come back after a partial save.
 const twoSubtitles = async (media, f, root) => {
   for (const [lang, n] of [['eng', 1], ['pol', 2]]) await fs.writeFile(path.join(root, `${lang}.srt`), `1\n00:00:00,100 --> 00:00:02,000\nLine ${n}\n`);
-  for (const n of [1, 2, 3]) await run(ffmpeg, ['-y', '-v', 'error', '-i', f.mkv, '-i', path.join(root, 'eng.srt'), '-i', path.join(root, 'pol.srt'), '-map', '0:v', '-map', '0:a:0', '-map', '1', '-map', '2',
-    '-vf', 'scale=1280:720', '-c:v', 'libx264', '-preset', 'ultrafast', '-c:a', 'copy', '-c:s', 'srt', '-metadata:s:s:0', 'language=eng', '-metadata:s:s:1', 'language=pol', path.join(media, `Pair.S01E0${n}.mkv`)]);
+  const first = path.join(media, 'Pair.S01E01.mkv');
+  await run(ffmpeg, ['-y', '-v', 'error', '-i', f.mkv, '-i', path.join(root, 'eng.srt'), '-i', path.join(root, 'pol.srt'), '-map', '0:v', '-map', '0:a:0', '-map', '1', '-map', '2',
+    '-vf', 'scale=1280:720', '-c:v', 'libx264', '-preset', 'ultrafast', '-c:a', 'copy', '-c:s', 'srt', '-metadata:s:s:0', 'language=eng', '-metadata:s:s:1', 'language=pol', first]);
+  for (const n of [2, 3]) await fs.copyFile(first, path.join(media, `Pair.S01E0${n}.mkv`));
 };
 const savedOf = (page, name) => () => page.evaluate(async group => {
   const items = (await window.matro.load()).items.filter(item => item.kind === 'show' && item.group === group);
@@ -149,9 +149,9 @@ const savedOf = (page, name) => () => page.evaluate(async group => {
   return out;
 }, name);
 
-test('Save offline keeps the picked subtitles on every episode, none when none are picked, and reopens after a partial save', async () => {
+test('Save offline keeps the picked subtitles on every episode, none when none are picked, and reopens after a partial save', async ({ browser }) => {
   // Temporary directories can contain episode-like text before the file name.
-  const { page, close } = await start('save-pairs-E3', twoSubtitles);
+  const { page, close } = await start(browser, 'save-pairs-E3', twoSubtitles);
   try {
     await page.evaluate(() => window.matroTheme.set('dark'));
     await page.getByRole('button', { name: 'Shows', exact: true }).click();

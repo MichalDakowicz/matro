@@ -22,7 +22,7 @@ async function verifyPassword(password, stored) {
   return expected.length === actual.length && crypto.timingSafeEqual(expected, actual);
 }
 
-function createAuth(db) {
+function createAuth(db, { sharedDelay = 1000 } = {}) {
   const attempts = new Map(), sharedFailures = new Map();
   function remember(entries, key, entry) {
     entries.delete(key);
@@ -54,7 +54,7 @@ function createAuth(db) {
       const shared = sharedFailures.get(sharedKey);
       const hot = shared?.until > now && shared.count >= 20;
       // A shared limit adds a delay while still letting a fresh address use valid credentials.
-      if (hot) await delay(1000);
+      if (hot && sharedDelay > 0) await delay(sharedDelay);
       const value = await verify();
       if (value) {
         if (attempts.get(key) === entry) attempts.delete(key);

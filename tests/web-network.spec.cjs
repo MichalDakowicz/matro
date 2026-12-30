@@ -7,7 +7,7 @@ const { fixtures } = require('./fixtures.cjs');
 const { createApp } = require('../packages/core/server');
 const { ffmpeg, run } = require('../packages/core/desktop/media.cjs');
 
-async function withWebPage(respond, run, hostname = '127.0.0.1') {
+async function withWebPage(browser, respond, run) {
   const server = http.createServer(async (req, res) => {
     if (['/adapter.js', '/alerts.js', '/http.js', '/dom.js', '/offline.js', '/offline-store.js', '/movie-requests.js', '/save-dialog.js'].includes(req.url)) {
       res.writeHead(200, { 'Content-Type': 'text/javascript' }).end(await fs.readFile(path.join(__dirname, '../apps/web/web', req.url.slice(1))));
@@ -19,22 +19,20 @@ async function withWebPage(respond, run, hostname = '127.0.0.1') {
     else res.writeHead(200, { 'Content-Type': 'text/html' }).end('<!doctype html><title>Network regression</title><div id="toast"></div>');
   });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
-  const profile = await fs.mkdtemp(path.join(os.tmpdir(), 'matro-network-'));
-  const env = { ...process.env, MATRO_USER_DATA: profile, MATRO_WEB_URL: `http://${hostname}:${server.address().port}` }; delete env.ELECTRON_RUN_AS_NODE;
-  let browser;
+  let context;
   try {
-    browser = await electron.launch({ args: [`--host-resolver-rules=MAP ${hostname} 127.0.0.1`, '--no-proxy-server', path.resolve(__dirname, 'web-host.cjs')], env });
-    const page = await browser.firstWindow(); await page.waitForLoadState();
+    context = await browser.newContext({ serviceWorkers: 'block' });
+    const page = await context.newPage();
+    await page.goto(`http://127.0.0.1:${server.address().port}`);
     await run(page);
   } finally {
-    await browser?.close(); server.closeAllConnections(); await new Promise(resolve => server.close(resolve));
-    await fs.rm(profile, { recursive: true, force: true });
+    await context?.close(); server.closeAllConnections(); await new Promise(resolve => server.close(resolve));
   }
 }
 
-test('overlapping large progress saves work on a slow connection', async () => {
+test('overlapping large progress saves work on a slow connection', async ({ browser }) => {
   const requests = [];
-  await withWebPage(async (req, res) => {
+  await withWebPage(browser, async (req, res) => {
     let body = ''; for await (const chunk of req) body += chunk;
     requests.push(JSON.parse(body));
     await new Promise(resolve => setTimeout(resolve, 500));
@@ -61,8 +59,8 @@ test('overlapping large progress saves work on a slow connection', async () => {
   });
 });
 
-test('browser migrates legacy offline saves and checkpoints only for an eligible account', async () => {
-  await withWebPage(() => {}, async page => {
+test('browser migrates legacy offline saves and checkpoints only for an eligible account', async ({ browser }) => {
+  await withWebPage(browser, () => {}, async page => {
     const result = await page.evaluate(async () => {
       const { createOffline, lastOfflineUser, migrateLegacyScope } = await import('/offline.js');
       const { createRecovery, recoveryPrefix } = await import('/packages/browser-ui/recovery.js');
@@ -126,11 +124,11 @@ test('browser migrates legacy offline saves and checkpoints only for an eligible
   });
 });
 
-test('reloading resumes both preparing and waiting episodes in an offline save batch', async () => {
+test('reloading resumes both preparing and waiting episodes in an offline save batch', async ({ browser }) => {
   const ids = ['one', 'two', 'three'], requested = new Set(), version = 'a'.repeat(64);
   const user = { id: 1, username: 'viewer', role: 'viewer' };
   let preparing = true, ranges = 0, captions = 0;
-  await withWebPage((req, res) => {
+  await withWebPage(browser, (req, res) => {
     const json = body => res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(body));
     if (req.url === '/api/library') return json({ user, items: ids.map(id => ({ id, title: id })), metadata: {}, progress: {} });
     const [, id, route] = req.url.match(/^\/api\/items\/([^/]+)\/(.+)$/) || [];

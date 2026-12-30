@@ -1,18 +1,18 @@
-const { test, expect, _electron: electron } = require('@playwright/test');
+const { test, expect } = require('@playwright/test');
 const fs = require('node:fs/promises');
 const path = require('node:path');
-const { manySubtitles, dir } = require('./fixtures.cjs');
+const { fixtures, dir } = require('./fixtures.cjs');
 const { createApp } = require('../packages/core/server');
 
 // The Skip pill shows whenever playback is inside a skip range and is gone outside one: subtitles off, controls
 // shown or auto-hidden, cursor idle.
-test('skip pill shows inside a segment with subtitles off and the controls auto-hidden, and not outside one', async () => {
-  const { file } = await manySubtitles(), root = await fs.mkdtemp(path.join(dir, 'skip-pill-'));
+test('skip pill shows inside a segment with subtitles off and the controls auto-hidden, and not outside one', async ({ browser }) => {
+  const { mkv } = await fixtures(), root = await fs.mkdtemp(path.join(dir, 'skip-pill-'));
   const media = path.join(root, 'media'); await fs.mkdir(media);
-  await fs.copyFile(file, path.join(media, 'Babel Archive (2021).mkv'));
+  await fs.copyFile(mkv, path.join(media, 'Babel Archive (2021).mkv'));
   const { app, server, db, library } = createApp({ dataDir: path.join(root, 'data'), tmdb: { env: {} }, watchLibrary: false });
   const shot = path.resolve(__dirname, '..', 'test-results', 'skip-idle-no-subtitles.png'); await fs.mkdir(path.dirname(shot), { recursive: true });
-  let browser;
+  let context;
   try {
     await app.createUser('head', 'fixture-skip', 'admin');
     await library.addFolder(media);
@@ -23,12 +23,9 @@ test('skip pill shows inside a segment with subtitles off and the controls auto-
     const put = (url, body) => fetch(`${base}${url}`, { method: url.includes('state') ? 'PUT' : 'POST', headers: { ...headers, cookie }, body: JSON.stringify(body) }).then(r => expect(r.ok).toBe(true));
     await put('/api/state', { preferences: { trackDefaults: { subtitles: 'off' } } });
     await put('/api/segments/manual', { changes: [{ id: db.prepare('SELECT id FROM items').get().id, markers: [{ type: 'intro', start: 5, end: 11 }] }] });
-    const env = { ...process.env, MATRO_USER_DATA: path.join(root, 'profile'), MATRO_WEB_URL: base };
-    delete env.ELECTRON_RUN_AS_NODE;
-    browser = await electron.launch({ args: [path.resolve(__dirname, 'web-host.cjs')], env });
-    const page = await browser.firstWindow();
-    await browser.evaluate(({ BrowserWindow }) => { BrowserWindow.getAllWindows()[0].show(); });
-    await page.setViewportSize({ width: 1280, height: 800 });
+    context = await browser.newContext({ serviceWorkers: 'block', viewport: { width: 1280, height: 800 } });
+    const page = await context.newPage();
+    await page.goto(base);
     await page.getByLabel('Username', { exact: true }).fill('head');
     await page.getByLabel('Password', { exact: true }).fill('fixture-skip');
     await page.getByRole('button', { name: 'Sign in', exact: true }).click();
@@ -37,7 +34,7 @@ test('skip pill shows inside a segment with subtitles off and the controls auto-
     const stage = page.locator('.stage'), skip = page.getByRole('button', { name: 'Skip intro', exact: true }), position = () => page.locator('#seek').evaluate(el => Number(el.value));
     await expect.poll(position).toBeGreaterThan(.1);
     await expect(page.locator('#subtitle-caption')).toHaveText('');
-    // Playing from the start: let the controls auto-hide (3.2 s) inside the intro (1 s to 8 s).
+    // Playing from the start: let the controls auto-hide (3.2 s) before entering the intro (5 s to 11 s).
     await page.evaluate(() => document.activeElement?.blur());
     await page.mouse.move(640, 300);
     await expect(stage).toHaveClass(/idle/, { timeout: 6000 });
@@ -55,7 +52,7 @@ test('skip pill shows inside a segment with subtitles off and the controls auto-
     await expect(skip).toBeHidden();
     await expect(page.locator('#skip-segment')).toBeHidden();
   } finally {
-    await browser?.close();
+    await context?.close();
     server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); db.close();
     await fs.rm(root, { recursive: true, force: true, maxRetries: 8, retryDelay: 100 });
   }

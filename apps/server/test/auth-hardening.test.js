@@ -19,7 +19,7 @@ async function fixture(t, { proxy, proxyFrom, beforeOpen } = {}) {
   Object.assign(config, { mediaDir: media, trustProxy: Boolean(proxy), cloudflareProxy: proxy === 'cloudflare', trustProxyFrom: proxyFrom });
   await fs.mkdir(dataDir);
   await beforeOpen?.(path.join(dataDir, 'matro.db'));
-  const { app, server, db, library } = createApp({ dataDir, tmdb: { env: {} }, movieRequests: { env: {} } });
+  const { app, server, db, library } = createApp({ dataDir, auth: { sharedDelay: 0 }, tmdb: { env: {} }, movieRequests: { env: {} } });
   t.after(async () => {
     server.closeAllConnections();
     await new Promise(resolve => server.close(resolve));
@@ -91,9 +91,10 @@ test('Cloudflare client addresses share a soft limit without locking out a new a
   const headers = i => ({ 'x-forwarded-for': '198.51.100.1', 'cf-connecting-ip': `192.0.2.${i}` });
   const invalid = i => login({ username: i % 2 ? 'HEAD' : 'head', password: 'invalid-password' }, headers(i));
   const badInvite = i => call('signup', { body: { code: 'AAAA-BBBB-CCCC' }, headers: headers(i) });
-  for (let i = 1; i <= 20; i++) {
-    assert.equal((await invalid(i)).status, 401);
-    assert.equal((await badInvite(i)).status, 400);
+  const checks = await Promise.all(Array.from({ length: 20 }, (_, idx) => Promise.all([invalid(idx + 1), badInvite(idx + 1)])));
+  for (const [loginRes, inviteRes] of checks) {
+    assert.equal(loginRes.status, 401);
+    assert.equal(inviteRes.status, 400);
   }
   const adminId = (await login(credentials, headers(21))).data.user.id;
   const { code } = app.invites.create(adminId);

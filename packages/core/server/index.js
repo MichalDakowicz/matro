@@ -18,9 +18,9 @@ const { createTitleCatalog } = require('./title-catalog');
 const { createMnemo } = require('./mnemo');
 const { createSigninCatalogue } = require('./signin-catalogue');
 
-function createApp({ dataDir = config.dataDir, watchLibrary = config.watchLibrary, tmdb: tmdbOptions, downloads: downloadOptions, movieRequests: requestOptions, subtitleSearch: subtitleOptions, mnemo: mnemoOptions, ollama: ollamaOptions } = {}) {
+function createApp({ dataDir = config.dataDir, watchLibrary = config.watchLibrary, watchDelay = 15_000, auth: authOptions, tmdb: tmdbOptions, downloads: downloadOptions, movieRequests: requestOptions, subtitleSearch: subtitleOptions, mnemo: mnemoOptions, ollama: ollamaOptions } = {}) {
   const db = open(path.join(dataDir, 'matro.db'));
-  const auth = createAuth(db), router = createRouter();
+  const auth = createAuth(db, authOptions), router = createRouter();
   const library = createLibrary(db, {
     excludedFiles: root => app.downloads.pendingLibraryFiles(root),
     onFoldersChanged: () => syncFolderWatcher(),
@@ -33,7 +33,7 @@ function createApp({ dataDir = config.dataDir, watchLibrary = config.watchLibrar
     const folder = library.byPath(root);
     if (folder) return library.rescan(folder.id);
   }, {
-    delay: 15_000, maxDelay: 5 * 60_000, pollRoots: true,
+    delay: watchDelay, maxDelay: 5 * 60_000, pollRoots: true,
     onError: (root, dir, code) => console.warn(`library watch ${root}: ${code} (${dir})`)
   }) : null;
   const syncFolderWatcher = () => {

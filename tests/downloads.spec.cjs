@@ -4,8 +4,8 @@ const path = require('node:path');
 const http = require('node:http');
 const { dropdown } = require('./dropdown.cjs');
 
-test('movie browser searches explicitly, saves encrypted destinations, and sends selected releases to local or server', async () => {
-  const profile = path.resolve('.test-media', `downloads-${Date.now()}`);
+test('movie browser searches explicitly, saves encrypted destinations, and sends selected releases to local or server', async ({}, testInfo) => {
+  const profile = testInfo.outputPath('downloads');
   await fs.mkdir(profile, { recursive: true });
   const moviemeterPath = path.join(profile, 'moviemeter.json');
   await fs.writeFile(moviemeterPath, JSON.stringify([{ titleId: 'tt1234567', date: '2026-12-06', rank: 1 }]));

@@ -1,18 +1,18 @@
-const { test, expect, _electron: electron } = require('@playwright/test');
+const { test, expect } = require('@playwright/test');
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const { fixtures } = require('./fixtures.cjs');
 const { dropdown } = require('./dropdown.cjs');
 const { createApp } = require('../packages/core/server');
 
-test('a title with two editions asks which to play, remembers it, switches from the title page and keeps extended episodes beside the standard ones', async () => {
+test('a title with two editions asks which to play, remembers it, switches from the title page and keeps extended episodes beside the standard ones', async ({ browser }) => {
   const f = await fixtures(), root = await fs.mkdtemp(path.join(f.dir, 'web-editions-'));
   const films = path.join(root, 'media', 'Heat (1995)'), show = path.join(root, 'media', 'Editweb', 'Season 1');
   await fs.mkdir(films, { recursive: true }); await fs.mkdir(show, { recursive: true });
   for (const name of ['Heat (1995).mkv', "Heat (1995) {edition-Director's Cut}.mkv"]) await fs.copyFile(f.mkv, path.join(films, name));
   for (const name of ['Editweb.S01E01.One.mkv', 'Editweb.S01E01.One.Extended.mkv', 'Editweb.S01E02.Two.mkv']) await fs.copyFile(f.mkv, path.join(show, name));
   const { app, server, db, library } = createApp({ dataDir: path.join(root, 'data'), tmdb: { env: {} } });
-  let browser;
+  let context;
   try {
     const user = await app.createUser('head', 'editions-test-password', 'admin');
     await library.addFolder(path.join(root, 'media'));
@@ -21,9 +21,9 @@ test('a title with two editions asks which to play, remembers it, switches from 
     const preferences = () => JSON.parse(db.prepare('SELECT data FROM user_state WHERE user_id = ?').get(user)?.data || '{}').preferences?.editions || {};
     const group = db.prepare('SELECT edition_group FROM active_items WHERE id = ?').get(cut).edition_group;
     await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
-    const env = { ...process.env, MATRO_USER_DATA: path.join(root, 'profile'), MATRO_WEB_URL: `http://127.0.0.1:${server.address().port}`, MATRO_METADATA: 'off' }; delete env.ELECTRON_RUN_AS_NODE;
-    browser = await electron.launch({ args: [path.resolve(__dirname, 'web-host.cjs')], env });
-    const page = await browser.firstWindow(), streamed = [];
+    context = await browser.newContext({ serviceWorkers: 'block', viewport: { width: 1280, height: 800 } });
+    const page = await context.newPage(), streamed = [];
+    await page.goto(`http://127.0.0.1:${server.address().port}`);
     page.on('request', request => { const match = request.url().match(/\/api\/items\/([0-9a-f]+)\/(?:direct|transcode)/); if (match) streamed.push(match[1]); });
     await page.getByRole('textbox', { name: 'Username', exact: true }).fill('head');
     await page.getByLabel('Password', { exact: true }).fill('editions-test-password');
@@ -139,14 +139,13 @@ test('a title with two editions asks which to play, remembers it, switches from 
     expect(removal).toContain(regular);
     expect(removal).toContain(extended);
   } finally {
-    await browser?.close(); app.downloads.close(); app.closePlayback();
+    await context?.close(); app.downloads.close(); app.closePlayback();
     server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); db.close();
-    // Windows can hold the profile and media files for a moment after Electron and the server close.
     await fs.rm(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 });
   }
 });
 
-test('a show sub-season like DC can be renamed and attached onto standard episodes as playable editions', async () => {
+test('a show sub-season like DC can be renamed and attached onto standard episodes as playable editions', async ({ browser }) => {
   const f = await fixtures(), root = await fs.mkdtemp(path.join(f.dir, 'web-attach-editions-'));
   const show = path.join(root, 'media', 'Shows', 'Neon Genesis Evangelion');
   const s01 = path.join(show, 'S01'), dc = path.join(show, 'DC');
@@ -156,15 +155,15 @@ test('a show sub-season like DC can be renamed and attached onto standard episod
     await fs.copyFile(f.mkv, path.join(dc, `DC ${n} Neon Genesis Evangelion (1995) [720p].mkv`));
   }
   const { app, server, db, library } = createApp({ dataDir: path.join(root, 'data'), tmdb: { env: {} } });
-  let browser;
+  let context;
   try {
     await app.createUser('head', 'attach-test-password', 'admin');
     await library.addFolder(path.join(root, 'media'));
     const dc21Old = db.prepare("SELECT id FROM active_items WHERE path LIKE '%DC 21%'").get().id;
     await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
-    const env = { ...process.env, MATRO_USER_DATA: path.join(root, 'profile'), MATRO_WEB_URL: `http://127.0.0.1:${server.address().port}`, MATRO_METADATA: 'off' }; delete env.ELECTRON_RUN_AS_NODE;
-    browser = await electron.launch({ args: [path.resolve(__dirname, 'web-host.cjs')], env });
-    const page = await browser.firstWindow(), streamed = [];
+    context = await browser.newContext({ serviceWorkers: 'block', viewport: { width: 1280, height: 800 } });
+    const page = await context.newPage(), streamed = [];
+    await page.goto(`http://127.0.0.1:${server.address().port}`);
     page.on('request', request => { const match = request.url().match(/\/api\/items\/([0-9a-f]+)\/(?:direct|transcode)/); if (match) streamed.push(match[1]); });
     await page.getByRole('textbox', { name: 'Username', exact: true }).fill('head');
     await page.getByLabel('Password', { exact: true }).fill('attach-test-password');
@@ -240,7 +239,7 @@ test('a show sub-season like DC can be renamed and attached onto standard episod
     const newDc22 = db.prepare("SELECT id FROM active_items WHERE path LIKE '%S01E22%{edition-Director''s Cut}%'").get().id;
     await expect.poll(() => streamed.includes(newDc22)).toBe(true);
   } finally {
-    await browser?.close(); app.downloads.close(); app.closePlayback();
+    await context?.close(); app.downloads.close(); app.closePlayback();
     server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); db.close();
     await fs.rm(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 });
   }
