@@ -172,7 +172,11 @@ test('viewers request a movie and the owner searches for a release without start
     await page.getByRole('button', { name: 'Downloads', exact: true }).click();
     await expect(page.getByRole('heading', { name: 'Downloads', exact: true })).toBeVisible();
     await expect(page.locator('#saved-downloads')).toBeVisible();
-    await page.getByRole('button', { name: 'Downloads', exact: true }).click();
+    // The new page brings a new dock: focus stays on the pressed tab, so the keyboard can carry on from there.
+    const downloadsTab = page.getByRole('button', { name: 'Downloads', exact: true });
+    await downloadsTab.press('Enter');
+    await expect(downloadsTab).not.toHaveAttribute('aria-current');
+    await expect(downloadsTab).toBeFocused();
     const requestTab = page.getByRole('button', { name: 'Request a movie', exact: true });
     await requestTab.focus();
     await page.keyboard.press('Enter');
