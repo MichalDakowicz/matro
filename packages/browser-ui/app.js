@@ -628,6 +628,7 @@ function renderLibrary() {
   root.innerHTML = `<div class="shell">${dock()}<main class="page">${page}</main>${settingsButton()}</div>`;
   const newDock = $('.dock-wrap'); syncLayers();
   if (oldDock && oldDock.outerHTML === newDock.outerHTML) { newDock.replaceWith(oldDock); focused?.focus({ preventScroll: true, focusVisible }); }
+  else if (focused?.dataset.tab) newDock.querySelector(`[data-tab="${focused.dataset.tab}"]`)?.focus({ preventScroll: true, focusVisible });
   applyStyles(root);
   if (tab === 'search') search.wire($('.page'), { search: updateSearch });
   wireLetterRail($('.page'));
