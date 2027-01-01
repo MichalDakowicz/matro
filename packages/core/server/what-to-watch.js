@@ -6,6 +6,7 @@ const { parseTitleKey } = require('./title-catalog');
 const { modelSuggestions } = require('./watch-suggestions-model');
 const { createSuggestionCache } = require('./watch-suggestions-cache');
 
+const modelTimeoutMs = { live: 30_000, background: 60_000 }; // The clients give up after 35 s, and TMDB may take 4 s before the model.
 const shuffleMs = 30 * 60_000;
 const maxOwned = 60;
 const maxDiscover = 20;
@@ -80,7 +81,7 @@ function fallbackSuggestions(owned, discover) {
 }
 
 function createWhatToWatch({ db, tmdb, catalog, userState, mnemo }, {
-  url = config.ollamaUrl, model = config.ollamaModel, fetchImpl = fetch, timeoutMs = 15_000, ...cacheOptions
+  url = config.ollamaUrl, model = config.ollamaModel, contextSize = config.ollamaContext, fetchImpl = fetch, timeoutMs, ...cacheOptions
 } = {}) {
   async function generate(user, exclude, priority, signal) {
     await tmdb.loaded;
@@ -110,7 +111,7 @@ function createWhatToWatch({ db, tmdb, catalog, userState, mnemo }, {
     let result;
     if (url && (owned.length || discover.length)) {
       try {
-        result = await modelSuggestions({ url, model, fetchImpl, timeoutMs }, owned, discover,
+        result = await modelSuggestions({ url, model, contextSize, fetchImpl, timeoutMs: timeoutMs ?? modelTimeoutMs[priority] }, owned, discover,
           { history, ratings, topRated, watchlist: watchlist.slice(0, 30) }, priority, signal);
       } catch { /* The same candidate set can be ranked without the model. */ }
     }
