@@ -151,6 +151,7 @@ CPU; pre-converting a library to MP4 with AAC audio avoids it.
 | `MATRO_OPENSUBTITLES_KEY` | unset | OpenSubtitles.com API key used instead of the one shipped with Matro. |
 | `MATRO_OLLAMA_URL` | unset (fallback ranking) | Ollama base URL for What to watch. The optional Compose override defaults to `http://ollama:11434`. |
 | `MATRO_OLLAMA_MODEL` | `gemma4:e4b` | Ollama model used to rank suggestions |
+| `MATRO_OLLAMA_CONTEXT` | `8192` | Context size in tokens requested from Ollama. Use the size your other programs request for the same model, or Ollama reloads it each time they alternate. |
 
 Linux file watching uses one inotify watch per directory. If Matro logs `ENOSPC` for a library
 root, check the host's `fs.inotify.max_user_watches` limit. [Linux inotify documentation](https://www.kernel.org/pub/linux/docs/man-pages/book/man-pages-6.7.pdf#page=2563)

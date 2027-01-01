@@ -37,6 +37,7 @@ module.exports = {
   openSubtitlesKey: process.env.MATRO_OPENSUBTITLES_KEY?.trim(),
   ollamaUrl: process.env.MATRO_OLLAMA_URL,
   ollamaModel: process.env.MATRO_OLLAMA_MODEL || 'gemma4:e4b',
+  ollamaContext: Number(process.env.MATRO_OLLAMA_CONTEXT || 8192),
   maxTranscodes: Number(process.env.MATRO_MAX_TRANSCODES || 4),
   maxUploadBytes: Number(process.env.MATRO_MAX_UPLOAD_GB || 64) * 1024 ** 3,
   ffmpeg: binary('MATRO_FFMPEG', 'ffmpeg-static', 'ffmpeg'),

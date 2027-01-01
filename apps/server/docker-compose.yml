@@ -17,6 +17,7 @@ services:
       MATRO_OPENSUBTITLES_KEY: ${MATRO_OPENSUBTITLES_KEY:-}
       MATRO_OLLAMA_URL: ${MATRO_OLLAMA_URL:-}
       MATRO_OLLAMA_MODEL: ${MATRO_OLLAMA_MODEL:-}
+      MATRO_OLLAMA_CONTEXT: ${MATRO_OLLAMA_CONTEXT:-}
     volumes:
       - matro-data:/data
       # Your library. Uploads from the head account are written here too, so keep it writable to use them

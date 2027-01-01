@@ -16,11 +16,12 @@ services:
       - /dev/nvidiactl:/dev/nvidiactl
       - /dev/nvidia-uvm:/dev/nvidia-uvm
     ports: ["${MATRO_LISTEN:?}:8484"]
-    networks: [default, ollama]
+    extra_hosts: ["host.docker.internal:host-gateway"] # Ollama runs on the host itself
     env_file: [{path: secrets.env, format: raw}] # raw: a $ or a quote in a value stays what it is
     environment:
       MATRO_TRUST_PROXY: cloudflare
-      MATRO_OLLAMA_URL: ${MATRO_OLLAMA_URL:-http://ollama:11434}
+      MATRO_OLLAMA_URL: ${MATRO_OLLAMA_URL:-http://host.docker.internal:11434}
+      MATRO_OLLAMA_CONTEXT: 32768 # what the other programs there ask for, so that Ollama does not load the model again
       MATRO_REQUEST_FCM_CREDENTIALS: /run/secrets/fcm.json
     # A folder that is missing on the host stops the deploy. Docker would make an empty one, and the scan would then drop every title.
     # The paths on the right are kept in the database: another one makes every title a new one.
@@ -42,6 +43,5 @@ services:
     volumes:
       - {type: bind, source: "${MATRO_TUNNEL_DIR:?}", target: /etc/cloudflared, read_only: true, bind: {create_host_path: false}}
 networks:
-  # Both exist already: Docker on that server has no free address ranges to make one from.
+  # It exists already: Docker on that server has no free address ranges to make one from.
   default: {name: "${MATRO_NETWORK:?}", external: true}
-  ollama: {external: true}

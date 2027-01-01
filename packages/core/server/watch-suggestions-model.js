@@ -83,18 +83,18 @@ function buildPrompt(owned, discover, context) {
 }
 
 const thinkingRejected = message => /think(?:ing)?/i.test(message) && /level|boolean|unsupported|not support|invalid|must be|unmarshal/i.test(message);
-async function modelSuggestions({ url, model, fetchImpl, timeoutMs }, owned, discover, context, priority, cancellation) {
+async function modelSuggestions({ url, model, contextSize, fetchImpl, timeoutMs }, owned, discover, context, priority, cancellation) {
   const prompt = buildPrompt(owned, discover, context);
+  const deadline = AbortSignal.timeout(timeoutMs); // The wait for another live job counts too, the client does not wait longer for it.
   return queueOllama(async () => {
     cancellation?.throwIfAborted();
-    const deadline = AbortSignal.timeout(timeoutMs);
     const signal = cancellation ? AbortSignal.any([deadline, cancellation]) : deadline;
     for (const think of ['low', true, undefined]) {
       const response = await fetchImpl(`${url.replace(/\/+$/, '')}/api/chat`, {
         method: 'POST', redirect: 'error', signal, headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           model, stream: false, format: prompt.format, messages: prompt.messages, think,
-          options: { num_ctx: 8192, num_predict: 1800 }, keep_alive: '15m'
+          options: { num_ctx: contextSize, num_predict: 1800 }, keep_alive: '15m'
         })
       });
       const result = await response.json();

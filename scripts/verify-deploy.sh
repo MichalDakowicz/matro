@@ -14,13 +14,13 @@ COPY --from=docker/compose-bin:v2.40.3 /docker-compose /usr/libexec/docker/cli-p
 USER 1000:1000
 TOOLS
   docker network create $NAME > /dev/null
-  docker network inspect ollama > /dev/null 2>&1 || { docker network create ollama > /dev/null; made=ollama; }
+  docker network create $NAME-elsewhere > /dev/null
   cleanup() {
     docker ps -aq --filter label=cd.project=$NAME | xargs -r docker rm -f > /dev/null
     docker ps -aq --filter label=com.docker.compose.project=$NAME | xargs -r docker rm -f > /dev/null
     docker run --rm -u 0 -v /srv:/srv $NAME:tools rm -rf $DIR
     docker rm -f $NAME-foreign $NAME-lock > /dev/null 2>&1 || :
-    docker network rm $NAME ${made:-} > /dev/null
+    docker network rm $NAME $NAME-elsewhere > /dev/null
     docker images -q $NAME | sort -u | xargs -r docker rmi -f > /dev/null
   }
   trap cleanup EXIT
@@ -244,8 +244,7 @@ deploy lost && fail 'a tunnel without routes went live'
 grep -q 'cut off was taken back, nothing else was changed' $DIR/log && ! grep -q '^nothing was changed' $DIR/log || fail 'a cut-off run was taken back, but it says that nothing was changed'
 expect 'a failed check after a cut-off run: says that it was taken back' $NEXT 1
 release lost good-a $GOOD ', networks: !override {elsewhere: }'
-printf 'networks: {elsewhere: {name: ollama, external: true}}\n' >> $DIR/releases/lost/compose.override.yml
-sed -i 's/  matro: {devices: !reset \[\]}/  matro: {devices: !reset [], networks: !override {default: }}/' $DIR/releases/lost/compose.override.yml
+printf 'networks: {elsewhere: {name: %s, external: true}}\n' $NAME-elsewhere >> $DIR/releases/lost/compose.override.yml
 code=0; deploy lost || code=$?
 [ $code = 1 ] && grep -q 'public address does not answer with' $DIR/log && ! waits || fail "outside broken by the new version: exit $code"
 tunnel=$(of cloudflared) # it was another one for a moment

@@ -115,6 +115,11 @@ function createSuggestionCache(db, userState, generate, {
     previous?.controller.abort(new HttpError(409, 'A newer request replaced these watch suggestions.', 'suggestions-superseded'));
     const controller = new AbortController();
     const job = { controller, priority, excludeKey, waiters: 0 };
+    // The model answers one at a time, and nobody waits for a background job: it gives way to a live one of any user and stays due.
+    for (const other of inFlight.values()) {
+      if (other.priority === priority) continue;
+      (priority === 'live' ? other : job).controller.abort(new HttpError(409, 'A live request came first.', 'suggestions-superseded'));
+    }
     inFlight.set(key, job);
     if (priority === 'live') follow(job, signal);
     if (priority === 'background') backgroundJobs++;
