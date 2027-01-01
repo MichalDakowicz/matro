@@ -518,7 +518,10 @@ function closeSettingsQuietly() {
   navHistory.withoutPush(() => { historyView.close(true); watchPage.close(true); if (settingsPage?.layer.isConnected) settingsPage.close(); });
   return open;
 }
-window.matroSettings = { open: start => void openSettings(start) };
+// The avatar is there before the library is. Settings built that early show an empty account, and restoring the step before a reload closes them,
+// so they wait for it. Not for long: a server that never answers can still be changed from there.
+let libraryLoad = null;
+window.matroSettings = { open: async start => { await Promise.race([libraryLoad, new Promise(resolve => setTimeout(resolve, 2000))]); openSettings(start); } };
 // A server has no gear: the profile avatar opens the same page. Without one, the gear sits where the old footer button did.
 const settingsButton = () => api.settings ? '' : `<button class="help-button ${settingsPage ? 'turned' : ''}" data-action="settings" aria-label="Settings" aria-haspopup="dialog" aria-expanded="${!!settingsPage}">${GEAR}</button>`;
 // The heading is the link to the full list; the count is small type beside it, not a "See all" button.
@@ -2739,7 +2742,7 @@ async function playRequested() {
 }
 api?.onOpen?.(() => void attempt(playRequested));
 if (!api) { root.innerHTML = '<main class="page"><h1 class="page-title">Open Matro in its desktop app.</h1><p class="page-sub">Run npm start from the project folder.</p></main>'; }
-else void start();
+else libraryLoad = start();
 async function applyHistory(state, withoutPush) {
   if (state.player && library.items.some(item => item.id === state.player)) {
     playerIdx = state.idx ?? 0;
@@ -2832,6 +2835,6 @@ async function start() {
     if (api.movieRequests?.openOnLoad) tab = 'movie-requests';
     applyMotion(); renderLibrary(); await navHistory.init(!api.movieRequests?.openOnLoad); if (restored.recovered) void attempt(save);
     openReady = true;
-  } catch (error) { showLoadError(root, error, () => void start()); return; }
+  } catch (error) { showLoadError(root, error, () => { libraryLoad = start(); }); return; }
   await attempt(async () => { await playRequested(); await openDeepLink(); });
 }

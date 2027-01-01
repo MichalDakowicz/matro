@@ -5,6 +5,10 @@ const { BrowserWindow, screen } = require('electron');
 module.exports = function configureTestWindows(app) {
   if (app.isPackaged || process.env.MATRO_TEST_WINDOW !== '1') return;
   app.commandLine.appendSwitch('mute-audio');
+  // Playwright closes the app through the debugger, which can cut into running code: into a read or a spawn of the background scan, say.
+  // Aborting that scan there throws in the half-done call, and the error box Electron then shows keeps the app open. No person can quit there.
+  const quit = app.quit.bind(app);
+  app.quit = () => setImmediate(quit);
   // Playwright asks Chromium for the unprotected password store, which the app refuses. Use the real keyring on Linux.
   if (process.platform === 'linux') app.commandLine.appendSwitch('password-store', 'gnome-libsecret');
   // Linux runs are on a virtual screen. A window left hidden there draws a frame every two seconds, so show them all.
