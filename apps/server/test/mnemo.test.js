@@ -929,6 +929,7 @@ test("a live request aborts another user's background job and holds new ones bac
   } });
   const row = () => db.prepare('SELECT result, generated_at, due_at, version FROM watch_suggestions WHERE user_id = ?').get(ownerId);
   await call('owner', 'POST', '/api/what-to-watch');
+  await eventually(() => row().due_at === null);
   await call('owner', 'PUT', '/api/ratings/movie:603', { overall: 4.7 });
   const before = row();
   assert.ok(before.due_at);
