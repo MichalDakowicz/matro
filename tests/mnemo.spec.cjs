@@ -287,6 +287,10 @@ test('the featured carousel opens What to watch as a page: reels spin, picks lan
     // No pill on the landing page and no dice in the dock: the way in sits under the featured title.
     await expect(page.locator('.landing-tools')).toHaveCount(0);
     await expect(page.getByRole('navigation', { name: 'Library' }).getByRole('button', { name: 'What to watch' })).toHaveCount(0);
+    // The light theme veils distant posters; the centre one must stay clear.
+    await page.evaluate(() => window.matroTheme.set('light'));
+    const centre = () => page.locator('.reel-poster').evaluateAll(posters => getComputedStyle(posters.reduce((a, b) => Number(b.style.zIndex) > Number(a.style.zIndex) ? b : a), '::before').opacity);
+    await expect.poll(centre).toBe('0');
     const entry = page.locator('#show-meta').getByRole('button', { name: 'What to watch', exact: true });
     await entry.focus();
     await page.keyboard.press('Enter');

@@ -222,7 +222,7 @@ export function createWatchPage({ api, el, esc, pickCover, reelCovers, textCover
     const cover = entry.mover?.front() || entry.flat.querySelector('.cover'); if (!cover) return;
     const colours = await palette(cover).catch(() => null);
     if (!colours || token !== painted || !body) return;
-    body.style.setProperty('--wash', colours[1]);
+    body.style.setProperty('--pick-wash', colours[1]);
   }
   const land = (entry, token, pick, index) => {
     if (token !== painted) return;
