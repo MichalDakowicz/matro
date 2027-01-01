@@ -235,7 +235,7 @@ export function WatchPage({ visible, onClose, data, onOpen, onSearch, onRequest,
     } else ghosts();
     setStatus(another ? 'Thinking of something else…' : 'Looking through your library…'); setSlow(false);
     clearTimeout(waitTimer.current);
-    waitTimer.current = setTimeout(() => { if (session.pending === id) setSlow(true); }, another ? 0 : 250);
+    waitTimer.current = setTimeout(() => { if (session.pending === id) setSlow(true); }, 250);
     try {
       const body = another ? { another: true, exclude: reset ? [] : [...seen.current].slice(-SEEN_LIMIT) } : {};
       const result: WatchSuggestions = await request(art.base, '/api/what-to-watch', { method: 'POST', body, signal, accountId: data.user.id }, 35000);

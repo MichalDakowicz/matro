@@ -319,7 +319,7 @@ export function createWatchPage({ api, el, esc, pickCover, reelCovers, textCover
     } else ghosts();
     status(another ? 'Thinking of something else…' : 'Looking through your library…');
     setActions('<button class="pill" data-watch-action="cancel">Cancel</button>');
-    waitTimer = setTimeout(() => { if (id === run && sub) status(line, true); }, another ? 0 : 250);
+    waitTimer = setTimeout(() => { if (id === run && sub) status(line, true); }, 250);
     try {
       const data = await api.mnemo.whatToWatch(another && !reset ? [...seen].slice(-SEEN_LIMIT) : [], another, signal);
       if (reset && id === run) seen = new Set();

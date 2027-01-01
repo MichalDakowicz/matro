@@ -369,7 +369,7 @@ test('what to watch falls back on timeout, prefers continuation, and keeps recom
 test('Ollama retries with boolean thinking and accepts only known candidates', async t => {
   const thinking = [];
   let hallucinate = false;
-  const { call } = await fixture(t, { ollama: { url: 'http://ollama.example', fetchImpl: async (_url, init) => {
+  const { call } = await fixture(t, { ollama: { url: 'http://ollama.example', sweepMs: 60_000, fetchImpl: async (_url, init) => {
     const { think, format } = JSON.parse(init.body);
     thinking.push(think);
     if (think !== undefined) return Response.json({ error: 'Thinking is not supported with this value' }, { status: 400 });
@@ -594,7 +594,7 @@ test('unknown outbox retention expires old rows and caps each account separately
 
 test('watch suggestions are precomputed after debounced changes and aging, and another replaces the cache', async t => {
   const prompts = [];
-  const { db, call, advance, ownerId } = await fixture(t, { enabled: false, ollama: {
+  const { db, call, clock, advance, ownerId } = await fixture(t, { enabled: false, ollama: {
     url: 'http://ollama.example', sweepMs: 5,
     fetchImpl: async (_url, init) => {
       const { messages, format } = JSON.parse(init.body);
@@ -604,29 +604,33 @@ test('watch suggestions are precomputed after debounced changes and aging, and a
     }
   } });
   const request = body => call('owner', 'POST', '/api/what-to-watch', body);
+  const stored = () => db.prepare('SELECT generated_at, due_at FROM watch_suggestions WHERE user_id = ?').get(ownerId);
   const { data: first } = await request();
   assert.equal(first.cached, false);
+  await eventually(() => stored().due_at === null);
+  const made = prompts.length;
   await call('owner', 'PATCH', '/api/items/matrix/progress', { completed: true });
   assert.equal((await request()).data.cached, true);
   advance(20_000);
   await call('owner', 'PUT', '/api/ratings/movie:603', { overall: 4.7, story: 5 });
   advance(15_000);
   await delay(15);
-  assert.equal(prompts.length, 1);
+  assert.equal(prompts.length, made);
   advance(16_000);
-  const stored = () => db.prepare('SELECT generated_at, due_at FROM watch_suggestions WHERE user_id = ?').get(ownerId);
-  await eventually(() => prompts.length === 2 && stored().due_at === null);
-  assert.deepEqual(prompts[1].ratings, [{ key: 'movie:603', rating: 4.7 }]);
+  await eventually(() => prompts.length > made && stored().due_at === null);
+  assert.deepEqual(prompts[made].ratings, [{ key: 'movie:603', rating: 4.7 }]);
+  advance(30 * 60_000);
   const { data: warmed } = await request();
   assert.equal(warmed.cached, true);
   assert.notEqual(warmed.generatedAt, first.generatedAt);
   assert.ok(warmed.picks.every(item => item.key !== 'movie:603'));
   const { data: another } = await request({ another: true, exclude: warmed.picks.map(pick => pick.key) });
-  assert.equal(another.cached, false);
+  assert.ok(another.picks.length);
   assert.ok(another.picks.every(pick => !warmed.picks.some(old => old.key === pick.key)));
   assert.deepEqual((await request()).data, { ...another, cached: true });
   advance(6 * 60 * 60_000 + 1);
-  await eventually(() => prompts.length === 4 && stored().generated_at > Date.parse(another.generatedAt));
+  const aged = clock();
+  await eventually(() => stored().due_at === null && stored().generated_at >= aged);
 });
 
 test('Ollama runs one job at a time and prioritizes live jobs over queued background jobs', async () => {
@@ -723,7 +727,7 @@ test('a public Matro URL is required to start a link', async t => {
 test('concurrent live refreshes with different exclusions replace the older generation', async t => {
   const started = Promise.withResolvers(), prompts = [];
   const { call } = await fixture(t, { enabled: false, ollama: {
-    url: 'http://ollama.example',
+    url: 'http://ollama.example', sweepMs: 60_000,
     fetchImpl: async (_url, init) => {
       const { format } = JSON.parse(init.body);
       const keys = format.properties.picks.items.properties.key.enum;
@@ -778,19 +782,19 @@ test('Ollama fallback and failed TMDB discovery schedule short refreshes', async
   advance(30_001);
   await eventually(() => row().generated_at > first.generated_at);
   const second = row();
-  assert.equal(JSON.parse(second.result).source, 'ollama');
+  assert.equal(JSON.parse(second.result).stock[0].source, 'ollama');
   assert.equal(second.due_at, second.generated_at + 60_000, 'a refresh that keeps failing waits twice as long');
   tmdbOffline = false;
   advance(60_001);
   await eventually(() => row().due_at === null);
+  assert.deepEqual(JSON.parse(row().result).stock.map(set => set.degraded), [false], 'a complete set takes the place of the degraded one');
 });
 
 test('catalog and completion changes debounce only the affected suggestions', async t => {
-  const { app, db, call, ownerId, viewerId, advance } = await fixture(t, { enabled: false });
+  const { app, db, call, ownerId, viewerId, advance } = await fixture(t, { enabled: false, ollama: { sweepMs: 5 } });
   for (const who of ['owner', 'viewer']) await call(who, 'POST', '/api/what-to-watch');
   const get = id => db.prepare('SELECT due_at FROM watch_suggestions WHERE user_id = ?').get(id).due_at;
-  assert.equal(get(ownerId), null);
-  assert.equal(get(viewerId), null);
+  await eventually(() => get(ownerId) === null && get(viewerId) === null);
   await call('owner', 'PATCH', '/api/items/arrival/progress', { completed: true });
   const firstDue = get(ownerId);
   assert.ok(firstDue);
@@ -876,7 +880,7 @@ test('a disconnected live request abandons its job and never replaces the cache'
   const started = Promise.withResolvers(), cancelled = Promise.withResolvers();
   let live = false;
   const { base, tokens, db, ownerId, call } = await fixture(t, { enabled: false, ollama: {
-    url: 'http://ollama.example',
+    url: 'http://ollama.example', sweepMs: 60_000,
     fetchImpl: async (_url, init) => {
       if (live) {
         started.resolve();
@@ -922,6 +926,153 @@ test('a refresh that excludes everything it found keeps the usable cache', async
   const again = await cache.get(user, [], false);
   assert.equal(again.cached, true);
   assert.equal(again.picks.length, 1);
+});
+
+// A library of numbered titles and a model that always picks the first three it may.
+function stockFixture(t, { titles = 30, saved } = {}) {
+  const db = open(':memory:'), user = { id: 1, accountKey: 'account-1', role: 'viewer' };
+  db.prepare("INSERT INTO users (id, username, hash, role, created, account_key) VALUES (1, 'user', 'hash', 'viewer', 0, 'account-1')").run();
+  const state = { now: 1_000_000_000, live: 0, background: 0, retry: false, hold: null };
+  if (saved) db.prepare('INSERT INTO watch_suggestions (user_id, result, generated_at, state_revision, last_requested_at) VALUES (1, ?, ?, 0, ?)').run(JSON.stringify(saved), state.now, state.now);
+  const cache = createSuggestionCache(db, createUserState(db), async (_user, excluded, priority) => {
+    state[priority]++;
+    const picks = Array.from({ length: titles }, (_, i) => ({ key: `movie:${i + 1}`, itemId: `item-${i + 1}`, title: `Title ${i + 1}`, reason: 'Reason.' }))
+      .filter(pick => !excluded.has(pick.key)).slice(0, 3);
+    const retry = state.retry && picks.length > 0;
+    if (priority === 'background') await state.hold;
+    return { result: { picks, discover: [], source: retry ? 'fallback' : 'ollama' }, retry };
+  }, { clock: () => state.now, sweepMs: 1 });
+  t.after(() => { cache.close(); db.close(); });
+  const seen = new Set();
+  const look = data => { const keys = data.picks.map(pick => pick.key); keys.forEach(key => seen.add(key)); return { ...data, keys }; };
+  const row = () => { const { result, due_at: due } = db.prepare('SELECT result, due_at FROM watch_suggestions').get(); return { due, ...JSON.parse(result) }; };
+  return {
+    cache, state, row, seen, open: async () => look(await cache.get(user, [], false)), reroll: async () => look(await cache.get(user, [...seen], true)),
+    startOver: () => cache.get(user, [], true), full: () => eventually(() => row().due === null),
+    titles: () => row().stock.map(set => set.picks.map(pick => pick.key))
+  };
+}
+
+test('a full stock answers re-rolls without the model or a repeated title, and fills again', async t => {
+  const { cache, state, row, open, reroll, full, titles } = stockFixture(t);
+  cache.start();
+  const first = await open();
+  await full();
+  const shown = [...first.keys];
+  for (let i = 0; i < 3; i++) {
+    const next = await reroll();
+    assert.deepEqual(Object.keys(next).sort(), ['cached', 'canRequest', 'canSearchDownloads', 'discover', 'generatedAt', 'keys', 'picks', 'source']);
+    shown.push(...next.keys);
+  }
+  assert.equal(state.live, 1);
+  assert.equal(new Set(shown).size, 12);
+  await full();
+  assert.equal(titles().length, 3);
+  assert.equal(new Set([...shown, ...titles().flat()]).size, 21);
+  const { stock } = row();
+  assert.deepEqual((await open()).keys, shown.slice(-3), 'opening again within the visit shows the same set');
+  assert.deepEqual(row().stock, stock);
+  state.now += 30 * 60_000;
+  assert.deepEqual((await open()).keys, stock[0].picks.map(pick => pick.key), 'a later visit gets the next set');
+  assert.equal(state.live, 1);
+});
+
+test('a stale set used up during a background run does not come back with that run', async t => {
+  const { cache, state, seen, open, reroll, full, titles } = stockFixture(t);
+  cache.start();
+  await open();
+  await full();
+  // Stale sets are not avoided, so the refresh picks the titles the first of them has.
+  cache.invalidate(1);
+  state.now += 30_000;
+  const held = Promise.withResolvers(), before = state.background;
+  state.hold = held.promise;
+  await eventually(() => state.background === before + 1);
+  await reroll();
+  assert.equal(state.live, 1);
+  state.hold = null;
+  held.resolve();
+  await full();
+  assert.equal(titles().length, 3);
+  assert.deepEqual(titles().flat().filter(key => seen.has(key)), []);
+});
+
+test('a small library stops filling the stock, still opens at once, and starts over', async t => {
+  const { cache, state, open, reroll, startOver, full, titles } = stockFixture(t, { titles: 6 });
+  cache.start();
+  await open();
+  await full();
+  assert.deepEqual(titles().map(keys => keys.length), [3]);
+  await reroll();
+  await full();
+  const runs = state.background;
+  await delay(30);
+  assert.equal(state.background, runs, 'nothing left to suggest runs nothing');
+  state.now += 30 * 60_000;
+  const later = await open();
+  assert.equal(later.cached, true);
+  assert.equal(later.picks.length, 3);
+  await full();
+  assert.equal(titles().length, 1, 'titles of the earlier visit are ready again');
+  assert.equal((await startOver()).picks.length, 3);
+  await full();
+  assert.equal(titles().length, 1, 'what was seen before starting over can be suggested again');
+  assert.equal(state.live, 1);
+});
+
+test('degraded sets fill only the room that is left, keep their back-off, and give way to good ones', async t => {
+  const { cache, state, row, open, reroll, full } = stockFixture(t);
+  cache.start();
+  await open();
+  await full();
+  await reroll();
+  state.retry = true;
+  const held = () => row().stock.map(set => set.degraded);
+  await eventually(() => row().due > state.now);
+  assert.deepEqual(held(), [false, false, true]);
+  const { due } = row();
+  assert.equal((await reroll()).source, 'ollama', 'a good set is shown before a degraded one');
+  assert.equal(row().due, due, 'using a set up does not shorten the back-off');
+  for (let i = 0; i < 2; i++) {
+    state.now = row().due;
+    await eventually(() => row().due > state.now);
+    assert.deepEqual(held(), [false, true, true]);
+  }
+  assert.equal(new Set(row().stock.flatMap(set => set.picks.map(pick => pick.key))).size, 9, 'an outage does not stock one set twice');
+  state.retry = false;
+  state.now = row().due;
+  await full();
+  assert.deepEqual(held(), [false, false, false]);
+  state.retry = true;
+  cache.invalidate(1);
+  state.now = row().due;
+  await eventually(() => row().due > state.now);
+  assert.deepEqual(held(), [false, false, false], 'stale sets are still better than a degraded one');
+});
+
+test('a row from before the stock is served and grows one', async t => {
+  const picks = [{ key: 'movie:9', itemId: 'item-9', title: 'Title 9', reason: 'Reason.' }];
+  const { cache, state, open, full, titles } = stockFixture(t, { saved: { source: 'ollama', picks, discover: [] } });
+  cache.start();
+  const first = await open();
+  assert.deepEqual(first.picks, picks);
+  assert.equal(first.generatedAt, new Date(state.now).toISOString());
+  await full();
+  assert.equal(titles().length, 3);
+  assert.ok(!titles().flat().includes('movie:9'));
+  assert.equal(state.live, 0);
+});
+
+test('a title finished after its set was prepared is not served', async t => {
+  const { db, call, ownerId } = await fixture(t, { enabled: false, ollama: { sweepMs: 5 } });
+  const row = () => db.prepare('SELECT result, due_at FROM watch_suggestions WHERE user_id = ?').get(ownerId);
+  const first = (await call('owner', 'POST', '/api/what-to-watch')).data;
+  await eventually(() => row().due_at === null);
+  const [finished, left] = JSON.parse(row().result).stock[0].picks;
+  await call('owner', 'PATCH', `/api/items/${finished.itemId}/progress`, { completed: true });
+  const { data } = await call('owner', 'POST', '/api/what-to-watch', { another: true, exclude: first.picks.map(pick => pick.key) });
+  assert.equal(data.cached, true);
+  assert.deepEqual(data.picks.map(pick => pick.key), [left.key]);
 });
 
 test('the Mnemo web address must be http(s)', () => {
