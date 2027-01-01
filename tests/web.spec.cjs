@@ -32,10 +32,14 @@ test('the invite QR carries the fragment link and both link forms open the join 
     const dialog = page.getByRole('dialog', { name: 'Invite code' });
     const code = (await dialog.locator('.web-code').textContent()).trim();
     await expect(dialog.locator('.qr-block')).toHaveAttribute('data-link', `${base}/#/join/${code}`);
-    await page.evaluate(() => fetch('/api/logout', { method: 'POST', headers: { 'x-matro': '1' } }));
+    // In a browser of their own, as an invited person opens it. A page that was signed out reloads itself, which cuts into the test's own navigation.
     for (const url of [`${base}/#/join/${code}`, `${base}/?invite=${code}`]) {
-      await page.goto(url); await page.reload();
-      await expect(page.getByLabel('Invite code')).toHaveValue(code);
+      const guest = await browser.newContext({ serviceWorkers: 'block' });
+      try {
+        const invited = await guest.newPage();
+        await invited.goto(url);
+        await expect(invited.getByLabel('Invite code')).toHaveValue(code);
+      } finally { await guest.close(); }
     }
   } finally {
     await context?.close(); server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); db.close();

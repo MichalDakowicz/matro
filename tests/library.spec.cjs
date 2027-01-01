@@ -107,3 +107,59 @@ test('library states: loading skeleton, load error, letter jump, search and remo
     await fs.rm(root, { recursive: true, force: true, maxRetries: 8, retryDelay: 100 });
   }
 });
+
+// The avatar is there before the library is: a click in that moment showed an account with nothing in it, or the page closed again by itself.
+test('settings opened while the library loads show it once it is there, and stay open after a reload', async ({ browser }) => {
+  const f = await fixtures(), root = await fs.mkdtemp(path.join(f.dir, 'library-'));
+  const media = path.join(root, 'media'); await fs.mkdir(media);
+  await fs.copyFile(f.mkv, path.join(media, 'Amber Road.mkv'));
+  const { app, server, db, library } = createApp({ dataDir: path.join(root, 'data'), tmdb: { env: {} } });
+  let context;
+  try {
+    await app.createUser('head', 'library-pass', 'admin');
+    await library.addFolder(media);
+    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+    context = await browser.newContext({ serviceWorkers: 'block', viewport: { width: 1280, height: 800 } });
+    const page = await context.newPage();
+    await page.goto(`http://127.0.0.1:${server.address().port}`);
+    let release;
+    await page.route('**/api/library', async route => { await new Promise(resolve => { release = resolve; }); await route.continue(); });
+    const avatar = page.getByRole('button', { name: 'Profile: head' }), settings = page.getByRole('dialog', { name: 'Profile and settings' });
+    const inLibrary = settings.locator('.web-stats div', { hasText: 'In the library' }).locator('strong');
+    const openWhileLoading = async () => {
+      await expect(page.locator('.library-loading')).toBeVisible();
+      await avatar.click();
+      release();
+      await expect(inLibrary).toHaveText('1');
+    };
+    await page.getByLabel('Username', { exact: true }).fill('head');
+    await page.getByLabel('Password', { exact: true }).fill('library-pass');
+    await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+    await openWhileLoading();
+    await page.keyboard.press('Escape');
+    await expect(settings).toHaveCount(0);
+
+    await page.locator('.dock [data-tab="movie"]').click();
+    await avatar.click();
+    await expect(settings).toBeVisible();
+    await page.reload();
+    await openWhileLoading();
+    // Closing leads back to the page the reload was on.
+    await page.keyboard.press('Escape');
+    await expect(settings).toHaveCount(0);
+    await expect(page.getByRole('heading', { name: 'Movies', level: 1 })).toBeVisible();
+
+    // Signing out must stay possible while the server does not answer.
+    await page.reload();
+    await expect(page.locator('.library-loading')).toBeVisible();
+    await avatar.click();
+    await expect(settings.getByRole('button', { name: 'Sign out', exact: true })).toBeVisible();
+    release();
+  } finally {
+    await context?.close();
+    server.closeAllConnections();
+    await new Promise(resolve => server.close(resolve));
+    db.close();
+    await fs.rm(root, { recursive: true, force: true, maxRetries: 8, retryDelay: 100 });
+  }
+});

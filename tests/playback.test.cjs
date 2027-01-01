@@ -322,6 +322,30 @@ test('seeking replaces the same viewer’s preparation without exhausting capaci
   }
 });
 
+// The server notices a closed connection a moment after the next request is in. That answered 503, and a paused player then waited forever.
+test('a seek waits for the connection it left behind instead of being refused', async t => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'matro-cache-leave-'));
+  const children = [];
+  const cache = createPlaybackCache({ ffmpeg: 'fake', dir, maxJobs: 1, stat: async () => ({ size: 100, mtimeMs: 1 }), spawnProcess: () => {
+    const child = new EventEmitter(); child.stdout = new PassThrough(); child.stderr = new PassThrough();
+    child.kill = () => { child.stdout.end(); child.emit('close', 1); }; children.push(child); return child;
+  } });
+  const server = http.createServer((req, res) => void cache.serve(req, res, { file: 'test', input: 'test', info: { video: null }, offset: Number(req.url.slice(1)), burn: null }, {}, 'player'));
+  t.after(async () => { server.closeAllConnections(); await new Promise(r => server.close(r)); cache.close(); await new Promise(r => setTimeout(r, 50)); await fs.rm(dir, { recursive: true, force: true }); });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  const base = `http://127.0.0.1:${server.address().port}`, left = new AbortController();
+  const first = fetch(base + '/0', { signal: left.signal }).catch(() => {});
+  await until(() => children.length === 1);
+  const next = fetch(base + '/10');
+  setTimeout(() => left.abort(), 150);
+  await first;
+  await until(() => children.length === 2);
+  children[1].stderr.write('out_time_us=9000000\n'); children[1].stdout.end('the new position'); children[1].emit('close', 0);
+  const response = await next;
+  assert.equal(response.status, 200);
+  assert.equal(await response.text(), 'the new position');
+});
+
 test('a quality tier scales the picture down, caps the bitrate and is part of the cache key', async t => {
   const options = { input: 'movie.mkv', info: { video: { codec: 'h264', pixelFormat: 'yuv420p' } } };
   assert.ok(argumentsFor(options).includes('copy'));

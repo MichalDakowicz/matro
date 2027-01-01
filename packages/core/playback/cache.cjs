@@ -65,7 +65,7 @@ function createPlaybackCache({ ffmpeg, dir = fs.mkdtempSync(path.join(os.tmpdir(
   }, 30000);
   sweep.unref();
 
-  async function get(options, owner, { pinMs = 0, read = false } = {}) {
+  async function get(options, owner, { pinMs = 0, read = false, until = Date.now() + 2000 } = {}) {
     if (closed) throw Error('Playback service is closed.');
     const source = await stat(options.file);
     const toneMap = !!options.info.video?.hdr && await supportsToneMap(ffmpeg);
@@ -103,6 +103,11 @@ function createPlaybackCache({ ffmpeg, dir = fs.mkdtempSync(path.join(os.tmpdir(
     }
     assign(owner, null);
     if (active() >= maxJobs) {
+      // A stream its viewer has left keeps its place until the closed connection is noticed. That moment is not a busy service.
+      if (Date.now() < until && [...entries.values()].some(entry => !entry.done && !entry.error && entry.owners?.size === 0)) {
+        await new Promise(resolve => setTimeout(resolve, 50));
+        return get(options, owner, { pinMs, read, until });
+      }
       const error = Error('Playback preparation is busy. Retry shortly.'); error.status = 503; throw error;
     }
     prune();
