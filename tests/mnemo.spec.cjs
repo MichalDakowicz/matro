@@ -253,6 +253,28 @@ test('a saved rating survives a late Mnemo read and the next edit sends only wha
   } finally { await h.close(); }
 });
 
+test('the dock covers neither Re-roll on a phone width nor the status line on a wide one', async ({ browser }) => {
+  const h = await start(browser);
+  try {
+    const { page } = h;
+    const data = { picks: [{ key: 'movie:348', itemId: 'alien', title: 'Alien', year: 1999, reason: 'A long night.' }], discover: [], source: 'fallback', cached: false };
+    await page.route('**/api/what-to-watch', route => route.fulfill({ contentType: 'application/json', body: JSON.stringify(data) }));
+    await page.setViewportSize({ width: 390, height: 800 });
+    await page.locator('#show-meta').getByRole('button', { name: 'What to watch', exact: true }).click();
+    const view = page.getByRole('dialog', { name: 'What to watch' });
+    const reroll = view.getByRole('button', { name: 'Re-roll' });
+    await reroll.scrollIntoViewIfNeeded();
+    await expect.poll(() => reroll.evaluate(button => {
+      const box = button.getBoundingClientRect();
+      return button.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
+    })).toBe(true);
+    await page.setViewportSize({ width: 1280, height: 800 });
+    const dock = await page.getByRole('navigation', { name: 'Library' }).boundingBox();
+    const status = await view.getByText('the suggestion model was not available').boundingBox();
+    expect(status.y).toBeGreaterThanOrEqual(dock.y + dock.height);
+  } finally { await h.close(); }
+});
+
 test('the featured carousel opens What to watch as a page: reels spin, picks land with a reason, a pick opens the title and Esc goes back', async ({ browser }) => {
   const h = await start(browser);
   try {

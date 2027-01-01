@@ -113,6 +113,11 @@ body.no-fullscreen [data-action="fullscreen"]{display:none!important}
   body:not(:has(#detail-overlay)) .dock-back{position:absolute}
   .help-button{right:14px;bottom:calc(80px + env(safe-area-inset-bottom));width:40px;height:40px}
   .letter-rail{top:calc(128px + env(safe-area-inset-bottom));bottom:calc(128px + env(safe-area-inset-bottom))}
+  /* What to watch: the dock is not at the top here, and its controls and list end above it. */
+  .wtw-status{top:30px}.watch-notice{top:64px}
+  .watch-actions{bottom:calc(80px + env(safe-area-inset-bottom))}
+  .watch-more{margin-bottom:calc(140px + env(safe-area-inset-bottom))}
+  @media(max-height:760px){.watch-page{padding-bottom:calc(134px + env(safe-area-inset-bottom))}.watch-more{margin-bottom:12px}}
   /* Focus and in-page scrolling stop above the dock. */
   .shell{scroll-padding-bottom:calc(104px + env(safe-area-inset-bottom))}
   #toast{bottom:calc(90px + env(safe-area-inset-bottom));max-width:calc(100vw - 32px)}
