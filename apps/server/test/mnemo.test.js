@@ -521,10 +521,14 @@ test('local unlink works during an outage and deletion revokes without leaking a
     }
   } });
   await link('owner');
+  await call('owner', 'POST', '/api/what-to-watch');
+  const prepared = () => db.prepare('SELECT result FROM watch_suggestions').get().result;
+  assert.ok(prepared());
   outage = true;
   const { data: local } = await call('owner', 'DELETE', '/api/mnemo/link');
   assert.equal(local.remoteRevoked, false);
   assert.equal(local.linked, false);
+  assert.equal(prepared(), null, 'nothing made from the unlinked account is kept');
   outage = false;
   await link('viewer');
   const oldViewer = db.prepare('SELECT account_key, hash FROM users WHERE id = ?').get(viewerId);
@@ -970,25 +974,27 @@ test('a refresh that excludes everything it found keeps the usable cache', async
 });
 
 // A library of numbered titles and a model that always picks the first three it may.
-function stockFixture(t, { titles = 30, saved } = {}) {
+function stockFixture(t, { titles = 30, outside = 0, saved } = {}) {
   const db = open(':memory:'), user = { id: 1, accountKey: 'account-1', role: 'viewer' };
   db.prepare("INSERT INTO users (id, username, hash, role, created, account_key) VALUES (1, 'user', 'hash', 'viewer', 0, 'account-1')").run();
   const state = { now: 1_000_000_000, live: 0, background: 0, retry: false, hold: null };
   if (saved) db.prepare('INSERT INTO watch_suggestions (user_id, result, generated_at, state_revision, last_requested_at) VALUES (1, ?, ?, 0, ?)').run(JSON.stringify(saved), state.now, state.now);
-  const cache = createSuggestionCache(db, createUserState(db), async (_user, excluded, priority) => {
+  const userState = createUserState(db);
+  const cache = createSuggestionCache(db, userState, async (_user, excluded, priority) => {
     state[priority]++;
-    const picks = Array.from({ length: titles }, (_, i) => ({ key: `movie:${i + 1}`, itemId: `item-${i + 1}`, title: `Title ${i + 1}`, reason: 'Reason.' }))
-      .filter(pick => !excluded.has(pick.key)).slice(0, 3);
+    const list = (length, type, limit) => Array.from({ length }, (_, i) => ({ key: `${type}:${i + 1}`, itemId: `item-${i + 1}`, title: `Title ${i + 1}`, reason: 'Reason.' }))
+      .filter(pick => !excluded.has(pick.key)).slice(0, limit);
+    const picks = list(titles, 'movie', 3), discover = list(outside, 'tv', 2);
     const retry = state.retry && picks.length > 0;
-    if (priority === 'background') await state.hold;
-    return { result: { picks, discover: [], source: retry ? 'fallback' : 'ollama' }, retry };
+    await state.hold;
+    return { result: { picks, discover, source: retry ? 'fallback' : 'ollama' }, retry };
   }, { clock: () => state.now, sweepMs: 1 });
   t.after(() => { cache.close(); db.close(); });
   const seen = new Set();
-  const look = data => { const keys = data.picks.map(pick => pick.key); keys.forEach(key => seen.add(key)); return { ...data, keys }; };
+  const look = data => { const keys = [...data.picks, ...data.discover].map(pick => pick.key); keys.forEach(key => seen.add(key)); return { ...data, keys }; };
   const row = () => { const { result, due_at: due } = db.prepare('SELECT result, due_at FROM watch_suggestions').get(); return { due, ...JSON.parse(result) }; };
   return {
-    cache, state, row, seen, open: async () => look(await cache.get(user, [], false)), reroll: async () => look(await cache.get(user, [...seen], true)),
+    db, cache, state, row, seen, userState, open: async signal => look(await cache.get(user, [], false, signal)), reroll: async () => look(await cache.get(user, [...seen], true)),
     startOver: () => cache.get(user, [], true), full: () => eventually(() => row().due === null),
     titles: () => row().stock.map(set => set.picks.map(pick => pick.key))
   };
@@ -1059,6 +1065,105 @@ test('a small library stops filling the stock, still opens at once, and starts o
   await full();
   assert.equal(titles().length, 1, 'what was seen before starting over can be suggested again');
   assert.equal(state.live, 1);
+});
+
+test('a small library with suggestions from outside it opens on its own titles', async t => {
+  for (const titles of [3, 6, 12]) {
+    const { cache, state, open, reroll, full } = stockFixture(t, { titles, outside: 20 });
+    cache.start();
+    for (let visit = 0; visit < 4; visit++) {
+      assert.equal((await open()).picks.length, 3, `${titles} titles, visit ${visit}`);
+      await full();
+      state.now += 31 * 60_000;
+    }
+    assert.equal(state.live, 1);
+    // Re-rolls may still end outside the library; the next visit starts with its own titles again.
+    await open();
+    await full();
+    while ((await reroll()).picks.length) await full();
+    state.now += 31 * 60_000;
+    assert.equal((await open()).picks.length, 3, `${titles} titles, after running out`);
+  }
+  const { cache, state, open, full } = stockFixture(t, { titles: 0, outside: 20 });
+  cache.start();
+  await open();
+  await full();
+  state.now += 31 * 60_000;
+  assert.equal((await open()).discover.length, 2);
+  assert.equal(state.live, 1, 'with nothing of its own to offer the same set is shown, not waited for');
+});
+
+test('a small library keeps its degraded set during an outage and replaces it afterwards', async t => {
+  const { cache, state, row, open, full } = stockFixture(t, { titles: 6, outside: 20 });
+  const held = () => row().stock.map(set => set.degraded);
+  state.retry = true;
+  await open();
+  cache.start();
+  for (let i = 0; i < 3; i++) {
+    state.now = row().due;
+    await eventually(() => row().due > state.now);
+    assert.deepEqual(held(), [true]);
+  }
+  state.retry = false;
+  state.now = row().due;
+  await full();
+  assert.deepEqual(held(), [false]);
+});
+
+test('reopening during an abandoned live run gets an answer, and abandoning the first open still prepares sets', async t => {
+  const { cache, state, open, full, titles } = stockFixture(t);
+  const held = Promise.withResolvers(), page = new AbortController();
+  state.hold = held.promise;
+  const closed = assert.rejects(open(page.signal), { code: 'suggestions-cancelled' });
+  await eventually(() => state.live === 1);
+  page.abort();
+  const reopened = open(new AbortController().signal);
+  held.resolve();
+  await closed;
+  assert.equal((await reopened).picks.length, 3);
+
+  const other = stockFixture(t), gone = new AbortController();
+  gone.abort();
+  await assert.rejects(other.open(gone.signal), { code: 'suggestions-cancelled' });
+  other.cache.start();
+  await other.full();
+  assert.equal(other.titles().length, 3);
+});
+
+test('the fullest set is served first, a fresh one before a stale one, and sets age after six hours', async t => {
+  const set = (from, count, version) => ({ source: 'ollama', discover: [], generatedAt: 1_000_000_000, version, degraded: false,
+    picks: Array.from({ length: count }, (_, i) => ({ key: `movie:${from + i}`, itemId: `item-${from + i}`, title: 'Title', reason: 'Reason.' })) });
+  const { cache, state, row, reroll, full } = stockFixture(t, { saved: { ...set(1, 3), shownAt: 0, shown: [], stock: [set(4, 3, -1), set(7, 2, 0), set(10, 3, 0)] } });
+  const served = [];
+  for (let i = 0; i < 3; i++) served.push((await reroll()).keys[0]);
+  assert.deepEqual(served, ['movie:10', 'movie:4', 'movie:7']);
+  assert.equal(state.live, 0);
+  cache.start();
+  await full();
+  state.now += 6 * 60 * 60_000;
+  await eventually(() => row().due === null && row().stock.every(({ generatedAt }) => generatedAt === state.now));
+});
+
+test('watching something between two looks in a visit keeps the stock, and a later visit renews it', async t => {
+  const { cache, state, row, userState, open, full } = stockFixture(t);
+  cache.start();
+  await open();
+  await full();
+  userState.write(1, { progress: { 'item-1': { position: 60, duration: 6000 } } });
+  await open();
+  assert.equal(row().due, null);
+  state.now += 30 * 60_000;
+  await open();
+  assert.equal(row().due, state.now + 30_000);
+});
+
+test('a damaged row is replaced instead of failing every opening', async t => {
+  const { db, cache, state, open, full, titles } = stockFixture(t, { saved: {} });
+  db.prepare('UPDATE watch_suggestions SET result = ?').run('{"picks": [');
+  cache.start();
+  assert.equal((await open()).picks.length, 3);
+  await full();
+  assert.equal(titles().length, 3);
 });
 
 test('degraded sets fill only the room that is left, keep their back-off, and give way to good ones', async t => {

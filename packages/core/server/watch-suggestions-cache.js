@@ -13,8 +13,10 @@ function createSuggestionCache(db, userState, generate, {
 } = {}) {
   const q = {
     get: db.prepare('SELECT result, generated_at, state_revision, due_at, version FROM watch_suggestions WHERE user_id = ?'),
-    requested: db.prepare(`INSERT INTO watch_suggestions (user_id, last_requested_at) VALUES (?, ?)
-      ON CONFLICT(user_id) DO UPDATE SET last_requested_at = excluded.last_requested_at`),
+    // Due at once while there is nothing to show, so sets are prepared even if this request is abandoned.
+    requested: db.prepare(`INSERT INTO watch_suggestions (user_id, last_requested_at, due_at) VALUES (?1, ?2, ?2)
+      ON CONFLICT(user_id) DO UPDATE SET last_requested_at = excluded.last_requested_at,
+        due_at = CASE WHEN result IS NULL THEN COALESCE(due_at, excluded.due_at) ELSE due_at END`),
     invalidate: db.prepare(`UPDATE watch_suggestions SET due_at = ?, version = version + 1,
       result = CASE WHEN ? THEN NULL ELSE result END, generated_at = CASE WHEN ? THEN NULL ELSE generated_at END
       WHERE user_id = ?`),
@@ -49,7 +51,9 @@ function createSuggestionCache(db, userState, generate, {
   // { source, picks, discover, generatedAt, shownAt, shown: [key], stock: [{ source, picks, discover, generatedAt, version, degraded }] }.
   // Rows from before the stock have only the first three, and a version from before it still reads those.
   function read(userId) {
-    const row = q.get.get(userId), now = clock(), last = row?.result ? JSON.parse(row.result) : null;
+    const row = q.get.get(userId), now = clock();
+    let last = null;
+    try { if (row?.result) last = JSON.parse(row.result); } catch { /* A damaged row counts as empty, and the next run writes it again. */ }
     const visiting = last?.shownAt !== undefined && now - last.shownAt < visitMs;
     const current = set => set.version === row.version && now - set.generatedAt < maxAgeMs;
     return { ...row, now, last, visiting, seen: visiting ? last.shown : [], stock: last?.stock ?? [], current, fresh: set => current(set) && !set.degraded };
@@ -77,19 +81,20 @@ function createSuggestionCache(db, userState, generate, {
     const { seen, stock, current, fresh } = read(user.id), avoid = new Set([...seen, ...keysOf(stock.filter(fresh))]);
     const degraded = stock.length < maxStock ? keysOf(stock.filter(set => current(set) && set.degraded)) : [];
     const made = await generate(user, new Set([...avoid, ...degraded]), 'background', signal);
-    return degraded.length && !keysOf([made.result]).length ? generate(user, avoid, 'background', signal) : made;
+    return degraded.length && !made.result.picks.length ? generate(user, avoid, 'background', signal) : made;
   }
   function save(user, { result, retry }, { now, version, stateRevision, live, excluded }) {
     const row = read(user.id), { last, seen, fresh } = row, keys = keysOf([result]);
     // A live run that excluded titles and found nothing says nothing about the library: what is prepared stays.
     if (row.version !== version || live && excluded.size && !keys.length) return;
     const made = { ...result, generatedAt: now, version, degraded: retry };
-    const exhausted = !keys.length && !retry;
+    // Suggestions from outside the library alone are not worth preparing: an opening would show them instead of the user's own titles.
+    const exhausted = live ? !keys.length && !retry : !result.picks.length;
     let { stock } = row;
     // Nothing else to suggest: a stale set can only repeat what the fresh ones or this visit have.
     if (exhausted) stock = stock.filter(fresh);
     // A set used up while this one was made may share titles with it; then the next run makes another.
-    else if (!live && keys.length && !keys.some(key => seen.includes(key))) {
+    else if (!live && !keys.some(key => seen.includes(key))) {
       if (retry) stock = stock.filter(set => !set.degraded || !keysOf([set]).some(key => keys.includes(key)));
       stock = [...stock, made];
       // Over the limit a good set replaces a stale or degraded one. A degraded set replaces only another degraded one, or goes itself.
@@ -108,7 +113,7 @@ function createSuggestionCache(db, userState, generate, {
   function run(user, excluded, priority, signal) {
     const key = user.accountKey, previous = inFlight.get(key);
     const excludeKey = JSON.stringify([...excluded].sort());
-    if (previous && (priority === 'background' || previous.priority === 'live' && previous.excludeKey === excludeKey)) {
+    if (previous && (priority === 'background' || previous.priority === 'live' && previous.excludeKey === excludeKey && !previous.controller.signal.aborted)) {
       if (priority === 'live') follow(previous, signal);
       return previous.task;
     }
@@ -158,12 +163,16 @@ function createSuggestionCache(db, userState, generate, {
       if (!picks.length && (set.picks.length || !discover.length)) return [];
       return [{ set, picks, discover, trimmed: left.picks.length < set.picks.length || left.discover.length < set.discover.length }];
     };
-    const repeat = () => last && !another ? usable(last)[0] : undefined;
-    const chosen = row.visiting && repeat()
-      || stock.flatMap(usable).sort((a, b) => b.picks.length - a.picks.length || row.fresh(b.set) - row.fresh(a.set))[0] || repeat();
+    const again = last && !another ? usable(last)[0] : undefined;
+    // After the visit a set without own titles is not repeated if others were seen before it: those can be suggested again now.
+    const repeat = again && (again.picks.length || !(last.shown?.length > keysOf([last]).length)) ? again : undefined;
+    const chosen = row.visiting && again
+      || stock.flatMap(usable).sort((a, b) => b.picks.length - a.picks.length || row.fresh(b.set) - row.fresh(a.set))[0] || repeat;
     if (chosen) {
       const { set, picks, discover, trimmed } = chosen, startOver = another && !exclude.size;
-      if (row.due_at === null && (row.state_revision !== currentRevision || trimmed)) invalidate(user.id);
+      // Watching a little of what was just suggested is no reason to make the whole stock again.
+      const changed = row.state_revision !== currentRevision && !(row.visiting && set === last);
+      if (row.due_at === null && (changed || trimmed)) invalidate(user.id);
       const shown = shownSet({ source: set.source, picks, discover, generatedAt: set.generatedAt ?? row.generated_at }, startOver ? [] : row.seen, stock.filter(other => other !== set), now);
       // A used set needs a replacement. So does a row from before the stock, and a stock that ran dry on titles of a visit now over.
       q.show.run(JSON.stringify(shown), set !== last || shown.shown.length !== last.shown?.length ? now : null, user.id);

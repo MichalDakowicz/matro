@@ -287,6 +287,7 @@ export function createWatchPage({ api, el, esc, pickCover, reelCovers, textCover
   }
 
   function unavailable(message, stopped) {
+    clearTimeout(waitTimer); waitTimer = 0;
     stopReels(); painted++; loading = false;
     for (const old of [...body.children]) leave(old);
     machine = null;
