@@ -484,13 +484,13 @@ body.reduce-motion .dd-list,body.reduce-motion .dd-list.up{animation:none!import
 /* What to watch: no header, the machine is the page. Three round drums of the library's posters turn full height and come to rest
    one after another; a bar eases down under each with the pick and why. Suggestions not in the library slide in from the side.
    Everything that comes, goes or moves eases on the house curve, and the picks' colour only tints the page faintly. */
-@property --wash{syntax:'<color>';inherits:true;initial-value:transparent}
+@property --pick-wash{syntax:'<color>';inherits:true;initial-value:transparent}
 @keyframes wtw-fade{from{opacity:0}}
 .watch-layer{overflow-x:hidden;animation:wtw-fade .36s cubic-bezier(.2,.75,.15,1) backwards}
 .watch-leaving{position:fixed;inset:0;z-index:120;overflow:hidden;background:var(--bg);pointer-events:none}
 .watch-page{position:relative;min-height:100dvh}
-.watch-body{position:relative;min-height:100dvh;display:flex;justify-content:center;align-items:stretch;transition:--wash 1.8s cubic-bezier(.2,.75,.15,1)}
-.watch-body::before{content:'';position:fixed;inset:0;pointer-events:none;background:linear-gradient(180deg,transparent 0%,color-mix(in srgb,var(--wash) 9%,transparent) 50%,transparent 100%)}
+.watch-body{position:relative;min-height:100dvh;display:flex;justify-content:center;align-items:stretch;transition:--pick-wash 1.8s cubic-bezier(.2,.75,.15,1)}
+.watch-body::before{content:'';position:fixed;inset:0;pointer-events:none;background:linear-gradient(180deg,transparent 0%,color-mix(in srgb,var(--pick-wash) 9%,transparent) 50%,transparent 100%)}
 /* The status and the notice start under the dock, as a page's own top padding does; the web's bottom dock puts them back. */
 .wtw-status{position:absolute;top:82px;left:50%;transform:translateX(-50%);z-index:5;max-width:calc(100vw - 180px);text-align:center;pointer-events:none}
 .wtw-status-line{margin:0;font-size:13px;line-height:1.5;color:var(--muted)}.wtw-status-line:empty{display:none}.wtw-wait{color:var(--dim)}
