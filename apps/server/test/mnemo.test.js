@@ -907,6 +907,46 @@ test('a disconnected live request abandons its job and never replaces the cache'
   assert.ok(!next.data.picks.some(pick => pick.key === 'movie:603'));
 });
 
+test("a live request aborts another user's background job and holds new ones back, and their rows stay due", async t => {
+  const started = Promise.withResolvers(), cancelled = Promise.withResolvers(), liveStarted = Promise.withResolvers(), release = Promise.withResolvers();
+  t.after(() => release.resolve()); // Before the one of the fixture, which waits for the open request.
+  let phase = 'warm';
+  const { app, db, call, advance, ownerId } = await fixture(t, { enabled: false, ollama: {
+    url: 'http://ollama.example', sweepMs: 5,
+    fetchImpl: async (_url, init) => {
+      if (phase === 'background') {
+        started.resolve();
+        await new Promise((_, reject) => init.signal.addEventListener('abort', () => { cancelled.resolve(); reject(init.signal.reason); }));
+      }
+      if (phase === 'live') { liveStarted.resolve(); await release.promise; }
+      const picks = JSON.parse(init.body).format.properties.picks.items.properties.key.enum.slice(0, 3).map(key => ({ key, reason: 'Reason.' }));
+      return Response.json({ message: { content: JSON.stringify({ picks, discover: [] }) } });
+    }
+  } });
+  const row = () => db.prepare('SELECT result, generated_at, due_at, version FROM watch_suggestions WHERE user_id = ?').get(ownerId);
+  await call('owner', 'POST', '/api/what-to-watch');
+  await call('owner', 'PUT', '/api/ratings/movie:603', { overall: 4.7 });
+  const before = row();
+  assert.ok(before.due_at);
+  // Only the owner has a rating, so each generation for the owner asks TMDB and none for the viewer does.
+  const discover = t.mock.method(app.tmdb, 'recommendations', async () => []);
+  phase = 'background';
+  advance(30_001);
+  await started.promise;
+  const asked = discover.mock.callCount();
+  assert.ok(asked);
+  phase = 'live';
+  const request = call('viewer', 'POST', '/api/what-to-watch');
+  await Promise.all([cancelled.promise, liveStarted.promise]);
+  await delay(50);
+  assert.equal(discover.mock.callCount(), asked, 'the sweep starts nothing while somebody waits');
+  assert.deepEqual(row(), before);
+  phase = 'done';
+  release.resolve();
+  assert.equal((await request).data.source, 'ollama');
+  await eventually(() => row().generated_at > before.generated_at && row().due_at === null);
+});
+
 test('a refresh that excludes everything it found keeps the usable cache', async t => {
   let empty = false;
   const db = open(':memory:');
