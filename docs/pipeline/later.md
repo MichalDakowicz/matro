@@ -14,4 +14,5 @@
 - [ ] Player: a converted film stops with "Couldn't play this file" and "Try again" starts near 0:00, when the server is away for 3-4 s (`recover()` in `packages/browser-ui/app.js`).
 - [ ] Home server deployer (ci-cd): the page says "stuck" and advises removing the lock, when a deploy waited over 60 min because somebody watches (`web/public/app/deploys.js`, `cd/README.md`).
 - [ ] Server deploys: a stuck disk holds them back until Matro restarts, when a remux hangs (no time limit, `packages/core/playback/cache.cjs:201`).
+- [ ] Player: a paused film stays on "Preparing playback", when the server has no free place for another stream (`recover()` in `app.js` ignores errors while paused).
 - [ ] Movie groups: the group tile looks like a single poster, when the mouse is not over it (stacked edges show only on hover).
